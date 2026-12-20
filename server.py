@@ -36,7 +36,7 @@ class API(BaseHTTPRequestHandler):
         return secrets.compare_digest(self.headers.get('Authorization','').encode(),('Bearer '+KEY).encode())
 
     def do_GET(self):
-        files={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
+        files={'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
         if self.path in files:
             name,mime=files[self.path]
             return self.reply(200,(Path(__file__).parent/'web'/name).read_bytes(),mime)

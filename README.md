@@ -19,21 +19,25 @@ python server.py
 
 ```powershell
 python -m pip install -r requirements.txt
-python tracker.py --discover | Set-Content -Encoding utf8 games.json
+python tracker.py --scan
 $env:PLAYLOG_KEY = Read-Host "PlayLog key" -MaskInput
 $env:PLAYLOG_URL = "http://127.0.0.1:8787"
 $env:PLAYLOG_DEVICE = "我的电脑"
 ```
 
-检查 games.json。扫描仅生成候选列表，不上传。Epic 读取本地清单，GOG 尝试读取 Windows 注册表。参照 games.example.json 添加 Amazon Games、Steam 或本地游戏，确认 exe 为实际游戏主程序的绝对路径。不要重复运行扫描覆盖自己的配置。运行 python tracker.py 并保持前台终端开启，每台电脑只运行一份。约每 5 秒采样一次，场次结束后才上传。小于一个采样周期的游戏可能漏记。中断超过 45 秒会拆分场次。离线队列保存在 tracker.db，重启后继续重试。不要把配置或数据库提交到 Git。
+检查 candidates.json，复制需要的条目到 games.json 数组。扫描不会覆盖已有文件。Steam 读取本地多库清单，支持 STEAM_ROOT 自定义安装目录，需按 folder 填写 exe，空路径会跳过。扫描仅生成候选列表，不上传。Epic 读取本地清单，GOG 尝试读取 Windows 注册表。参照 games.example.json 添加 Amazon Games、或本地游戏，确认 exe 为实际游戏主程序的绝对路径。不要重复运行扫描覆盖自己的配置。运行 python tracker.py 并保持前台终端开启，每台电脑只运行一份。约每 5 秒采样一次，场次结束后才上传。小于一个采样周期的游戏可能漏记。中断超过 45 秒会拆分场次。离线队列保存在 tracker.db，重启后继续重试。不要把配置或数据库提交到 Git。
 
 ## 手机与数据
 
-- Safari 或其他现代浏览器使用 HTTPS 打开服务。支持补录、编辑、删除、封面 URL、账号别名、笔记、手填成就、按日查找、平台统计、CSV 和 JSON 导出。离线编辑限页面已打开时，重新联网自动重试。按标题分组，同名不同作品可手动改名。统计取区间并集，足迹展示完整场次。
-- iOS 17+ 原生只读端在 ios/，提供 XcodeGen 工程描述和 SwiftUI 源码。使用服务器根地址，密钥仅存当前进程，重新启动需再次输入。尚未用 Xcode 验证。Android 暂用浏览器。
+- Safari 或其他现代浏览器使用 HTTPS 打开服务。支持补录、编辑、删除、封面 URL、账号别名、笔记、手填成就、按日查找、月年热力图、游戏排行、平台统计、CSV 和 JSON 导出。离线编辑限页面已打开时，重新联网自动重试。按标题分组，同名不同作品可手动改名。统计取区间并集，足迹展示完整场次。
+- iOS 17+ 原生读写端在 ios/，提供 XcodeGen 工程描述和 SwiftUI 源码。使用服务器根地址，密钥仅存当前进程，重新启动需再次输入。尚未用 Xcode 验证。Android 暂用浏览器。
 - 单人共享密钥模型，持有密钥即可读写全部档案。仅在自有设备使用。浏览器缓存密钥和记录，断开不会清除记录，换库前先导出并清除站点数据。远程封面请求会访问图片提供方。删除采用逻辑标记，历史版本保留在数据库。停服务后备份 playlog.db 或 Compose 的 archive 卷，恢复前保留旧副本。
 - 暂无平台账号 OAuth、云历史与成就自动导入、托盘、自启动、设备撤销、挂机识别、年度报告、截图或原生离线数据库。当前服务采用 Python + SQLite，桌面脚本依赖 psutil，尚未实现计划中的 Go、PostgreSQL、C#。下一步先用真实游戏验证清单和主进程映射，再接入平台授权。
 
 ## 验证
 
 python test.py 覆盖中断分段、重复提交、删除冲突。node --check web/app.js 检查语法。安装 Playwright 和对应 Chromium 后运行 python smoke.py 做双会话网页测试。测试均使用临时数据库。未设置 CI、构建或发布任务。
+
+### 第二轮进展
+
+iOS 连接后在今天页右上角新增，点击已有记录编辑或删除。冲突时可另存副本，提交需在线。Web 足迹页可切换月年、点击日期，日统计只计当天区间，明细保留完整场次。node stats.test.js 验证跨月、闰年、排行与时段合并。Steam 扫描仅提供安装目录，不读取账号或历史。平台实机、浏览器交互与 iOS 工程仍待验证。

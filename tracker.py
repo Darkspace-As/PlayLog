@@ -5,6 +5,8 @@ from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 
 def discover():
+    from steam import catalog
+    yield from catalog()
     root=Path(os.getenv('PROGRAMDATA','C:/ProgramData'))/'Epic/EpicGamesLauncher/Data/Manifests'
     for f in root.glob('*.item'):
         try:
@@ -41,7 +43,7 @@ def main():
     import psutil
     url=os.environ['PLAYLOG_URL'].rstrip('/')
     key=os.environ['PLAYLOG_KEY']
-    games={os.path.normcase(os.path.realpath(g['exe'])):g for g in json.loads(Path('games.json').read_text(encoding='utf-8-sig'))}
+    games={os.path.normcase(os.path.realpath(g['exe'])):g for g in json.loads(Path('games.json').read_text(encoding='utf-8-sig')) if g.get('exe','').strip()}
     db=sqlite3.connect('tracker.db')
     db.executescript('create table if not exists active(path text primary key,body text);create table if not exists queue(id text primary key,body text);')
     while True:
@@ -58,5 +60,10 @@ def main():
         time.sleep(5)
 
 if __name__=='__main__':
-    if '--discover' in sys.argv: print(json.dumps(list(discover()),indent=2))
+    if '--scan' in sys.argv:
+        target=Path('candidates.json')
+        with target.open('x',encoding='utf-8') as f:
+            json.dump(list(discover()),f,indent=2,ensure_ascii=False)
+        print('Review candidates.json and copy selected games to games.json')
+    elif '--discover' in sys.argv: print(json.dumps(list(discover()),indent=2))
     else: main()

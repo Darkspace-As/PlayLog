@@ -1,10 +1,10 @@
 import SwiftUI
 
 struct Session: Codable, Identifiable {
-    let id, title, platform, device: String
-    let start, end, rev: Int
-    let deleted: Bool?
-    let note, account, achievement, cover: String?
+    var id, title, platform, device: String
+    var start, end, rev: Int
+    var deleted: Bool?
+    var note, account, achievement, cover, status: String?
     var date: Date { Date(timeIntervalSince1970: Double(start)) }
 }
 
@@ -23,6 +23,27 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 }
 
 struct Home: View {
+    @State private var editing: Session?
+
+    @MainActor func submit(_ value: Session) async throws {
+        guard connected, let base = URL(string: host), base.scheme == "https" else { throw SyncProblem.rejected }
+        var request = URLRequest(url: base.appending(path:"events"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + key, forHTTPHeaderField:"Authorization")
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        request.httpBody = try JSONEncoder().encode(value)
+        let (_,response) = try await URLSession.shared.data(for:request)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 409 { throw SyncProblem.conflict }
+        guard status == 200 else { throw SyncProblem.rejected }
+        await refresh()
+    }
+
+    func createEntry() {
+        let end = Int(Date.now.timeIntervalSince1970)
+        editing = Session(id:UUID().uuidString,title:"",platform:"Epic",device:"iPhone",start:end-1800,end:end,rev:0)
+    }
+
     @AppStorage("host") var host = ""
     @State private var key = ""
     @State private var rows = [Session]()
@@ -59,21 +80,15 @@ struct Home: View {
     var visible: [Session] { rows.filter { $0.deleted != true } }
     func history(_ items: [Session]) -> some View {
         ForEach(items) { item in
-            NavigationLink {
-                List {
-                    LabeledContent("平台",value:item.platform)
-                    LabeledContent("设备",value:item.device)
-                    LabeledContent("开始",value:item.date.formatted())
-                    LabeledContent("结束",value:Date(timeIntervalSince1970:Double(item.end)).formatted())
-                    Text(duration([item]))
-                    if let value = item.achievement, !value.isEmpty { Text(value) }
-                    if let value = item.note, !value.isEmpty { Text(value) }
-                }.navigationTitle(item.title)
-            } label: {
+            Button { editing = item } label: {
                 HStack {
-                    Image(systemName:"gamecontroller.fill").foregroundStyle(.white).frame(width:46,height:52).background(.indigo.gradient,in:.rect(cornerRadius:12))
+                    AsyncImage(url: item.cover.flatMap { $0.hasPrefix("https://") ? URL(string:$0) : nil }) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { Image(systemName:"gamecontroller.fill").foregroundStyle(.white) }
+                    .frame(width:46,height:58).background(.indigo.gradient).clipShape(RoundedRectangle(cornerRadius:12))
                     VStack(alignment:.leading) {
-                        Text(item.title).bold()
+                        Text(item.title).bold().foregroundStyle(.primary)
+                        Text(duration([item])).font(.subheadline.bold())
                         Text(item.platform + " · " + item.date.formatted()).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -92,7 +107,11 @@ struct Home: View {
                     }.foregroundStyle(.white).frame(maxWidth:.infinity,alignment:.leading).padding()
                     .listRowBackground(LinearGradient(colors:[.indigo,.purple,.blue],startPoint:.topLeading,endPoint:.bottomTrailing))
                     Section("最近游玩") { history(Array(visible.prefix(8))) }
-                }.navigationTitle("今天").refreshable { await refresh() }
+                }.navigationTitle("今天")
+                .toolbar {
+                    Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
+                        .disabled(!connected || busy)
+                }.refreshable { await refresh() }
             }.tabItem { Label("今天",systemImage:"sun.max") }
             NavigationStack {
                 List {
@@ -118,7 +137,11 @@ struct Home: View {
                     Button("断开",role:.destructive) { connected=false; rows=[]; key=""; message="已断开" }.disabled(busy)
                 }.navigationTitle("我的")
             }.tabItem { Label("我的",systemImage:"person") }
-        }.tint(.indigo).task {
+        }.tint(.indigo)
+        .sheet(item:$editing,onDismiss:{ Task { await refresh() } }) { item in
+            EntryEditor(entry:item,submit:submit)
+        }
+        .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(25)) } catch { break }
                 if connected { await refresh() }

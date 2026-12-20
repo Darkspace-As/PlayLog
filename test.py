@@ -11,6 +11,18 @@ url='http://127.0.0.1:'+str(http.server_port)
 def post(x):
     return json.load(urlopen(Request(url+'/events',json.dumps(x).encode(),{'Authorization':'Bearer '+server.KEY})))
 class Tests(unittest.TestCase):
+    def test_steam(self):
+        from steam import catalog
+        from pathlib import Path
+        root=Path(tmp.name)
+        folder=root/'second/steamapps'
+        (root/'steamapps').mkdir(exist_ok=True)
+        (folder/'common/Game').mkdir(parents=True,exist_ok=True)
+        (root/'steamapps/libraryfolders.vdf').write_text(f'"path" "{root}/second"')
+        (folder/'appmanifest_1.acf').write_text('"appid" "1" "name" "Demo" "installdir" "Game"')
+        games=list(catalog([root,root]))
+        self.assertEqual(len(games),1)
+        self.assertEqual(games[0]['exe'],'')
     def test_queue(self):
         c=sqlite3.connect(':memory:')
         c.executescript('create table active(path text primary key,body text);create table queue(id text primary key,body text);')

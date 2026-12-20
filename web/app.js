@@ -4,14 +4,6 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const local=t=>{let d=new Date(t*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19)}
 const now=()=>Math.floor(Date.now()/1000)
 const fmt=s=>Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'
-function total(rows,a=0,b=Infinity){
- let end=a,sum=0
- for(let x of [...rows].sort((x,y)=>x.start-y.start)){
-  sum+=Math.max(0,Math.min(x.end,b)-Math.max(end,x.start))
-  end=Math.max(end,x.end)
- }
- return sum
-}
 let state=JSON.parse(localStorage.playlog||'{"data":{},"queue":{},"cursor":0}'),tab=0,detail='',day='',query='',busy=false,editing
 const save=()=>localStorage.playlog=JSON.stringify(state)
 function change(x){
@@ -76,8 +68,12 @@ function draw(){
    }).join('')+'</div>'
   }
  }else if(tab===2){
-  let g=day?list.filter(x=>local(x.start).slice(0,10)<=day&&local(x.end).slice(0,10)>=day):list
-  html+='<input type="date" id="day" value="'+day+'">'+rows(g)
+  if(day){
+   let d=new Date(day+'T00:00:00'),a=d/1000
+   d.setDate(d.getDate()+1)
+   let b=d/1000,g=list.filter(x=>x.start<b&&x.end>a)
+   html+='<button id="backStats">‹ 统计</button><input type="date" id="day" value="'+day+'"><h2>当日 '+fmt(total(g,a,b))+'</h2><small>以下展示完整场次</small>'+rows(g)
+  }else html+=analytics(list)+'<h2>全部记录</h2>'+rows(list)
  }else{
   html+='<div class="hero">'+games.length+' 款游戏 · '+list.length+' 条记录<b>'+fmt(total(list))+'</b>已合并重叠时段</div><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>仅连接当前站点。断开后仍保留本机档案，待上传 '+Object.keys(state.queue).length+' 条。</p>'+(state.conflict?'<button id="resolve">导出本机冲突记录并采用服务器版本</button>':'')+'<h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
  }
@@ -97,8 +93,12 @@ function download(body,name){
 document.onclick=e=>{
  let b=e.target.closest('button');if(!b)return
  let {id,tab:i,game}=b.dataset
- if(i!==undefined){tab=+i;detail='';draw();scrollTo(0,0)}
- if(game){detail=game;draw()}
+ if(i!==undefined){day='';tab=+i;detail='';draw();scrollTo(0,0)}
+ if(game){tab=1;detail=game;draw();scrollTo(0,0)}
+ if(b.dataset.period){period=period==='year'?'month':'year';draw()}
+ if(b.dataset.move){anchor=new Date(anchor.getFullYear(),anchor.getMonth()+Number(b.dataset.move)*(period==='year'?12:1),1);draw()}
+ if(b.dataset.date){day=b.dataset.date;draw();scrollTo(0,0)}
+ if(b.id==='backStats'){day='';draw()}
  if(id)edit(state.data[id])
  let data=Object.values(state.data).filter(x=>!x.deleted)
  switch(b.id){
