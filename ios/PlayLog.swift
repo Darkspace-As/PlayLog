@@ -5,6 +5,8 @@ struct Session: Codable, Identifiable {
     var start, end, rev: Int
     var deleted: Bool?
     var note, account, achievement, cover, status: String?
+    var kind: String?
+    var minutes: Int?
     var date: Date { Date(timeIntervalSince1970: Double(start)) }
 }
 
@@ -83,7 +85,7 @@ struct Home: View {
         } catch { message = error.localizedDescription }
     }
 
-    var visible: [Session] { rows.filter { $0.deleted != true } }
+    var visible: [Session] { rows.filter { $0.deleted != true && $0.kind != "library" } }
     func history(_ items: [Session]) -> some View {
         ForEach(items) { item in
             Button { editing = item } label: {
@@ -119,14 +121,7 @@ struct Home: View {
                 }.refreshable { await refresh() }
             }.tabItem { Label("今天",systemImage:"sun.max") }
             NavigationStack {
-                List {
-                    ForEach(Set(visible.map(\.title)).sorted().filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) },id:\.self) { title in
-                        let group = visible.filter { $0.title == title }
-                        NavigationLink { List { history(group) }.navigationTitle(title) } label: {
-                            LabeledContent(title,value:duration(group))
-                        }
-                    }
-                }.navigationTitle("游戏库").searchable(text:$query)
+                GameShelf(entries:rows.filter { $0.deleted != true }) { editing = $0 }
             }.tabItem { Label("游戏库",systemImage:"square.grid.2x2") }
             NavigationStack {
                 List {

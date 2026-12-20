@@ -20,6 +20,27 @@ def validate(x):
     if not 0<=x['start']<=x['end']<=time.time()+300: raise ValueError()
     if type(x.get('deleted',False))!=bool: raise ValueError()
 
+def import_library(items):
+    if not isinstance(items,list) or len(items)>100: raise ValueError()
+    changed=0
+    with sqlite3.connect(DB,timeout=10) as c:
+        c.execute('BEGIN IMMEDIATE')
+        for item in items:
+            validate(item)
+            if item.get('kind')!='library' or not item['id'].startswith('lib-') or item['start'] or item['end']: raise ValueError()
+            if not isinstance(item.get('appId',''),str): raise ValueError()
+            if 'minutes' in item and (type(item['minutes'])!=int or not 0<=item['minutes']<=100000000): raise ValueError()
+            row=c.execute('select body from events where id=? order by seq desc limit 1',(item['id'],)).fetchone()
+            if row:
+                prior=json.loads(row[0])
+                if prior.get('kind')!='library': raise ValueError()
+                if prior.get('deleted'): continue
+                item={**prior,**item}
+                if item==prior: continue
+            c.execute('insert into events(id,body) values(?,?)',(item['id'],json.dumps(item)))
+            changed+=1
+    return changed
+
 class API(BaseHTTPRequestHandler):
     def reply(self,status,obj,mime='application/json'):
         data=obj if isinstance(obj,bytes) else json.dumps(obj).encode()
@@ -49,11 +70,13 @@ class API(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized(): return self.reply(401,{})
-        if self.path!='/events': return self.reply(404,{})
+        if self.path not in ('/events','/library'): return self.reply(404,{})
         try:
             n=int(self.headers['Content-Length'])
-            if not 0<n<=65536: raise ValueError()
+            if not 0<n<=(2000000 if self.path=="/library" else 65536): raise ValueError()
             x=json.loads(self.rfile.read(n))
+            if self.path=='/library': return self.reply(200,dict(changed=import_library(x)))
+            if x.get('kind') is not None or x['id'].startswith('lib-'): raise ValueError()
             validate(x)
         except (ValueError,TypeError,KeyError,AttributeError):
             return self.reply(400,{})

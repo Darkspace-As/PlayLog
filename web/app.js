@@ -48,8 +48,9 @@ function rows(list){
  return list.map(x=>'<button class="row" data-id="'+esc(x.id)+'">'+art(x)+'<div>'+esc(x.title)+'<small>'+esc(x.platform)+' · '+local(x.start).slice(5,16).replace('T',' ')+'</small><small>'+esc(x.achievement||x.note||x.device)+'</small></div><em>'+fmt(x.end-x.start)+'</em></button>').join('')||'<p>暂无记录，点右上角「＋ 记录」添加一次游玩。</p>'
 }
 function draw(){
- const list=Object.values(state.data).filter(x=>!x.deleted).sort((a,b)=>b.start-a.start)
- const games=[...new Set(list.map(x=>x.title))]
+ const archive=Object.values(state.data).filter(x=>!x.deleted).sort((a,b)=>b.start-a.start)
+ const list=archive.filter(x=>x.kind!=="library")
+ const games=[...new Set(archive.map(x=>x.title))]
  $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+i+'" class="'+(tab===i?'on':'')+'">'+t+'</button>').join('')
  let html='<h1>'+tabs[tab]+'</h1>'
  if(tab===0){
@@ -60,11 +61,13 @@ function draw(){
  }else if(tab===1){
   if(detail){
    let g=list.filter(x=>x.title===detail)
-   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(detail)+'</h1><div class="hero">累计游玩<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(g.map(x=>x.platform))].join(' / '))+'</div>'+rows(g)
+   let versions=archive.filter(x=>x.title===detail&&x.kind==="library")
+   let snapshots=versions.map(x=>'<div class="row"><div>'+esc(x.platform)+' · '+esc(x.account)+'<small>平台累计 · 单独统计</small></div>'+ (x.minutes==null?'未提供':fmt(x.minutes*60))+'</div>').join('')
+   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(detail)+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(g.map(x=>x.platform))].join(' / '))+'</div>'+snapshots+rows(g)
   }else{
    html+='<input type="search" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="tiles">'+games.map(t=>{
-    let g=list.filter(x=>x.title===t)
-    return '<button data-game="'+esc(t)+'" data-search="'+esc([t,...g.map(x=>x.platform)].join(' '))+'">'+art(g.find(x=>x.cover)||g[0])+esc(t)+'<small>'+fmt(total(g))+'</small></button>'
+    let g=archive.filter(x=>x.title===t)
+    return '<button data-game="'+esc(t)+'" data-search="'+esc([t,...g.map(x=>x.platform)].join(' '))+'">'+art(g.find(x=>x.cover)||g[0])+esc(t)+'<small>'+(g.some(x=>x.kind!=='library')?fmt(total(g)):'已入库')+'</small></button>'
    }).join('')+'</div>'
   }
  }else if(tab===2){
@@ -124,3 +127,11 @@ editor.onsubmit=e=>{
  change(x)
 }
 draw();sync();setInterval(sync,20000);window.ononline=sync
+
+document.addEventListener('error',e=>{
+ if(e.target instanceof HTMLImageElement){
+  let label=document.createElement('span')
+  label.className='art';label.style.background='#554acb';label.textContent='◒'
+  e.target.replaceWith(label)
+ }
+},true)

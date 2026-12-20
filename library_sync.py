@@ -1,0 +1,101 @@
+"""One-way import. Never upload platform credentials or installation paths."""
+import csv, hashlib, json, re
+from urllib.parse import urlencode,urlsplit
+from urllib.request import Request,urlopen
+
+def steam_cover(app):
+    return f'https://cdn.cloudflare.steamstatic.com/steam/apps/{app}/library_600x900.jpg' if re.fullmatch('[0-9]+',str(app)) else ''
+
+def steam_games(user,key):
+    if not re.fullmatch('[0-9]{17}',user) or not key:
+        raise ValueError('需要 17 位 SteamID 和 Web API Key')
+    args=urlencode(dict(steamid=user,key=key,include_appinfo=1,include_played_free_games=1))
+    with urlopen('https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?'+args,timeout=20) as response:
+        games=json.load(response)['response'].get('games')
+    if not games: raise ValueError('没有返回游戏，请核对权限和隐私设置。原有记录未改动。')
+    return [dict(title=g.get('name') or str(g['appid']),platform='Steam',appId=str(g['appid']),
+                 minutes=g.get('playtime_forever')) for g in games]
+
+def records(games,alias):
+    results={}
+    for g in games:
+        name=g['title'].strip()
+        platform=g['platform'].strip()
+        account=(g.get('account') or alias).strip()
+        app=str(g.get('appId') or '').strip()
+        identity=json.dumps([platform,account,app or name],ensure_ascii=False)
+        uid='lib-'+hashlib.sha256(identity.encode()).hexdigest()
+        cover=g.get('cover') or (steam_cover(app) if platform=='Steam' else '')
+        if not name or not platform or (cover and not cover.startswith('https://')):
+            raise ValueError('请检查名称、平台和封面链接')
+        item=dict(id=uid,kind='library',title=name,platform=platform,device='导入',account=account,
+                  appId=app,cover=cover,start=0,end=0,rev=0)
+        if g.get('minutes') not in (None,''):
+            item['minutes']=int(g['minutes'])
+            if not 0<=item['minutes']<=100000000: raise ValueError('累计分钟数超出范围')
+        if uid in results and results[uid]!=item: raise ValueError('同一游戏有多个值，请先合并')
+        results[uid]=item
+    return list(results.values())
+
+def upload(items,base,key):
+    base=base.rstrip('/')
+    u=urlsplit(base)
+    if not u.hostname or (u.scheme!='https' and not (u.scheme=='http' and u.hostname in ('localhost','127.0.0.1'))):
+        raise ValueError('请使用 HTTPS 或本机地址')
+    headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'}
+    count=0
+    for i in range(0,len(items),100):
+        req=Request(base+'/library',json.dumps(items[i:i+100],ensure_ascii=False).encode(),headers)
+        with urlopen(req,timeout=30) as response: count+=json.load(response)['changed']
+    return count
+
+def window():
+    import tkinter as tk
+    from tkinter import ttk,filedialog,messagebox
+    import os,threading,queue
+    root=tk.Tk()
+    root.title('PlayLog · 导入游戏库')
+    box=ttk.Frame(root,padding=20)
+    box.pack(fill='both',expand=True)
+    fields=[]
+    for name,value,mask in [('服务器',os.getenv('PLAYLOG_URL','http://127.0.0.1:8787'),False),('同步密钥',os.getenv('PLAYLOG_KEY',''),True),('账号别名','主账号',False),('SteamID64','',False),('Steam Web API Key','',True)]:
+        ttk.Label(box,text=name).pack(anchor='w')
+        field=ttk.Entry(box,width=52,show='●' if mask else '')
+        field.insert(0,value);field.pack(pady=4);fields.append(field)
+    status=tk.StringVar(value='文件导入无需填写 Steam 凭据')
+    results=queue.Queue()
+    def run(job):
+        def task():
+            try: results.put((True,job()))
+            except Exception as e: results.put((False,str(e) if type(e)==ValueError else type(e).__name__+'，请核对文件、网络和凭据后重试'))
+        for b in buttons:b.config(state='disabled')
+        status.set('处理中…')
+        threading.Thread(target=task,daemon=True).start()
+    def poll():
+        if not results.empty():
+            ok,value=results.get()
+            for b in buttons:b.config(state='normal')
+            if ok and isinstance(value,tuple):
+                items,url,key=value
+                if messagebox.askyesno('确认导入',f'将 {len(items)} 款游戏同步到 {url}，不上传程序路径。'):
+                    run(lambda:upload(items,url,key))
+                else: status.set('已取消')
+            else: status.set(f'新增或更新 {value} 款游戏' if ok else value)
+        root.after(150,poll)
+    def choose(steam):
+        url,key,alias,user,secret=[f.get().strip() for f in fields]
+        path=None if steam else filedialog.askopenfilename()
+        if not steam and not path:return
+        def read():
+            if steam: games=steam_games(user,secret)
+            else:
+                with open(path,encoding='utf-8-sig') as f:
+                    games=list(csv.DictReader(f)) if path.lower().endswith('.csv') else json.load(f)
+            return records(games,alias),url,key
+        run(read)
+    buttons=[ttk.Button(box,text='读取 Steam 游戏库',command=lambda:choose(True)),ttk.Button(box,text='选择 CSV 或 JSON',command=lambda:choose(False))]
+    for b in buttons:b.pack(fill='x',pady=5)
+    ttk.Label(box,textvariable=status,wraplength=360).pack()
+    poll();root.mainloop()
+
+if __name__=='__main__':window()

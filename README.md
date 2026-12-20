@@ -50,3 +50,11 @@ iOS 连接后在今天页右上角新增，点击已有记录编辑或删除。�
 - 验证范围：python test.py 检查扫描、重放、冲突、备份恢复，node stats.test.js 检查统计。桌面 GUI、实际游戏进程、SwiftUI、Docker、浏览器双端尚未完成实机验收。没有开启自动构建或发布。
 
 当前平台字段表示记录来源，账号别名不是平台授权。平台云端历史、成就与未安装库仍需独立接入。未完成的计划继续保留于 PLAN.md。
+
+## 第四轮 · 游戏库导入
+
+先更新服务端与客户端，再使用电脑记录器的「导入库」或 python library_sync.py。输入个人服务器、同步密钥和稳定的账号别名。每个账号使用不同别名，修改别名会产生新的独立档案。
+
+- Steam：填 SteamID64 和自己的 Steam Web API Key 后点击读取。客户端向 Steam 请求 GetOwnedGames，确认数量后才向 PlayLog 上传。密钥不写入游戏记录。游戏详情可见性会影响结果。通过 AppID 尝试加载 Steam 海报，图片缺失或联网失败显示占位。未用真实账号验收。
+- Epic、GOG、Amazon Games 等：选择 games.json、candidates.json 或参考 library.example.csv 制作表格。必填 title、platform，可选 account、appId、minutes、cover。minutes 为平台累计分钟，留空表示未知。cover 仅接受 HTTPS。不要选择 PlayLog 场次导出文件。上传时不包含安装路径。属于手动导入，不含平台登录、定时云同步或成就获取。
+- 每批最多 100 条，失败时此前成功批次保留，可重试。按平台、别名、游戏 ID（缺失时用标题）更新，不自动删除旧游戏。当前没有移除已导入条目的入口。平台累计不生成场次，不纳入个人时间线。iOS 和网页按相同标题归组，同名异作仍需手动区分。导入记录不应通过旧版客户端编辑。

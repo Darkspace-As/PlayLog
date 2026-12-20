@@ -36,6 +36,9 @@ def tick(db,games,running,now,device):
         row=db.execute('select body from active where path=?',(path,)).fetchone()
         g=games[path]
         x=json.loads(row[0]) if row else dict(id=str(uuid.uuid4()),rev=0,start=now,device=device,title=g['title'],platform=g['platform'],account=g.get('account',''))
+        if g['platform']=='Steam' and g.get('appId'):
+            from library_sync import steam_cover
+            x['cover']=steam_cover(g['appId'])
         x['end']=now
         db.execute('insert or replace into active values(?,?)',(path,json.dumps(x)))
 

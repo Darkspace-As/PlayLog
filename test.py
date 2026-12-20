@@ -11,6 +11,27 @@ url='http://127.0.0.1:'+str(http.server_port)
 def post(x):
     return json.load(urlopen(Request(url+'/events',json.dumps(x).encode(),{'Authorization':'Bearer '+server.KEY})))
 class Tests(unittest.TestCase):
+    def test_library(self):
+        from library_sync import records,upload
+        raw=[dict(title='Demo',platform='Steam',appId='123',minutes=60,exe='secret')]
+        batch=records(raw,'A')
+        self.assertNotIn('exe',batch[0])
+        self.assertIn('/123/',batch[0]['cover'])
+        self.assertEqual(upload(batch,url,server.KEY),1)
+        self.assertEqual(upload(batch,url,server.KEY),0)
+        self.assertEqual(upload(records(raw,'B'),url,server.KEY),1)
+        raw[0]['minutes']=90
+        self.assertEqual(upload(records(raw,'A'),url,server.KEY),1)
+        del raw[0]['minutes']
+        self.assertEqual(upload(records(raw,'A'),url,server.KEY),0)
+        with self.assertRaises(HTTPError):
+            upload(batch,url,'wrong')
+        with self.assertRaises(HTTPError):
+            upload([dict(batch[0],minutes=120),dict(batch[0],end=1)],url,server.KEY)
+        with sqlite3.connect(server.DB) as c:
+            data=json.loads(c.execute('select body from events where id=? order by seq desc limit 1',(batch[0]['id'],)).fetchone()[0])
+            self.assertEqual(data['minutes'],90)
+            self.assertEqual(data['start'],0)
     def test_restore(self):
         from backup import copy_archive
         path=tmp.name+'/snapshot.backup'

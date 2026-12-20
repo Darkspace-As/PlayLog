@@ -56,7 +56,7 @@ def save():
     if not title.get().strip() or not platform.get().strip() or not Path(exe.get()).is_file():
         return status.set('请填写名称、平台并选取有效的游戏程序。')
     item=dict(title=title.get().strip(),platform=platform.get().strip(),account=account.get(),exe=exe.get())
-    if gamesbox.curselection(): games[gamesbox.curselection()[0]]=item
+    if gamesbox.curselection(): games[gamesbox.curselection()[0]].update(item)
     else: games.append(item)
     persist()
 def remove():
@@ -91,8 +91,8 @@ def close():
         stop();root.after(500,close)
     else:root.destroy()
 bar=ttk.Frame(frame);bar.pack(fill='x',pady=6)
-for label,fn in [('扫描',scan),('新增',new),('选程序',lambda:exe.set(filedialog.askopenfilename() or exe.get())),('保存',save),('移除',remove),('开始记录',start),('停止',stop)]:
-    ttk.Button(bar,text=label,command=fn,width=9).pack(side='left',padx=2)
+for label,fn in [('导入库',lambda:subprocess.Popen([sys.executable,'library_sync.py'])),('扫描',scan),('新增',new),('选程序',lambda:exe.set(filedialog.askopenfilename() or exe.get())),('保存',save),('移除',remove),('开始记录',start),('停止',stop)]:
+    ttk.Button(bar,text=label,command=fn,width=8).pack(side='left',padx=2)
 ttk.Label(frame,textvariable=status).pack(anchor='w')
 gamesbox.bind('<<ListboxSelect>>',pick)
 root.protocol('WM_DELETE_WINDOW',close)
