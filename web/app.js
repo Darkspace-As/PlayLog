@@ -1,0 +1,126 @@
+const $=s=>document.querySelector(s),main=$('main'),editor=$('#editor'),modal=$('dialog')
+const tabs=['今天','游戏库','足迹','我的']
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const local=t=>{let d=new Date(t*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19)}
+const now=()=>Math.floor(Date.now()/1000)
+const fmt=s=>Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'
+function total(rows,a=0,b=Infinity){
+ let end=a,sum=0
+ for(let x of [...rows].sort((x,y)=>x.start-y.start)){
+  sum+=Math.max(0,Math.min(x.end,b)-Math.max(end,x.start))
+  end=Math.max(end,x.end)
+ }
+ return sum
+}
+let state=JSON.parse(localStorage.playlog||'{"data":{},"queue":{},"cursor":0}'),tab=0,detail='',day='',query='',busy=false,editing
+const save=()=>localStorage.playlog=JSON.stringify(state)
+function change(x){
+ state.data[x.id]=state.queue[x.id]=x
+ save();modal.close();draw();sync()
+}
+async function sync(){
+ if(busy||!localStorage.key)return
+ busy=true
+ const headers={Authorization:'Bearer '+localStorage.key}
+ try{
+  for(let x of Object.values(state.queue)){
+   let r=await fetch('/events',{method:'POST',headers,body:JSON.stringify(x)})
+   if(r.status===409){$('#sync').textContent='版本冲突 · 我的';state.conflict=x.id;save();return}
+   if(!r.ok)throw r
+   let y=await r.json()
+   if(state.queue[x.id]===x){delete state.queue[x.id];state.data[x.id]=y}
+   else state.queue[x.id].rev=y.rev
+   save()
+  }
+  let dirty=false
+  while(true){
+   let r=await fetch('/events?after='+state.cursor,{headers})
+   if(!r.ok)throw r
+   let list=await r.json()
+   for(let x of list){
+    if(!state.queue[x.id])state.data[x.id]=x
+    state.cursor=x.rev;dirty=true
+   }
+   save();if(list.length<500)break
+  }
+  $('#sync').textContent=Object.keys(state.queue).length?'待上传':'已同步'
+  if(dirty&&!$('main :focus'))draw()
+ }catch(e){$('#sync').textContent=e.status===401?'密钥无效':e.status?'同步失败':'离线'}
+ finally{busy=false}
+}
+function art(x){
+ let c=x.title.codePointAt(0)%360
+ return /^https:\/\//.test(x.cover)?'<img class="art" alt="" src="'+esc(x.cover)+'">':'<span class="art" style="background:linear-gradient(145deg,hsl('+c+' 62% 65%),hsl('+(c+55)+' 57% 32%))">'+esc([...x.title][0])+'</span>'
+}
+function rows(list){
+ return list.map(x=>'<button class="row" data-id="'+esc(x.id)+'">'+art(x)+'<div>'+esc(x.title)+'<small>'+esc(x.platform)+' · '+local(x.start).slice(5,16).replace('T',' ')+'</small><small>'+esc(x.achievement||x.note||x.device)+'</small></div><em>'+fmt(x.end-x.start)+'</em></button>').join('')||'<p>暂无记录，点右上角「＋ 记录」添加一次游玩。</p>'
+}
+function draw(){
+ const list=Object.values(state.data).filter(x=>!x.deleted).sort((a,b)=>b.start-a.start)
+ const games=[...new Set(list.map(x=>x.title))]
+ $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+i+'" class="'+(tab===i?'on':'')+'">'+t+'</button>').join('')
+ let html='<h1>'+tabs[tab]+'</h1>'
+ if(tab===0){
+  let d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-6)
+  let weeks=Array.from({length:7},()=>{let a=+d/1000,label='日一二三四五六'[d.getDay()];d.setDate(d.getDate()+1);return [label,total(list,a,+d/1000)]})
+  let peak=Math.max(1,...weeks.map(x=>x[1]))
+  html+='<div class="hero">近七天 · 今日 '+fmt(weeks[6][1])+'<b>'+fmt(weeks.reduce((s,x)=>s+x[1],0))+'</b><div class="bars">'+weeks.map(([l,v])=>'<span><i style="height:'+(3+65*v/peak)+'px"></i>'+l+'</span>').join('')+'</div></div><h2>最近游玩</h2>'+rows(list.slice(0,6))
+ }else if(tab===1){
+  if(detail){
+   let g=list.filter(x=>x.title===detail)
+   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(detail)+'</h1><div class="hero">累计游玩<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(g.map(x=>x.platform))].join(' / '))+'</div>'+rows(g)
+  }else{
+   html+='<input type="search" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="tiles">'+games.map(t=>{
+    let g=list.filter(x=>x.title===t)
+    return '<button data-game="'+esc(t)+'" data-search="'+esc([t,...g.map(x=>x.platform)].join(' '))+'">'+art(g.find(x=>x.cover)||g[0])+esc(t)+'<small>'+fmt(total(g))+'</small></button>'
+   }).join('')+'</div>'
+  }
+ }else if(tab===2){
+  let g=day?list.filter(x=>local(x.start).slice(0,10)<=day&&local(x.end).slice(0,10)>=day):list
+  html+='<input type="date" id="day" value="'+day+'">'+rows(g)
+ }else{
+  html+='<div class="hero">'+games.length+' 款游戏 · '+list.length+' 条记录<b>'+fmt(total(list))+'</b>已合并重叠时段</div><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>仅连接当前站点。断开后仍保留本机档案，待上传 '+Object.keys(state.queue).length+' 条。</p>'+(state.conflict?'<button id="resolve">导出本机冲突记录并采用服务器版本</button>':'')+'<h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
+ }
+ main.innerHTML=html
+ if($('#q'))filter()
+}
+function filter(){document.querySelectorAll('[data-search]').forEach(b=>b.hidden=!b.dataset.search.toLowerCase().includes(query.toLowerCase()))}
+function edit(x){
+ editing=x
+ for(let k of ['title','device','platform','account','note','cover','achievement','status','start','end'])
+  editor.elements[k].value=['start','end'].includes(k)?local(x[k]):x[k]||(k==='status'?'在玩':'')
+ $('#remove').hidden=!state.data[x.id];modal.showModal()
+}
+function download(body,name){
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+document.onclick=e=>{
+ let b=e.target.closest('button');if(!b)return
+ let {id,tab:i,game}=b.dataset
+ if(i!==undefined){tab=+i;detail='';draw();scrollTo(0,0)}
+ if(game){detail=game;draw()}
+ if(id)edit(state.data[id])
+ let data=Object.values(state.data).filter(x=>!x.deleted)
+ switch(b.id){
+ case 'add': edit({id:crypto.randomUUID(),rev:0,title:detail,device:'手机',platform:'Epic',start:now()-1800,end:now()});break
+ case 'cancel': modal.close();break
+ case 'remove': if(confirm('确认删除该记录？'))change({...editing,deleted:true});break
+ case 'connect': if($('#key').value){localStorage.key=$('#key').value;$('#key').value='';sync()}break
+ case 'stop':delete localStorage.key;$('#sync').textContent='本机';break
+ case 'resolve':if(!busy){let k=state.conflict;download(JSON.stringify(state.queue[k]),'conflict.json');delete state.queue[k];delete state.conflict;state.cursor=0;save();draw();sync()}break
+ case 'json':download(JSON.stringify(data,null,2),'PlayLog.json');break
+ case 'csv':{
+ let keys=['title','platform','device','start','end','account','status','achievement','note']
+ download('\uFEFF'+[keys.join(','),...data.map(x=>keys.map(k=>'"'+String(x[k]??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(','))].join('\r\n'),'PlayLog.csv')
+ }}
+}
+document.oninput=e=>{if(e.target.id==='q'){query=e.target.value;filter()}}
+document.onchange=e=>{if(e.target.id==='day'){day=e.target.value;draw()}}
+editor.onsubmit=e=>{
+ e.preventDefault()
+ let x={...editing,...Object.fromEntries(new FormData(editor))}
+ for(let k of ['start','end'])x[k]=Date.parse(x[k])/1000
+ if(!x.title.trim()||!x.platform.trim()||!x.device.trim()||x.end<x.start||x.end>now()+300)return alert('检查名称、平台、设备及起止时间')
+ change(x)
+}
+draw();sync();setInterval(sync,20000);window.ononline=sync

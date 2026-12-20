@@ -1,0 +1,12 @@
+name: PlayLog
+targets:
+  PlayLog:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [PlayLog.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.playlog
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      SWIFT_VERSION: "5.0"

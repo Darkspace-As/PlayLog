@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>游迹 · PlayLog</title><link rel="stylesheet" href="/style.css">
+<header><strong>◒　PlayLog</strong><small id="sync">本机</small><button id="add">＋ 记录</button></header>
+<main></main><nav></nav>
+<dialog><form id="editor"><h2>游玩记录</h2>
+<label>游戏名称<input name="title" required maxlength="120"></label>
+<section><label>平台<input name="platform" list="stores" required></label><label>账号别名<input name="account"></label></section>
+<datalist id="stores"><option>Epic</option><option>GOG</option><option>Amazon Games</option><option>Steam</option><option>Xbox</option><option>PSN</option><option>本地</option></datalist>
+<label>设备<input name="device" required></label>
+<label>开始<input name="start" type="datetime-local" step="1" required></label><label>结束<input name="end" type="datetime-local" step="1" required></label>
+<label>进度<select name="status"><option>在玩</option><option>通关</option><option>搁置</option><option>未玩</option></select></label>
+<label>成就<input name="achievement"></label><label>笔记<textarea name="note"></textarea></label><label>封面链接<input name="cover" type="url" pattern="https://.*"></label>
+<footer><button type="button" id="remove">删除</button><button type="button" id="cancel">取消</button><button class="primary">保存</button></footer></form></dialog>
+<script src="/app.js"></script></html>

@@ -1,1 +1,39 @@
-# PlayLog
+# PlayLog · 游迹
+
+个人游戏时间档案，开发中。当前实现以此页为准，[原始计划](PLAN.md) 描述长期目标。未构建、未发行。
+
+## 先在电脑试用
+
+需要 Python 3.12。使用密码管理器生成至少 32 位随机 ASCII 密钥。以 PowerShell 为例，在仓库根目录运行以下命令，按提示输入自己保存的密钥。
+
+```powershell
+$env:PLAYLOG_KEY = Read-Host "PlayLog key" -MaskInput
+python server.py
+```
+
+上例需 PowerShell 7.1+。打开 http://127.0.0.1:8787 ，在「我的」输入相同密钥，再添加记录。也可在仓库目录的 .env 中设置 PLAYLOG_KEY 后运行 docker compose up -d，使用现成 Python 镜像。两种运行方式使用独立数据库，请二选一。跨设备请在受信网络配置 HTTPS 反向代理指向该端口，使用同一域名。请勿把开发 HTTP 服务直接暴露在公网。
+
+## 自动计时
+
+另开 PowerShell 7 终端，进入同一目录。
+
+```powershell
+python -m pip install -r requirements.txt
+python tracker.py --discover | Set-Content -Encoding utf8 games.json
+$env:PLAYLOG_KEY = Read-Host "PlayLog key" -MaskInput
+$env:PLAYLOG_URL = "http://127.0.0.1:8787"
+$env:PLAYLOG_DEVICE = "我的电脑"
+```
+
+检查 games.json。扫描仅生成候选列表，不上传。Epic 读取本地清单，GOG 尝试读取 Windows 注册表。参照 games.example.json 添加 Amazon Games、Steam 或本地游戏，确认 exe 为实际游戏主程序的绝对路径。不要重复运行扫描覆盖自己的配置。运行 python tracker.py 并保持前台终端开启，每台电脑只运行一份。约每 5 秒采样一次，场次结束后才上传。小于一个采样周期的游戏可能漏记。中断超过 45 秒会拆分场次。离线队列保存在 tracker.db，重启后继续重试。不要把配置或数据库提交到 Git。
+
+## 手机与数据
+
+- Safari 或其他现代浏览器使用 HTTPS 打开服务。支持补录、编辑、删除、封面 URL、账号别名、笔记、手填成就、按日查找、平台统计、CSV 和 JSON 导出。离线编辑限页面已打开时，重新联网自动重试。按标题分组，同名不同作品可手动改名。统计取区间并集，足迹展示完整场次。
+- iOS 17+ 原生只读端在 ios/，提供 XcodeGen 工程描述和 SwiftUI 源码。使用服务器根地址，密钥仅存当前进程，重新启动需再次输入。尚未用 Xcode 验证。Android 暂用浏览器。
+- 单人共享密钥模型，持有密钥即可读写全部档案。仅在自有设备使用。浏览器缓存密钥和记录，断开不会清除记录，换库前先导出并清除站点数据。远程封面请求会访问图片提供方。删除采用逻辑标记，历史版本保留在数据库。停服务后备份 playlog.db 或 Compose 的 archive 卷，恢复前保留旧副本。
+- 暂无平台账号 OAuth、云历史与成就自动导入、托盘、自启动、设备撤销、挂机识别、年度报告、截图或原生离线数据库。当前服务采用 Python + SQLite，桌面脚本依赖 psutil，尚未实现计划中的 Go、PostgreSQL、C#。下一步先用真实游戏验证清单和主进程映射，再接入平台授权。
+
+## 验证
+
+python test.py 覆盖中断分段、重复提交、删除冲突。node --check web/app.js 检查语法。安装 Playwright 和对应 Chromium 后运行 python smoke.py 做双会话网页测试。测试均使用临时数据库。未设置 CI、构建或发布任务。
