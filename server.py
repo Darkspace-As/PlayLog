@@ -1,5 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
-import steam_login
+import steam_login, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +10,9 @@ if len(KEY)<24 or not KEY.isascii():
     raise ValueError("Set a random ASCII PLAYLOG_KEY (24+ characters)")
 with sqlite3.connect(DB) as db:
     db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, id TEXT, body TEXT)")
+    db.execute("""CREATE TABLE IF NOT EXISTS linked_steam(
+        uid TEXT PRIMARY KEY, generation TEXT, synced INTEGER, attempted INTEGER,
+        games INTEGER, failed INTEGER, automatic INTEGER DEFAULT 1)""")
     db.execute("CREATE INDEX IF NOT EXISTS history ON events(id,seq)")
 
 def validate(x):
@@ -26,24 +29,84 @@ def import_library(items):
     changed=0
     with sqlite3.connect(DB,timeout=10) as c:
         c.execute('BEGIN IMMEDIATE')
-        for item in items:
-            validate(item)
-            if item.get('kind')!='library' or not item['id'].startswith('lib-') or item['start'] or item['end']: raise ValueError()
-            if not isinstance(item.get('appId',''),str): raise ValueError()
-            if 'minutes' in item and (type(item['minutes'])!=int or not 0<=item['minutes']<=100000000): raise ValueError()
-            if item.get('platform') in ('Epic','GOG') and item.get('appId'):
-                from library_sync import records
-                item['id']=records([item],item.get('account',''))[0]['id']
-            row=c.execute('select body from events where id=? order by seq desc limit 1',(item['id'],)).fetchone()
-            if row:
-                prior=json.loads(row[0])
-                if prior.get('kind')!='library': raise ValueError()
-                if prior.get('deleted'): continue
-                item={**prior,**item}
-                if item==prior: continue
-            c.execute('insert into events(id,body) values(?,?)',(item['id'],json.dumps(item)))
-            changed+=1
+        return write_games(c,items)
+
+def write_games(c,items):
+    changed=0
+    for item in items:
+        validate(item)
+        if item.get('kind')!='library' or not item['id'].startswith('lib-') or item['start'] or item['end']: raise ValueError()
+        if not isinstance(item.get('appId',''),str): raise ValueError()
+        if 'minutes' in item and (type(item['minutes'])!=int or not 0<=item['minutes']<=100000000): raise ValueError()
+        if item.get('platform') in ('Epic','GOG') and item.get('appId'):
+            from library_sync import records
+            item['id']=records([item],item.get('account',''))[0]['id']
+        row=c.execute('select body from events where id=? order by seq desc limit 1',(item['id'],)).fetchone()
+        if row:
+            prior=json.loads(row[0])
+            if prior.get('kind')!='library': raise ValueError()
+            if prior.get('deleted'): continue
+            item={**prior,**item}
+            if item==prior: continue
+        c.execute('insert into events(id,body) values(?,?)',(item['id'],json.dumps(item)))
+        changed+=1
     return changed
+
+refresh_lock = threading.Lock()
+
+def link_steam(batch):
+    uid=batch[0]['account']
+    if not re.fullmatch('[0-9]{17}',uid): raise ValueError()
+    stamp=int(time.time())
+    with sqlite3.connect(DB,timeout=15) as c:
+        c.execute('BEGIN IMMEDIATE')
+        changed=write_games(c,batch)
+        c.execute("""insert into linked_steam(uid,generation,synced,attempted,games,failed)
+                     values(?,?,?,?,?,0) on conflict(uid) do update set
+                     generation=excluded.generation,synced=excluded.synced,
+                     attempted=excluded.attempted,games=excluded.games,failed=0""",
+                  (uid,secrets.token_hex(16),stamp,stamp,len(batch)))
+        return changed
+
+def accounts():
+    with sqlite3.connect(DB) as c:
+        c.row_factory=sqlite3.Row
+        return [dict(row) for row in c.execute(
+            'select uid,synced,attempted,games,failed,automatic from linked_steam order by uid')]
+
+def refresh_steam(uid,scheduled=False):
+    with refresh_lock:
+        with sqlite3.connect(DB,timeout=15) as c:
+            old=c.execute('select generation,automatic,attempted from linked_steam where uid=?',(uid,)).fetchone()
+            if not old: return 404
+            if scheduled and (not old[1] or old[2]+21600>time.time()): return 204
+            try:
+                raw=steam_login.steam_games(uid,os.environ['STEAM_WEB_KEY'])
+                batch=steam_login.records(raw,uid)
+                if not batch: raise ValueError()
+                c.execute('BEGIN IMMEDIATE')
+                current=c.execute('select generation,automatic from linked_steam where uid=?',(uid,)).fetchone()
+                if not current or current[0]!=old[0] or (scheduled and not current[1]): return 409
+                write_games(c,batch)
+                stamp=int(time.time())
+                c.execute('update linked_steam set attempted=?,synced=?,failed=0,games=? where uid=?',
+                          (stamp,stamp,len(batch),uid))
+                return 200
+            except Exception:
+                c.rollback()
+                c.execute('update linked_steam set attempted=?,failed=1 where uid=? and generation=?',
+                          (int(time.time()),uid,old[0]))
+                return 502
+
+def scheduler():
+    while True:
+        try:
+            for account in accounts():
+                if account['automatic'] and account['attempted']+21600<=time.time():
+                    refresh_steam(account['uid'],True)
+        except sqlite3.Error:
+            print('Account scheduler: database unavailable',flush=True)
+        time.sleep(60)
 
 class API(BaseHTTPRequestHandler):
     def reply(self,status,obj,mime='application/json'):
@@ -67,7 +130,7 @@ class API(BaseHTTPRequestHandler):
         if self.path.startswith('/steam/return?'):
             try:
                 batch=steam_login.finish(self.path.split('?',1)[1])
-                count=import_library(batch)
+                count=link_steam(batch)
             except Exception:
                 return self.reply(400,'登录或读取失败，请返回游迹检查游戏隐私设置并重新登录。'.encode(),'text/plain; charset=utf-8')
             return self.reply(200,f'Steam 已读取 {len(batch)} 款游戏，更新 {count} 款。请返回游迹。'.encode(),'text/plain; charset=utf-8')
@@ -77,6 +140,7 @@ class API(BaseHTTPRequestHandler):
             name,mime=files[self.path]
             return self.reply(200,(Path(__file__).parent/'web'/name).read_bytes(),mime)
         if not self.authorized(): return self.reply(401,{})
+        if self.path=='/steam/accounts': return self.reply(200,accounts())
         match=re.fullmatch(r'/events\?after=([0-9]{1,18})',self.path)
         if not match: return self.reply(404,{})
         with sqlite3.connect(DB) as c:
@@ -85,6 +149,16 @@ class API(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized(): return self.reply(401,{})
+        action=re.fullmatch(r'/steam/([0-9]{17})/(refresh|unlink|pause|resume)',self.path)
+        if action:
+            uid,verb=action.groups()
+            if verb=='refresh': return self.reply(refresh_steam(uid),{})
+            with sqlite3.connect(DB,timeout=15) as c:
+                if verb=='unlink':
+                    result=c.execute('delete from linked_steam where uid=?',(uid,))
+                else:
+                    result=c.execute('update linked_steam set automatic=? where uid=?',(int(verb=='resume'),uid))
+            return self.reply(200 if result.rowcount else 404,{})
         if self.path=='/steam/start':
             try: return self.reply(200,dict(url=steam_login.begin()))
             except ValueError: return self.reply(503,dict(error='Steam configuration required'))
@@ -110,4 +184,5 @@ class API(BaseHTTPRequestHandler):
         self.reply(200,dict(x,rev=rev))
 
 if __name__=='__main__':
+    threading.Thread(target=scheduler,daemon=True).start()
     ThreadingHTTPServer((os.getenv('HOST','127.0.0.1'),8787),API).serve_forever()

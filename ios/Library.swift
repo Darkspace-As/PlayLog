@@ -4,22 +4,32 @@ struct GameShelf: View {
     let entries: [Session]
     let open: (Session) -> Void
     @State private var search = ""
+    @State private var account = ""
     @State private var platform = "全部"
     var body: some View {
+        let aliases = Set(entries.filter { platform == "全部" || $0.platform == platform }
+            .compactMap(\.account).filter { !$0.isEmpty }).sorted()
         let groups = Dictionary(grouping:entries.filter {
             (platform == "全部" || $0.platform == platform) &&
+            (account.isEmpty || !aliases.contains(account) || $0.account == account) &&
             (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
         },by: \.title)
         ScrollView {
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack {
                     ForEach(["全部"]+Set(entries.map(\.platform)).sorted(),id:\.self) { name in
-                        Button(name) { platform = name }
+                        Button(name) { platform = name; account = "" }
                             .font(.subheadline.bold()).padding(.horizontal,15).padding(.vertical,9)
                             .background(platform == name ? Color.indigo : Color(.secondarySystemGroupedBackground),in:Capsule())
                             .foregroundStyle(platform == name ? Color.white : Color.primary)
                     }
                 }.padding(.horizontal)
+            }
+            if !aliases.isEmpty {
+                Picker("游戏账号",selection:$account) {
+                    Text("全部账号").tag("")
+                    ForEach(aliases,id:\.self) { alias in Text(alias).tag(alias) }
+                }.pickerStyle(.menu)
             }
             if groups.isEmpty {
                 ContentUnavailableView("没有匹配的游戏",systemImage:"square.grid.2x2",description:Text("在电脑上导入游戏库，或在今天页添加游玩记录。"))

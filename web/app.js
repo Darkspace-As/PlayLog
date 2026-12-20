@@ -78,9 +78,10 @@ function draw(){
    html+='<button id="backStats">‹ 统计</button><input type="date" id="day" value="'+day+'"><h2>当日 '+fmt(total(g,a,b))+'</h2><small>以下展示完整场次</small>'+rows(g)
   }else html+=analytics(list)+'<h2>全部记录</h2>'+rows(list)
  }else{
-  html+='<div class="hero">'+games.length+' 款游戏 · '+list.length+' 条记录<b>'+fmt(total(list))+'</b>已合并重叠时段</div><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>仅连接当前站点。断开后仍保留本机档案，待上传 '+Object.keys(state.queue).length+' 条。</p>'+(state.conflict?'<button id="resolve">导出本机冲突记录并采用服务器版本</button>':'')+'<h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
+  html+='<div class="hero">'+games.length+' 款游戏 · '+list.length+' 条记录<b>'+fmt(total(list))+'</b>已合并重叠时段</div><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>仅连接当前站点。断开后仍保留本机档案，待上传 '+Object.keys(state.queue).length+' 条。</p>'+(state.conflict?'<button id="resolve">导出本机冲突记录并采用服务器版本</button>':'')+'<h2>游戏账号</h2><div id="steamLinks"></div><button data-steam="start">登录 Steam</button><h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
  }
  main.innerHTML=html
+ if(tab===3)showAccounts()
  if($('#q'))filter()
 }
 function filter(){document.querySelectorAll('[data-search]').forEach(b=>b.hidden=!b.dataset.search.toLowerCase().includes(query.toLowerCase()))}
@@ -108,8 +109,8 @@ document.onclick=e=>{
  case 'add': edit({id:crypto.randomUUID(),rev:0,title:detail,device:'手机',platform:'Epic',start:now()-1800,end:now()});break
  case 'cancel': modal.close();break
  case 'remove': if(confirm('确认删除该记录？'))change({...editing,deleted:true});break
- case 'connect': if($('#key').value){localStorage.key=$('#key').value;$('#key').value='';sync()}break
- case 'stop':delete localStorage.key;$('#sync').textContent='本机';break
+ case 'connect': if($('#key').value){localStorage.key=$('#key').value;$('#key').value='';sync();showAccounts()}break
+ case 'stop':delete localStorage.key;$('#sync').textContent='本机';draw();break
  case 'resolve':if(!busy){let k=state.conflict;download(JSON.stringify(state.queue[k]),'conflict.json');delete state.queue[k];delete state.conflict;state.cursor=0;save();draw();sync()}break
  case 'json':download(JSON.stringify(data,null,2),'PlayLog.json');break
  case 'csv':{
@@ -135,3 +136,41 @@ document.addEventListener('error',e=>{
   e.target.replaceWith(label)
  }
 },true)
+
+async function steamAPI(path,method='GET'){
+ const key=localStorage.key
+ if(!key)throw Error('请先连接个人服务器')
+ const response=await fetch('/steam/'+path,{method,headers:{Authorization:'Bearer '+key}})
+ if(localStorage.key!==key)throw Error('连接已变更')
+ if(!response.ok)throw Error(response.status===503?'服务器尚未配置 Steam 登录':'操作失败，请检查连接或游戏隐私设置')
+ return response.json()
+}
+async function showAccounts(){
+ const host=$('#steamLinks')
+ if(!host||!localStorage.key)return
+ try{
+  const links=await steamAPI('accounts')
+  host.innerHTML=links.map(a=>'<div class="steamAccount"><strong>Steam · '+esc(a.uid)+'</strong><p>'+Number(a.games)+' 款游戏 · '+(a.automatic?'每 6 小时同步':'自动同步已暂停')+'<br>上次成功 '+local(a.synced).replace('T',' ')+(a.failed?'<br>最近同步失败，已保留原档案':'')+'</p>'+
+   [['refresh','立即同步'],a.automatic?['pause','暂停']:['resume','恢复'],['unlink','解绑']].map(([verb,label])=>'<button data-steam="'+esc(a.uid)+'/'+verb+'">'+label+'</button>').join(' ')+'</div>').join('')
+ }catch(e){host.textContent=e.message}
+}
+document.addEventListener('click',async event=>{
+ const button=event.target.closest('[data-steam]')
+ if(!button)return
+ const path=button.dataset.steam
+ if(path.endsWith('/unlink')&&!confirm('停止同步此账号？已导入的游戏和记录将保留。'))return
+ button.disabled=true
+ try{
+  const result=await steamAPI(path,'POST')
+  if(path==='start'){
+   const target=new URL(result.url)
+   if(target.origin!=='https://steamcommunity.com')throw Error('登录地址无效')
+   location.assign(target.href)
+   return
+  }
+  await showAccounts()
+  await sync()
+ }catch(e){alert(e.message);await showAccounts()}
+ finally{button.disabled=false}
+})
+window.addEventListener('pageshow',()=>{if(tab===3){showAccounts();sync()}})

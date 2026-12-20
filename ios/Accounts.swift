@@ -115,7 +115,68 @@ struct LoginSheet: View {
     }
 }
 
+struct SteamLink: Decodable, Identifiable {
+    let uid: String
+    let synced, attempted, games, failed, automatic: Int
+    var id: String { uid }
+}
+
 struct Accounts: View {
+    @State private var links = [SteamLink]()
+    @State private var removal: SteamLink?
+    @State private var syncing = Set<String>()
+
+    @MainActor func fetchLinks() async {
+        var request = URLRequest(url:base.appending(path:"steam/accounts"))
+        request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        do {
+            let (data,response) = try await URLSession.shared.data(for:request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            links = try JSONDecoder().decode([SteamLink].self,from:data)
+        } catch { message = "读取已绑定账号失败，请检查服务端版本和连接。" }
+    }
+
+    @MainActor func manage(_ link: SteamLink,_ action: String) async {
+        guard syncing.insert(link.uid).inserted else { return }
+        defer { syncing.remove(link.uid) }
+        var request = URLRequest(url:base.appending(path:"steam/"+link.uid+"/"+action))
+        request.httpMethod = "POST"
+        request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        do {
+            let (_,response) = try await URLSession.shared.data(for:request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            message = action == "unlink" ? "已解绑，游戏与历史已保留。" : ""
+            if action == "refresh" { await reload() }
+        } catch { message = "操作未确认，请刷新查看。已有记录仍然保留。" }
+        await fetchLinks()
+    }
+
+    @ViewBuilder func linkedRow(_ link: SteamLink) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                Text("Steam · "+String(link.uid.suffix(6))).bold()
+                Spacer()
+                if syncing.contains(link.uid) { ProgressView() }
+                Menu {
+                    Button("立即同步") { Task { await manage(link,"refresh") } }
+                    Button(link.automatic == 1 ? "暂停自动同步" : "恢复自动同步") {
+                        Task { await manage(link,link.automatic == 1 ? "pause" : "resume") }
+                    }
+                    Button("解绑",role:.destructive) { removal = link }
+                } label: { Image(systemName:"ellipsis.circle").font(.title2) }
+                .disabled(syncing.contains(link.uid))
+            }
+            Text(link.uid).font(.caption.monospacedDigit()).textSelection(.enabled)
+            Text("\(link.games) 款游戏 · "+(link.automatic == 1 ? "每 6 小时同步" : "已暂停自动同步"))
+                .font(.subheadline)
+            Text("上次成功 "+Date(timeIntervalSince1970:Double(link.synced)).formatted())
+                .font(.caption).foregroundStyle(.secondary)
+            if link.failed == 1 {
+                Text("最近同步失败，请检查游戏隐私设置或稍后重试。").font(.caption).foregroundStyle(.orange)
+            }
+        }.padding(.vertical,5)
+    }
+
     let base: URL
     let key: String
     let reload: () async -> Void
@@ -142,6 +203,9 @@ struct Accounts: View {
 
     var body: some View {
         List {
+            if !links.isEmpty {
+                Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
+            }
             Section("选择平台") {
                 ForEach(["Steam","Epic","GOG"],id:\.self) { name in
                     Button {
@@ -156,7 +220,7 @@ struct Accounts: View {
                                 Text(name == "Steam" ? "游戏库与可见时长" : name == "Epic" ? "购买与领取记录 · 试验" : "游戏库 · 试验").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("登录").font(.subheadline.bold())
+                            Text(name == "Steam" && !links.isEmpty ? "添加账号" : "登录").font(.subheadline.bold())
                         }
                     }
                 }
@@ -164,9 +228,17 @@ struct Accounts: View {
             }
             if !message.isEmpty { Text(message) }
             Section("同步说明") {
-                Text("Steam 在系统浏览器登录。Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。仅所选条目会发送给个人服务器。")
+                Text("Steam 登录后由服务器每 6 小时刷新可见游戏库，可随时暂停或解绑。Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。Epic 和 GOG 只同步勾选的条目。")
             }
         }.navigationTitle("游戏账号")
+        .task { await fetchLinks() }
+        .refreshable { await fetchLinks(); await reload() }
+        .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in
+            Button("解绑",role:.destructive) { Task { await manage(item,"unlink") } }
+            Button("取消",role:.cancel) {}
+        } message: { item in
+            Text("停止同步 "+item.uid+"，保留所有已导入游戏和游玩记录。")
+        }
         .sheet(isPresented:$show,onDismiss:{ Task { await reload() } }) {
             LoginSheet(store:store,base:base,key:key)
         }
@@ -174,7 +246,7 @@ struct Accounts: View {
             if phase == .active && waiting {
                 waiting = false
                 message = "请以 Steam 返回页的同步结果为准。"
-                Task { await reload() }
+                Task { await fetchLinks(); await reload() }
             }
         }
     }
