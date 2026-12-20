@@ -1,4 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
+import steam_login
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +31,9 @@ def import_library(items):
             if item.get('kind')!='library' or not item['id'].startswith('lib-') or item['start'] or item['end']: raise ValueError()
             if not isinstance(item.get('appId',''),str): raise ValueError()
             if 'minutes' in item and (type(item['minutes'])!=int or not 0<=item['minutes']<=100000000): raise ValueError()
+            if item.get('platform') in ('Epic','GOG') and item.get('appId'):
+                from library_sync import records
+                item['id']=records([item],item.get('account',''))[0]['id']
             row=c.execute('select body from events where id=? order by seq desc limit 1',(item['id'],)).fetchone()
             if row:
                 prior=json.loads(row[0])
@@ -56,7 +60,18 @@ class API(BaseHTTPRequestHandler):
     def authorized(self):
         return secrets.compare_digest(self.headers.get('Authorization','').encode(),('Bearer '+KEY).encode())
 
+    def log_request(self,code="-",size="-"):
+        self.log_message("%s %s %s",self.command,self.path.split("?")[0],code)
+
     def do_GET(self):
+        if self.path.startswith('/steam/return?'):
+            try:
+                batch=steam_login.finish(self.path.split('?',1)[1])
+                count=import_library(batch)
+            except Exception:
+                return self.reply(400,'登录或读取失败，请返回游迹检查游戏隐私设置并重新登录。'.encode(),'text/plain; charset=utf-8')
+            return self.reply(200,f'Steam 已读取 {len(batch)} 款游戏，更新 {count} 款。请返回游迹。'.encode(),'text/plain; charset=utf-8')
+
         files={'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
         if self.path in files:
             name,mime=files[self.path]
@@ -70,6 +85,9 @@ class API(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized(): return self.reply(401,{})
+        if self.path=='/steam/start':
+            try: return self.reply(200,dict(url=steam_login.begin()))
+            except ValueError: return self.reply(503,dict(error='Steam configuration required'))
         if self.path not in ('/events','/library'): return self.reply(404,{})
         try:
             n=int(self.headers['Content-Length'])

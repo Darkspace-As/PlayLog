@@ -6,10 +6,14 @@ services:
     restart: unless-stopped
     environment:
       PLAYLOG_KEY: ${PLAYLOG_KEY:?Set PLAYLOG_KEY}
+      PLAYLOG_ORIGIN: ${PLAYLOG_ORIGIN:-}
+      STEAM_WEB_KEY: ${STEAM_WEB_KEY:-}
       DB: /data/playlog.db
       HOST: 0.0.0.0
     volumes:
       - ./server.py:/app/server.py:ro
+      - ./steam_login.py:/app/steam_login.py:ro
+      - ./library_sync.py:/app/library_sync.py:ro
       - ./backup.py:/app/backup.py:ro
       - ./web:/app/web:ro
       - archive:/data

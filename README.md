@@ -58,3 +58,13 @@ iOS 连接后在今天页右上角新增，点击已有记录编辑或删除。�
 - Steam：填 SteamID64 和自己的 Steam Web API Key 后点击读取。客户端向 Steam 请求 GetOwnedGames，确认数量后才向 PlayLog 上传。密钥不写入游戏记录。游戏详情可见性会影响结果。通过 AppID 尝试加载 Steam 海报，图片缺失或联网失败显示占位。未用真实账号验收。
 - Epic、GOG、Amazon Games 等：选择 games.json、candidates.json 或参考 library.example.csv 制作表格。必填 title、platform，可选 account、appId、minutes、cover。minutes 为平台累计分钟，留空表示未知。cover 仅接受 HTTPS。不要选择 PlayLog 场次导出文件。上传时不包含安装路径。属于手动导入，不含平台登录、定时云同步或成就获取。
 - 每批最多 100 条，失败时此前成功批次保留，可重试。按平台、别名、游戏 ID（缺失时用标题）更新，不自动删除旧游戏。当前没有移除已导入条目的入口。平台累计不生成场次，不纳入个人时间线。iOS 和网页按相同标题归组，同名异作仍需手动区分。导入记录不应通过旧版客户端编辑。
+
+## 第五轮 · 在 iPhone 登录游戏平台
+
+[游戏账号页预览（设计图）](Accounts.svg)
+
+先更新服务和 iOS 客户端。「我的」连接自己的 PlayLog 服务器后进入「游戏账号」。不需要电脑导入文件。登录同步为单次操作，并未实现后台定时授权。服务端仍是单人模式。
+
+- Steam：管理员在服务端环境设置 PLAYLOG_ORIGIN（无路径的 HTTPS 外部根地址）和 STEAM_WEB_KEY（Web API 用户密钥），反向代理放行 /steam/return，关闭该路径的查询参数日志。在手机点击登录，Steam OpenID 回调经服务器验证后自动读取可见游戏库和累计时长，返回 App 刷新。登录链接十分钟有效，不分享。登录不能扩展隐私权限，平台可见性不足时不会清空旧记录。单进程部署，重启需重新登录。
+- GOG：在临时网页登录，进入账户页后点读取，勾选游戏并确认。Epic：进入交易页后同样操作，订单商品可能包含 DLC、退款或重复项目，不等于完整库。两个接入均依赖非稳定网站接口，可能受站点变化、验证码或嵌入式登录限制影响。不同账号请用不同别名。关闭即丢弃临时网页会话，不上传密码、Cookie 和支付信息。未接入这些平台的历史时长或成就。
+- Amazon Games 尚无登录同步。真实登录和 iOS 工程未实测。运行 python -m unittest test test_login、node account.test.js 和 node stats.test.js 测试模拟回调与解析。

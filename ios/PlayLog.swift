@@ -136,6 +136,11 @@ struct Home: View {
             }.tabItem { Label("足迹",systemImage:"clock") }
             NavigationStack {
                 Form {
+                    Section {
+                        if connected, let base = URL(string:host) {
+                            NavigationLink("游戏账号") { Accounts(base:base,key:key,reload:refresh) }
+                        } else { Text("连接个人服务器后可登录游戏平台").foregroundStyle(.secondary) }
+                    }
                     Section("个人服务器") {
                         TextField("https://",text:$host).textInputAutocapitalization(.never).autocorrectionDisabled()
                         SecureField("同步密钥",text:$key)
