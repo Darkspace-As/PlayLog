@@ -23,6 +23,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 }
 
 struct Home: View {
+    @State private var selected = Date.now
+    @State private var remember = false
     @State private var editing: Session?
 
     @MainActor func submit(_ value: Session) async throws {
@@ -72,6 +74,10 @@ struct Home: View {
                 if page.count < 500 { break }
             } while true
             rows = data.values.sorted { $0.start > $1.start }
+            if remember {
+                if !connected { try Archive.remember(host,key) }
+                try Archive.write(host,rows)
+            }
             connected = true
             message = "已同步 · " + Date.now.formatted(date:.omitted,time:.shortened)
         } catch { message = error.localizedDescription }
@@ -100,12 +106,11 @@ struct Home: View {
         TabView {
             NavigationStack {
                 List {
-                    VStack(alignment:.leading,spacing:14) {
-                        Text("今日游玩")
-                        Text(duration(visible,since:Int(Calendar.current.startOfDay(for:.now).timeIntervalSince1970))).font(.largeTitle.bold())
-                        Text(message).font(.caption)
-                    }.foregroundStyle(.white).frame(maxWidth:.infinity,alignment:.leading).padding()
-                    .listRowBackground(LinearGradient(colors:[.indigo,.purple,.blue],startPoint:.topLeading,endPoint:.bottomTrailing))
+                    WeeklySummary(rows:visible,message:message)
+                        .listRowBackground(LinearGradient(colors:[Color(red:0.20,green:0.17,blue:0.56),.indigo,Color(red:0.41,green:0.33,blue:0.91)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                    if visible.isEmpty {
+                        ContentUnavailableView(connected ? "还没有游玩记录" : "连接个人服务器",systemImage:"gamecontroller",description:Text(connected ? "点右上角加号记录第一次游玩" : "在「我的」填写服务器地址和密钥"))
+                    }
                     Section("最近游玩") { history(Array(visible.prefix(8))) }
                 }.navigationTitle("今天")
                 .toolbar {
@@ -124,17 +129,34 @@ struct Home: View {
                 }.navigationTitle("游戏库").searchable(text:$query)
             }.tabItem { Label("游戏库",systemImage:"square.grid.2x2") }
             NavigationStack {
-                List { history(visible) }.navigationTitle("足迹")
+                List {
+                    ActivityCalendar(rows:visible,selected:$selected)
+                    let span = Calendar.current.dateInterval(of:.day,for:selected)!
+                    let matches = visible.filter { $0.date < span.end && Double($0.end) > span.start.timeIntervalSince1970 }
+                    Section("当天涉及的完整场次") {
+                        if matches.isEmpty { Text("当天没有游玩").foregroundStyle(.secondary) }
+                        history(matches)
+                    }
+                }.navigationTitle("足迹")
             }.tabItem { Label("足迹",systemImage:"clock") }
             NavigationStack {
                 Form {
                     Section("个人服务器") {
                         TextField("https://",text:$host).textInputAutocapitalization(.never).autocorrectionDisabled()
                         SecureField("同步密钥",text:$key)
+                        Toggle("记住连接并缓存档案",isOn:$remember)
                     }.disabled(connected || busy)
                     Text(message)
                     Button(connected ? "刷新" : "连接") { Task { await refresh() } }.disabled(busy)
-                    Button("断开",role:.destructive) { connected=false; rows=[]; key=""; message="已断开" }.disabled(busy)
+                    Button("断开",role:.destructive) { Archive.clear(); connected=false; rows=[]; key=""; message="已断开" }.disabled(busy)
+                    Section("设备与平台") {
+                        ForEach(Set(visible.map(\.device)).sorted(),id:\.self) { name in
+                            LabeledContent(name,value:duration(visible.filter{$0.device == name}))
+                        }
+                        ForEach(Set(visible.map(\.platform)).sorted(),id:\.self) { name in
+                            LabeledContent(name,value:duration(visible.filter{$0.platform == name}))
+                        }
+                    }
                 }.navigationTitle("我的")
             }.tabItem { Label("我的",systemImage:"person") }
         }.tint(.indigo)
@@ -142,6 +164,13 @@ struct Home: View {
             EntryEditor(entry:item,submit:submit)
         }
         .task {
+            if let saved = Archive.credentials(host) {
+                remember = true
+                key = saved
+                rows = Archive.read(host)
+                connected = true
+                await refresh()
+            }
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(25)) } catch { break }
                 if connected { await refresh() }

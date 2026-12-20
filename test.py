@@ -11,6 +11,18 @@ url='http://127.0.0.1:'+str(http.server_port)
 def post(x):
     return json.load(urlopen(Request(url+'/events',json.dumps(x).encode(),{'Authorization':'Bearer '+server.KEY})))
 class Tests(unittest.TestCase):
+    def test_restore(self):
+        from backup import copy_archive
+        path=tmp.name+'/snapshot.backup'
+        restored=tmp.name+'/restored.db'
+        post(dict(id='backup-test',title='Demo',platform='Epic',device='PC',start=1,end=2,rev=0))
+        n=copy_archive(server.DB,path)
+        self.assertGreater(n,0)
+        self.assertEqual(copy_archive(path,restored),n)
+        with self.assertRaises(FileExistsError): copy_archive(path,restored)
+        with sqlite3.connect(restored) as out,sqlite3.connect(server.DB) as original:
+            self.assertEqual(out.execute('select * from events order by seq').fetchall(),original.execute('select * from events order by seq').fetchall())
+
     def test_steam(self):
         from steam import catalog
         from pathlib import Path

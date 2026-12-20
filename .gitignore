@@ -4,3 +4,6 @@ games.json
 __pycache__/
 .DS_Store
 candidates.json
+stop.flag
+games.tmp
+*.backup

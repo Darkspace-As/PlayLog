@@ -48,7 +48,8 @@ def main():
     db.executescript('create table if not exists active(path text primary key,body text);create table if not exists queue(id text primary key,body text);')
     while True:
         running={os.path.normcase(os.path.realpath(p.info['exe'])) for p in psutil.process_iter(['exe']) if p.info['exe']}
-        with db: tick(db,games,running,int(time.time()),os.getenv('PLAYLOG_DEVICE',socket.gethostname()))
+        stopping=bool(os.getenv('PLAYLOG_STOP')) and Path(os.environ['PLAYLOG_STOP']).exists()
+        with db: tick(db,games,set() if stopping else running,int(time.time()),os.getenv('PLAYLOG_DEVICE',socket.gethostname()))
         for uid,body in db.execute('select * from queue limit 20').fetchall():
             try:
                 req=Request(url+'/events',body.encode(),{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
@@ -57,6 +58,7 @@ def main():
                         with db: db.execute('delete from queue where id=?',(uid,))
             except HTTPError as err: print('Sync failed',uid,err.code)
             except (OSError,ValueError,KeyError): break
+        if stopping: break
         time.sleep(5)
 
 if __name__=='__main__':

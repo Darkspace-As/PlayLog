@@ -4,7 +4,7 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    sources: [PlayLog.swift, Editor.swift]
+    sources: [PlayLog.swift, Editor.swift, Archive.swift, Insights.swift]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.playlog
       GENERATE_INFOPLIST_FILE: YES

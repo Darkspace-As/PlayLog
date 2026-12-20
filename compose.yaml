@@ -10,6 +10,7 @@ services:
       HOST: 0.0.0.0
     volumes:
       - ./server.py:/app/server.py:ro
+      - ./backup.py:/app/backup.py:ro
       - ./web:/app/web:ro
       - archive:/data
     ports:
