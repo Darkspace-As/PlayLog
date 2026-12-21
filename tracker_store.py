@@ -208,11 +208,11 @@ def saved_history(url,archive):
         return history_guard(db)
 
 
-def verify_history(db,url,key,archive,opener=safe_open):
+def verify_history(db,url,key,archive,opener=safe_open,timeout=5):
     headers={'Authorization':'Bearer '+key,'X-PlayLog-Archive':archive}
     prior=history_guard(db)
     if prior:headers.update(archive_history.headers(prior))
-    with opener(Request(url+'/archive/info',headers=headers),timeout=5) as response:
+    with opener(Request(url+'/archive/info',headers=headers),timeout=timeout) as response:
         data=json.load(response)
     if data.get('id')!=archive:raise ArchiveChanged('archive changed')
     proof={k:data.get(k) for k in ('cursor','checkpoint')}
@@ -240,7 +240,7 @@ def post(url,key,route,payload,opener=safe_open,timeout=4,archive=None,history=N
         if not archive_history.valid(proof) or proof['cursor']!=data.get('rev'):raise ValueError('invalid receipt')
         return data,proof
 
-def flush_one(db,url,key,opener=safe_open,archive=None,require_history=False):
+def flush_one(db,url,key,opener=safe_open,archive=None,require_history=False,timeout=4):
     if not valid_archive(archive):raise ValueError("queue requires a verified archive")
     row=db.execute('SELECT id,body FROM queue WHERE id NOT IN (SELECT id FROM sync_errors) ORDER BY rowid LIMIT 1').fetchone()
     if not row: return 'empty'
@@ -249,13 +249,14 @@ def flush_one(db,url,key,opener=safe_open,archive=None,require_history=False):
     if require_history and not proof:return 'retry'
     try:
         if require_history:
-            data,ack=post(url,key,'/events',body,opener,archive=archive,history=proof,receipt=True)
+            data,ack=post(url,key,'/events',body,opener,timeout=timeout,archive=archive,history=proof,receipt=True)
         else:
-            data=post(url,key,'/events',body,opener,archive=archive)
+            data=post(url,key,'/events',body,opener,timeout=timeout,archive=archive)
             ack=None
         if data['id']!=ident:return 'retry'
     except HTTPError as err:
         if err.code==412:return rejection(err)
+        if err.code in (401,403):return 'unauthorized'
         if err.code in (400,409):
             # Do not discard a conflicting or malformed record, but don't block later records.
             with db: db.execute('INSERT OR REPLACE INTO sync_errors VALUES(?,?)',(ident,err.code))
@@ -268,6 +269,55 @@ def flush_one(db,url,key,opener=safe_open,archive=None,require_history=False):
             db.execute('DELETE FROM queue WHERE id=?',(ident,))
     except ValueError:return 'history_changed'
     return 'sent'
+
+def queue_counts(db):
+    remaining=db.execute('SELECT count(*) FROM queue').fetchone()[0]
+    blocked=db.execute('SELECT count(*) FROM queue JOIN sync_errors USING(id)').fetchone()[0]
+    return remaining,blocked
+
+def drain_queue(db,url,key,archive,opener=safe_open,max_items=100,budget=20):
+    """Bounded, receipt-verified drain. Conflicts stay saved; healthy rows continue."""
+    deadline=time.monotonic()+budget
+    sent=0
+    status='pending'
+    for _ in range(max_items):
+        left=deadline-time.monotonic()
+        if left<=0:break
+        result=flush_one(db,url,key,opener,archive=archive,require_history=True,timeout=min(4,left))
+        if result=='sent':sent+=1
+        elif result=='blocked':continue
+        elif result=='empty':break
+        else:
+            status='offline' if result=='retry' else result
+            break
+    remaining,blocked=queue_counts(db)
+    if status=='pending':
+        if remaining==0:status='complete'
+        elif remaining==blocked:status='blocked'
+    return dict(sent=sent,remaining=remaining,blocked=blocked,status=status)
+
+def flush_pending(path,url,key,archive,opener=safe_open,max_items=100,budget=20):
+    """Sync existing records without creating a recorder session or rebinding an archive.
+    The desktop caller holds the recorder lock throughout this operation.
+    """
+    url=destination(url)
+    if not valid_archive(archive) or path!=database(url,archive) or binding(url)!=archive:
+        raise ArchiveChanged('archive no longer bound')
+    if not path.is_file():return dict(sent=0,remaining=0,blocked=0,status='complete')
+    db=open_db(path)
+    try:
+        deadline=time.monotonic()+budget
+        try:verify_history(db,url,key,archive,opener,timeout=min(5,max(.01,budget)))
+        except HTTPError as err:
+            status=rejection(err) if err.code==412 else 'unauthorized' if err.code in (401,403) else 'offline'
+        except ArchiveChanged:status='archive_changed'
+        except (OSError,ValueError,KeyError,TypeError):status='offline'
+        else:
+            result=drain_queue(db,url,key,archive,opener,max_items,max(0,deadline-time.monotonic()))
+            return result
+        remaining,blocked=queue_counts(db)
+        return dict(sent=0,remaining=remaining,blocked=blocked,status=status)
+    finally:db.close()
 
 def worker(path,url,key,device,stop,opener=safe_open,archive=None):
     """Network cannot stall the process observation loop. Failures leave queue intact."""
@@ -289,13 +339,16 @@ def worker(path,url,key,device,stop,opener=safe_open,archive=None):
                     status('connected')
                 except HTTPError as err:
                     verified=False
-                    status(rejection(err) if err.code==412 else 'offline')
+                    status(rejection(err) if err.code==412 else 'unauthorized' if err.code in (401,403) else 'offline')
                     if err.code==412:return
                 except ArchiveChanged:status('archive_changed');return
                 except (OSError,ValueError,KeyError,TypeError): verified=False;status('offline')
                 last_presence=time.monotonic()
             result=flush_one(db,url,key,opener,archive=archive,require_history=True) if verified else 'retry'
             if result in ('archive_changed','history_changed'):status(result);return
+            if result in ('retry','unauthorized') and verified:
+                status('unauthorized' if result=='unauthorized' else 'offline');verified=False
+            elif result in ('sent','blocked'):status('connected')
             delay=0.25 if result in ('sent','blocked') else 3
             if stop.wait(delay):break
         # Do not send anything on stop unless the server has confirmed its history.
@@ -303,9 +356,9 @@ def worker(path,url,key,device,stop,opener=safe_open,archive=None):
             proof=verify_history(db,url,key,archive,opener)
             post(url,key,'/presence',checkpoint(db,device,int(time.time()),True),opener,archive=archive,history=proof)
         except HTTPError as err:
-            status(rejection(err) if err.code==412 else 'offline');return
+            status(rejection(err) if err.code==412 else 'unauthorized' if err.code in (401,403) else 'offline');return
         except ArchiveChanged:status('archive_changed');return
         except (OSError,ValueError,KeyError,TypeError):status('offline');return
-        result=flush_one(db,url,key,opener,archive=archive,require_history=True)
-        if result in ('archive_changed','history_changed'):status(result)
+        result=drain_queue(db,url,key,archive,opener,max_items=25,budget=5)
+        status(result['status'])
     finally: db.close()

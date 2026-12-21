@@ -9,12 +9,13 @@ struct Session: Codable, Identifiable, Equatable {
     var appId: String?
     var minutes: Int?
     var date: Date { Date(timeIntervalSince1970: Double(start)) }
+    var countsAsPlay: Bool { deleted != true && kind != "library" && start >= 0 && end > start }
 }
 
 func playedSeconds(_ rows: [Session], since: Int = 0) -> Int {
     var boundary = since
     var seconds = 0
-    for row in rows.sorted(by: { $0.start < $1.start }) {
+    for row in rows.filter(\.countsAsPlay).sorted(by: { $0.start < $1.start }) {
         seconds += max(0, row.end - max(row.start, boundary))
         boundary = max(row.end, boundary)
     }

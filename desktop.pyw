@@ -5,7 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from urllib.parse import urlsplit
-from tracker import discover, merge_discovered
+from tracker import discover, merge_discovered, recorder_lock, RecorderBusy
 import tracker_store
 
 os.chdir(Path(__file__).resolve().parent)
@@ -18,6 +18,8 @@ config=Path('games.json')
 games=json.loads(config.read_text(encoding='utf-8-sig')) if config.exists() else []
 proc=None
 recording_db=None
+sync_busy=False
+sync_results=queue.Queue()
 ttk.Label(frame,text='PlayLog   /   电脑记录器',font=('',18,'bold')).pack(anchor='w')
 settings=tk.Toplevel(root)
 settings.withdraw()
@@ -228,7 +230,7 @@ status=tk.StringVar(value='点击开始记录，自动识别已安装游戏。')
 def render():
     gamesbox.delete(0,'end')
     for g in games:
-        gamesbox.insert('end',g['platform']+'    '+g['title']+'   '+g.get('account','')+(' · 已暂停追踪' if g.get('enabled',True) is False else ' · 指定程序' if g.get('exe') else ' · 自动识别' if g.get('folder') else ' · 需要选择程序'))
+        gamesbox.insert('end',g['platform']+'    '+g['title']+'   '+g.get('account','')+(' · 已暂停追踪' if g.get('enabled',True) is False else (' · 自动识别' if g.get('installations') else ' · 暂未发现安装') if g.get('autoDetected') else ' · 指定程序' if g.get('exe') else ' · 自动识别' if g.get('folder') else ' · 需要选择程序'))
 def pick(event):
     if gamesbox.curselection():
         edit_game()
@@ -247,10 +249,11 @@ def persist():
 def save():
     if not title.get().strip() or not platform.get().strip() or not Path(exe.get()).is_file():
         return status.set('请填写名称、平台并选取有效的游戏程序。')
-    item=dict(title=title.get().strip(),platform=platform.get().strip(),account=account.get(),exe=exe.get())
+    item=dict(title=title.get().strip(),platform=platform.get().strip(),account=account.get().strip(),exe=exe.get())
     if gamesbox.curselection():
         old=games[gamesbox.curselection()[0]]
         if old.get('title')!=item['title'] or old.get('platform')!=item['platform']:old.pop('appId',None)
+        for fieldname in ('autoDetected','installations','folder','source'):old.pop(fieldname,None)
         old.update(item)
     else: games.append(item)
     persist()
@@ -270,8 +273,43 @@ def stop():
     if proc and proc.poll() is None:
         Path('stop.flag').touch()
         status.set('正在结算并保存场次…')
+def sync_pending():
+    global sync_busy
+    if sync_busy:return
+    if proc and proc.poll() is None:
+        return status.set('自动记录期间会自动同步，停止后也可补传。')
+    try:
+        if not url.get().strip():return status.set('仅本机记录。连接同步档案后可合并本机记录。')
+        target=tracker_store.destination(url.get());secret=key.get()
+        archive=tracker_store.binding(target)
+        if not archive or not secret:return status.set('请先连接原同步档案。')
+        path=tracker_store.database(target,archive)
+    except (OSError,ValueError):return status.set('无法读取同步档案，请检查连接设置。')
+    sync_busy=True
+    sync_button_main.configure(state='disabled')
+    status.set('正在同步待传记录…')
+    def run():
+        try:
+            with recorder_lock():
+                result=tracker_store.flush_pending(path,target,secret,archive)
+        except RecorderBusy:result={'status':'busy'}
+        except tracker_store.ArchiveChanged:result={'status':'archive_changed'}
+        except (OSError,ValueError,sqlite3.Error):result={'status':'offline'}
+        sync_results.put(result)
+    threading.Thread(target=run,daemon=True).start()
+
+def sync_label(result):
+    state=result['status']
+    if state=='complete':return f"同步完成 · 已上传 {result['sent']} 条"
+    if state=='blocked':return f"已同步 {result['sent']} 条 · {result['blocked']} 条待处理（高级设置）"
+    if state=='pending':return f"已同步 {result['sent']} 条 · {result['remaining']} 条剩余，可再次同步"
+    return {'busy':'已有记录器运行，请先停止。','archive_changed':'同步档案已变化，旧记录保留。',
+            'history_changed':'服务器历史已回退或不同，旧记录保留。','unauthorized':'连接授权已失效，记录保留。',
+            'offline':'暂时无法连接，未上传记录仍保留。'}.get(state,'记录仍保留。')
+
 def start():
     global proc,recording_db
+    if sync_busy:return status.set('正在同步，请稍候。')
     if proc and proc.poll() is None:return
     host=urlsplit(url.get())
     local=not key.get() and not url.get()
@@ -302,9 +340,20 @@ def start():
     proc=subprocess.Popen([sys.executable,'tracker.py'],env=dict(os.environ,PLAYLOG_LOCAL='1' if local else '0',PLAYLOG_ARCHIVE_ID=archive or '',PLAYLOG_KEY=key.get(),PLAYLOG_URL=url.get(),PLAYLOG_DEVICE=device.get(),PLAYLOG_STOP='stop.flag'))
     status.set('自动记录中 · 可最小化窗口' if local else '自动记录中 · 手机可查看状态')
 def poll():
-    global proc
+    global proc,sync_busy
+    try:
+        result=sync_results.get_nowait()
+    except queue.Empty:pass
+    else:
+        sync_busy=False;sync_button_main.configure(state='normal');status.set(sync_label(result))
     if proc and proc.poll() is not None:
         status.set('记录器已停止' if proc.returncode==0 else '已有记录器运行，请先停止原记录器。' if proc.returncode==2 else '启动失败，请检查配置和 psutil 依赖')
+        if proc.returncode==0 and recording_db and recording_db.name!='local-tracker.db' and recording_db.exists():
+            try:
+                with sqlite3.connect(recording_db,timeout=.1) as db:
+                    pending,blocked=tracker_store.queue_counts(db)
+                status.set(f'记录器已停止 · {pending} 条待同步' if pending else '记录器已停止 · 已同步')
+            except sqlite3.Error:pass
         proc=None
     if proc and proc.poll() is None:
         try:
@@ -315,16 +364,20 @@ def poll():
                     pending=db.execute('select count(*) from queue').fetchone()[0]
                     blocked=db.execute('select count(*) from sync_errors').fetchone()[0]
                     sync=db.execute("select value from tracker_meta where key='sync_status'").fetchone()
+                    scan_state=db.execute("select value from tracker_meta where key='scan_status'").fetchone()
                 if not Path('stop.flag').exists():
                     label='正在记录：'+'、'.join(names) if names else '自动记录中 · 等待游戏启动'
+                    if scan_state and scan_state[0]=='unavailable':label='暂时无法读取运行状态 · 已保存上次记录'
                     if database.name!='local-tracker.db' and pending: label+=f' · {pending} 条待同步'+(f'，{blocked} 条待处理' if blocked else '')
                     if sync and sync[0]=='history_changed':label+=' · 同步暂停，服务器历史已回退或不同'
                     elif sync and sync[0]=='archive_changed':label+=' · 同步暂停，服务器档案已变化'
                     elif sync and sync[0]=='offline':label+=' · 离线，记录保留'
+                    elif sync and sync[0]=='unauthorized':label+=' · 授权失效，记录保留'
                     status.set(label)
         except (sqlite3.Error,ValueError,KeyError):pass
     root.after(1000,poll)
 def close():
+    if sync_busy:return root.after(500,close)
     if proc and proc.poll() is None:
         stop();root.after(500,close)
     else:root.destroy()
@@ -338,7 +391,9 @@ for label,fn in [('选程序',choose),('保存',save),('取消',editbox.pack_for
     ttk.Button(editbox,text=label,command=fn).pack(side='left')
 for label,fn in [('开始记录',start),('停止',stop),('扫描',scan),('新增',new),('暂停/恢复',remove)]:
     ttk.Button(bar,text=label,command=fn,width=10).pack(side='left',padx=2)
-ttk.Label(frame,textvariable=status).pack(anchor='w')
+sync_button_main=ttk.Button(bar,text='同步待传记录',command=sync_pending)
+sync_button_main.pack(side='left',padx=2)
+ttk.Label(frame,textvariable=status,wraplength=690).pack(anchor='w')
 gamesbox.bind('<<ListboxSelect>>',pick)
 root.protocol('WM_DELETE_WINDOW',close)
 render();poll()

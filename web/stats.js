@@ -1,6 +1,9 @@
+function playable(x){
+ return x&&!x.deleted&&x.kind!=='library'&&Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.start>=0&&x.end>x.start
+}
 function total(rows,a=0,b=Infinity){
  let end=a,sum=0
- for(let x of [...rows].sort((x,y)=>x.start-y.start)){
+ for(let x of rows.filter(playable).sort((x,y)=>x.start-y.start)){
   sum+=Math.max(0,Math.min(x.end,b)-Math.max(end,x.start))
   end=Math.max(end,x.end)
  }
@@ -10,7 +13,7 @@ function report(rows,year,month,identityRows=rows){
  const start=new Date(year,month??0,1)
  const stop=month==null?new Date(year+1,0,1):new Date(year,month+1,1)
  const a=start/1000,b=stop/1000
- const list=rows.filter(x=>x.start<b&&x.end>a&&x.end>x.start)
+ const list=rows.filter(x=>playable(x)&&x.start<b&&x.end>a)
  const days=[]
  for(let d=new Date(start);d<stop;){
   const day=new Date(d)
@@ -44,12 +47,13 @@ function rolling(rows,count,index=-1,source='',anchor=new Date(),identityRows=ro
  end.setHours(0,0,0,0)
  end.setDate(end.getDate()+1)
  const stamp=i=>new Date(end.getFullYear(),end.getMonth(),end.getDate()-count+i)/1000
- const active=rows.filter(x=>!x.deleted&&x.kind!=='library'&&(!source||x.platform===source))
+ const active=rows.filter(x=>playable(x)&&(!source||x.platform===source))
  const bars=Array.from({length:count/width},(_,i)=>{
   const a=stamp(i*width),b=stamp((i+1)*width)
   return {a,b,seconds:total(active,a,b)}
  })
- const a=index<0?stamp(0):bars[index].a,b=index<0?stamp(count):bars[index].b
+ const selected=bars[index]
+ const a=selected?selected.a:stamp(0),b=selected?selected.b:stamp(count)
  const sessions=active.map(x=>({...x,start:Math.max(a,x.start),end:Math.min(b,x.end)})).filter(x=>x.end>x.start)
  const identity=gameIdentity(identityRows,currentGameGroups()),groups=identity.groups(sessions)
  const ranking=[...groups].map(([id,items])=>({id,title:identity.title(items),platform:[...new Set(items.map(x=>x.platform))].join(' · '),items,seconds:total(items)})).sort((l,r)=>r.seconds-l.seconds)

@@ -47,3 +47,15 @@ assert.equal(merged.title(merged.groups(mergeRows).get('group:merged')),'Demo')
 assert.equal(ctx.platformMinutes(merged.groups(mergeRows).get('group:merged')),100)
 assert.equal(ctx.total(merged.groups(mergeRows).get('group:merged').filter(x=>!x.kind)),180)
 assert.equal(ctx.gameIdentity(mergeRows,[]).groups(mergeRows).size,3)
+
+// Historical reports use only valid, non-deleted actual session intervals.
+const noisy=[...input,{...input[0],deleted:true,start:a,end:a+100000},
+ {title:'Imported total',kind:'library',start:a,end:a+100000},
+ {title:'Bad clock',start:a,end:a-10},{title:'Invalid',start:NaN,end:a+100000},
+ {title:'Infinite',start:a,end:Infinity}]
+assert.equal(ctx.total(noisy),5400)
+assert.equal(ctx.report(noisy,2024,2).seconds,3600)
+assert.equal(ctx.rolling(noisy,7,999,'',today).seconds,5400)
+const dstStart=new Date(2024,2,10),dstEnd=new Date(2024,2,11)
+const daylight=ctx.report([{title:'DST fixture',start:dstStart/1000,end:dstEnd/1000}],2024,2)
+assert.equal(daylight.days[9].seconds,(dstEnd-dstStart)/1000)

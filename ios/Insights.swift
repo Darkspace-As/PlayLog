@@ -6,9 +6,10 @@ struct PlayDay: Identifiable {
 }
 
 func daily(_ rows: [Session], count: Int, ending: Date = .now) -> [PlayDay] {
+    guard count > 0 else { return [] }
     let calendar = Calendar.current
     let today = calendar.startOfDay(for: ending)
-    let ordered = rows.sorted { $0.start < $1.start }
+    let ordered = rows.filter(\.countsAsPlay).sorted { $0.start < $1.start }
     return (1-count...0).compactMap { offset -> PlayDay? in
         guard let date = calendar.date(byAdding:.day,value:offset,to:today),
               let next = calendar.date(byAdding:.day,value:1,to:date) else { return nil }
@@ -146,7 +147,7 @@ struct PlayReport: View {
     }
 
     var body: some View {
-        let filtered = rows.filter { platform.isEmpty || $0.platform == platform }
+        let filtered = rows.filter { $0.countsAsPlay && (platform.isEmpty || $0.platform == platform) }
         let chart = bars(filtered)
         let subset = focus == nil ? chart : chart.filter { $0.id == focus }
         let sessions = clipped(filtered,subset)
