@@ -85,18 +85,23 @@ private struct ShelfGame: Identifiable {
 private struct Artwork: View {
     let game: ShelfGame
     let portrait: Bool
+    var fallback: URL? = nil
+    private var placeholder: some View {
+        let hue = Double(game.id.utf8.reduce(0){ ($0*31+Int($1))%360 })/360
+        return ZStack {
+            LinearGradient(colors:[Color(hue:hue,saturation:0.54,brightness:0.66),Color(red:0.06,green:0.1,blue:0.16)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            Image(systemName:"mountain.2.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.16))
+            Text(String(game.title.prefix(2))).font(.headline.bold()).foregroundStyle(.white)
+        }
+    }
     var body: some View {
         Rectangle().fill(.clear).aspectRatio(portrait ? 0.72 : 1.82,contentMode:.fit)
             .overlay {
-                AsyncImage(url:game.cover) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    let hue = Double(game.id.utf8.reduce(0){ ($0*31+Int($1))%360 })/360
-                    ZStack {
-                        LinearGradient(colors:[Color(hue:hue,saturation:0.54,brightness:0.66),Color(red:0.06,green:0.1,blue:0.16)],startPoint:.topLeading,endPoint:.bottomTrailing)
-                        Image(systemName:"mountain.2.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.16))
-                        Text(String(game.title.prefix(2))).font(.headline.bold()).foregroundStyle(.white)
-                    }
+                AsyncImage(url:game.cover ?? fallback) { phase in
+                    if let image=phase.image { image.resizable().scaledToFill() }
+                    else if phase.error != nil,let fallback, fallback != game.cover {
+                        AsyncImage(url:fallback) { image in image.resizable().scaledToFill() } placeholder: { placeholder }
+                    } else { placeholder }
                 }
             }.clipped()
     }
@@ -111,6 +116,9 @@ struct GameShelf: View {
     let record: (Session) -> Void
     let open: (Session) -> Void
     @EnvironmentObject private var versionGroups: GameGroupsModel
+    @EnvironmentObject private var personal: PlayerJournalModel
+    @State private var progressFilter = ""
+    @State private var collectionFilter = ""
     @State private var search = ""
     @State private var account = ""
     @State private var platform = "全部"
@@ -155,7 +163,10 @@ struct GameShelf: View {
         }
         let identity = GameIdentity(entries,links:versionGroups.snapshot.groups)
         let groups = identity.groups(filtered).filter { _,rows in
-            search.isEmpty || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { $0.title.localizedCaseInsensitiveContains(search) }
+            let profiles = personal.profiles(for:rows)
+            let statusOK = progressFilter.isEmpty || (progressFilter=="收藏" ? profiles.contains{$0.favorite} : profiles.contains{$0.status==progressFilter} || (progressFilter=="未设置" && profiles.isEmpty))
+            let collectionOK = collectionFilter.isEmpty || profiles.contains{$0.collections.contains(collectionFilter)}
+            return statusOK && collectionOK && (search.isEmpty || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { $0.title.localizedCaseInsensitiveContains(search) })
         }
         let index = activityIndex
         return groups.map { pair in
@@ -172,6 +183,10 @@ struct GameShelf: View {
             if order == "最近活动",a.last != b.last { return a.last > b.last }
             return a.title == b.title ? a.id < b.id : a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
+    }
+    private func metadataCover(_ game:ShelfGame) -> URL? {
+        for row in game.versions+game.sessions {if let cover=personal.metadata[PersonalIdentity(row)]?.cover,!cover.isEmpty,let url=URL(string:cover) {return url}}
+        return nil
     }
     var body: some View {
         let options = aliases
@@ -228,6 +243,17 @@ struct GameShelf: View {
                     Image(systemName:grid ? "list.bullet" : "square.grid.2x2").frame(width:44,height:44)
                 }.accessibilityLabel(grid ? "切换列表" : "切换封面墙")
             }.padding(.horizontal,16)
+            HStack {
+                Menu { Picker("游戏进度",selection:$progressFilter) {
+                    Text("全部进度").tag("")
+                    ForEach(PersonalProfile.statuses+["收藏"],id:\.self) {Text($0).tag($0)}
+                }} label: {Label(progressFilter.isEmpty ? "全部进度":progressFilter,systemImage:"line.3.horizontal.decrease.circle").font(.caption)}
+                Spacer()
+                Menu { Picker("收藏夹",selection:$collectionFilter) {
+                    Text("全部收藏夹").tag("")
+                    ForEach(Set(personal.profiles.flatMap(\.collections)).sorted(),id:\.self) {Text($0).tag($0)}
+                }} label: {Label(collectionFilter.isEmpty ? "收藏夹":collectionFilter,systemImage:"folder").font(.caption)}
+            }.padding(.horizontal,16)
             if observationScope == scope && observationError {
                 Text("平台活动暂时无法刷新，保留最近已读取的数据。")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal,16)
@@ -242,7 +268,7 @@ struct GameShelf: View {
                     } label: {
                         if grid {
                             VStack(alignment:.leading,spacing:5) {
-                                Artwork(game:game,portrait:true)
+                                Artwork(game:game,portrait:true,fallback:metadataCover(game))
                                     .overlay(alignment:.bottomLeading) {
                                         Text(game.preferredTime)
                                             .font(.caption.bold()).foregroundStyle(.white).padding(7)
@@ -253,7 +279,7 @@ struct GameShelf: View {
                             }
                         } else {
                             HStack(spacing:12) {
-                                Artwork(game:game,portrait:false).frame(width:110).clipShape(RoundedRectangle(cornerRadius:7))
+                                Artwork(game:game,portrait:false,fallback:metadataCover(game)).frame(width:110).clipShape(RoundedRectangle(cornerRadius:7))
                                 VStack(alignment:.leading,spacing:5) {
                                     Text(game.title).font(.subheadline.bold()).lineLimit(2)
                                     Text(game.platforms).font(.caption2).foregroundStyle(.secondary)
@@ -280,7 +306,7 @@ struct GameShelf: View {
                  do { try await Task.sleep(for:.seconds(60)) } catch { break }
              }
          }
-         .refreshable { await refreshActivity(scope) }
+         .refreshable { await refreshActivity(scope);await personal.refresh() }
          .searchable(text:$search,prompt:"搜索游戏")
          .toolbar { NavigationLink { VersionGroupsView(entries:entries) } label: { Label("版本管理",systemImage:"square.stack") } }
     }
@@ -324,6 +350,7 @@ struct SteamPlatformActivityCard: View {
 }
 
 private struct GameProfile: View {
+    @EnvironmentObject private var personal: PlayerJournalModel
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
     let game: ShelfGame
@@ -334,7 +361,7 @@ private struct GameProfile: View {
     @State private var tab = "概览"
     var body: some View {
         ScrollView {
-            Artwork(game:game,portrait:false)
+            Artwork(game:game,portrait:false,fallback:(game.versions+game.sessions).compactMap{personal.metadata[PersonalIdentity($0)]?.cover}.compactMap{URL(string:$0)}.first)
                 .overlay(alignment:.bottomLeading) {
                     VStack(alignment:.leading) {
                         Text(game.title).font(.title2.bold())
@@ -353,6 +380,18 @@ private struct GameProfile: View {
                     ForEach(["概览","成就","足迹"],id:\.self) { Text($0).tag($0) }
                 }.pickerStyle(.segmented)
                 if tab == "概览" {
+                    let identities=Dictionary((game.versions+game.sessions).map{(PersonalIdentity($0),$0)},uniquingKeysWith:{first,_ in first})
+                    ForEach(identities.values.sorted{$0.platform == $1.platform ? $0.id<$1.id : $0.platform<$1.platform},id:\.id) {row in
+                        let profile=personal.profile(PersonalIdentity(row))
+                        NavigationLink {
+                            PersonalProfileEditor(row:row,profile:profile)
+                        } label: {
+                            LabeledContent("个人档案 · "+row.platform,value:profile.status+(profile.favorite ? " · 已收藏":""))
+                        }
+                    }
+                    if let row=(game.versions+game.sessions).first(where:{!($0.appId ?? "").isEmpty && $0.platform != "Steam"}) {
+                        DisclosureGroup("游戏详细资料") { GameMetadataCard(row:row) }
+                    }
                     if let version = game.versions.first(where:{ $0.platform == "Steam" && $0.appId != nil }), let id = Int(version.appId ?? ""),id > 0 {
                         NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.title),entries:game.versions+game.sessions,base:base,key:key) } label: { Label("Steam 商店与玩家评测",systemImage:"text.bubble") }
                     }

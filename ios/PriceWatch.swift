@@ -18,6 +18,9 @@ struct WatchedGame: Codable, Identifiable {
     let added: Int
     var checked: Int = 0
     var failed: Int = 0
+    var comingSoon: Bool?
+    var release: String?
+    var releaseChecked: Int?
     var price: PricePoint?
     var lowest: PriceLow?
     var history: [PricePoint]?
@@ -32,12 +35,24 @@ struct PriceAlert: Codable, Identifiable {
     let label: String
     var seen: Bool
 }
-struct AlertPage: Codable { var unread: Int; var entries: [PriceAlert] }
+struct ReleaseAlert: Codable, Identifiable {
+    let id, appid: Int
+    let region, name: String
+    let stamp: Int
+    let release: String
+    var seen: Bool
+}
+struct AlertPage: Codable {
+    var unread: Int; var entries: [PriceAlert]
+    var releaseUnread: Int?; var releases: [ReleaseAlert]?
+    var totalUnread: Int { unread + (releaseUnread ?? 0) }
+}
 
 private enum LocalPriceBook {
     struct Book: Codable {
         var games = [WatchedGame]()
         var alerts = [PriceAlert]()
+        var releases: [ReleaseAlert]?
         var next = 1
     }
     static let url = URL.applicationSupportDirectory.appending(path:"price-watch-local.json")
@@ -58,6 +73,18 @@ private enum LocalPriceBook {
         row.checked = stamp
         row.name = game.name
         row.image = game.header
+        if let coming = game.comingSoon {
+            let date = game.metadata.first { $0.0 == "发行日期" }?.1 ?? ""
+            if row.comingSoon == true && !coming && !(book.releases ?? []).contains(where: { $0.appid == row.appid && $0.region == row.region }) {
+                var releases = book.releases ?? []
+                releases.insert(ReleaseAlert(id:book.next,appid:row.appid,region:row.region,name:row.name,stamp:stamp,release:date,seen:false),at:0)
+                book.next += 1
+                book.releases = releases
+            }
+            row.comingSoon = coming
+            row.release = date
+            row.releaseChecked = stamp
+        }
         guard let amount = game.amount,let currency = game.currency, let label = game.price,amount >= 0 else {
             row.failed = 1
             book.games[index] = row
@@ -135,6 +162,7 @@ private struct PriceWatchClient {
             var book = try LocalPriceBook.read()
             book.games.removeAll { $0.appid == game.id && $0.region == region }
             book.alerts.removeAll { $0.appid == game.id && $0.region == region }
+            book.releases?.removeAll { $0.appid == game.id && $0.region == region }
             try LocalPriceBook.write(book)
         }
     }
@@ -157,8 +185,9 @@ private struct PriceWatchClient {
     }
     @MainActor func alerts() async throws -> AlertPage {
         if base != nil { return try await request("watch/alerts") }
-        let rows = try LocalPriceBook.read().alerts
-        return AlertPage(unread:rows.filter {!$0.seen}.count,entries:rows)
+        let book = try LocalPriceBook.read()
+        let rows = book.alerts, releases = book.releases ?? []
+        return AlertPage(unread:rows.filter {!$0.seen}.count,entries:rows,releaseUnread:releases.filter {!$0.seen}.count,releases:releases)
     }
     @MainActor func seen(_ through:Int) async throws {
         if base != nil {
@@ -166,6 +195,17 @@ private struct PriceWatchClient {
         } else {
             var book = try LocalPriceBook.read()
             for i in book.alerts.indices where book.alerts[i].id <= through { book.alerts[i].seen = true }
+            try LocalPriceBook.write(book)
+        }
+    }
+    @MainActor func seenRelease(_ through:Int) async throws {
+        if base != nil {
+            let _: [String:String] = try await request("watch/release-seen",body:["through":through])
+        } else {
+            var book = try LocalPriceBook.read()
+            var rows = book.releases ?? []
+            for i in rows.indices where rows[i].id <= through { rows[i].seen = true }
+            book.releases = rows
             try LocalPriceBook.write(book)
         }
     }
@@ -226,6 +266,7 @@ struct PriceWatchPanel: View {
                 }
             }
             if let row,!compact {
+                if row.comingSoon == true { Label("即将发行 · "+(row.release ?? "日期待定"),systemImage:"calendar").font(.caption).foregroundStyle(accent) }
                 HStack {
                     VStack(alignment:.leading,spacing:4) {
                         Text(row.price?.label ?? "—").font(.title3.bold())
@@ -265,6 +306,7 @@ struct PriceWatchShelf: View {
     let key: String
     let entries: [Session]
     @State private var mode = "收藏"
+    @State private var regionFilter = ""
     @State private var games = [WatchedGame]()
     @State private var alerts = AlertPage(unread:0,entries:[])
     @State private var loading = false
@@ -281,7 +323,8 @@ struct PriceWatchShelf: View {
     }
     @MainActor private func markSeen() async {
         do {
-            try await client.seen(alerts.entries.map(\.id).max() ?? 0)
+            if alerts.unread > 0 { try await client.seen(alerts.entries.map(\.id).max() ?? 0) }
+            if (alerts.releaseUnread ?? 0) > 0 { try await client.seenRelease((alerts.releases ?? []).map(\.id).max() ?? 0) }
             alerts = try await client.alerts()
         } catch { failure = "无法更新已读状态" }
     }
@@ -290,14 +333,18 @@ struct PriceWatchShelf: View {
             LazyVStack(alignment:.leading,spacing:14) {
                 Picker("价格追踪",selection:$mode) {
                     Text("收藏").tag("收藏")
-                    Text(alerts.unread > 0 ? "提醒 · \(alerts.unread)" : "提醒").tag("提醒")
+                    Text(alerts.totalUnread > 0 ? "提醒 · \(alerts.totalUnread)" : "提醒").tag("提醒")
                 }.pickerStyle(.segmented)
                 if loading { ProgressView().frame(maxWidth:.infinity) }
                 if !failure.isEmpty { Button(failure+" · 重试") { Task { await load() } } }
                 if mode == "收藏" {
                     Text(base == nil ? "本机收藏 · 打开此页时检查到期报价" : "多端收藏 · 服务端约每4小时检查价格").font(.caption).foregroundStyle(.secondary)
                     if games.isEmpty && !loading { ContentUnavailableView("还没有收藏",systemImage:"bookmark",description:Text("打开 Steam 游戏详情，收藏感兴趣的游戏。")) }
-                    ForEach(games) { row in
+                    Picker("地区",selection:$regionFilter) {
+                        Text("全部地区").tag("")
+                        ForEach(SteamStore.regions.keys.sorted(),id:\.self) { r in Text(SteamStore.regions[r] ?? r).tag(r) }
+                    }
+                    ForEach(games.filter { regionFilter.isEmpty || $0.region == regionFilter }) { row in
                         NavigationLink {
                             SteamDetail(seed:StoreItem(id:row.appid,name:row.name,image:row.image),entries:entries,base:base,key:key,shopRegion:row.region)
                         } label: {
@@ -308,6 +355,7 @@ struct PriceWatchShelf: View {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(row.name).font(.subheadline.bold()).lineLimit(2)
                                     Text((SteamStore.regions[row.region] ?? row.region)+(row.failed != 0 ? " · 报价未更新" : "")).font(.caption).foregroundStyle(.secondary)
+                                    if row.comingSoon == true { Text("即将发行 · "+(row.release ?? "日期待定")).font(.caption).foregroundStyle(.secondary) }
                                     Text(row.price?.label ?? "价格未提供").font(.subheadline.bold()).foregroundStyle(.teal)
                                 }
                                 Spacer()
@@ -317,8 +365,20 @@ struct PriceWatchShelf: View {
                         Divider()
                     }
                 } else {
-                    if alerts.unread > 0 { Button("全部标为已读") { Task { await markSeen() } }.font(.subheadline) }
-                    if alerts.entries.isEmpty && !loading { ContentUnavailableView("暂无降价提醒",systemImage:"bell",description:Text("收藏的游戏出现同币种降价时，将在此提醒。")) }
+                    if alerts.totalUnread > 0 { Button("全部标为已读") { Task { await markSeen() } }.font(.subheadline) }
+                    if alerts.entries.isEmpty && (alerts.releases ?? []).isEmpty && !loading { ContentUnavailableView("暂无追踪提醒",systemImage:"bell",description:Text("收藏的游戏发行或出现同币种降价时，将在此提醒。")) }
+                    ForEach(alerts.releases ?? []) { alert in
+                        NavigationLink {
+                            SteamDetail(seed:StoreItem(id:alert.appid,name:alert.name),entries:entries,base:base,key:key,shopRegion:alert.region)
+                        } label: {
+                            VStack(alignment:.leading,spacing:6) {
+                                HStack { Text(alert.name).bold(); Spacer(); if !alert.seen { Circle().fill(.teal).frame(width:8,height:8) } }
+                                Label("已发行",systemImage:"calendar.badge.checkmark").foregroundStyle(.teal)
+                                Text((SteamStore.regions[alert.region] ?? alert.region)+" · "+Date(timeIntervalSince1970:Double(alert.stamp)).formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                        }.buttonStyle(.plain)
+                        Divider()
+                    }
                     ForEach(alerts.entries) { alert in
                         NavigationLink {
                             SteamDetail(seed:StoreItem(id:alert.appid,name:alert.name),entries:entries,base:base,key:key,shopRegion:alert.region)
@@ -337,7 +397,7 @@ struct PriceWatchShelf: View {
                     }
                 }
             }.padding()
-        }.navigationTitle("收藏与降价提醒").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("收藏与发行提醒").navigationBarTitleDisplayMode(.inline)
          .toolbar(.hidden,for:.tabBar)
          .task { await load(refresh:true) }
          .refreshable { await load(refresh:true) }

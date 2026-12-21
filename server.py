@@ -1,5 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
-import archive_history, presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, threading
+import archive_history, presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, player_journal, game_metadata, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,6 +15,7 @@ with sqlite3.connect(DB) as db:
     market_monitor.init(db)
     device_access.init(db)
     presence.init(db)
+    player_journal.init(db)
     db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, id TEXT, body TEXT)")
     archive_history.init(db)
     db.execute("""CREATE TABLE IF NOT EXISTS linked_steam(
@@ -428,6 +429,22 @@ class API(BaseHTTPRequestHandler):
         if status_match:
             result=steam_login.outcome(status_match[1],self.principal)
             return self.reply(200,result) if result else self.reply(404,{})
+        if self.path in ('/personal/profiles','/personal/achievements'):
+            with sqlite3.connect(DB) as c:
+                c.execute('BEGIN')
+                if not self.guard_archive(c):return
+                return self.reply(200,player_journal.listing(c) if self.path.endswith('profiles') else player_journal.achievements(c))
+        if self.path.startswith('/personal/metadata?'):
+            try:
+                q=parse_qs(urlsplit(self.path).query,max_num_fields=4,strict_parsing=True)
+                if set(q)!= {'platform','appId'} or any(len(v)!=1 for v in q.values()):raise ValueError()
+                platform,app=q['platform'][0],q['appId'][0]
+                if len(platform)>120 or len(app)>256:raise ValueError()
+                return self.reply(200,game_metadata.metadata(platform,app))
+            except game_metadata.Missing:return self.reply(404,dict(error='no_confirmed_metadata'))
+            except store_catalog.Throttled:return self.reply(429,{})
+            except store_catalog.Unavailable:return self.reply(502,{})
+            except (ValueError,TypeError,KeyError):return self.reply(400,{})
         if self.path=='/presence': return self.reply(200,presence.listing(DB))
         if self.path=='/game-groups': return self.reply(200,game_groups.get(DB))
         if self.path=='/steam/accounts': return self.reply(200,accounts())
@@ -463,6 +480,17 @@ class API(BaseHTTPRequestHandler):
         with sqlite3.connect(DB) as c:
             if not self.guard_archive(c):return
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
+        if self.path=='/personal/profiles':
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=65536:raise ValueError()
+                value=json.loads(self.rfile.read(n))
+                with sqlite3.connect(DB,timeout=15) as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    if not self.guard_archive(c):return
+                    status,result=player_journal.put(c,value)
+                return self.reply(status,result)
+            except (ValueError,TypeError,KeyError,UnicodeError):return self.reply(400,{})
         if self.path=='/presence':
             try:
                 n=int(self.headers['Content-Length'])
@@ -479,13 +507,14 @@ class API(BaseHTTPRequestHandler):
                 return self.reply(status,result)
             except (ValueError,TypeError,KeyError,UnicodeError):
                 return self.reply(400,{})
-        if self.path in ('/watch/add','/watch/remove','/watch/seen'):
+        if self.path in ('/watch/add','/watch/remove','/watch/seen','/watch/release-seen'):
             try:
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=2048:raise ValueError()
                 x=json.loads(self.rfile.read(n))
                 if self.path=='/watch/add':return self.reply(200,watchlist.add(DB,x['id'],x['region']))
                 if self.path=='/watch/remove':watchlist.remove(DB,x['id'],x['region'])
+                elif self.path=='/watch/release-seen':watchlist.mark_release_seen(DB,x['through'])
                 else:watchlist.mark_seen(DB,x['through'])
                 return self.reply(200,{})
             except (ValueError,KeyError,TypeError):return self.reply(400,{})

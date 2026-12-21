@@ -8,10 +8,16 @@ services:
       PLAYLOG_KEY: ${PLAYLOG_KEY:?Set PLAYLOG_KEY}
       PLAYLOG_ORIGIN: ${PLAYLOG_ORIGIN:-}
       STEAM_WEB_KEY: ${STEAM_WEB_KEY:-}
+      IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+      IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
       DB: /data/playlog.db
       HOST: 0.0.0.0
     volumes:
       - ./server.py:/app/server.py:ro
+      - ./player_journal.py:/app/player_journal.py:ro
+      - ./game_metadata.py:/app/game_metadata.py:ro
+      - ./tracker_store.py:/app/tracker_store.py:ro
+      - ./archive_history.py:/app/archive_history.py:ro
       - ./game_groups.py:/app/game_groups.py:ro
       - ./presence.py:/app/presence.py:ro
       - ./steam_login.py:/app/steam_login.py:ro

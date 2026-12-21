@@ -81,3 +81,14 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 .recorderDevice{padding:12px 0;border-bottom:1px solid var(--line)}.recorderDevice:last-child{border:0}.recorderDevice>small{display:block;margin:5px 0 8px}.recorderState{float:right;color:var(--soft);font-size:13px}.recorderState.playing,.recorderState.idle{color:var(--accent)}
 
 .steamIdentity{display:flex;gap:12px;align-items:center}.steamIdentity small{display:block;margin-top:3px;color:var(--soft)}.steamAvatar{width:42px;height:42px;border-radius:12px;object-fit:cover}
+
+/* 0.2 personal game library: compact controls within secondary panels. */
+.personalCheck,.challengeLine{display:flex;align-items:center;gap:10px}
+.personalCheck input,.challengeLine input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
+.challengeLine label{display:flex;align-items:center;gap:8px;flex:1;color:var(--ink)}
+.challengeLine>input:not([type=hidden]){flex:1;margin:0}
+.challengeLine{padding:8px 0}
+.challengeLine button{font-size:13px;background:var(--paper)}
+#personalForm{margin-top:12px}
+#personalForm h3{font-size:16px}
+#personalMetadata .row{padding:8px 4px}

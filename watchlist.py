@@ -20,6 +20,12 @@ def init(c):
     CREATE TABLE IF NOT EXISTS price_alerts(
       id INTEGER PRIMARY KEY AUTOINCREMENT, appid INTEGER, region TEXT, name TEXT, stamp INTEGER, currency TEXT,
       old INTEGER, new INTEGER, label TEXT, seen INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS release_observations(
+      appid INTEGER, region TEXT, coming INTEGER, release TEXT, stamp INTEGER,
+      PRIMARY KEY(appid,region));
+    CREATE TABLE IF NOT EXISTS release_alerts(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, appid INTEGER, region TEXT, name TEXT,
+      stamp INTEGER, release TEXT, seen INTEGER DEFAULT 0, UNIQUE(appid,region));
     CREATE INDEX IF NOT EXISTS price_alert_seen ON price_alerts(seen,id);
     """)
 
@@ -38,7 +44,8 @@ def data(c,app,region,history=False):
     price=dict(latest) if latest else None
     low=c.execute('select amount,label from price_history where appid=? and region=? and currency=? order by amount,stamp limit 1',(app,region,price['currency'])).fetchone() if price else None
     out={k:watch[k] for k in ('appid','region','name','image','added','checked','failed')}
-    out.update(price=price,lowest=dict(low) if low else None)
+    release=c.execute('select coming,release,stamp from release_observations where appid=? and region=?',(app,region)).fetchone()
+    out.update(price=price,lowest=dict(low) if low else None,comingSoon=bool(release['coming']) if release else None,release=release['release'] if release else '',releaseChecked=release['stamp'] if release else None)
     if history:
         # Last 365 days, at most 100 points. All-time observed low is separate.
         rows=c.execute('select stamp,currency,amount,label from price_history where appid=? and region=? and stamp>=? and currency=? order by stamp desc limit 100',
@@ -78,8 +85,19 @@ def remove(db,app,region):
         c.execute('delete from watches where appid=? and region=?',(app,region))
         c.execute('delete from price_history where appid=? and region=?',(app,region))
         c.execute('delete from price_alerts where appid=? and region=?',(app,region))
+        c.execute('delete from release_observations where appid=? and region=?',(app,region))
+        c.execute('delete from release_alerts where appid=? and region=?',(app,region))
 
 def observe(c,app,region,game,stamp):
+    coming=game.get('coming_soon')
+    if type(coming) is bool:
+        old=c.execute('select coming from release_observations where appid=? and region=?',(app,region)).fetchone()
+        release=game.get('release','')
+        if not isinstance(release,str):release=''
+        release=release[:100]
+        c.execute('insert or replace into release_observations values(?,?,?,?,?)',(app,region,int(coming),release,stamp))
+        if old and old[0]==1 and not coming:
+            c.execute('insert or ignore into release_alerts(appid,region,name,stamp,release) values(?,?,?,?,?)',(app,region,game['name'],stamp,release))
     amount,currency=game.get('amount'),game.get('currency')
     c.execute('update watches set name=?,image=?,checked=?,attempted=?,failed=? where appid=? and region=?',
               (game['name'],game['image'],stamp,stamp,int(amount is None or currency is None),app,region))
@@ -118,8 +136,16 @@ def alerts(db):
     with connect(db) as c:
         unread=c.execute('select count(*) from price_alerts where seen=0').fetchone()[0]
         rows=c.execute('select * from price_alerts order by id desc limit 100').fetchall()
-        return {'unread':unread,'entries':[dict(r,seen=bool(r['seen'])) for r in rows]}
+        releases=c.execute('select * from release_alerts order by id desc limit 100').fetchall()
+        release_unread=c.execute('select count(*) from release_alerts where seen=0').fetchone()[0]
+        return {'unread':unread,'entries':[dict(r,seen=bool(r['seen'])) for r in rows],
+                'releaseUnread':release_unread,'releases':[dict(r,seen=bool(r['seen'])) for r in releases]}
 
 def mark_seen(db,through):
     if type(through) is not int or not 0<=through<2**63:raise ValueError('alert id')
     with connect(db) as c:c.execute('update price_alerts set seen=1 where id<=?',(through,))
+
+
+def mark_release_seen(db,through):
+    if type(through) is not int or not 0<=through<2**63:raise ValueError('alert id')
+    with connect(db) as c:c.execute('update release_alerts set seen=1 where id<=?',(through,))

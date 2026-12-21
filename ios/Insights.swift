@@ -205,3 +205,68 @@ struct PlayReport: View {
         }.navigationTitle("游玩统计").toolbar(.hidden,for:.tabBar)
     }
 }
+
+struct AnnualPlayReport: View {
+    @EnvironmentObject private var versionGroups: GameGroupsModel
+    @EnvironmentObject private var personal: PlayerJournalModel
+    let rows: [Session]
+    let identityRows: [Session]
+    @State private var year = Calendar.current.component(.year,from:.now)
+    private let calendar = Calendar.current
+    var body: some View {
+        let start = calendar.date(from:DateComponents(year:year,month:1,day:1)) ?? .now
+        let stop = calendar.date(byAdding:.year,value:1,to:start) ?? start
+        let a=Int(start.timeIntervalSince1970),b=Int(stop.timeIntervalSince1970)
+        let count=calendar.dateComponents([.day],from:start,to:stop).day ?? 365
+        let days=daily(rows,count:count,ending:stop.addingTimeInterval(-1))
+        let months=(1...12).map {month in days.filter{calendar.component(.month,from:$0.id)==month}.reduce(0){$0+$1.seconds}}
+        let clipped=rows.compactMap {row -> Session? in
+            var r=row;r.start=max(a,row.start);r.end=min(b,row.end)
+            return r.end>r.start ? r:nil
+        }
+        let identity=GameIdentity(identityRows,links:versionGroups.snapshot.groups)
+        let groups=identity.groups(clipped)
+        let ranking=groups.sorted{playedSeconds($0.value)>playedSeconds($1.value)}
+        let peak=max(1,months.max() ?? 0)
+        let completions=personal.profiles(for:identityRows).filter {if let t=$0.completedAt {return t>=a && t<b};return false}
+        let active=days.filter{$0.seconds>0}.count
+        let streak=days.reduce((current:0,best:0)){acc,day in let current=day.seconds>0 ? acc.current+1:0;return (current,max(acc.best,current))}.best
+        List {
+            Section {
+                HStack {
+                    Button { year=max(1970,year-1) } label:{Image(systemName:"chevron.left")}
+                    Spacer();Text("\(year) 年").font(.title2.bold()).monospacedDigit();Spacer()
+                    Button { year+=1 } label:{Image(systemName:"chevron.right")}.disabled(year>=calendar.component(.year,from:.now))
+                }.buttonStyle(.borderless)
+                Text(duration(clipped)).font(.largeTitle.bold())
+                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:12) {
+                    LabeledContent("活跃天数",value:String(active))
+                    LabeledContent("游戏",value:String(groups.count))
+                    LabeledContent("场次",value:String(clipped.count))
+                    LabeledContent("通关档案",value:String(completions.count))
+                    LabeledContent("最长连续天数",value:String(streak))
+                    LabeledContent("最长单场",value:shortTime(clipped.map{$0.end-$0.start}.max() ?? 0))
+                }.font(.subheadline)
+                HStack(alignment:.bottom,spacing:4) {
+                    ForEach(0..<12,id:\.self) {i in
+                        VStack {
+                            RoundedRectangle(cornerRadius:4).fill(Color.teal.opacity(months[i]>0 ? 0.95:0.15)).frame(height:4+80*CGFloat(months[i])/CGFloat(peak))
+                            Text(String(i+1)).font(.caption2)
+                        }.frame(maxWidth:.infinity).accessibilityLabel("\(i+1)月，"+shortTime(months[i]))
+                    }
+                }.frame(height:110,alignment:.bottom)
+            } footer: {Text("只统计实际记录，重叠时间只计一次。未记录的历史不从平台累计时长倒推。")}
+            Section("年度游戏排行") {
+                ForEach(Array(ranking.prefix(15).map { $0.key }),id:\.self) {key in
+                    let items=groups[key] ?? []
+                    LabeledContent(identity.title(items),value:duration(items))
+                }
+            }
+            Section("活动日历") {
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:3),count:14),spacing:3) {
+                    ForEach(days) {d in RoundedRectangle(cornerRadius:2).fill(Color.teal.opacity(d.seconds==0 ? 0.07:min(1,0.15+Double(d.seconds)/14400))).frame(height:12).accessibilityLabel(d.id.formatted(date:.abbreviated,time:.omitted)+"，"+shortTime(d.seconds))}
+                }
+            }
+        }.navigationTitle("年度游戏报告").toolbar(.hidden,for:.tabBar)
+    }
+}

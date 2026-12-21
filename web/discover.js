@@ -1,6 +1,6 @@
 /* Steam store and regional price watch. Authenticated same-origin gateway only. */
 const shopRegions={cn:'中国大陆',hk:'中国香港',tw:'中国台湾',jp:'日本',us:'美国'}
-const shopState={region:shopRegions[localStorage.shopRegion]?localStorage.shopRegion:'cn',mode:'推荐',group:'热销',query:'',id:null,detail:null,groups:{},watch:null,watchReady:false,followBusy:false,watches:[],alerts:null,pane:'概览',fromLibrary:null,followed:[],news:null,newsError:'',subpage:'',language:'all',order:'0',kind:'0',reviews:null,rating:null,reviewError:"",players:null,recent:null,error:'',busy:false}
+const shopState={region:shopRegions[localStorage.shopRegion]?localStorage.shopRegion:'cn',mode:'推荐',group:'热销',query:'',id:null,detail:null,groups:{},watch:null,watchReady:false,followBusy:false,watches:[],watchFilter:'',alerts:null,pane:'概览',fromLibrary:null,followed:[],news:null,newsError:'',subpage:'',language:'all',order:'0',kind:'0',reviews:null,rating:null,reviewError:"",players:null,recent:null,error:'',busy:false}
 let shopEpoch=0,shopTimer,shopPolling=false
 const shopRoot=()=>document.querySelector('#discoverPage')
 function shopMoney(amount,currency){return amount==null||!currency?'—':new Intl.NumberFormat('zh-CN',{style:'currency',currency}).format(amount/100)}
@@ -104,17 +104,20 @@ function shopDetail(){
  }
  return html
 }
+function shopUnread(a){return (a?.unread||0)+(a?.releaseUnread||0)}
 function paintShop(){
  const root=shopRoot();if(!root)return
  const s=shopState
  document.querySelector('nav').hidden=Boolean(s.id)
  if(!localStorage.key){root.innerHTML='<h1>发现</h1><p>连接个人服务器后，即可浏览 Steam 商店及跨端收藏。</p><button class="primary" data-tab="3">前往我的</button>';return}
  if(s.id){root.innerHTML=shopDetail();return}
- let html='<div class="shopHeading"><h1>发现</h1><select aria-label="Steam 商店地区" data-shop-region>'+Object.entries(shopRegions).map(([r,label])=>'<option value="'+r+'" '+(s.region===r?'selected':'')+'>'+label+'</option>').join('')+'</select></div><div class="shopTabs">'+['推荐','榜单','收藏','提醒'].map(p=>'<button data-shop-mode="'+p+'" aria-pressed="'+(s.mode===p)+'">'+p+(p==='提醒'&&s.alerts?.unread?' · '+s.alerts.unread:'')+'</button>').join('')+'</div>'
+ let html='<div class="shopHeading"><h1>发现</h1><select aria-label="Steam 商店地区" data-shop-region>'+Object.entries(shopRegions).map(([r,label])=>'<option value="'+r+'" '+(s.region===r?'selected':'')+'>'+label+'</option>').join('')+'</select></div><div class="shopTabs">'+['推荐','榜单','收藏','提醒'].map(p=>'<button data-shop-mode="'+p+'" aria-pressed="'+(s.mode===p)+'">'+p+(p==='提醒'&&shopUnread(s.alerts)?' · '+shopUnread(s.alerts):'')+'</button>').join('')+'</div>'
  if(s.error)html+='<p role="alert">'+esc(s.error)+' <button data-shop-retry>重试</button></p>'
- if(s.mode==='收藏')html+='<p>服务器约每4小时检查同地区售价。降价在「提醒」显示。</p>'+s.watches.map(w=>shopCard({id:w.appid,name:w.name,image:w.image,price:w.price?.label},true).replace('data-shop-game="'+w.appid+'"','data-shop-game="'+w.appid+'" data-shop-entry-region="'+esc(w.region)+'"').replace('</button>','<small>'+esc(shopRegions[w.region])+(w.failed?' · 报价未更新':'')+'</small></button>')).join('')+(s.watches.length?'':'<p>收藏游戏后，将在这里集中查看。</p>')
- else if(s.mode==='提醒'){
-  html+=(s.alerts?.unread?'<button data-shop-seen>全部标为已读</button>':'')+(s.alerts?.entries||[]).map(a=>'<button class="row shopAlert" data-shop-game="'+a.appid+'" data-shop-entry-region="'+esc(a.region)+'"><div><strong>'+esc(a.name)+'</strong><small>'+esc(shopRegions[a.region])+' · '+shopDate(a.stamp)+(a.seen?'':' · 未读')+'</small></div><span class="owned">'+esc(shopMoney(a.old,a.currency))+' → '+esc(a.label)+'</span></button>').join('')+(s.alerts?.entries?.length?'':'<p>暂无降价提醒。</p>')
+ if(s.mode==='收藏'){
+  const rows=s.watches.filter(w=>!s.watchFilter||w.region===s.watchFilter)
+  html+='<p>服务器定时检查地区售价与发行状态。</p><select aria-label="收藏地区" data-watch-region><option value="">全部地区</option>'+Object.entries(shopRegions).map(([r,label])=>'<option value="'+r+'" '+(s.watchFilter===r?'selected':'')+'>'+label+'</option>').join('')+'</select>'+rows.map(w=>shopCard({id:w.appid,name:w.name,image:w.image,price:w.price?.label},true).replace('data-shop-game="'+w.appid+'"','data-shop-game="'+w.appid+'" data-shop-entry-region="'+esc(w.region)+'"').replace('</button>','<small>'+esc(shopRegions[w.region])+(w.comingSoon===true?' · 即将发行 '+esc(w.release||'日期待定'):'')+(w.failed?' · 报价未更新':'')+'</small></button>')).join('')+(rows.length?'':'<p>该地区暂无收藏。</p>')
+ } else if(s.mode==='提醒'){
+  html+=(shopUnread(s.alerts)?'<button data-shop-seen>全部标为已读</button>':'')+(s.alerts?.releases||[]).map(a=>'<button class="row shopAlert" data-shop-game="'+a.appid+'" data-shop-entry-region="'+esc(a.region)+'"><div><strong>'+esc(a.name)+'</strong><small>'+esc(shopRegions[a.region])+' · '+shopDate(a.stamp)+(a.seen?'':' · 未读')+'</small></div><span class="owned">已发行</span></button>').join('')+(s.alerts?.entries||[]).map(a=>'<button class="row shopAlert" data-shop-game="'+a.appid+'" data-shop-entry-region="'+esc(a.region)+'"><div><strong>'+esc(a.name)+'</strong><small>'+esc(shopRegions[a.region])+' · '+shopDate(a.stamp)+(a.seen?'':' · 未读')+'</small></div><span class="owned">'+esc(shopMoney(a.old,a.currency))+' → '+esc(a.label)+'</span></button>').join('')+((s.alerts?.entries?.length||s.alerts?.releases?.length)?'':'<p>暂无追踪提醒。</p>')
  } else {
   html+='<form id="shopSearch"><input type="search" name="q" value="'+esc(s.query)+'" maxlength="120" placeholder="搜索 Steam 游戏"><button type="submit">搜索</button></form>'
   if(s.query||s.mode==='榜单'){
@@ -204,7 +207,7 @@ document.addEventListener('click',async e=>{
   return
  }
  if(b.hasAttribute('data-shop-seen')){
-  try{const through=Math.max(0,...(s.alerts?.entries||[]).map(a=>a.id));await shopAPI('/watch/seen',{through});loadShop()}catch(err){s.error=err.message;paintShop()}
+  try{const through=Math.max(0,...(s.alerts?.entries||[]).map(a=>a.id));if(through)await shopAPI('/watch/seen',{through});const release=Math.max(0,...(s.alerts?.releases||[]).map(a=>a.id));if(release)await shopAPI('/watch/release-seen',{through:release});loadShop()}catch(err){s.error=err.message;paintShop()}
  }
 })
 document.addEventListener('submit',e=>{
@@ -214,6 +217,7 @@ document.addEventListener('submit',e=>{
 document.addEventListener('change',e=>{
  const target=e.target
  if(target.hasAttribute('data-shop-region')){shopState.region=target.value;localStorage.shopRegion=target.value;shopState.groups={};loadShop()}
+ if(target.hasAttribute('data-watch-region')){shopState.watchFilter=target.value;paintShop()}
  if(target.dataset.shopFilter){shopState[target.dataset.shopFilter]=target.value;shopReviews()}
 })
 

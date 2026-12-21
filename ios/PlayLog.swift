@@ -32,6 +32,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
 @MainActor struct Home: View {
     @StateObject private var versionGroups = GameGroupsModel()
+    @StateObject private var personal = PlayerJournalModel()
     @AppStorage("appearanceMode") private var appearanceMode = PlayLogMode.system.rawValue
     @AppStorage("appearancePalette") private var appearancePalette = PlayLogPalette.sea.rawValue
     @AppStorage("appearanceGlass") private var appearanceGlass = true
@@ -63,6 +64,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         historyChanged = history
         archiveChanged = true
         versionGroups.configure(URL(string:host),key:key,archive:archiveId,proof:nil)
+        personal.configure(URL(string:host),key:key,archive:archiveId,proof:nil)
         recorderSnapshot = nil
         recorderFailed = false
         message = history ? "同步暂停 · 服务器历史已回退或不同，原记录已保留" : "同步暂停 · 服务器档案已变化，原记录已保留"
@@ -192,6 +194,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
     func loadLocal() {
         versionGroups.configure(nil,key:"")
+        personal.configure(nil,key:"")
         do { rows = try LocalJournal.read(); localArchiveCount = rows.count; message = "本机档案" }
         catch { rows = []; message = "本机档案暂时无法读取，请稍后重试" }
     }
@@ -304,8 +307,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 offerLocalCopy = localArchiveCount > 0
             }
             versionGroups.configure(base,key:credential,archive:pinned,proof:historyProof)
+            personal.configure(base,key:credential,archive:pinned,proof:historyProof)
             mergeRows()
             await versionGroups.refresh()
+            await personal.refresh()
             // Independent records can still sync when another one conflicts.
             for sent in queue {
                 if Task.isCancelled { break }
@@ -400,6 +405,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     NavigationLink {
                         PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
                     } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
+                    NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
                     if visible.isEmpty {
                         ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
                     }
@@ -433,6 +439,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                                 if connected { await refresh() } else { loadLocal() }
                             })
                         } label: { Label("游戏账号",systemImage:"person.2.fill") }
+                        NavigationLink { PersonalAchievementCenter(rows:rows.filter { $0.deleted != true }) } label: { Label("成就与里程碑",systemImage:"trophy") }
                         NavigationLink {
                             PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
                         } label: { Label("收藏与降价提醒",systemImage:"bookmark") }
@@ -515,7 +522,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
                 }.navigationTitle("我的")
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.profile.label }
-        }.environmentObject(versionGroups).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
+        }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}
@@ -571,6 +578,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     checkLocalArchive()
                     checkPendingArchives()
                     versionGroups.configure(URL(string:host),key:key,archive:identity,proof:historyProof)
+                    personal.configure(URL(string:host),key:key,archive:identity,proof:historyProof)
                     mergeRows()
                 } else { loadLocal() }
                 await refresh()

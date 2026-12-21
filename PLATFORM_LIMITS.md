@@ -53,3 +53,7 @@
 - Heroic/Nile 的本机安装清单只作为识别游戏平台游戏进程的辅助；以同一档案的游戏库映射商品 ID。模拟 Epic/GOG/Amazon 结构通过，真实客户版本、Wine/Proton 进程对应、native/兼容层及同商品多安装目录尚未实测。安装路径不上传；未确认路径则不猜测。没有因此增加任何平台原生账户授权或历史时长能力。
 - Steam 官方 [GetRecentlyPlayedGames](https://partner.steamgames.com/doc/webapi/IPlayerService#GetRecentlyPlayedGames) 可以查询近期运行游戏；PlayLog 只在成功读取拥有库之后补入明确响应的相同 AppID 近两周分钟数，遇到无权限/分页或异常仍保持未知；未拿到的历史不倒推、不做零值替代。
 - 按用户要求 0.1 源码收尾后开始 0.2 调研/选型；真实账号、设备、服务与发布验收仍是阻塞项，详见 ROADMAP 和 OPEN_SOURCE_REVIEW。
+
+## 0.2 外部资料和发行监测
+
+IGDB 可选服务端 Twitch 应用凭据，只进行明确平台商品 ID 与唯一外部映射的查询；不是用户平台登录，不提供玩家时长、拥有权或成就。上线前验证 [IGDB API](https://api-docs.igdb.com/) 的来源名、商品 ID 覆盖、配额和许可（非商业使用/商业合作要求），不要分发应用密钥或未经允许的素材。无结果不自动匹配同名游戏；缓存为有限的内存资料及普通 HTTP 缓存，永久离线图像尚未实现。Steam 发行提醒仅针对成功采集的地区状态变化，未观测或未知数据不触发；不是系统级实时推送。个人档案冲突应重读再编辑，不强制覆盖。
