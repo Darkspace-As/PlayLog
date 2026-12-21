@@ -86,5 +86,9 @@ env.fetch=async(path,options)=>{
  assert.equal(run('busy'),false)
  assert.equal(env.localStorage.key,'fixture')
  assert.match(alerts.at(-1),/无法确认服务器连接/)
+ let callback
+ env.AbortSignal={};env.AbortController=AbortController;env.setTimeout=(fn,ms)=>{assert.equal(ms,30000);callback=fn}
+ const fallback=run('deadlineSignal()')
+ assert.equal(fallback.aborted,false);callback();assert.equal(fallback.aborted,true)
  console.log('Web timeout: identity, stalled response body, lost receipt, replay, optional cache and manual connection recover without losing queued data')
 })().catch(e=>{console.error(e);process.exitCode=1})

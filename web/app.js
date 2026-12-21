@@ -394,11 +394,11 @@ async function exportPersonal(){
 
 function selectArchive(id){
  // Validate the destination before changing the current identity or saving.
- const next=readArchive(id)
+ const same=id===activeArchive,next=readArchive(id)
  save()
  if(id)localStorage.playlogActiveArchive=id
  else delete localStorage.playlogActiveArchive
- activeArchive=id;state=next
+ activeArchive=id;if(!same)state=next
  groupSelected.clear();groupQuery='';detail='';day='';query='';shelfMessage='';bundleMessage='';progressFilter='';collectionFilter='';personalChoice='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
  if(typeof ensureShopScope==='function')ensureShopScope()
 }
