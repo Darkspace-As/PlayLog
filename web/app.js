@@ -51,7 +51,7 @@ function draw(){
  const archive=Object.values(state.data).filter(x=>!x.deleted).sort((a,b)=>b.start-a.start)
  const list=archive.filter(x=>x.kind!=="library")
  const games=[...new Set(archive.map(x=>x.title))]
- $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+i+'" class="'+(tab===i?'on':'')+'">'+t+'</button>').join('')
+ $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+i+'" aria-current="'+(tab===i?'page':'false')+'" class="'+(tab===i?'on':'')+'">'+playlogIcon(['today','library','footprint','profile'][i])+'<span>'+t+'</span></button>').join('')
  let html='<h1>'+tabs[tab]+'</h1>'
  if(tab===4){html=reportPanel(list)}else if(tab===0){
   let d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-6)
@@ -62,8 +62,10 @@ function draw(){
   if(detail){
    let g=list.filter(x=>x.title===detail)
    let versions=archive.filter(x=>x.title===detail&&x.kind==="library")
+   let eligible=versions.filter(x=>x.platform==='Steam'&&/^[0-9]{17}$/.test(x.account||'')&&/^[1-9][0-9]{0,9}$/.test(x.appId||''))
+   let achievements=localStorage.key&&eligible.length?'<details id="gameAchievements"><summary>Steam 成就</summary><label>Steam 账号<select id="achievementAccount">'+eligible.map(x=>'<option value="'+esc(x.account+'/'+x.appId)+'">Steam · '+esc(x.account.slice(-6))+'</option>').join('')+'</select></label><div id="achievementEntries" aria-live="polite"></div></details>':''
    let snapshots=versions.map(x=>'<div class="row"><div>'+esc(x.platform)+' · '+esc(x.account)+'<small>平台累计 · 单独统计</small></div>'+ (x.minutes==null?'未提供':fmt(x.minutes*60))+'</div>').join('')
-   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(detail)+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(g.map(x=>x.platform))].join(' / '))+'</div>'+snapshots+rows(g)
+   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(detail)+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(g.map(x=>x.platform))].join(' / '))+'</div>'+snapshots+achievements+rows(g)
   }else{
    html+='<input type="search" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="tiles">'+games.map(t=>{
     let g=archive.filter(x=>x.title===t)
@@ -83,6 +85,8 @@ function draw(){
  main.innerHTML=html
  if(tab===3)showAccounts()
  if($('#q'))filter()
+ const achievementPanel=$('#gameAchievements')
+ if(achievementPanel)achievementPanel.addEventListener('toggle',()=>{if(achievementPanel.open&&!achievementPanel.dataset.loaded)showAchievements()})
 }
 function filter(){document.querySelectorAll('[data-search]').forEach(b=>b.hidden=!b.dataset.search.toLowerCase().includes(query.toLowerCase()))}
 function edit(x){
@@ -124,7 +128,7 @@ document.onclick=e=>{
  }}
 }
 document.oninput=e=>{if(e.target.id==='q'){query=e.target.value;filter()}}
-document.onchange=e=>{if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'){day=e.target.value;draw()}}
+document.onchange=e=>{if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'){day=e.target.value;draw()}}
 editor.onsubmit=e=>{
  e.preventDefault()
  let x={...editing,...Object.fromEntries(new FormData(editor))}
@@ -137,7 +141,7 @@ draw();sync();setInterval(sync,20000);window.ononline=sync
 document.addEventListener('error',e=>{
  if(e.target instanceof HTMLImageElement){
   let label=document.createElement('span')
-  label.className='art';label.style.background='#554acb';label.textContent='◒'
+  label.className='art';label.style.background='#137779';label.innerHTML=playlogIcon('library')
   e.target.replaceWith(label)
  }
 },true)
@@ -179,3 +183,33 @@ document.addEventListener('click',async event=>{
  finally{button.disabled=false}
 })
 window.addEventListener('pageshow',()=>{if(tab===3){showAccounts();sync()}})
+
+async function showAchievements(){
+ const panel=$('#gameAchievements'),select=$('#achievementAccount'),host=$('#achievementEntries')
+ if(!panel||!select||!host)return
+ const value=select.value, parts=value.split('/')
+ if(parts.length!==2||!/^\d{17}$/.test(parts[0])||!/^\d+$/.test(parts[1]))return
+ const secret=localStorage.key
+ panel.dataset.loaded='true'
+ host.textContent='正在读取成就…'
+ const relevant=()=>host.isConnected&&select.value===value&&secret===localStorage.key
+ try{
+  const response=await fetch('/steam/'+parts[0]+'/achievements/'+parts[1],{headers:{Authorization:'Bearer '+secret}})
+  if(!response.ok)throw Error('成就暂不可读取')
+  const data=await response.json()
+  if(!relevant())return
+  const entries=data.entries, unlocked=entries.filter(x=>x.unlocked).length
+  const percent=entries.length?100*unlocked/entries.length:0
+  host.innerHTML='<section class="achievementHeadline"><strong>'+unlocked+'/'+entries.length+'</strong><span>'+ (entries.length?percent.toFixed(1)+'%':'暂无成就')+'</span></section><progress max="100" value="'+percent+'"></progress><p>'+ (data.stale?'上次成功 · ':'同步于 ')+esc(local(data.updated).replace('T',' '))+'</p><label>筛选<select id="achievementFilter"><option value="all">全部</option><option value="unlocked">已解锁</option><option value="locked">未解锁</option></select></label><div id="achievementRows"></div>'
+  const filter=host.querySelector('#achievementFilter'), table=host.querySelector('#achievementRows')
+  const paint=()=>{const rows=entries.filter(row=>filter.value==='all'||row.unlocked===(filter.value==='unlocked'))
+   table.innerHTML=rows.map(row=>'<div class="row achievementRow">'+(/^https:\/\//.test(row.icon)?'<img class="art" alt="" src="'+esc(row.icon)+'">':'<span class="art">'+playlogIcon('footprint')+'</span>')+'<div><strong>'+esc(row.name)+'</strong><small>'+esc(row.description)+'</small><small>'+ (row.unlocked?(row.unlockTime?esc(local(row.unlockTime).slice(0,10)):'已解锁'):'未解锁')+'</small></div>'+(row.rarity!=null?'<em>'+Number(row.rarity).toFixed(1)+'%</em>':'')+'</div>').join('')||'<p>暂无此类成就</p>'
+  }
+  filter.addEventListener('change',paint);paint()
+ }catch(error){
+  if(!relevant())return
+  host.textContent='成就暂不可读取，请检查 Steam 游戏详情隐私。'
+  const retry=document.createElement('button')
+  retry.textContent='重试';retry.addEventListener('click',showAchievements);host.append(retry)
+ }
+}

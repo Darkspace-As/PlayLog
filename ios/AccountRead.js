@@ -1,4 +1,4 @@
-// Executed only after the user requests a preview on the platform's account page.
+// Executed only in an explicitly opened login sheet, on an approved account page.
 if (location.protocol !== 'https:' || !location.pathname.startsWith('/account')) throw Error('origin')
 const games = new Map()
 const add = (title,id,image) => {

@@ -55,7 +55,7 @@ struct Home: View {
 
     func createEntry(_ game: Session? = nil) {
         let end = Int(Date.now.timeIntervalSince1970)
-        editing = Session(id:UUID().uuidString,title:game?.title ?? "",platform:game?.platform ?? "本地",device:"iPhone",start:end-1800,end:end,rev:0,account:game?.account,cover:game?.cover)
+        editing = Session(id:UUID().uuidString,title:game?.title ?? "",platform:game?.platform ?? "本地",device:"iPhone",start:end-1800,end:end,rev:0,account:game?.account,cover:game?.cover,appId:game?.appId)
     }
 
     @AppStorage("host") var host = ""
@@ -123,7 +123,7 @@ struct Home: View {
             NavigationStack {
                 List {
                     WeeklySummary(rows:visible,message:message)
-                        .listRowBackground(LinearGradient(colors:[Color(red:0.20,green:0.17,blue:0.56),.indigo,Color(red:0.41,green:0.33,blue:0.91)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                        .listRowBackground(LinearGradient(colors:[Color(red:0.07,green:0.15,blue:0.25),Color(red:0.09,green:0.27,blue:0.33),Color(red:0.08,green:0.37,blue:0.39)],startPoint:.topLeading,endPoint:.bottomTrailing))
                     NavigationLink {
                         PlayReport(rows:visible)
                     } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
@@ -136,11 +136,11 @@ struct Home: View {
                     Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
                         .disabled(busy && !connected)
                 }.refreshable { await refresh() }
-            }.tabItem { Label("今天",systemImage:"sun.max") }
-            Discover().tabItem { Label("发现",systemImage:"safari") }
+            }.tabItem { NavigationGlyph.today.label }
+            Discover(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key).tabItem { NavigationGlyph.discover.label }
             NavigationStack {
-                GameShelf(entries:rows.filter { $0.deleted != true },record:{ createEntry($0) }) { editing = $0 }
-            }.tabItem { Label("游戏库",systemImage:"square.grid.2x2") }
+                GameShelf(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key,record:{ createEntry($0) }) { editing = $0 }
+            }.tabItem { NavigationGlyph.library.label }
             NavigationStack {
                 List {
                     ActivityCalendar(rows:visible,selected:$selected)
@@ -151,7 +151,7 @@ struct Home: View {
                         history(matches)
                     }
                 }.navigationTitle("足迹")
-            }.tabItem { Label("足迹",systemImage:"clock") }
+            }.tabItem { NavigationGlyph.footprint.label }
             NavigationStack {
                 Form {
                     Section {
@@ -192,8 +192,8 @@ struct Home: View {
                         }
                     }
                 }.navigationTitle("我的")
-            }.tabItem { Label("我的",systemImage:"person") }
-        }.tint(.indigo)
+            }.tabItem { NavigationGlyph.profile.label }
+        }.tint(.teal)
         .sheet(item:$editing,onDismiss:{ Task { await refresh() } }) { item in
             EntryEditor(entry:item,submit:submit)
         }

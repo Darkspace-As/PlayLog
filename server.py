@@ -1,5 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
-import steam_login, threading
+import steam_login, steam_achievements, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +14,9 @@ with sqlite3.connect(DB) as db:
         uid TEXT PRIMARY KEY, generation TEXT, synced INTEGER, attempted INTEGER,
         games INTEGER, failed INTEGER, automatic INTEGER DEFAULT 1)""")
     db.execute("CREATE INDEX IF NOT EXISTS history ON events(id,seq)")
+    db.execute("""CREATE TABLE IF NOT EXISTS achievement_cache(
+        uid TEXT, appid TEXT, generation TEXT, stamp INTEGER, body TEXT,
+        PRIMARY KEY(uid,appid))""")
 
 def validate(x):
     if not re.fullmatch('[a-zA-Z0-9-]{1,80}',x['id']): raise ValueError()
@@ -98,6 +101,43 @@ def refresh_steam(uid,scheduled=False):
                           (int(time.time()),uid,old[0]))
                 return 502
 
+# Cache is separate from journal events: achievement snapshots must never add playtime.
+achievement_lock = threading.Lock()
+
+def achievement_snapshot(uid,appid):
+    if not os.getenv('STEAM_WEB_KEY'):
+        return 503,{}
+    from library_sync import records
+    identity=records([dict(title='Steam',platform='Steam',appId=appid)],uid)[0]['id']
+    with achievement_lock:
+        with sqlite3.connect(DB) as c:
+            link=c.execute('select generation from linked_steam where uid=?',(uid,)).fetchone()
+            game=c.execute('select body from events where id=? order by seq desc limit 1',(identity,)).fetchone()
+            if not link or not game or json.loads(game[0]).get('deleted'):
+                return 404,{}
+            generation=link[0]
+            cached=c.execute('select stamp,body from achievement_cache where uid=? and appid=? and generation=?',
+                             (uid,appid,generation)).fetchone()
+        if cached and cached[0]+300>time.time():
+            return 200,dict(entries=json.loads(cached[1]),updated=cached[0],stale=False)
+        try:
+            result=steam_achievements.fetch(uid,appid,os.environ['STEAM_WEB_KEY'])
+        except Exception:
+            # Keep a previously confirmed snapshot, explicitly labelled stale.
+            with sqlite3.connect(DB) as c:
+                current=c.execute('select generation from linked_steam where uid=?',(uid,)).fetchone()
+            if current != link: return 409,{}
+            return (200,dict(entries=json.loads(cached[1]),updated=cached[0],stale=True)) if cached else (502,{})
+        stamp=int(time.time())
+        with sqlite3.connect(DB) as c:
+            c.execute('begin immediate')
+            current=c.execute('select generation from linked_steam where uid=?',(uid,)).fetchone()
+            if current != link: return 409,{}
+            c.execute('insert or replace into achievement_cache values(?,?,?,?,?)',
+                      (uid,appid,generation,stamp,json.dumps(result,ensure_ascii=False)))
+        return 200,dict(entries=result,updated=stamp,stale=False)
+
+
 def scheduler():
     while True:
         try:
@@ -135,12 +175,16 @@ class API(BaseHTTPRequestHandler):
                 return self.reply(400,'登录或读取失败，请返回游迹检查游戏隐私设置并重新登录。'.encode(),'text/plain; charset=utf-8')
             return self.reply(200,f'Steam 已读取 {len(batch)} 款游戏，更新 {count} 款。请返回游迹。'.encode(),'text/plain; charset=utf-8')
 
-        files={'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
+        files={'/icons.js':('icons.js','text/javascript'),'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
         if self.path in files:
             name,mime=files[self.path]
             return self.reply(200,(Path(__file__).parent/'web'/name).read_bytes(),mime)
         if not self.authorized(): return self.reply(401,{})
         if self.path=='/steam/accounts': return self.reply(200,accounts())
+        achievement=re.fullmatch(r'/steam/([0-9]{17})/achievements/([1-9][0-9]{0,9})',self.path)
+        if achievement and int(achievement[2])<=4294967295:
+            status,result=achievement_snapshot(*achievement.groups())
+            return self.reply(status,result)
         match=re.fullmatch(r'/events\?after=([0-9]{1,18})',self.path)
         if not match: return self.reply(404,{})
         with sqlite3.connect(DB) as c:
@@ -156,6 +200,7 @@ class API(BaseHTTPRequestHandler):
             with sqlite3.connect(DB,timeout=15) as c:
                 if verb=='unlink':
                     result=c.execute('delete from linked_steam where uid=?',(uid,))
+                    c.execute('delete from achievement_cache where uid=?',(uid,))
                 else:
                     result=c.execute('update linked_steam set automatic=? where uid=?',(int(verb=='resume'),uid))
             return self.reply(200 if result.rowcount else 404,{})

@@ -49,6 +49,8 @@ private struct Artwork: View {
 
 struct GameShelf: View {
     let entries: [Session]
+    let base: URL?
+    let key: String
     let record: (Session) -> Void
     let open: (Session) -> Void
     @State private var search = ""
@@ -137,7 +139,7 @@ struct GameShelf: View {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:columns),spacing:12) {
                 ForEach(games) { game in
                     NavigationLink {
-                        GameProfile(game:game,record:record,open:open)
+                        GameProfile(game:game,base:base,key:key,record:record,open:open)
                     } label: {
                         if grid {
                             VStack(alignment:.leading,spacing:5) {
@@ -181,6 +183,8 @@ private func metric(_ number:String,_ label:String) -> some View {
 
 private struct GameProfile: View {
     let game: ShelfGame
+    let base: URL?
+    let key: String
     let record: (Session) -> Void
     let open: (Session) -> Void
     @State private var tab = "概览"
@@ -205,7 +209,7 @@ private struct GameProfile: View {
                 }.pickerStyle(.segmented)
                 if tab == "概览" {
                     if let version = game.versions.first(where:{ $0.platform == "Steam" && $0.appId != nil }), let id = Int(version.appId ?? ""),id > 0 {
-                        NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.id)) } label: { Label("Steam 商店与玩家评测",systemImage:"text.bubble") }
+                        NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.id),entries:game.versions+game.sessions,base:base,key:key) } label: { Label("Steam 商店与玩家评测",systemImage:"text.bubble") }
                     }
                     if let row = game.sessions.first {
                         LabeledContent("上次游玩",value:Date(timeIntervalSince1970:Double(row.end)).formatted())
@@ -219,8 +223,15 @@ private struct GameProfile: View {
                         }
                     }
                 } else {
+                    let steam = game.versions.filter { row in
+                        row.platform == "Steam" && (row.account ?? "").range(of:"^[0-9]{17}$",options:.regularExpression) != nil && UInt32(row.appId ?? "") != nil
+                    }
+                    if tab == "成就",let base,!steam.isEmpty {
+                        SteamAchievements(base:base,key:key,versions:steam)
+                        if !game.medals.isEmpty { Text("手动记录的成就").font(.headline) }
+                    }
                     let items = tab == "成就" ? game.medals : game.sessions
-                    if items.isEmpty { Text(tab == "成就" ? "尚未记录成就" : "还没有游玩记录").foregroundStyle(.secondary) }
+                    if items.isEmpty && !(tab == "成就" && base != nil && !steam.isEmpty) { Text(tab == "成就" ? "尚未记录成就" : "还没有游玩记录").foregroundStyle(.secondary) }
                     ForEach(items) { row in
                         Button { open(row) } label: {
                             HStack {

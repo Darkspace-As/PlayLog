@@ -30,7 +30,13 @@ struct LoginSheet: View {
     @State private var error = ""
     @State private var address = ""
 
-    @MainActor func read() async {
+    private var accountPage: Bool {
+        guard let url = browser.url,url.scheme == "https",let host = url.host,url.path.hasPrefix("/account") else { return false }
+        return store == "Epic" ? ["accounts.epicgames.com","www.epicgames.com"].contains(host) : ["www.gog.com","gog.com"].contains(host)
+    }
+
+    @MainActor func read(automatic: Bool = false) async {
+        guard !busy,accountPage,items.isEmpty else { return }
         busy = true
         defer { busy = false }
         do {
@@ -43,7 +49,9 @@ struct LoginSheet: View {
             items = list
             selected = Set(list.map(\.id))
             error = ""
-        } catch { self.error = "未读取到列表。请确认已登录并进入账号页，或稍后重试。原档案未改动。" }
+        } catch {
+            if !automatic { self.error = "未读取到列表。请确认已登录并进入账号页，或稍后重试。原档案未改动。" }
+        }
     }
 
     @MainActor func send() async {
@@ -82,8 +90,11 @@ struct LoginSheet: View {
                 if items.isEmpty {
                     Text(address).font(.caption).foregroundStyle(.secondary)
                     StoreBrowser(browser:browser)
-                    Button("登录后读取"+(store == "Epic" ? "购买与领取记录" : "游戏库")) { Task { await read() } }
-                        .buttonStyle(.borderedProminent)
+                    Text("登录成功后自动读取"+(store == "Epic" ? "购买与领取记录" : "游戏库"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if accountPage && !busy {
+                        Button("重新读取") { Task { await read() } }.buttonStyle(.bordered)
+                    }
                 } else {
                     List {
                         Section {
@@ -113,6 +124,11 @@ struct LoginSheet: View {
             .toolbar { Button("关闭") { dismiss() } }
             .disabled(busy)
             .onReceive(browser.publisher(for:\.url)) { address = $0?.host ?? "" }
+            .onReceive(browser.publisher(for:\.isLoading,options:[.new])) { loading in
+                if !loading && accountPage && items.isEmpty && !busy {
+                    Task { await read(automatic:true) }
+                }
+            }
             .onAppear {
                 let path = store == "Epic" ? "https://accounts.epicgames.com/account/transactions/purchases" : "https://www.gog.com/account"
                 browser.load(URLRequest(url:URL(string:path)!))
