@@ -30,7 +30,7 @@ class ShellTest(unittest.TestCase):
             self.assertIn('data-shell="'+web_shell.SHELL_VERSION+'"',html)
             for path in web_shell.VERSIONED:
                 self.assertEqual(read(path),read(path.split('?')[0]))
-            self.assertIsNone(web_shell.asset('/app.js?shell=v23'))
+            self.assertIsNone(web_shell.asset('/app.js?shell=v24'))
             self.assertEqual(json.loads(data)['icons'][0]['src'],'/app-icon.svg?shell='+web_shell.SHELL_VERSION)
             self.assertTrue(all(path in cached for path in re.findall(r'<script src="([^"]+)"',html)))
             self.assertIsNone(web_shell.asset('/../server.py'))

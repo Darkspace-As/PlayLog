@@ -153,3 +153,12 @@
 - r5_integration.py + web-r5-integration.js：使用临时 SQLite、回环 HTTP 的真实 API、随机一次性夹具凭据及独立 Node VM Web 客户端（非真实浏览器）与真实 recorder store。桌面首条回执后删除队列；Web A 断网落盘、服务已确认后丢失回执、再次提交不重复；设备 B 读取、同 revision 竞争编辑 409 后仍留本地队列。实际服务 3 个事件 / 2 个场次。在线调用 backup.py 生成新快照、inspect 数量报告不含笔记；停服务生成 restore 候选，同一回环地址启动新档案。验证源/快照文件字节未变、已有文件拒绝覆盖、恢复副本数量一致且身份更换、两旧设备令牌 401；旧 Web 队列自动暂停且原缓存字节不变，明确重新连接后仍隔离；旧桌面队列原样保留，不误传。夹具无个人数据；未演练生产部署或 HTTPS/真设备、真实价格采样。
 - verify_source.py 新增 --integration，--browser 使用精确静态注册表。全量证据与剩余验收请见 AI_HANDOFF、RELEASE_CHECKLIST。Chromium 启动器本轮再次退出 127（/usr/lib/chromium/chromium: not found），PWA 安装/真实离线、页面渲染、多标签真实锁、升级、账号、Windows/macOS、iOS 真机、跨设备 TLS 仍是 R5 未解决门槛；不宣称发布就绪，不改产品版本/UI 方案/main、不 Build/Release、不新增 C01–C06。
 - 本轮最终回归：`python verify_source.py --recorder --integration`：112 Python、24 Node（22 Web）、纽约 DST、Web/冒烟 JS 语法、Linux 独立真实进程（5 秒，无路径泄露）、真实 HTTP 恢复演练全部通过；--browser 未通过启动门槛。计划、架构、README、交接、路线图和发布清单已更新；Git 仅提交当前审阅分支，main 保持 ea6b48c。
+
+### 2026-12-22 CST — 用户要求最后一次集中收尾
+
+- 核对 PR #1 HEAD 1a9eabc、main ea6b48c、未合并；完整补齐 21 个此前缺失的 iOS 源码/项目文件，130/131 个本地可读 blob 与远端一致（仅未取无关 Accounts.svg）。Swift/Xcode/Chromium 实际可执行程序仍不可用。本轮直接完成可安全实施的源码、性能、验收脚本及最终交接，不冒充实际设备验收。
+- iOS：抽离 Foundation-only Session.swift，project.yml 同步纳入；历史行拒绝畸形 ID、负时间、非法区间或 revision；200 回执要求同一 ID、全部事件业务字段、递增 revision 与历史证明，保存确认快照后才清 outbox，错误不清待传；防重复 revision；Archive 缓存验证、独立本机及 outbox 重复 ID 拒绝写入；个人/本机导入数量回执按输入核验。新增 ios-session-contract.swift 和 --swift-contract（Swift CLI 缺失未运行，不是 Xcode 编译），新增 iOS 源码清单及 Compose 路径静态测试。
+- Web stats.js：一次合并有序实际游玩区间，再二分查询自然日/月/年/滚动期间。原来全年每格重排全部记录。新 1400 条合成场次逐日与参考扫描比较，重叠/无效/删项/DST/选择柱/平台筛选及输入不变；固定 10,000 条 CPU 基准（Node v24.24.0 / UTC / 五次中位数）：全年 5026.18→74.97ms（29,789,606 秒一致）、90 日 382.58→41.90ms、七日 88.16→6.94ms；搜索 6.39→7.38ms（42 场不变、未优化），不是浏览器或手机端耗时。
+- PWA v25 原子代次同时更新资源、入口、manifest、服务器注册表和 SW；安装请求拒绝重定向，新增 v24 绕过与清理验证。--browser 静态夹具增加受控合成次代升级：waiting 时旧代继续保留，关闭控制页后新代激活，原本机记录匹配；脚本语法通过，真实浏览器仍未启动验证。并尝试 Playwright 已安装二进制或 CHROMIUM_PATH。
+- 最终收尾档案 FINAL_HANDOFF.md：明确源码状态、统一回归入口、实际性能证据、真实实机验收操作顺序与发布/回滚门槛。已写入 AI_HANDOFF、README、RELEASE_CHECKLIST、架构、计划和路线图。用户可结束当前会话；不要循环重复源码开发，下一位从有真实环境的验收开始。
+- 最终命令 `python verify_source.py --recorder --integration --performance` 成功：114 Python、24 Node、DST、Web/冒烟语法、Linux 实进程、真实 HTTP 恢复、10,000 条基准结果一致（重复运行年度 87.33ms、90 日 65.50ms、7 日 9.93ms、搜索 8.21ms）。独立 SW 最后调整测试通过。--browser 实际尝试启动退出 127，缺 /usr/lib/chromium/chromium；--swift-contract 跳过，CLI 不可用。仅提交现有 PR 审阅分支；不合并、不 Build/Release、无生产数据操作。

@@ -16,14 +16,14 @@
 | `pages.js` | 今天、游戏库、游戏详情、版本管理和共享场次行 | 渲染基于当前状态，不自行写入档案 |
 | `app.js` | 应用入口、当前档案状态、导航、表单、记录器状态、跨模块协调 | 仍有共享全局状态，未引入大型框架或 ESM；未来迁移逐步注入依赖 |
 
-经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → profile → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。当前壳 v24。HTML 标记与静态 URL 的精确 `?shell=v24` 代次、manifest 图标、应用入口守卫及 SW 清单统一。SW 先确认网络根页代次再预缓存完整资源，正常 waiting/activate；激活后缓存优先，不逐文件更新，缓存缺失可尝试网络但不得写回旧代次。API、授权头、其他查询及外域不进入缓存。无查询静态路径兼容旧客户端。所有静态资源改动必须在同一提交更新 web_shell.py、index.html、manifest、app.js、sw.js 的代次与测试；部署应停服务后整体替换，不混部署中间文件。v23 及更旧 worker 无法追溯改变其策略，必须关闭旧页联网升级，真实混合部署仍待验收。
+经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → profile → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。当前壳 v25。HTML 标记与静态 URL 的精确 `?shell=v25` 代次、manifest 图标、应用入口守卫及 SW 清单统一。SW 先确认网络根页代次再预缓存完整资源，正常 waiting/activate；激活后缓存优先，不逐文件更新，缓存缺失可尝试网络但不得写回旧代次。API、授权头、其他查询及外域不进入缓存。无查询静态路径兼容旧客户端。所有静态资源改动必须在同一提交更新 web_shell.py、index.html、manifest、app.js、sw.js 的代次与测试；部署应停服务后整体替换，不混部署中间文件。v23 及更旧 worker 无法追溯改变其策略，必须关闭旧页联网升级，真实混合部署仍待验收。
 
 ## 服务端 / 桌面 / iOS
 
 - `server.py`：HTTP 路由、授权、SQLite 事务与任务调度。独立服务：archive_history、device_access、presence、game_groups、player_journal、store_catalog、watchlist、market_monitor、steam_login、steam_achievements、game_metadata。
 - `journal_schema.py`：事件业务字段白名单、验证与桌面回执匹配，服务端与记录器共用；`web_shell.py`：精确匹配的公开静态文件白名单。Compose 部署和桌面完整目录升级均需这两个新模块。
 - `tracker.py`：游戏安装/进程识别、采样/场次；`tracker_store.py`：本地 SQLite 队列、档案绑定、校验与补传；`desktop.pyw`：桌面界面、配置和交互。停录后仍可补传，不转移档案归属。
-- iOS 已有独立 Appearance、Archive、PendingWrites 与各 Feature Swift 源码；本环境未完整检出 Swift 文件，不作未经 Xcode 验证的重构。三端按契约实现，不承诺已逐像素一致。
+- iOS 已有独立 Appearance、Archive、PendingWrites 与各 Feature Swift 源码；本轮已完整检出 Swift 源码及项目清单，新增 Foundation-only Session.swift（事件/回执契约）；无 Swift CLI/Xcode，改动尚未编译。三端按契约实现，不承诺已逐像素一致。
 
 ## HTTP 关键接口
 
@@ -53,6 +53,9 @@
 
 ## 自动化与人工验收
 
-`python verify_source.py` 运行隔离 Python 测试、Node VM 夹具、纽约 DST、静态语法；`--recorder` 追加 Linux 隔离实进程冒烟；`--integration` 追加真实回环 HTTP/SQLite 恢复演练（不是浏览器或实机）；`--browser` 在随机回环端口提供精确静态夹具，运行 Playwright（需要 Chromium 与 Playwright 已安装，支持 CHROMIUM_PATH）。任何失败返回非零，未选真实冒烟明确 SKIP，不触及生产数据或真实账号。
+`python verify_source.py` 运行隔离 Python 测试、Node VM 夹具、纽约 DST、静态语法；`--recorder` 追加 Linux 隔离实进程冒烟；`--integration` 追加真实回环 HTTP/SQLite 恢复演练（不是浏览器或实机）；`--performance` 运行固定一万条合成数据 CPU 基准；`--swift-contract` 可在有 Swift CLI 环境执行 Session 契约（非应用 Build）；`--browser` 在随机回环端口提供精确静态夹具，运行 Playwright（需要 Chromium 与 Playwright 已安装，支持 CHROMIUM_PATH）。任何失败返回非零，未选真实冒烟明确 SKIP，不触及生产数据或真实账号。
 
 还需执行真实浏览器（含 SW 更新、PWA 离线、无锁竞争与双页）、Safari、真实账号、Windows/macOS 游戏、iOS 真机及双设备 HTTPS 同步、升级回滚和权限部署验收。无 Web Locks 的保守比较不是原子锁；强制刷新不保证个人草稿或一次性设备连接码恢复。见 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)。当前不自动合并/构建/发布。
+
+
+最终性能边界：`mergedPlayIntervals` 过滤实际场次后一次排序并合并重叠/相邻区间，`intervalSeconds` 二分首个覆盖区间，再按自然日边界裁剪。统计不修改输入记录；报告排名按每作品独立并集。具体基准和外部验收见 [FINAL_HANDOFF.md](FINAL_HANDOFF.md)。

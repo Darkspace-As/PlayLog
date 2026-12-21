@@ -1,17 +1,5 @@
 import SwiftUI
 
-struct Session: Codable, Identifiable, Equatable {
-    var id, title, platform, device: String
-    var start, end, rev: Int
-    var deleted: Bool?
-    var note, account, achievement, cover, status: String?
-    var kind: String?
-    var appId: String?
-    var minutes: Int?
-    var date: Date { Date(timeIntervalSince1970: Double(start)) }
-    var countsAsPlay: Bool { deleted != true && kind != "library" && start >= 0 && end > start }
-}
-
 func playedSeconds(_ rows: [Session], since: Int = 0) -> Int {
     var boundary = since
     var seconds = 0
@@ -193,6 +181,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             if (result as? HTTPURLResponse)?.statusCode == 412 { let failure = archiveFailure(data); pauseArchive(history:failure == .historyChanged);throw failure }
             guard (result as? HTTPURLResponse)?.statusCode == 200,connected,host == target,key == credential else { throw SyncProblem.rejected }
             let receipt = try JSONDecoder().decode(ArchiveReceipt.self,from:data)
+            guard receipt.total == snapshot.count,receipt.added >= 0,receipt.added <= receipt.total,
+                  receipt.existing >= 0,receipt.existing <= receipt.total-receipt.added,
+                  receipt.retained == receipt.total-receipt.added-receipt.existing,
+                  (bundle.hasData ? receipt.personal?.matches(bundle) == true : receipt.personal == nil) else { throw SyncProblem.rejected }
             localMergeNote = "新增 \(receipt.added) 条，已存在 \(receipt.existing) 条，保留服务器版本 \(receipt.retained) 条。本机原件保留。"+(receipt.personal.map{" "+$0.message} ?? "")
             mergingLocal = false
             await refresh()
@@ -285,7 +277,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
                 let page = try JSONDecoder().decode([Session].self,from:body)
                 for row in page {
-                    guard row.rev > cursor else { throw SyncProblem.rejected }
+                    guard row.validHistoryEvent,row.rev > cursor else { throw SyncProblem.rejected }
                     if upgrading,let previous = expected.removeValue(forKey:row.rev),previous != row { throw SyncProblem.historyChanged }
                     if (data[row.id]?.rev ?? -1) <= row.rev { data[row.id] = row }
                     cursor = row.rev
@@ -342,16 +334,20 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
                 guard status == 200 else { throw SyncProblem.rejected }
                 let received = try JSONDecoder().decode(Session.self,from:body)
-                guard received.id == sent.id,received.rev > 0 else { throw SyncProblem.rejected }
+                guard received.acknowledges(sent),
+                      !confirmedRows.contains(where:{$0.id != received.id && $0.rev == received.rev}) else { throw SyncProblem.rejected }
                 // Save the confirmed version without advancing the GET cursor:
                 // another device may have written intervening revisions.
-                confirmedRows.removeAll { $0.id == received.id }
-                confirmedRows.append(received)
                 let acknowledged = try Archive.Proof.read(response,revision:received.rev)
                 if let current = historyProof,current.cursor == acknowledged.cursor,current != acknowledged { throw SyncProblem.historyChanged }
-                if historyProof == nil || acknowledged.cursor >= (historyProof?.cursor ?? 0) { historyProof = acknowledged }
-                if let proof = historyProof { try Archive.saveProof(target,pinned,proof) }
-                if remember,let proof = historyProof { try Archive.write(target,pinned,confirmedRows,cursor:serverCursor,proof:proof) }
+                let nextProof = (historyProof?.cursor ?? 0) > acknowledged.cursor ? (historyProof ?? acknowledged) : acknowledged
+                var nextRows = confirmedRows.filter { $0.id != received.id }
+                nextRows.append(received)
+                try Archive.saveProof(target,pinned,nextProof)
+                if remember { try Archive.write(target,pinned,nextRows,cursor:serverCursor,proof:nextProof) }
+                // Publish only after the receipt, checkpoint and durable cache agree.
+                confirmedRows = nextRows
+                historyProof = nextProof
                 pendingRows = try PendingJournal.update(queueScope) { queue in
                     if let index = queue.firstIndex(where:{$0.id == sent.id}) {
                         if queue[index] == sent { queue.remove(at:index) }

@@ -4,6 +4,7 @@
 
 ## 首先阅读
 
+0. [FINAL_HANDOFF.md](FINAL_HANDOFF.md)：当前开发会话最终交接、运行命令、外部验收和恢复门槛。
 1. [AI_HANDOFF.md](AI_HANDOFF.md)：当前任务状态、接手步骤、验证命令与注意事项。
 2. [NEXT_WORK_PLAN.md](NEXT_WORK_PLAN.md)：用户批准的多维开发路线及候选范围。
 3. [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)：按时间记录已实施工作、测试和阻塞。

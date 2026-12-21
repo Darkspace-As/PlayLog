@@ -36,7 +36,11 @@ enum Archive {
         let empty = Cache(host:host,identity:identity,rows:[],cursor:0,proof:nil)
         guard valid(identity),let data = try? Data(contentsOf:url(identity)),
               let cache = try? JSONDecoder().decode(Cache.self,from:data),
-              cache.host == host,cache.identity == identity else { return empty }
+              cache.host == host,cache.identity == identity,cache.cursor >= 0,
+              cache.proof?.valid != false,
+              cache.rows.allSatisfy(\.validHistoryEvent),
+              Set(cache.rows.map(\.id)).count == cache.rows.count,
+              Set(cache.rows.map(\.rev)).count == cache.rows.count else { return empty }
         return cache
     }
     static func write(_ host: String,_ identity: String,_ rows: [Session],cursor:Int,proof:Proof) throws {
@@ -111,8 +115,11 @@ enum LocalJournal {
     static let url = URL.applicationSupportDirectory.appending(path:"playlog-local.json")
 
     static func read() throws -> [Session] {
-        do { return try JSONDecoder().decode([Session].self,from:Data(contentsOf:url)) }
-        catch CocoaError.fileReadNoSuchFile { return [] }
+        do {
+            let rows = try JSONDecoder().decode([Session].self,from:Data(contentsOf:url))
+            guard Set(rows.map(\.id)).count == rows.count else { throw SyncProblem.rejected }
+            return rows
+        } catch CocoaError.fileReadNoSuchFile { return [] }
     }
 
     static func save(_ changes: [Session]) throws -> [Session] {
@@ -137,8 +144,11 @@ enum LocalJournal {
 enum PendingJournal {
     static let url = URL.applicationSupportDirectory.appending(path:"playlog-outbox.json")
     private static func all() throws -> [String:[Session]] {
-        do { return try JSONDecoder().decode([String:[Session]].self,from:Data(contentsOf:url)) }
-        catch CocoaError.fileReadNoSuchFile { return [:] }
+        do {
+            let queues = try JSONDecoder().decode([String:[Session]].self,from:Data(contentsOf:url))
+            guard queues.values.allSatisfy({ Set($0.map(\.id)).count == $0.count }) else { throw SyncProblem.rejected }
+            return queues
+        } catch CocoaError.fileReadNoSuchFile { return [:] }
     }
     static func read(_ host:String) throws -> [Session] { try all()[host] ?? [] }
     static func otherCount(host:String,scope:String) throws -> Int {

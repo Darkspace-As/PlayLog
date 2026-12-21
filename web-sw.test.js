@@ -1,7 +1,7 @@
 // Service worker cache generation and failure injection; not browser installation.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
 const handlers={},deleted=[],opened=[],cached=[],installed=[]
-let networkFail=false,openFail=false,matchFail=false,missing=false,installFail=false,networkCalls=0,rootVersion='v24'
+let networkFail=false,openFail=false,matchFail=false,missing=false,installFail=false,networkCalls=0,rootVersion='v25'
 const response={ok:true,redirected:false,clone:()=>({text:async()=>'<html data-shell="'+rootVersion+'">'}),body:'fresh'},offline={body:'cached'},error={type:'error'}
 const cache={
  async put(req,res){cached.push([req,res])},
@@ -10,7 +10,7 @@ const cache={
 }
 const env={URL,Request,Response:{error:()=>error},self:{location:{origin:'https://playlog.test'},addEventListener:(name,handler)=>{handlers[name]=handler}},
  caches:{open:async key=>{opened.push(key);if(openFail)throw Error('storage unavailable');return cache},
-  keys:async()=>['playlog-shell-v23','unrelated','playlog-shell-v24'],delete:async key=>{deleted.push(key)},
+  keys:async()=>['playlog-shell-v23','playlog-shell-v24','unrelated','playlog-shell-v25'],delete:async key=>{deleted.push(key)},
   match:async()=>{throw Error('unscoped cache lookup')}
  },
  fetch:async()=>{networkCalls++;if(networkFail)throw Error('offline');return response}
@@ -23,31 +23,31 @@ function request(path,extra={}){
 }
 const lifecycle=name=>new Promise((resolve,reject)=>handlers[name]({waitUntil:p=>p.then(resolve,reject)}))
 ;(async()=>{
- rootVersion='v25'
+ rootVersion='v26'
  await assert.rejects(lifecycle('install'),/generation mismatch/)
  assert.equal(cached.length,0);assert.equal(installed.length,0)
- rootVersion='v24';installFail=true
+ rootVersion='v25';installFail=true
  await assert.rejects(lifecycle('install'),/asset unavailable/)
  assert.equal(cached.length,0)
  installFail=false;await lifecycle('install')
- assert(['/app.js','/core.js','/sync.js','/profile.js','/personal.js','/pages.js','/style.css'].every(path=>installed.includes(path+'?shell=v24')))
+ assert(['/app.js','/core.js','/sync.js','/profile.js','/personal.js','/pages.js','/style.css'].every(path=>installed.includes(path+'?shell=v25')))
  assert.deepEqual(cached,[['/',response]])
  await lifecycle('activate')
- assert.deepEqual(deleted,['playlog-shell-v23'])
+ assert.deepEqual(deleted,['playlog-shell-v23','playlog-shell-v24'])
  const before=networkCalls
- for(const [path,extra] of [['/events?after=0',{}],['/archive/info',{}],['/app.js?x=1',{}],['/app.js',{}],['/app.js?shell=v23',{}],['/app.js?shell=v24',{method:'POST'}],['/app.js?shell=v24',{headers:{has:k=>k==='Authorization'}}],['https://foreign.test/app.js?shell=v24',{}]])assert.equal(request(path,extra),undefined)
+ for(const [path,extra] of [['/events?after=0',{}],['/archive/info',{}],['/app.js?x=1',{}],['/app.js',{}],['/app.js?shell=v24',{}],['/app.js?shell=v25',{method:'POST'}],['/app.js?shell=v25',{headers:{has:k=>k==='Authorization'}}],['https://foreign.test/app.js?shell=v25',{}]])assert.equal(request(path,extra),undefined)
  assert.equal(await request('/'),offline)
- assert.equal(await request('/app.js?shell=v24'),offline)
+ assert.equal(await request('/app.js?shell=v25'),offline)
  assert.equal(networkCalls,before,'a cached generation must not refresh on navigation')
- assert.equal(opened.at(-1),'playlog-shell-v24')
+ assert.equal(opened.at(-1),'playlog-shell-v25')
  missing=true
- assert.equal(await request('/app.js?shell=v24'),response)
+ assert.equal(await request('/app.js?shell=v25'),response)
  assert.equal(cached.length,1,'a network fallback cannot mutate the installed generation')
- matchFail=true;assert.equal(await request('/style.css?shell=v24'),response)
- openFail=true;assert.equal(await request('/app.js?shell=v24'),response)
- networkFail=true;assert.equal(await request('/app.js?shell=v24'),error)
+ matchFail=true;assert.equal(await request('/style.css?shell=v25'),response)
+ openFail=true;assert.equal(await request('/app.js?shell=v25'),response)
+ networkFail=true;assert.equal(await request('/app.js?shell=v25'),error)
  openFail=false;matchFail=false;missing=false
- assert.equal(await request('/app.js?shell=v24'),offline)
+ assert.equal(await request('/app.js?shell=v25'),offline)
  assert.equal(cached.length,1)
  // An old HTML shell loading the unversioned new app must stop before touching storage.
  const main={},add={}

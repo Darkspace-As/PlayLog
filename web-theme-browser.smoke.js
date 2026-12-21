@@ -2,6 +2,8 @@
 // Run: python verify_source.py --browser (isolated exact static shell registry).
 const assert=require('node:assert/strict')
 const {chromium}=require('playwright')
+const fs=require('node:fs')
+const {setTimeout:delay}=require('node:timers/promises')
 const origin=new URL(process.env.PLAYLOG_TEST_URL||'http://127.0.0.1:8788').origin
 assert(['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname),'Use an isolated loopback static server, never a real deployment')
 const layouts=['journal','arena','focus','stream','cinema','studio']
@@ -70,8 +72,48 @@ async function runOfflineShell(browser){
   console.log('PASS: real Service Worker install/control, offline shell reload and durable local record')
  }finally{await context.close()}
 }
+// The isolated fixture changes generations without touching private API or a
+// deployment. Existing controlled pages must retain their generation until closed.
+async function runGenerationUpgrade(browser){
+ const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'allow'})
+ try{
+  await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort())
+  let page=await context.newPage()
+  await page.goto(origin+'/');await page.locator('#emptyAdd').waitFor()
+  await page.waitForFunction(async()=>!!(await navigator.serviceWorker.getRegistration())?.active)
+  await page.reload();await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+  await page.locator('#emptyAdd').click()
+  await page.locator('dialog input[name="title"]').fill('Upgrade shell fixture')
+  await page.locator('dialog button.primary').click()
+  await page.locator('.sessionRow').filter({hasText:'Upgrade shell fixture'}).waitFor()
+  const raw=await page.evaluate(()=>localStorage.playlogLocal)
+  const before=await page.locator('html').getAttribute('data-shell')
+  const after='v'+(Number(before.slice(1))+1)
+  assert.equal(await page.evaluate(async()=> (await fetch('/__playlog_fixture_advance',{method:'POST'})).status),200)
+  await page.evaluate(async()=>{await (await navigator.serviceWorker.getRegistration()).update()})
+  await page.waitForFunction(async()=>!!(await navigator.serviceWorker.getRegistration())?.waiting)
+  assert.equal(await page.locator('html').getAttribute('data-shell'),before)
+  assert.equal(await page.evaluate(()=>localStorage.playlogLocal),raw)
+  assert(await page.evaluate(async version=>(await caches.keys()).includes('playlog-shell-'+version),before))
+  // Closing all controlled pages permits the normal activation lifecycle.
+  await page.close()
+  let advanced=false
+  for(let i=0;i<12;i++){
+   await delay(250)
+   page=await context.newPage();await page.goto(origin+'/')
+   if(await page.locator('html').getAttribute('data-shell')===after){advanced=true;break}
+   await page.close()
+  }
+  assert(advanced,'new shell did not activate after closing old clients')
+  await page.locator('.sessionRow').filter({hasText:'Upgrade shell fixture'}).waitFor()
+  await page.waitForFunction(async version=>{const keys=await caches.keys();return !!navigator.serviceWorker.controller&&keys.includes('playlog-shell-'+version)&&!keys.includes('playlog-shell-v'+(Number(version.slice(1))-1))},after)
+  assert.equal(await page.evaluate(()=>localStorage.playlogLocal),raw)
+  console.log('PASS: synthetic next-generation SW waiting, activation and local record preservation')
+ }finally{await context.close()}
+}
 async function run(){
- const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']})
+ const installed=chromium.executablePath()
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||(fs.existsSync(installed)?installed:'/usr/bin/chromium'),headless:true,args:['--no-sandbox']})
  try{
   for(const width of [320,390,1120]){
    const context=await browser.newContext({viewport:{width,height:860},colorScheme:'light',serviceWorkers:'block'})
@@ -202,6 +244,7 @@ async function run(){
   }
   await runContention(browser)
   await runOfflineShell(browser)
+  await runGenerationUpgrade(browser)
  }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1})

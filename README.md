@@ -333,3 +333,8 @@ iOS 与网页在「今天 → 游玩统计」切换近 7、30、90 个自然日�
 
 - PWA v24 通过静态资源精确代次 URL、完整预缓存、缓存优先和更新守卫降低旧新资源不兼容；不要清除站点数据。部署时完整更新同一提交并关闭旧网页后联网重开。旧 worker 和实际 Safari/Chromium 升级尚未通过实测。
 - `python verify_source.py --recorder --integration`：源码回归 + 独立 Linux 进程 + 真实回环 HTTP/SQLite、两独立 Web VM 与桌面待传队列、在线快照/隔离恢复演练。无真实账户数据，不等于真实浏览器或跨设备 TLS 验收。需可用 Chromium 执行 `--browser`；新脚本含离线 PWA 重载用例。[日志](DEVELOPMENT_LOG.md) · [交接](AI_HANDOFF.md) · [验收](RELEASE_CHECKLIST.md)。
+
+
+### 最终收尾与接手（2026-12-22）
+
+[最终交接与验收指南 FINAL_HANDOFF.md](FINAL_HANDOFF.md) 是结束本次开发会话后的入口：包括完整验证命令、未通过外部环境门槛、升级回退及下一位 AI 的执行顺序。Web 壳 v25；一年统计从重复排序改为一次区间合并，已验证一万条合成记录的结果等价。iOS Session / 同步和导入回执源码强化，工程清单已核对；未获得 Swift/Xcode 编译证据。运行 `python verify_source.py --recorder --integration --performance`；真实浏览器需另加 `--browser`，Swift CLI 契约需 `--swift-contract`。不表示已发布、签名或全平台验收完成。

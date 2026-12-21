@@ -3,6 +3,7 @@ import argparse
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -16,11 +17,29 @@ def check(args,env=None,timeout=120):
 def browser():
     # Serve only static fixture assets, not a production server or private API.
     import web_shell
+    # Advance only in this throwaway fixture, once, to a synthetic following
+    # generation. The production registry is never mutated.
+    current=web_shell.SHELL_VERSION
+    following='v'+str(int(current[1:])+1)
     class FixtureShell(BaseHTTPRequestHandler):
+        generation=current
+        def do_POST(self):
+            if self.path!='/__playlog_fixture_advance' or type(self).generation!=current:
+                return self.send_error(404)
+            type(self).generation=following
+            self.send_response(200)
+            self.send_header('Content-Length','0')
+            self.end_headers()
         def do_GET(self):
-            result=web_shell.asset(self.path)
+            path=self.path
+            if type(self).generation==following:
+                if path.endswith('?shell='+current):return self.send_error(404)
+                path=path.removesuffix('?shell='+following)+'?shell='+current if path.endswith('?shell='+following) else path
+            result=web_shell.asset(path)
             if result is None:return self.send_error(404)
             data,mime=result
+            if type(self).generation==following and path.split('?')[0] in ('/','/sw.js','/app.js','/manifest.webmanifest'):
+                data=data.replace(current.encode(),following.encode())
             self.send_response(200)
             self.send_header('Content-Type',mime)
             self.send_header('Cache-Control','no-store')
@@ -39,6 +58,8 @@ def main():
     options=argparse.ArgumentParser(description=__doc__)
     options.add_argument('--recorder',action='store_true',help='Linux isolated real process smoke (requires psutil)')
     options.add_argument('--integration',action='store_true',help='actual HTTP, independent Web VM clients, recorder queue and isolated backup restore')
+    options.add_argument('--performance',action='store_true',help='synthetic 10,000-event CPU benchmark (no timing pass threshold)')
+    options.add_argument('--swift-contract',action='store_true',help='Foundation-only receipt contract, requires swift CLI; no app build')
     options.add_argument('--browser',action='store_true',help='isolated Playwright/Chromium smoke; requires installed browser')
     opts=options.parse_args()
     check([sys.executable,'-m','unittest','discover','-p','test*.py'])
@@ -48,11 +69,21 @@ def main():
     for script in sorted((ROOT/'web').glob('*.js')):check(['node','--check',str(script.relative_to(ROOT))])
     check(['node','--check','web-theme-browser.smoke.js'])
     check(['node','--check','web-r5-integration.js'])
+    check(['node','--check','web-stats-benchmark.js'])
     print(f'PASS: Python, {len(scripts)} Node scripts, DST, JavaScript syntax',flush=True)
     if opts.recorder:check([sys.executable,'recorder_smoke.py'],timeout=60)
     else:print('SKIP: real process smoke (opt in with --recorder)')
     if opts.integration:check([sys.executable,'r5_integration.py'],timeout=150)
     else:print('SKIP: loopback HTTP recovery rehearsal (opt in with --integration)')
+    if opts.performance:check(['node','web-stats-benchmark.js'],env={**os.environ,'TZ':'UTC'})
+    else:print('SKIP: synthetic CPU benchmark (--performance)')
+    if opts.swift_contract:
+        swift=shutil.which('swift')
+        if not swift:raise OSError('swift CLI is unavailable; cannot execute Session contract')
+        source=(ROOT/'ios/Session.swift').read_text()+'\n'+(ROOT/'ios-session-contract.swift').read_text()
+        print('>>> swift - (Foundation-only contract; no application build)',flush=True)
+        subprocess.run([swift,'-'],input=source,text=True,cwd=ROOT,check=True,timeout=120)
+    else:print('SKIP: Swift Foundation-only contract (--swift-contract)')
     if opts.browser:browser()
     else:print('SKIP: real browser smoke (opt in with --browser)')
     print('Not a release or real-account / multi-device / iOS acceptance.',flush=True)

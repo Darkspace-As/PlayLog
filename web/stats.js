@@ -1,20 +1,36 @@
 function playable(x){
  return x&&!x.deleted&&x.kind!=='library'&&Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.start>=0&&x.end>x.start
 }
-function total(rows,a=0,b=Infinity){
- let end=a,sum=0
- for(let x of rows.filter(playable).sort((x,y)=>x.start-y.start)){
-  sum+=Math.max(0,Math.min(x.end,b)-Math.max(end,x.start))
-  end=Math.max(end,x.end)
+// Build the interval union once for a calendar or rolling report. Query each
+// local-day boundary against the sorted disjoint intervals rather than
+// re-filtering and sorting the entire history for every cell.
+function mergedPlayIntervals(rows){
+ const merged=[]
+ for(const x of rows.filter(playable).sort((a,b)=>a.start-b.start)){
+  const last=merged[merged.length-1]
+  if(last&&x.start<=last[1])last[1]=Math.max(last[1],x.end)
+  else merged.push([x.start,x.end])
+ }
+ return merged
+}
+function intervalSeconds(merged,a=0,b=Infinity){
+ if(!(b>a))return 0
+ let lo=0,hi=merged.length,sum=0
+ // First interval with end > a; intervals are sorted and non-overlapping.
+ while(lo<hi){const mid=Math.floor((lo+hi)/2);if(merged[mid][1]<=a)lo=mid+1;else hi=mid}
+ for(let i=lo;i<merged.length&&merged[i][0]<b;i++){
+  const [start,end]=merged[i];sum+=Math.min(end,b)-Math.max(start,a)
  }
  return sum
 }
+function total(rows,a=0,b=Infinity){return intervalSeconds(mergedPlayIntervals(rows),a,b)}
 // Calendar days, not fixed 86400-second buckets (DST and midnight aware).
 function todaySummary(rows,anchor=new Date()){
  const d=new Date(anchor);d.setHours(0,0,0,0);d.setDate(d.getDate()-6)
+ const merged=mergedPlayIntervals(rows)
  const days=Array.from({length:7},()=>{
   const day=new Date(d),a=+d/1000;d.setDate(d.getDate()+1)
-  return {day,seconds:total(rows,a,+d/1000)}
+  return {day,seconds:intervalSeconds(merged,a,+d/1000)}
  })
  return {days,today:days[6].seconds,seconds:days.reduce((sum,day)=>sum+day.seconds,0),active:days.filter(day=>day.seconds>0).length}
 }
@@ -55,15 +71,15 @@ function report(rows,year,month,identityRows=rows){
  const {start,stop}=calendarInterval(year,month)
  const a=start/1000,b=stop/1000
  const list=rows.filter(x=>playable(x)&&x.start<b&&x.end>a)
- const days=[]
+ const merged=mergedPlayIntervals(list),days=[]
  for(let d=new Date(start);d<stop;){
   const day=new Date(d)
   d.setDate(d.getDate()+1)
-  days.push({day,seconds:total(list,day/1000,d/1000)})
+  days.push({day,seconds:intervalSeconds(merged,day/1000,d/1000)})
  }
  const identity=gameIdentity(identityRows,currentGameGroups()),groups=identity.groups(list)
  const ranking=Array.from(groups,([id,g])=>({id,title:identity.title(g),platform:[...new Set(g.map(x=>x.platform))].join(" · "),seconds:total(g,a,b)})).sort((x,y)=>y.seconds-x.seconds)
- return {days,ranking,seconds:total(list,a,b),active:days.filter(x=>x.seconds).length}
+ return {days,ranking,seconds:intervalSeconds(merged,a,b),active:days.filter(x=>x.seconds).length}
 }
 let period='month',anchor=new Date()
 function analytics(list,context=list){
@@ -89,9 +105,10 @@ function rolling(rows,count,index=-1,source='',anchor=new Date(),identityRows=ro
  end.setDate(end.getDate()+1)
  const stamp=i=>new Date(end.getFullYear(),end.getMonth(),end.getDate()-count+i)/1000
  const active=rows.filter(x=>playable(x)&&(!source||x.platform===source))
+ const merged=mergedPlayIntervals(active)
  const bars=Array.from({length:count/width},(_,i)=>{
   const a=stamp(i*width),b=stamp((i+1)*width)
-  return {a,b,seconds:total(active,a,b)}
+  return {a,b,seconds:intervalSeconds(merged,a,b)}
  })
  const selected=bars[index]
  const a=selected?selected.a:stamp(0),b=selected?selected.b:stamp(count)
@@ -99,8 +116,8 @@ function rolling(rows,count,index=-1,source='',anchor=new Date(),identityRows=ro
  const identity=gameIdentity(identityRows,currentGameGroups()),groups=identity.groups(sessions)
  const ranking=[...groups].map(([id,items])=>({id,title:identity.title(items),platform:[...new Set(items.map(x=>x.platform))].join(' · '),items,seconds:total(items)})).sort((l,r)=>r.seconds-l.seconds)
  let days=0
- for(let i=0;i<count;i++)if(total(sessions,stamp(i),stamp(i+1)))days++
- return {a,b,bars,days,ranking,seconds:total(sessions),sessions}
+ for(let i=0;i<count;i++)if(intervalSeconds(merged,Math.max(a,stamp(i)),Math.min(b,stamp(i+1))))days++
+ return {a,b,bars,days,ranking,seconds:intervalSeconds(merged,a,b),sessions}
 }
 function reportPanel(list,context=list){
  const r=rolling(list,windowDays,selectedBar,sourceFilter,new Date(),context)
