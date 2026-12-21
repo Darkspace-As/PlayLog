@@ -62,3 +62,9 @@
 - 本轮分阶段提交：[计划启动](https://github.com/Darkspace-As/PlayLog/commit/2ad0ae1430b3ad777a3822f1b3160ed548bc3b52)、[网络期限](https://github.com/Darkspace-As/PlayLog/commit/82ca7afcdff234fb605b4f12a86cd4cd4cb14eb0)、[档案恢复](https://github.com/Darkspace-As/PlayLog/commit/2cb24433f83bd55f75ac58b49e985ba113495e20)、[PWA 与全量回归](https://github.com/Darkspace-As/PlayLog/commit/f7a92a72f8f9a64f0c477c43c54a3707fa77a36c)。
 - 远端 Git 树中本轮最终提交的文件 blob SHA 与本地测试版本一致。main 仍为 `ea6b48c`；[PR #1](https://github.com/Darkspace-As/PlayLog/pull/1) 保持开放，未合并、未发行。
 - 本轮源码任务已完成；下一轮从上方后续计划开始，真实浏览器、设备与账号验收仍待具备条件。
+
+### 2026-12-21 23:38 CST — 新的全方位工作计划（规划阶段）
+
+- 已提交 [NEXT_WORK_PLAN.md](NEXT_WORK_PLAN.md)（[计划提交](https://github.com/Darkspace-As/PlayLog/commit/f3990660a3d6b8a3f240b6ba65a4fbb0e43b732e））；重新规划功能、五栏信息架构、UI/UX 设计系统、Web/iOS/服务端/桌面模块化、数据规范、测试与发布验收。
+- 下一步建议 R0–R2：基线审计、数据与同步保护、核心页面信息架构及 UI 规范；随后小步模块化与既有功能细化。新增功能候选 C01–C06 独立选型，未获确认不实施。
+- 本轮仅调整计划与日志，未修改产品代码、未重新运行测试、未 Build 或 Release；main 仍保持原样。
