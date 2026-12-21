@@ -15,10 +15,10 @@ class LoginTests(unittest.TestCase):
         return fields
 
     def test_replay(self):
-        with patch.object(login,'urlopen') as verify,patch.object(login,'steam_games',return_value=[dict(title='Test',platform='Steam',minutes=50)]):
+        with patch.object(login,'urlopen') as verify,patch.object(login,'steam_profile',return_value=None),patch.object(login,'steam_games',return_value=[dict(title='Test',platform='Steam',minutes=50)]):
             verify.return_value.__enter__.return_value.read.return_value=b'is_valid:true\n'
             query=urlencode(self.assertion())
-            self.assertEqual(login.finish(query)[0]['minutes'],50)
+            self.assertEqual(login.finish(query)['games'][0]['minutes'],50)
             with self.assertRaises(KeyError):login.finish(query)
 
     def test_wrong_origin(self):
@@ -39,7 +39,7 @@ class AttemptTests(unittest.TestCase):
         fields['openid.identity']=fields['openid.claimed_id']='https://steamcommunity.com/openid/id/76561198000000000'
         fields['openid.op_endpoint']=login.OP
         fields['openid.signed']='op_endpoint,identity,claimed_id,response_nonce,return_to,assoc_handle'
-        with patch.object(login,'urlopen') as verify,patch.object(login,'steam_games',return_value=[dict(title='Test',platform='Steam',minutes=50)]):
+        with patch.object(login,'urlopen') as verify,patch.object(login,'steam_profile',return_value=None),patch.object(login,'steam_games',return_value=[dict(title='Test',platform='Steam',minutes=50)]):
             verify.return_value.__enter__.return_value.read.return_value=b'is_valid:true\n'
             login.finish(urlencode(fields))
             self.assertEqual(login.outcome(token,'device-test')['state'],'processing')

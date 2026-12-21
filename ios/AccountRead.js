@@ -1,15 +1,16 @@
 // Executed only in an explicitly opened login sheet, on an approved account page.
-if (location.protocol !== 'https:' || !location.pathname.startsWith('/account')) throw Error('origin')
+if (location.protocol !== 'https:' || !(location.pathname==='/account'||location.pathname.startsWith('/account/'))) throw Error('origin')
 const games = new Map()
 const add = (title,id,image) => {
- if (typeof title !== 'string' || !title.trim()) return
- const appId=String(id || title.trim())
+ if (typeof title !== 'string' || !title.trim() || !['string','number'].includes(typeof id) || !/^[A-Za-z0-9_.:-]{1,200}$/.test(String(id))) throw Error('item identity')
+ const appId=String(id)
  let cover=''
  if(image && platform==='GOG'){
-  const url=new URL(image,location.href)
-  if(url.protocol==='https:' && url.hostname.endsWith('.gog-statics.com')) cover=url.href
+  try{const url=new URL(image,location.href);if(url.protocol==='https:' && url.hostname.endsWith('.gog-statics.com')&&!url.username&&!url.password) cover=url.href}catch{}
  }
- games.set(appId,{title:title.trim(),appId,cover})
+ const old=games.get(appId)
+ if(old&&old.title!==title.trim())throw Error('conflicting identity')
+ games.set(appId,{title:title.trim(),appId,cover:cover||old?.cover||''})
 }
 async function read(path){
  const response=await fetch(path,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store'})
@@ -17,11 +18,18 @@ async function read(path){
  return response.json()
 }
 if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
+ let total=null
+ const seenPages=new Set()
  for(let page=1;page<=200;page++){
   const data=await read('/account/getFilteredProducts?mediaType=1&page='+page)
-  if(!Array.isArray(data.products)||!Number.isInteger(Number(data.totalPages)))throw Error('format')
+  const pages=Number(data.totalPages)
+  if(!Array.isArray(data.products)||!Number.isInteger(pages)||pages<1||pages>200||(total!==null&&total!==pages))throw Error('format')
+  total=pages
+  const signature=JSON.stringify(data.products.map(g=>String(g.id)).sort())
+  if(seenPages.has(signature))throw Error('repeated page')
+  seenPages.add(signature)
   for(const game of data.products)add(game.title,game.id,game.image)
-  if(page>=Number(data.totalPages))break
+  if(page>=total)break
   if(page===200)throw Error('limit')
  }
 }else if(platform==='Epic' && ['accounts.epicgames.com','www.epicgames.com'].includes(location.hostname)){
@@ -36,7 +44,8 @@ if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
    for(const item of order.items||[])add(item.description||item.title,item.catalogItemId||item.offerId)
   }
   token=data.nextPageToken
-  if(!token)break
+  if(token==null||token==='')break
+  if(typeof token!=='string'||token.length>4096)throw Error('pagination')
   if(seen.has(token)||page===199)throw Error('pagination')
   seen.add(token)
  }

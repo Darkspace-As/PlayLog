@@ -34,7 +34,7 @@ struct LoginSheet: View {
     @State private var address = ""
 
     private var accountPage: Bool {
-        guard let url = browser.url,url.scheme == "https",let host = url.host,url.path.hasPrefix("/account") else { return false }
+        guard let url = browser.url,url.scheme == "https",let host = url.host,(url.path == "/account" || url.path.hasPrefix("/account/")) else { return false }
         return store == "Epic" ? ["accounts.epicgames.com","www.epicgames.com"].contains(host) : ["www.gog.com","gog.com"].contains(host)
     }
 
@@ -103,8 +103,8 @@ struct LoginSheet: View {
                 } else {
                     List {
                         Section {
-                            TextField("档案名称",text:$alias)
-                            Text("切换平台账号时，请使用不同档案名称。").font(.caption).foregroundStyle(.secondary)
+                            LabeledContent("同步到",value:alias)
+                            Text("请确认本次登录的是这个账号，再更新游戏库。").font(.caption).foregroundStyle(.secondary)
                             Button(selected.isEmpty ? "全选" : "取消全选") {
                                 selected = selected.isEmpty ? Set(items.map(\.id)) : []
                             }
@@ -147,6 +147,8 @@ struct LoginSheet: View {
 struct SteamLink: Decodable, Identifiable {
     let uid: String
     let synced, attempted, games, failed, automatic: Int
+    let name, avatar: String?
+    let profileChecked: Int?
     var id: String { uid }
 }
 
@@ -165,7 +167,17 @@ struct Accounts: View {
     @State private var loginAlias = "主账号"
 
     @MainActor func fetchImports() async {
-        guard let base else { imported = []; importError = false; return }
+        guard let base else {
+            do {
+                let local = try LocalJournal.read().filter { $0.kind == "library" && ["Epic","GOG"].contains($0.platform) }
+                let grouped = Dictionary(grouping:local) { [$0.platform,$0.account ?? "主账号"] }
+                imported = grouped.map { pair in
+                    ImportedLibrary(platform:pair.key[0],account:pair.key[1],source:"local",synced:0,games:pair.value.count)
+                }.sorted { ($0.platform+"|"+$0.account) < ($1.platform+"|"+$1.account) }
+                importError = false
+            } catch { importError = true }
+            return
+        }
         var request = URLRequest(url:base.appending(path:"library/sources"))
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         do {
@@ -182,16 +194,18 @@ struct Accounts: View {
             HStack {
                 Text(item.platform).font(.headline)
                 Spacer()
-                if item.source == "web-login" {
-                    Button("重新登录") { loginAlias = item.account; store = item.platform; show = true }
+                if item.source == "web-login" || item.source == "local" {
+                    Button("更新") { loginAlias = item.account; store = item.platform; show = true }
                         .font(.subheadline).buttonStyle(.borderless)
                 }
             }
             Text(item.account).font(.subheadline)
-            Text("\(item.games) 个条目 · "+(item.source == "heroic" ? "电脑游戏库" : "网页登录读取"))
+            Text("\(item.games) 个条目 · "+(item.source == "heroic" ? "电脑游戏库" : item.source == "local" ? "本机游戏库" : "网页登录读取"))
                 .font(.caption).foregroundStyle(.secondary)
-            Text("上次导入 "+Date(timeIntervalSince1970:Double(item.synced)).formatted())
-                .font(.caption).foregroundStyle(.secondary)
+            if item.synced > 0 {
+                Text("上次导入 "+Date(timeIntervalSince1970:Double(item.synced)).formatted())
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Text(item.source == "heroic" ? "在电脑端更新 · 非持续授权" : "需重新登录更新 · 非持续授权")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(.vertical,4)
@@ -230,7 +244,20 @@ struct Accounts: View {
     @ViewBuilder func linkedRow(_ link: SteamLink) -> some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
-                Text("Steam · "+String(link.uid.suffix(6))).bold()
+                Group {
+                    if let avatar = link.avatar, let url = URL(string:avatar), url.scheme == "https",
+                       ["avatars.akamai.steamstatic.com","avatars.cloudflare.steamstatic.com","avatars.steamstatic.com","cdn.akamai.steamstatic.com","cdn.cloudflare.steamstatic.com"].contains(url.host ?? "") {
+                        AsyncImage(url:url) { image in image.resizable().scaledToFill() } placeholder: {
+                            Image(systemName:"person.crop.circle.fill").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Image(systemName:"person.crop.circle.fill").foregroundStyle(.secondary)
+                    }
+                }.frame(width:42,height:42).clipShape(.rect(cornerRadius:12))
+                VStack(alignment:.leading,spacing:3) {
+                    Text(link.name ?? "Steam 账号").bold()
+                    Text("Steam · "+String(link.uid.suffix(6))).font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 if syncing.contains(link.uid) { ProgressView() }
                 Menu {
@@ -243,12 +270,17 @@ struct Accounts: View {
                 .disabled(syncing.contains(link.uid))
             }
             Text(link.uid).font(.caption.monospacedDigit()).textSelection(.enabled)
-            Text("\(link.games) 款游戏 · "+(link.automatic == 1 ? "每 6 小时同步" : "已暂停自动同步"))
+            Text((link.synced > 0 ? "\(link.games) 款游戏" : "游戏库暂不可读取")+" · "+(link.automatic == 1 ? "每 6 小时同步" : "已暂停自动同步"))
                 .font(.subheadline)
-            Text("上次成功 "+Date(timeIntervalSince1970:Double(link.synced)).formatted())
-                .font(.caption).foregroundStyle(.secondary)
+            if link.synced > 0 {
+                Text("上次成功 "+Date(timeIntervalSince1970:Double(link.synced)).formatted())
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if link.failed == 1 {
-                Text("最近同步失败，请检查游戏隐私设置或稍后重试。").font(.caption).foregroundStyle(.orange)
+                Text(link.synced > 0 ? "最近同步失败，已保留此前数据。" : "账号已连接。请检查游戏详情可见性，无需重新登录。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("重试同步") { Task { await manage(link,"refresh") } }
+                    .buttonStyle(.bordered).disabled(syncing.contains(link.uid))
             }
         }.padding(.vertical,5)
     }
@@ -288,10 +320,10 @@ struct Accounts: View {
             let result = try JSONDecoder().decode(LoginOutcome.self,from:data)
             switch result.state {
             case "success":
-                attempt = "";message = "Steam 已连接，正在同步 \(result.games ?? 0) 款游戏。"
+                attempt = "";message = result.games.map { "Steam 已连接，已读取 \($0) 款游戏。" } ?? "Steam 账号已连接。游戏库暂不可读取，可直接重试同步。"
                 await fetchLinks();await reload()
             case "expired","failed":
-                attempt = "";message = "登录或游戏读取未完成，请检查 Steam 隐私设置后重试。"
+                attempt = "";message = "登录未完成，请重新登录。"
             case "processing": message = "已完成登录，正在读取游戏库…"
             default: break
             }
@@ -331,7 +363,17 @@ struct Accounts: View {
                 ForEach(base == nil ? ["Epic","GOG"] : ["Steam","Epic","GOG"],id:\.self) { name in
                     Button {
                         if name == "Steam" { Task { await steam() } }
-                        else { loginAlias = "主账号"; store = name; show = true }
+                        else {
+                            Task {
+                                await fetchImports()
+                                guard !importError else { message = "暂时无法确认已有账号，请稍后再试。"; return }
+                                let used = Set(imported.filter { $0.platform == name }.map(\.account))
+                                var number = 1
+                                var candidate = "主账号"
+                                while used.contains(candidate) { number += 1; candidate = "账号 "+String(number) }
+                                loginAlias = candidate; store = name; show = true
+                            }
+                        }
                     } label: {
                         HStack(spacing:14) {
                             Text(String(name.prefix(1))).font(.title2.bold()).foregroundStyle(.white)
@@ -355,7 +397,7 @@ struct Accounts: View {
             if !message.isEmpty { Text(message) }
             if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
             Section("同步说明") {
-                Text("Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。只保存勾选的条目。")
+                Text("Epic 和 GOG 暂使用官方临时网页登录，关闭后不保留登录状态。每次更新请确认使用同一平台账号，只保存确认的游戏。")
             }
         }.navigationTitle("游戏账号").toolbar(.hidden,for:.tabBar)
         .task { await fetchLinks(); await fetchImports() }

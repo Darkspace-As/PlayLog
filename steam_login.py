@@ -2,7 +2,7 @@
 import os,re,secrets,time,threading
 from urllib.parse import urlencode,urlsplit,parse_qsl
 from urllib.request import urlopen
-from library_sync import steam_games,records
+from library_sync import steam_games,steam_profile,records
 
 OP='https://steamcommunity.com/openid/login'
 NS='http://specs.openid.net/auth/2.0'
@@ -73,6 +73,23 @@ def verify_assertion(p,pairs,expiry,callback,check):
     fields['openid.mode']='check_authentication'
     with urlopen(OP,urlencode(fields).encode(),timeout=12) as res:
         if b'is_valid:true' not in res.read(8192).splitlines(): raise ValueError()
-    batch=records(steam_games(uid[1],os.environ['STEAM_WEB_KEY']),uid[1])
-    if check is not None and not check():raise ValueError('device revoked')
-    return batch
+    account=read_account(uid[1])
+    if expiry<time.monotonic() or (check is not None and not check()):raise ValueError('device revoked or login expired')
+    return dict(account,uid=uid[1],check=check,expiry=expiry)
+
+def read_account(uid):
+    """Identity and library availability are separate; preserve missing vs empty."""
+    key=os.getenv('STEAM_WEB_KEY','')
+    batch=None
+    profile=None
+    if key:
+        try:
+            candidate=records(steam_games(uid,key),uid)
+            if candidate and all(x['platform']=='Steam' and x['account']==uid for x in candidate):batch=candidate
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            pass
+        try:
+            profile=steam_profile(uid,key)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            pass
+    return dict(games=batch,profile=profile)

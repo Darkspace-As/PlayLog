@@ -79,3 +79,5 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 .liveGame{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line)}
 .liveGame .art{width:73px;height:43px;flex:none}.liveGame div{min-width:0;flex:1}.liveGame strong{overflow-wrap:anywhere}.liveGame em{font-style:normal;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
 .recorderDevice{padding:12px 0;border-bottom:1px solid var(--line)}.recorderDevice:last-child{border:0}.recorderDevice>small{display:block;margin:5px 0 8px}.recorderState{float:right;color:var(--soft);font-size:13px}.recorderState.playing,.recorderState.idle{color:var(--accent)}
+
+.steamIdentity{display:flex;gap:12px;align-items:center}.steamIdentity small{display:block;margin-top:3px;color:var(--soft)}.steamAvatar{width:42px;height:42px;border-radius:12px;object-fit:cover}

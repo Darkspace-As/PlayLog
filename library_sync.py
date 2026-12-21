@@ -39,6 +39,27 @@ def steam_games(user,key):
                            steamLastPlayed=number(g.get('rtime_last_played'),min(4102444800,int(time.time())+300),1)))
     return result
 
+def steam_profile(user,key):
+    """Optional public profile from Steam; never a prerequisite for library sync."""
+    if not re.fullmatch('[0-9]{17}',user) or not key: raise ValueError()
+    args=urlencode(dict(key=key,steamids=user))
+    with urlopen('https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?'+args,timeout=8) as response:
+        body=response.read(65537)
+    if len(body)>65536:raise ValueError()
+    root=json.loads(body)
+    players=root.get('response',{}).get('players',[])
+    if not isinstance(players,list) or len(players)!=1 or players[0].get('steamid')!=user:raise ValueError()
+    player=players[0]
+    name=player.get('personaname')
+    avatar=player.get('avatarfull')
+    if not isinstance(name,str) or not name.strip(): raise ValueError()
+    # Permit only Steam's public image hosts, not arbitrary profile URLs.
+    if not isinstance(avatar,str) or len(avatar)>1024:avatar=''
+    parts=urlsplit(avatar)
+    if (parts.scheme!='https' or parts.netloc not in ('avatars.akamai.steamstatic.com','avatars.cloudflare.steamstatic.com','avatars.steamstatic.com','cdn.akamai.steamstatic.com','cdn.cloudflare.steamstatic.com') or parts.query or parts.fragment):
+        avatar=''
+    return dict(name=name.strip()[:128],avatar=avatar)
+
 def records(games,alias):
     results={}
     for g in games:

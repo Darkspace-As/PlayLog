@@ -478,6 +478,13 @@ async function showLibrarySources(){
   host.innerHTML=sources.map(a=>'<div class="steamAccount"><strong>'+esc(a.platform)+' · '+esc(a.account)+'</strong><p>'+Number(a.games)+' 个条目 · '+(a.source==='heroic'?'电脑游戏库':'网页登录读取')+'<br>上次导入 '+esc(local(a.synced).replace('T',' '))+'<br>非持续授权 · '+(a.source==='heroic'?'在电脑端更新':'在 iPhone 重新登录更新')+'</p></div>').join('')
  }catch{if(key===localStorage.key&&host===$('#librarySources'))host.textContent='暂未确认最新导入状态，可刷新重试。'}
 }
+function steamAccountCard(a){
+ const ready=Number(a.synced)>0
+ let avatar=''
+ try{const u=new URL(a.avatar);if(u.protocol==='https:'&&['avatars.akamai.steamstatic.com','avatars.cloudflare.steamstatic.com','avatars.steamstatic.com','cdn.akamai.steamstatic.com','cdn.cloudflare.steamstatic.com'].includes(u.host)&&!u.username&&!u.password)avatar='<img class="steamAvatar" src="'+esc(u.href)+'" alt="" referrerpolicy="no-referrer">'}catch{}
+ return '<div class="steamAccount"><div class="steamIdentity">'+avatar+'<div><strong>'+esc(a.name||'Steam 账号')+'</strong><small>Steam · '+esc(a.uid.slice(-6))+'</small></div></div><p>'+(ready?Number(a.games)+' 款游戏':'游戏库暂不可读取')+' · '+(a.automatic?'每 6 小时同步':'自动同步已暂停')+(ready?'<br>上次成功 '+esc(local(a.synced).replace('T',' ')):'')+(a.failed?(ready?'<br>最近同步失败，已保留原档案':'<br>账号已连接，无需重新登录。请检查 Steam 游戏隐私。'):'')+'</p>'+
+   [['refresh',a.failed?'重试同步':'立即同步'],a.automatic?['pause','暂停']:['resume','恢复'],['unlink','解绑']].map(([verb,label])=>'<button data-steam="'+esc(a.uid)+'/'+verb+'">'+label+'</button>').join(' ')+'</div>'
+}
 async function showAccounts(){
  showLibrarySources()
  const host=$('#steamLinks')
@@ -487,14 +494,13 @@ async function showAccounts(){
   if(sessionStorage.steamAttempt){
    try{
     const outcome=await steamAPI('status?attempt='+encodeURIComponent(sessionStorage.steamAttempt))
-    if(outcome.state==='success'){loginNote='Steam 已连接 · '+Number(outcome.games)+' 款游戏';delete sessionStorage.steamAttempt;sync()}
+    if(outcome.state==='success'){loginNote=outcome.games==null?'Steam 已连接 · 游戏库暂不可读取，可直接同步':'Steam 已连接 · '+Number(outcome.games)+' 款游戏';delete sessionStorage.steamAttempt;sync()}
     else if(['failed','expired'].includes(outcome.state)){loginNote='登录未完成，请重新登录。';delete sessionStorage.steamAttempt}
     else loginNote='等待登录完成'
    }catch{loginNote='登录状态暂不可读取，可重新登录。'}
   }
   const links=await steamAPI('accounts')
-  host.innerHTML=(loginNote?'<p>'+esc(loginNote)+'</p>':'')+links.map(a=>'<div class="steamAccount"><strong>Steam · '+esc(a.uid)+'</strong><p>'+Number(a.games)+' 款游戏 · '+(a.automatic?'每 6 小时同步':'自动同步已暂停')+'<br>上次成功 '+local(a.synced).replace('T',' ')+(a.failed?'<br>最近同步失败，已保留原档案':'')+'</p>'+
-   [['refresh','立即同步'],a.automatic?['pause','暂停']:['resume','恢复'],['unlink','解绑']].map(([verb,label])=>'<button data-steam="'+esc(a.uid)+'/'+verb+'">'+label+'</button>').join(' ')+'</div>').join('')
+  host.innerHTML=(loginNote?'<p>'+esc(loginNote)+'</p>':'')+links.map(steamAccountCard).join('')
  }catch(e){host.textContent=e.message}
 }
 document.addEventListener('click',async event=>{

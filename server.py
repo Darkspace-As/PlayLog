@@ -20,6 +20,8 @@ with sqlite3.connect(DB) as db:
     db.execute("""CREATE TABLE IF NOT EXISTS linked_steam(
         uid TEXT PRIMARY KEY, generation TEXT, synced INTEGER, attempted INTEGER,
         games INTEGER, failed INTEGER, automatic INTEGER DEFAULT 1)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS steam_profiles(
+        uid TEXT PRIMARY KEY, name TEXT NOT NULL, avatar TEXT NOT NULL, checked INTEGER NOT NULL)""")
     db.execute("CREATE INDEX IF NOT EXISTS history ON events(id,seq)")
     db.execute("CREATE TABLE IF NOT EXISTS archive_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
     db.execute("INSERT OR IGNORE INTO archive_meta VALUES('id',?)",(secrets.token_hex(16),))
@@ -192,26 +194,46 @@ def steam_activity(appid=None):
 
 refresh_lock = threading.Lock()
 
-def link_steam(batch):
-    uid=batch[0]['account']
-    if not re.fullmatch('[0-9]{17}',uid): raise ValueError()
+def save_steam_profile(c,uid,profile,stamp):
+    if profile:
+        c.execute("""insert into steam_profiles values(?,?,?,?)
+                     on conflict(uid) do update set name=excluded.name,avatar=excluded.avatar,checked=excluded.checked""",
+                  (uid,profile['name'],profile['avatar'],stamp))
+
+def link_steam(batch,uid=None,profile=None,check=None,expiry=None):
+    uid=uid or (batch[0]['account'] if batch else '')
+    if not re.fullmatch('[0-9]{17}',uid) or (batch and any(x['account']!=uid or x['platform']!='Steam' for x in batch)): raise ValueError()
     stamp=int(time.time())
     with sqlite3.connect(DB,timeout=15) as c:
         c.execute('BEGIN IMMEDIATE')
-        changed=write_games(c,batch)
-        replace_steam_activity(c,uid,batch)
-        c.execute("""insert into linked_steam(uid,generation,synced,attempted,games,failed)
-                     values(?,?,?,?,?,0) on conflict(uid) do update set
-                     generation=excluded.generation,synced=excluded.synced,
-                     attempted=excluded.attempted,games=excluded.games,failed=0""",
-                  (uid,secrets.token_hex(16),stamp,stamp,len(batch)))
+        if (expiry is not None and expiry<time.monotonic()) or (check is not None and not check()):
+            raise ValueError('login no longer valid')
+        if batch:
+            changed=write_games(c,batch)
+            replace_steam_activity(c,uid,batch)
+            c.execute("""insert into linked_steam(uid,generation,synced,attempted,games,failed)
+                         values(?,?,?,?,?,0) on conflict(uid) do update set
+                         generation=excluded.generation,synced=excluded.synced,
+                         attempted=excluded.attempted,games=excluded.games,failed=0""",
+                      (uid,secrets.token_hex(16),stamp,stamp,len(batch)))
+        else:
+            changed=0
+            # A verified identity is connected even when Steam hides the library.
+            # A failed re-login must not overwrite a successful snapshot.
+            c.execute("""insert into linked_steam(uid,generation,synced,attempted,games,failed)
+                         values(?,?,0,?,0,1) on conflict(uid) do update set
+                         generation=excluded.generation,attempted=excluded.attempted,failed=1""",
+                      (uid,secrets.token_hex(16),stamp))
+        save_steam_profile(c,uid,profile,stamp)
         return changed
 
 def accounts():
     with sqlite3.connect(DB) as c:
         c.row_factory=sqlite3.Row
         return [dict(row) for row in c.execute(
-            'select uid,synced,attempted,games,failed,automatic from linked_steam order by uid')]
+            """select a.uid,a.synced,a.attempted,a.games,a.failed,a.automatic,
+                      p.name,p.avatar,p.checked as profileChecked
+               from linked_steam a left join steam_profiles p on p.uid=a.uid order by a.uid""")]
 
 def refresh_steam(uid,scheduled=False):
     with refresh_lock:
@@ -220,15 +242,18 @@ def refresh_steam(uid,scheduled=False):
             if not old: return 404
             if scheduled and (not old[1] or old[2]+21600>time.time()): return 204
             try:
-                raw=steam_login.steam_games(uid,os.environ['STEAM_WEB_KEY'])
-                batch=steam_login.records(raw,uid)
-                if not batch: raise ValueError()
+                result=steam_login.read_account(uid)
+                batch=result['games']
                 c.execute('BEGIN IMMEDIATE')
                 current=c.execute('select generation,automatic from linked_steam where uid=?',(uid,)).fetchone()
                 if not current or current[0]!=old[0] or (scheduled and not current[1]): return 409
+                stamp=int(time.time())
+                save_steam_profile(c,uid,result['profile'],stamp)
+                if not batch:
+                    c.execute('update linked_steam set attempted=?,failed=1 where uid=?',(stamp,uid))
+                    return 502
                 write_games(c,batch)
                 replace_steam_activity(c,uid,batch)
-                stamp=int(time.time())
                 c.execute('update linked_steam set attempted=?,synced=?,failed=0,games=? where uid=?',
                           (stamp,stamp,len(batch),uid))
                 return 200
@@ -346,9 +371,9 @@ class API(BaseHTTPRequestHandler):
     def log_request(self,code="-",size="-"):
         self.log_message("%s %s %s",self.command,self.path.split("?")[0],code)
 
-    def login_result(self,ok,games=0):
+    def login_result(self,ok,games=None):
         heading='Steam 连接成功' if ok else 'Steam 登录未完成'
-        description=f'已读取 {games} 款游戏，可以返回 PlayLog。' if ok else '请返回 PlayLog，检查游戏隐私设置后重试。原有档案已保留。'
+        description=(f'已读取 {games} 款游戏，可以返回 PlayLog。' if games is not None else '账号已连接。游戏库暂不可读取，返回 PlayLog 后可直接重试，无需重新登录。') if ok else '请返回 PlayLog 后重新登录。原有档案已保留。'
         body=f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{heading}</title><style>body{{font:16px system-ui;margin:10vh auto;padding:24px;max-width:420px;color:#17272e;background:#eef5f5}}a{{display:inline-block;background:#137779;color:white;padding:13px 20px;border-radius:13px;text-decoration:none}}</style><h1>{heading}</h1><p>{description}</p><a href="/">返回 PlayLog 网页</a><p>手机 App 用户可关闭此网页。</p></html>'
         return self.reply(200 if ok else 400,body.encode(),'text/html; charset=utf-8')
 
@@ -356,17 +381,19 @@ class API(BaseHTTPRequestHandler):
         if self.path.startswith('/steam/return?'):
             query=self.path.split('?',1)[1]
             try:
-                batch=steam_login.finish(query)
+                result=steam_login.finish(query)
             except Exception:
                 return self.login_result(False)
             token=parse_qs(query)['state'][0]
             try:
-                count=link_steam(batch)
+                batch=result["games"]
+                count=link_steam(batch,uid=result["uid"],profile=result["profile"],check=result["check"],expiry=result["expiry"])
             except Exception:
                 steam_login.complete(token,'failed')
                 return self.login_result(False)
-            steam_login.complete(token,'success',games=len(batch),changed=count)
-            return self.login_result(True,len(batch))
+            games=len(batch) if batch is not None else None
+            steam_login.complete(token,'success',games=games,libraryAvailable=batch is not None,changed=count)
+            return self.login_result(True,games)
 
         files={'/theme.js':('theme.js','text/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/app-icon.svg':('app-icon.svg','image/svg+xml'),'/discover.js':('discover.js','text/javascript'),'/identity.js':('identity.js','text/javascript'),'/icons.js':('icons.js','text/javascript'),'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
         if self.path in files:
@@ -472,6 +499,7 @@ class API(BaseHTTPRequestHandler):
                 if verb=='unlink':
                     result=c.execute('delete from linked_steam where uid=?',(uid,))
                     c.execute('delete from achievement_cache where uid=?',(uid,))
+                    c.execute('delete from steam_profiles where uid=?',(uid,))
                     c.execute('delete from steam_activity where uid=?',(uid,))
                 else:
                     result=c.execute('update linked_steam set automatic=? where uid=?',(int(verb=='resume'),uid))

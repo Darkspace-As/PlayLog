@@ -14,6 +14,8 @@ class Accounts(TestCase):
         with urlopen(req) as res:return json.load(res)
 
     def setUp(self):
+        profile=patch.object(server.steam_login,"steam_profile",return_value=None)
+        profile.start();self.addCleanup(profile.stop)
         with sqlite3.connect(server.DB) as db:db.execute('delete from linked_steam')
         self.raw=[dict(title='Game '+str(i),platform='Steam',appId=str(i),minutes=i) for i in range(205)]
         server.link_steam(server.steam_login.records(self.raw,self.uid))
