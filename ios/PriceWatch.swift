@@ -86,6 +86,7 @@ private enum LocalPriceBook {
 }
 
 private struct PriceWatchClient {
+    let archive: String?
     let base: URL?
     let key: String
     @MainActor private func request<T: Decodable>(_ path:String,_ params:[URLQueryItem] = [],body:[String:Any]? = nil) async throws -> T {
@@ -98,6 +99,7 @@ private struct PriceWatchClient {
             req.setValue("application/json",forHTTPHeaderField:"Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject:body)
         }
+        try Archive.protect(&req,archive)
         let (data,response) = try await URLSession.shared.data(for:req)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
         return try JSONDecoder().decode(T.self,from:data)
@@ -169,6 +171,7 @@ private struct PriceWatchClient {
 }
 
 struct PriceWatchPanel: View {
+    @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogAccent) private var accent
     let game: StoreItem
     let region: String
@@ -181,7 +184,7 @@ struct PriceWatchPanel: View {
     @State private var loaded = false
     @State private var failure = ""
     @State private var removing = false
-    private var client: PriceWatchClient { PriceWatchClient(base:base,key:key) }
+    private var client: PriceWatchClient { PriceWatchClient(archive:archive,base:base,key:key) }
     @MainActor private func load() async {
         guard !busy else { return }
         loaded = false
@@ -254,6 +257,7 @@ struct PriceWatchPanel: View {
 }
 
 struct PriceWatchShelf: View {
+    @Environment(\.playlogArchive) private var archive
     let base: URL?
     let key: String
     let entries: [Session]
@@ -262,7 +266,7 @@ struct PriceWatchShelf: View {
     @State private var alerts = AlertPage(unread:0,entries:[])
     @State private var loading = false
     @State private var failure = ""
-    private var client: PriceWatchClient { PriceWatchClient(base:base,key:key) }
+    private var client: PriceWatchClient { PriceWatchClient(archive:archive,base:base,key:key) }
     @MainActor private func load(refresh:Bool = false) async {
         guard !loading else { return }
         loading = true; failure = ""

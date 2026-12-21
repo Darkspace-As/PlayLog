@@ -14,6 +14,7 @@ private struct AchievementSnapshot: Decodable {
 }
 
 struct SteamAchievements: View {
+    @Environment(\.playlogArchive) private var archive
     let base: URL
     let key: String
     let versions: [Session]
@@ -38,6 +39,7 @@ struct SteamAchievements: View {
         do {
             var request = URLRequest(url:base.appending(path:"steam/\(account)/achievements/\(number)"),timeoutInterval:48)
             request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+            try Archive.protect(&request,archive)
             let (data,response) = try await URLSession.shared.data(for:request)
             guard ticket == current,!Task.isCancelled else { return }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }

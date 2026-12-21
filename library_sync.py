@@ -67,19 +67,23 @@ def records(games,alias):
     return list(results.values())
 
 def upload(items,base,key):
+    from tracker_store import archive_identity,binding,safe_open,ArchiveChanged
     base=base.rstrip('/')
     u=urlsplit(base)
     if not u.hostname or (u.scheme!='https' and not (u.scheme=='http' and u.hostname in ('localhost','127.0.0.1'))):
         raise ValueError('请使用 HTTPS 或本机地址')
-    headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'}
+    archive=archive_identity(base,key)
+    if binding(base) not in (None,archive):raise ArchiveChanged('档案已变化，请先确认新连接')
+    headers={'Authorization':'Bearer '+key,'Content-Type':'application/json','X-PlayLog-Archive':archive}
     count=0
     for i in range(0,len(items),100):
         req=Request(base+'/library',json.dumps(items[i:i+100],ensure_ascii=False).encode(),headers)
-        with urlopen(req,timeout=30) as response: count+=json.load(response)['changed']
+        with safe_open(req,timeout=30) as response: count+=json.load(response)['changed']
     return count
 
-def upload_snapshot(games,alias,source,base,key):
+def upload_snapshot(games,alias,source,base,key,archive=None):
     """Send one complete confirmed catalog; no partial batch success."""
+    from tracker_store import archive_identity,binding,safe_open,ArchiveChanged
     base=base.rstrip('/')
     u=urlsplit(base)
     if not u.hostname or (u.scheme!='https' and not (u.scheme=='http' and u.hostname in ('localhost','127.0.0.1'))):
@@ -87,7 +91,10 @@ def upload_snapshot(games,alias,source,base,key):
     clean=[{k:g[k] for k in ('platform','title','appId','cover') if k in g} for g in games]
     body=json.dumps(dict(source=source,account=alias,games=clean),ensure_ascii=False).encode()
     req=Request(base+'/library/snapshot',body,{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
-    with urlopen(req,timeout=60) as response:return json.load(response)
+    archive=archive or archive_identity(base,key)
+    if binding(base) not in (None,archive):raise ArchiveChanged('档案已变化，请先确认新连接')
+    req.add_header('X-PlayLog-Archive',archive)
+    with safe_open(req,timeout=60) as response:return json.load(response)
 
 def window():
     import tkinter as tk

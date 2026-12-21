@@ -2,51 +2,66 @@ import Foundation
 import Security
 
 enum Archive {
-    private static var url: URL {
-        URL.applicationSupportDirectory.appending(path:"playlog-cache.json")
+    static func valid(_ identity: String) -> Bool {
+        identity.range(of:"^[0-9a-f]{32}$",options:.regularExpression) != nil && identity.count == 32
+    }
+    static func scope(_ host: String,_ identity: String) -> String { host+"|"+identity }
+    private static func url(_ identity: String) -> URL {
+        URL.applicationSupportDirectory.appending(path:"playlog-cache-"+identity+".json")
     }
     struct Cache: Codable {
         let host: String
+        let identity: String
         let rows: [Session]
-        // Never derive the cursor from individual POST acknowledgements.
-        let cursor: Int?
-        var revision: Int { cursor ?? rows.map(\.rev).max() ?? 0 }
+        let cursor: Int
+        var revision: Int { cursor }
     }
-    static func read(_ host: String) -> Cache {
-        guard let data = try? Data(contentsOf:url),
+    static func read(_ host: String,_ identity: String) -> Cache {
+        let empty = Cache(host:host,identity:identity,rows:[],cursor:0)
+        guard valid(identity),let data = try? Data(contentsOf:url(identity)),
               let cache = try? JSONDecoder().decode(Cache.self,from:data),
-              cache.host == host else { return Cache(host:host,rows:[],cursor:0) }
+              cache.host == host,cache.identity == identity else { return empty }
         return cache
     }
-    static func write(_ host: String, _ rows: [Session],cursor:Int) throws {
-        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try JSONEncoder().encode(Cache(host:host,rows:rows,cursor:cursor)).write(to:url,options:[.atomic,.completeFileProtection])
+    static func write(_ host: String,_ identity: String,_ rows: [Session],cursor:Int) throws {
+        guard valid(identity) else { throw SyncProblem.rejected }
+        let target = url(identity)
+        try FileManager.default.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(Cache(host:host,identity:identity,rows:rows,cursor:cursor)).write(to:target,options:[.atomic,.completeFileProtection])
+    }
+    static func protect(_ request: inout URLRequest,_ identity: String?) throws {
+        guard let identity,valid(identity) else { throw SyncProblem.rejected }
+        request.setValue(identity,forHTTPHeaderField:"X-PlayLog-Archive")
     }
     static let query: [String:Any] = [
         kSecClass as String:kSecClassGenericPassword,
         kSecAttrService as String:"app.darkspace.playlog.sync",
         kSecAttrAccount as String:"owner"
     ]
-    static func remember(_ host: String,_ key: String) throws {
+    static func remember(_ host: String,_ key: String,_ identity: String) throws {
+        guard valid(identity) else { throw SyncProblem.rejected }
         var q = query
-        q[kSecValueData as String] = try JSONEncoder().encode([host,key])
+        let data = try JSONEncoder().encode([host,key,identity])
+        q[kSecValueData as String] = data
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        SecItemDelete(query as CFDictionary)
-        guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw CocoaError(.fileWriteUnknown) }
+        let result = SecItemUpdate(query as CFDictionary,[kSecValueData as String:data] as CFDictionary)
+        if result == errSecItemNotFound {
+            guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw CocoaError(.fileWriteUnknown) }
+        } else if result != errSecSuccess { throw CocoaError(.fileWriteUnknown) }
     }
-    static func credentials(_ host: String) -> String? {
+    static func credentials(_ host: String) -> (key:String,identity:String?)? {
         var q = query
         q[kSecReturnData as String] = true
         var item: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary,&item) == errSecSuccess,
               let data = item as? Data,
               let values = try? JSONDecoder().decode([String].self,from:data),
-              values.count == 2, values[0] == host else { return nil }
-        return values[1]
+              (values.count == 2 || values.count == 3), values[0] == host else { return nil }
+        return (values[1],values.count == 3 && valid(values[2]) ? values[2] : nil)
     }
     static func clear() {
         SecItemDelete(query as CFDictionary)
-        try? FileManager.default.removeItem(at:url)
+        // Scoped cache and pending queues remain available to their original archive.
     }
 }
 
@@ -77,7 +92,7 @@ enum LocalJournal {
 }
 
 // Pending writes are independent of server cache and survive disconnect.
-// Separate host queues prevent a pending entry from following a new server.
+// Queues use the verified archive identity and host, never the address alone.
 enum PendingJournal {
     static let url = URL.applicationSupportDirectory.appending(path:"playlog-outbox.json")
     private static func all() throws -> [String:[Session]] {
@@ -85,6 +100,23 @@ enum PendingJournal {
         catch CocoaError.fileReadNoSuchFile { return [:] }
     }
     static func read(_ host:String) throws -> [Session] { try all()[host] ?? [] }
+    static func otherCount(host:String,scope:String) throws -> Int {
+        try all().filter { $0.key == host || ($0.key.hasPrefix(host+"|") && $0.key != scope) }.values.reduce(0) { $0+$1.count }
+    }
+    static func adoptLegacy(host:String,identity:String) throws -> [Session] {
+        guard Archive.valid(identity) else { throw SyncProblem.rejected }
+        var queues = try all()
+        let target = Archive.scope(host,identity)
+        var rows = queues[target] ?? []
+        let legacy = queues[host] ?? []
+        guard Set(rows.map(\.id)).isDisjoint(with:Set(legacy.map(\.id))) else { throw SyncProblem.conflict }
+        rows.append(contentsOf:legacy)
+        queues[target] = rows
+        queues[host] = nil
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(queues).write(to:url,options:[.atomic,.completeFileProtection])
+        return rows
+    }
     static func update(_ host:String,_ change:(inout [Session]) -> Void) throws -> [Session] {
         var queues = try all()
         var rows = queues[host] ?? []

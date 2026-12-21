@@ -30,6 +30,7 @@ private struct PriceLine: View {
 }
 
 struct Discover: View {
+    @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogAccent) private var accent
     let entries: [Session]
     var base: URL? = nil
@@ -67,7 +68,7 @@ struct Discover: View {
     }
     @MainActor private func loadFollowed() async {
         guard let base else { return }
-        do { followed = try await MarketService.followed(base:base,key:key);followIssue=false }
+        do { followed = try await MarketService.followed(base:base,key:key,archive:archive);followIssue=false }
         catch { if !Task.isCancelled { followIssue=true } }
     }
     private func tile(_ item: StoreItem,compact:Bool) -> some View {
@@ -204,6 +205,7 @@ struct Discover: View {
 }
 
 struct SteamDetail: View {
+    @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogAccent) private var accent
     let seed:StoreItem
     var entries: [Session] = []
@@ -245,13 +247,13 @@ struct SteamDetail: View {
     }
 
     @MainActor private func loadPersonal() async {
-        let target = ActivityScope(base:base,key:key)
+        let target = ActivityScope(base:base,key:key,archive:archive)
         if personalScope != target { personalScope = target;personalActivity = [];personalError = false }
         guard let base,!owned.isEmpty else { return }
         let ticket = UUID()
         personalTicket = ticket
         do {
-            let value = try await SteamActivityService.read(base:base,key:key,appId:seed.id)
+            let value = try await SteamActivityService.read(base:base,key:key,archive:archive,appId:seed.id)
             guard !Task.isCancelled,personalTicket == ticket,personalScope == target else { return }
             personalActivity = value
             personalError = false
@@ -265,7 +267,7 @@ struct SteamDetail: View {
         readingPlayers=true
         defer { readingPlayers=false }
         do {
-            let value = try await MarketService.activity(seed.id,base:base,key:key)
+            let value = try await MarketService.activity(seed.id,base:base,key:key,archive:archive)
             guard !Task.isCancelled else { return }
             activity = value
         } catch { if !Task.isCancelled { activity?.stale=true } }
@@ -523,11 +525,11 @@ struct SteamDetail: View {
                 }
                 if !owned.isEmpty {
                     Text("Steam 平台游玩数据").font(.headline)
-                    let index = personalScope == ActivityScope(base:base,key:key) ? SteamActivityService.index(personalActivity) : [:]
+                    let index = personalScope == ActivityScope(base:base,key:key,archive:archive) ? SteamActivityService.index(personalActivity) : [:]
                     ForEach(owned) { version in
                         SteamPlatformActivityCard(row:version,observation:index[version.account ?? ""]?[version.appId ?? ""])
                     }
-                    if personalError && personalScope == ActivityScope(base:base,key:key) {
+                    if personalError && personalScope == ActivityScope(base:base,key:key,archive:archive) {
                         Text("平台活动暂时无法刷新，可下拉重试。").font(.caption).foregroundStyle(.secondary)
                     }
                     Text("平台累计与本地场次可能重叠，不直接相加。").font(.caption).foregroundStyle(.secondary)

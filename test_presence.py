@@ -87,7 +87,7 @@ class RecorderQueue(unittest.TestCase):
         self.assertTrue(tracker_store.checkpoint(db,'PC',160,True)['stopped'])
         with db:tracker.tick(db,{},set(),160,'PC')
         with patch.object(tracker_store,'post',side_effect=OSError):
-            self.assertEqual(tracker_store.flush_one(db,'https://example.com','key'),'retry')
+            self.assertEqual(tracker_store.flush_one(db,'https://example.com','key',archive='a'*32),'retry')
         self.assertEqual(db.execute('SELECT count(*) FROM queue').fetchone()[0],1)
         body=json.loads(db.execute('SELECT body FROM queue').fetchone()[0]);self.assertEqual(body['end'],100)
         db.close()
@@ -95,7 +95,7 @@ class RecorderQueue(unittest.TestCase):
         db=tracker_store.open_db('test.db')
         with db:db.executemany('INSERT INTO queue VALUES(?,?)',[('bad','{}'),('good','{}')])
         with patch.object(tracker_store,'post',side_effect=[HTTPError('https://example.com',409,'conflict',{},io.BytesIO()),{'id':'good'}]):
-            self.assertEqual(tracker_store.flush_one(db,'https://example.com','secret'),'blocked')
-            self.assertEqual(tracker_store.flush_one(db,'https://example.com','secret'),'sent')
+            self.assertEqual(tracker_store.flush_one(db,'https://example.com','secret',archive='a'*32),'blocked')
+            self.assertEqual(tracker_store.flush_one(db,'https://example.com','secret',archive='a'*32),'sent')
         self.assertEqual(db.execute('SELECT id FROM queue').fetchall(),[('bad',)])
         db.close()

@@ -9,6 +9,7 @@ private struct DeviceRole: Decodable { let owner: Bool; let id: String }
 private struct DeviceToken: Decodable, Identifiable { let id,name,token: String }
 
 struct Devices: View {
+    @Environment(\.playlogArchive) private var archive
     let base: URL
     let key: String
     @State private var role: DeviceRole?
@@ -29,6 +30,7 @@ struct Devices: View {
             req.setValue("application/json",forHTTPHeaderField:"Content-Type")
             req.httpBody = try JSONEncoder().encode(body)
         }
+        try Archive.protect(&req,archive)
         let (data,response) = try await URLSession.shared.data(for:req)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
         return try JSONDecoder().decode(T.self,from:data)

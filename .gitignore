@@ -10,3 +10,5 @@ games.tmp
 
 local-library.json
 local-library.tmp
+
+tracker-*.archive*

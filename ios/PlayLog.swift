@@ -45,6 +45,24 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var pendingRows = [Session]()
     @State private var pendingProblems = [String:String]()
     @State private var serverCursor = 0
+    @State private var archiveId: String?
+    @State private var archiveChanged = false
+    @State private var legacyPending = 0
+    @State private var otherPending = 0
+    @State private var showLegacyRecovery = false
+    @State private var showArchiveSwitch = false
+
+    private var scope: String { Archive.scope(host,archiveId ?? "") }
+    private func checkPendingArchives() {
+        legacyPending = (try? PendingJournal.read(host).count) ?? 0
+        otherPending = (try? PendingJournal.otherCount(host:host,scope:scope)) ?? 0
+    }
+    private func pauseArchive() {
+        archiveChanged = true
+        recorderSnapshot = nil
+        recorderFailed = false
+        message = "同步暂停 · 服务器档案已变化，原记录已保留"
+    }
 
     private func mergeRows() {
         var index = Dictionary(uniqueKeysWithValues:confirmedRows.map { ($0.id,$0) })
@@ -59,7 +77,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
         guard value.kind == nil,
               [value.title,value.platform,value.device,value.note ?? "",value.account ?? "",value.cover ?? "",value.achievement ?? ""].allSatisfy({$0.count<=2000}) else { throw SyncProblem.rejected }
-        pendingRows = try PendingJournal.update(host) { queue in
+        pendingRows = try PendingJournal.update(scope) { queue in
             if let index = queue.firstIndex(where:{$0.id == value.id}) { queue[index] = value }
             else { queue.append(value) }
         }
@@ -72,7 +90,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @MainActor private func resolvePending(_ row:Session,copy:Bool) async {
         guard connected,!busy else { return }
         do {
-            pendingRows = try PendingJournal.update(host) { queue in
+            pendingRows = try PendingJournal.update(scope) { queue in
                 queue.removeAll { $0.id == row.id }
                 if copy {
                     var replacement = row
@@ -121,7 +139,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
 
     @MainActor private func mergeLocalArchive() async {
-        guard connected,!mergingLocal,let base = URL(string:host) else { return }
+        guard connected,!archiveChanged,!mergingLocal,let pinned = archiveId,let base = URL(string:host) else { return }
         guard !busy else { localMergeNote = "正在同步，请稍后再合并本机档案。";return }
         let target = host,credential = key
         mergingLocal = true
@@ -134,12 +152,15 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             let (identity,response) = try await URLSession.shared.data(for:info)
             guard (response as? HTTPURLResponse)?.statusCode == 200,connected,host == target,key == credential else { throw SyncProblem.rejected }
             let remote = try JSONDecoder().decode(ArchiveInfo.self,from:identity)
+            guard remote.id == pinned else { pauseArchive();throw SyncProblem.archiveChanged }
             var request = URLRequest(url:base.appending(path:"archive/import"),timeoutInterval:60)
             request.httpMethod = "POST"
             request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
             request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-            request.httpBody = try JSONEncoder().encode(ArchiveCopy(archiveId:remote.id,rows:snapshot))
+            try Archive.protect(&request,pinned)
+            request.httpBody = try JSONEncoder().encode(ArchiveCopy(archiveId:pinned,rows:snapshot))
             let (data,result) = try await URLSession.shared.data(for:request)
+            if (result as? HTTPURLResponse)?.statusCode == 412 { pauseArchive();throw SyncProblem.archiveChanged }
             guard (result as? HTTPURLResponse)?.statusCode == 200,connected,host == target,key == credential else { throw SyncProblem.rejected }
             let receipt = try JSONDecoder().decode(ArchiveReceipt.self,from:data)
             localMergeNote = "新增 \(receipt.added) 条，已存在 \(receipt.existing) 条，保留服务器版本 \(receipt.retained) 条。本机原件保留。"
@@ -162,15 +183,17 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var presenceBusy = false
 
     private func refreshPresence() async {
-        guard connected,!presenceBusy,let base = URL(string:host) else { return }
+        guard connected,!archiveChanged,!presenceBusy,let pinned = archiveId,let base = URL(string:host) else { return }
         let target = host,credential = key
         presenceBusy = true
         defer { presenceBusy = false }
         do {
             var req = URLRequest(url:base.appending(path:"presence"),timeoutInterval:8)
             req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+            try Archive.protect(&req,pinned)
             let (data,response) = try await URLSession.shared.data(for:req)
-            guard !Task.isCancelled,connected,host == target,key == credential else { return }
+            guard !Task.isCancelled,connected,host == target,key == credential,archiveId == pinned else { return }
+            if (response as? HTTPURLResponse)?.statusCode == 412 { pauseArchive();return }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             recorderSnapshot = try JSONDecoder().decode(RecorderSnapshot.self,from:data)
             recorderReceived = .now
@@ -193,6 +216,14 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         let target = host
         let credential = key
         do {
+            var identityRequest = URLRequest(url:base.appending(path:"archive/info"),timeoutInterval:20)
+            identityRequest.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+            let (identityData,identityResponse) = try await URLSession.shared.data(for:identityRequest)
+            guard (identityResponse as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            let pinned = try JSONDecoder().decode(ArchiveInfo.self,from:identityData).id
+            guard Archive.valid(pinned) else { throw SyncProblem.rejected }
+            if let archiveId, archiveId != pinned { throw SyncProblem.archiveChanged }
+            let queueScope = Archive.scope(target,pinned)
             // Verify the server before enabling its outbox. A new connection
             // never reads local-only records into the server archive.
             var data = Dictionary(uniqueKeysWithValues:(connected ? confirmedRows : []).map { ($0.id,$0) })
@@ -201,7 +232,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 let url = base.appending(path:"events").appending(queryItems:[URLQueryItem(name:"after",value:String(cursor))])
                 var req = URLRequest(url:url,timeoutInterval:20)
                 req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+                try Archive.protect(&req,pinned)
                 let (body,response) = try await URLSession.shared.data(for:req)
+                if (response as? HTTPURLResponse)?.statusCode == 412 { throw SyncProblem.archiveChanged }
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
                 let page = try JSONDecoder().decode([Session].self,from:body)
                 for row in page {
@@ -211,20 +244,23 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
                 if page.count < 500 { break }
             } while true
-            let queue = try PendingJournal.read(target)
+            let queue = try PendingJournal.read(queueScope)
             if remember {
-                if !connected { try Archive.remember(target,credential) }
-                try Archive.write(target,Array(data.values),cursor:cursor)
+                if !connected { try Archive.remember(target,credential,pinned) }
+                try Archive.write(target,pinned,Array(data.values),cursor:cursor)
             }
             confirmedRows = Array(data.values)
             serverCursor = cursor
             pendingRows = queue
+            archiveId = pinned
+            archiveChanged = false
             connected = true
+            checkPendingArchives()
             if isNewConnection {
                 checkLocalArchive()
                 offerLocalCopy = localArchiveCount > 0
             }
-            versionGroups.configure(base,key:credential)
+            versionGroups.configure(base,key:credential,archive:pinned)
             mergeRows()
             await versionGroups.refresh()
             // Independent records can still sync when another one conflicts.
@@ -236,9 +272,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 req.httpMethod = "POST"
                 req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
                 req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                try Archive.protect(&req,pinned)
                 req.httpBody = try JSONEncoder().encode(sent)
                 let (body,response) = try await URLSession.shared.data(for:req)
                 let status = (response as? HTTPURLResponse)?.statusCode
+                if status == 412 { throw SyncProblem.archiveChanged }
                 if status == 409 || status == 400 {
                     pendingProblems[sent.id] = status == 409 ? "其他设备已修改" : "记录格式需要修正"
                     if let remote = try? JSONDecoder().decode(Session.self,from:body),remote.id == sent.id {
@@ -254,8 +292,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 // another device may have written intervening revisions.
                 confirmedRows.removeAll { $0.id == received.id }
                 confirmedRows.append(received)
-                if remember { try Archive.write(target,confirmedRows,cursor:serverCursor) }
-                pendingRows = try PendingJournal.update(target) { queue in
+                if remember { try Archive.write(target,pinned,confirmedRows,cursor:serverCursor) }
+                pendingRows = try PendingJournal.update(queueScope) { queue in
                     if let index = queue.firstIndex(where:{$0.id == sent.id}) {
                         if queue[index] == sent { queue.remove(at:index) }
                         else if queue[index].rev == sent.rev { queue[index].rev = received.rev }
@@ -267,7 +305,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             mergeRows()
             message = pendingRows.isEmpty ? "已同步 · "+Date.now.formatted(date:.omitted,time:.shortened) :
                       "\(pendingRows.count) 条待同步"+(pendingProblems.isEmpty ? "" : " · 有冲突")
+        } catch SyncProblem.archiveChanged {
+            pauseArchive()
+            mergeRows()
         } catch {
+            if archiveChanged { pauseArchive();return }
             if connected {
                 message = pendingRows.isEmpty ? "暂时离线 · 已保留档案" : "离线 · \(pendingRows.count) 条已保存在本机"
                 mergeRows()
@@ -346,7 +388,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         NavigationLink {
                             PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
                         } label: { Label("收藏与降价提醒",systemImage:"bookmark") }
-                        LabeledContent("当前档案",value:connected ? "多端同步" : "本机")
+                        LabeledContent("当前档案",value:archiveChanged ? "同步暂停" : (connected ? "多端同步" : "本机"))
+                        if archiveChanged { Text(message).font(.caption).foregroundStyle(.orange) }
                         if connected && localArchiveCount > 0 {
                             Button {
                                 showLocalMerge = true
@@ -357,7 +400,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                                     if mergingLocal { ProgressView() }
                                     else { Text("\(localArchiveCount) 条").font(.subheadline).foregroundStyle(.secondary) }
                                 }
-                            }.disabled(busy || mergingLocal)
+                            }.disabled(busy || mergingLocal || archiveChanged)
                         }
                         if connected && !localMergeNote.isEmpty {
                             Text(localMergeNote).font(.caption).foregroundStyle(.secondary)
@@ -372,20 +415,31 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                                     SecureField("同步密钥",text:$key)
                                     Toggle("记住连接并缓存档案",isOn:$remember)
                                 } header: { Text("多端同步") } footer: {
-                                    Text("连接后显示服务器档案。离线修改保存在对应服务器的队列；断开不删除待同步记录。本机独立档案可在连接后一次确认合并，原件保留。")
+                                    Text("连接后显示服务器档案。离线记录只同步到原档案；更换档案后不会误传。切回本机不会删除待同步记录。")
                                 }.disabled(connected || busy)
-                                Text(message)
+                                Text(message).foregroundStyle(archiveChanged ? Color.orange : Color.primary)
+                                if archiveChanged {
+                                    Button("连接新档案") { showArchiveSwitch = true }.disabled(busy || mergingLocal)
+                                }
                                 if connected && !pendingRows.isEmpty {
                                     NavigationLink { queueView } label: { Label("待同步记录",systemImage:"arrow.triangle.2.circlepath") }
                                 }
-                                if connected,let base = URL(string:host) {
+                                if connected && otherPending > 0 {
+                                    Section("保留的旧记录") {
+                                        Text("\(otherPending) 条属于旧档案或旧版队列，未上传。").font(.caption)
+                                        if legacyPending > 0 && !archiveChanged {
+                                            Button("恢复旧版待同步记录") { showLegacyRecovery = true }.disabled(busy)
+                                        }
+                                    }
+                                }
+                                if connected,!archiveChanged,let base = URL(string:host) {
                                     NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
                                 }
                                 Button(connected ? "刷新" : "连接") { Task { await refresh() } }
                                     .disabled(busy || mergingLocal || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
                                 if connected {
                                     Button("切回本机",role:.destructive) {
-                                        Archive.clear(); connected=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;localMergeNote="";loadLocal()
+                                        Archive.clear(); connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;localMergeNote="";loadLocal()
                                     }.disabled(busy || mergingLocal)
                                 }
                             }.navigationTitle("高级设置").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
@@ -410,13 +464,36 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
                 }.navigationTitle("我的")
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.profile.label }
-        }.environmentObject(versionGroups).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
+        }.environmentObject(versionGroups).environment(\.playlogArchive,archiveId).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}
         } message: {
             Text("将 \(localArchiveCount) 条本机游戏和游玩记录添加到当前同步档案。服务器已有或已删除的记录不覆盖，本机原件保留。")
         }
+        .alert("连接新档案？",isPresented:$showArchiveSwitch) {
+            Button("连接新档案") {
+                guard archiveChanged,!busy,!mergingLocal else { return }
+                connected = false;archiveId = nil;archiveChanged = false
+                confirmedRows = [];pendingRows = [];pendingProblems = [:];serverCursor = 0
+                recorderSnapshot = nil;localMergeNote = ""
+                loadLocal()
+                Task { await refresh() }
+            }
+            Button("取消",role:.cancel) {}
+        } message: { Text("旧档案的待同步记录仍保存在本机，不会添加到新档案。连接后只显示新的档案。") }
+        .alert("确认旧版记录归属？",isPresented:$showLegacyRecovery) {
+            Button("恢复并同步") {
+                guard let archiveId,!archiveChanged,!busy else { return }
+                do {
+                    pendingRows = try PendingJournal.adoptLegacy(host:host,identity:archiveId)
+                    checkPendingArchives()
+                    mergeRows()
+                    Task { await refresh() }
+                } catch { message = "无法恢复旧队列，原记录未修改。" }
+            }
+            Button("取消",role:.cancel) {}
+        } message: { Text("旧版本没有档案身份。只有确认这些记录原本就属于当前服务器档案时才恢复。") }
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
             EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
         }
@@ -430,16 +507,20 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         .task {
             if let saved = Archive.credentials(host) {
                 remember = true
-                key = saved
-                let cache = Archive.read(host)
-                confirmedRows = cache.rows
-                serverCursor = cache.revision
-                do { pendingRows = try PendingJournal.read(host) }
-                catch { message = "暂时无法读取待同步记录，未覆盖原文件" }
-                connected = true
-                checkLocalArchive()
-                versionGroups.configure(URL(string:host),key:key)
-                mergeRows()
+                key = saved.key
+                if let identity = saved.identity {
+                    archiveId = identity
+                    let cache = Archive.read(host,identity)
+                    confirmedRows = cache.rows
+                    serverCursor = cache.revision
+                    do { pendingRows = try PendingJournal.read(scope) }
+                    catch { message = "暂时无法读取待同步记录，未覆盖原文件" }
+                    connected = true
+                    checkLocalArchive()
+                    checkPendingArchives()
+                    versionGroups.configure(URL(string:host),key:key,archive:identity)
+                    mergeRows()
+                } else { loadLocal() }
                 await refresh()
             } else { loadLocal() }
             while !Task.isCancelled {

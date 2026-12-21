@@ -1,5 +1,5 @@
 """Recorder-local state and bounded network operations. No process paths leave the PC."""
-import hashlib, json, sqlite3, time, uuid
+import hashlib, json, re, sqlite3, time, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -23,10 +23,58 @@ def destination(url):
     if port is not None and port != (443 if raw.scheme=='https' else 80): host+=':'+str(port)
     return raw.scheme+'://'+host+raw.path.rstrip('/')
 
-def database(url=None):
+def database(url=None,archive=None):
     if not url: return Path('local-tracker.db')
     fingerprint=hashlib.sha256(destination(url).encode()).hexdigest()
-    return Path('tracker-'+fingerprint[:32]+'.db')
+    if archive is not None and not valid_archive(archive):raise ValueError('invalid archive identity')
+    return Path('tracker-'+fingerprint[:32]+('-'+archive if archive else '')+'.db')
+
+class ArchiveChanged(ValueError):
+    """The previous connection cannot authorize a new archive."""
+
+def valid_archive(value):
+    return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{32}',value) is not None
+
+def archive_identity(url,key,opener=safe_open):
+    req=Request(destination(url)+'/archive/info',headers={'Authorization':'Bearer '+key})
+    with opener(req,timeout=5) as response:
+        value=json.load(response)['id']
+    if not valid_archive(value):raise ValueError('invalid archive identity')
+    return value
+
+def binding(url):
+    path=database(url).with_suffix('.archive')
+    try:value=path.read_text(encoding='utf-8').strip()
+    except FileNotFoundError:return None
+    if not valid_archive(value):raise ValueError('invalid saved archive identity')
+    return value
+
+def remember_binding(url,archive):
+    if not valid_archive(archive):raise ValueError('invalid archive identity')
+    path=database(url).with_suffix('.archive')
+    tmp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+    try:
+        tmp.write_text(archive,encoding='utf-8')
+        tmp.replace(path)
+    finally:tmp.unlink(missing_ok=True)
+
+def resolve_archive(url,key,opener=safe_open):
+    """Never automatically move a recorder from its previously pinned archive."""
+    old=binding(url)
+    try:remote=archive_identity(url,key,opener)
+    except (OSError,ValueError,KeyError,TypeError):
+        return old
+    if old and remote!=old:raise ArchiveChanged('archive changed')
+    if not old:remember_binding(url,remote)
+    return remote
+
+def switch_archive(url,key,expected,opener=safe_open):
+    """Called only after explicit confirmation; the old scoped DB is untouched."""
+    remote=archive_identity(url,key,opener)
+    if remote!=expected:raise ArchiveChanged('archive changed again')
+    remember_binding(url,remote)
+    return remote
+
 
 def open_db(path):
     db=sqlite3.connect(path,timeout=3)
@@ -39,13 +87,13 @@ def open_db(path):
         db.execute('INSERT OR IGNORE INTO tracker_meta VALUES(?,?)',('instance',uuid.uuid4().hex))
     return db
 
-def import_legacy(url):
+def import_legacy(url,archive=None):
     """Explicit migration only. Unknown legacy endpoint must not be guessed."""
-    target=database(url)
-    legacy=Path('tracker.db')
+    target=database(url,archive)
+    legacy=database(url) if archive and database(url).is_file() else Path('tracker.db')
     if not legacy.is_file(): raise FileNotFoundError(legacy)
     if target.exists(): raise FileExistsError(target)
-    marker=Path("tracker.db.migrated")
+    marker=legacy.with_suffix(legacy.suffix+".migrated")
     if marker.exists(): raise FileExistsError(marker)
     target.touch(exist_ok=False)
     try:
@@ -56,6 +104,45 @@ def import_legacy(url):
         target.unlink(missing_ok=True)
         raise
     return target
+
+def recover_legacy(url,archive):
+    """Explicitly adopt old address-only records into a verified scoped queue."""
+    if not valid_archive(archive):raise ValueError('invalid archive')
+    source=database(url)
+    if not source.is_file():source=Path('tracker.db')
+    if not source.is_file():raise FileNotFoundError(source)
+    marker=source.with_suffix(source.suffix+".migrated")
+    if marker.exists():raise FileExistsError(marker)
+    target=database(url,archive)
+    with sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True) as src:
+        rows=dict(src.execute('SELECT id,body FROM queue'))
+        for body, in src.execute('SELECT body FROM active'):
+            row=json.loads(body)
+            row['note']='旧版记录恢复，按最后心跳结束'
+            rows.setdefault(row['id'],json.dumps(row,ensure_ascii=False))
+    db=open_db(target)
+    try:
+        # Reserve once; on failure, rollback and leave source intact.
+        marker.touch(exist_ok=False)
+        try:
+            with db:
+                for ident,body in rows.items():
+                    previous=db.execute('SELECT body FROM queue WHERE id=?',(ident,)).fetchone()
+                    if previous and json.loads(previous[0])!=json.loads(body):
+                        raise ValueError('legacy record conflicts with current queue')
+                    db.execute('INSERT OR IGNORE INTO queue VALUES(?,?)',(ident,body))
+            marker.write_text(target.name,encoding='utf-8')
+        except Exception:
+            marker.unlink(missing_ok=True)
+            raise
+    finally:db.close()
+    return target
+
+def archived_queues(url):
+    stem=database(url).stem
+    return sorted(path for path in Path('.').glob(stem+'-*.db')
+                  if valid_archive(path.stem[len(stem)+1:]))
+
 
 ARCHIVE_FIELDS=('id','title','platform','device','start','end','rev','account','note','status','cover','achievement','appId','kind','minutes')
 
@@ -77,12 +164,12 @@ def local_archive():
 
 def merge_local_archive(url,key,rows,opener=safe_open):
     target=destination(url)
-    request=Request(target+'/archive/info',headers={'Authorization':'Bearer '+key})
-    with opener(request,timeout=15) as response:
-        archive=json.load(response)['id']
+    archive=archive_identity(target,key,opener)
+    known=binding(target)
+    if known and known!=archive:raise ArchiveChanged('archive changed')
     # Whitelist again in case callers supplied other local fields.
     clean=[{k:item[k] for k in ARCHIVE_FIELDS if k in item} for item in rows]
-    return post(target,key,'/archive/import',dict(archiveId=archive,rows=clean),opener,60)
+    return post(target,key,'/archive/import',dict(archiveId=archive,rows=clean),opener,60,archive=archive)
 
 def checkpoint(db,device,now,stopped=False):
     instance=db.execute("SELECT value FROM tracker_meta WHERE key='instance'").fetchone()[0]
@@ -98,19 +185,22 @@ def checkpoint(db,device,now,stopped=False):
             sessions.append(data)
     return dict(instance=instance,device=device,sampled=now,stopped=stopped,sessions=sessions)
 
-def post(url,key,route,payload,opener=safe_open,timeout=4):
+def post(url,key,route,payload,opener=safe_open,timeout=4,archive=None):
     body=payload.encode() if isinstance(payload,str) else json.dumps(payload,ensure_ascii=False).encode()
     req=Request(url+route,body,{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+    if archive: req.add_header('X-PlayLog-Archive',archive)
     with opener(req,timeout=timeout) as res:
         return json.load(res)
 
-def flush_one(db,url,key,opener=safe_open):
+def flush_one(db,url,key,opener=safe_open,archive=None):
+    if not valid_archive(archive):raise ValueError("queue requires a verified archive")
     row=db.execute('SELECT id,body FROM queue WHERE id NOT IN (SELECT id FROM sync_errors) ORDER BY rowid LIMIT 1').fetchone()
     if not row: return 'empty'
     ident,body=row
     try:
-        if post(url,key,'/events',body,opener)['id']!=ident: return 'retry'
+        if post(url,key,'/events',body,opener,archive=archive)['id']!=ident: return 'retry'
     except HTTPError as err:
+        if err.code==412:return 'archive_changed'
         if err.code in (400,409):
             # Do not discard a conflicting or malformed record, but don't block later records.
             with db: db.execute('INSERT OR REPLACE INTO sync_errors VALUES(?,?)',(ident,err.code))
@@ -120,9 +210,12 @@ def flush_one(db,url,key,opener=safe_open):
     with db: db.execute('DELETE FROM queue WHERE id=?',(ident,))
     return 'sent'
 
-def worker(path,url,key,device,stop,opener=safe_open):
+def worker(path,url,key,device,stop,opener=safe_open,archive=None):
     """Network cannot stall the process observation loop. Failures leave queue intact."""
+    if not valid_archive(archive) or path!=database(url,archive):raise ValueError("recorder requires a pinned archive")
     db=open_db(path)
+    def status(value):
+        with db:db.execute("INSERT OR REPLACE INTO tracker_meta VALUES(?,?)",("sync_status",value))
     try:
         last_presence=-1000.
         delay=0.
@@ -130,14 +223,19 @@ def worker(path,url,key,device,stop,opener=safe_open):
             if time.monotonic()-last_presence>=15:
                 try:
                     snapshot=checkpoint(db,device,int(time.time()))
-                    if snapshot is not None:post(url,key,'/presence',snapshot,opener)
-                except (OSError,ValueError,KeyError,TypeError): pass
+                    if snapshot is not None:post(url,key,'/presence',snapshot,opener,archive=archive)
+                    status('connected')
+                except HTTPError as err:
+                    status('archive_changed' if err.code==412 else 'offline')
+                    if err.code==412:return
+                except (OSError,ValueError,KeyError,TypeError): status('offline')
                 last_presence=time.monotonic()
-            result=flush_one(db,url,key,opener)
+            result=flush_one(db,url,key,opener,archive=archive)
+            if result=='archive_changed':status(result);return
             delay=0.25 if result in ('sent','blocked') else 3
             if stop.wait(delay):break
         # Explicit stop, then one bounded final upload. Remaining rows persist for next launch.
-        try: post(url,key,'/presence',checkpoint(db,device,int(time.time()),True),opener)
+        try: post(url,key,'/presence',checkpoint(db,device,int(time.time()),True),opener,archive=archive)
         except (OSError,ValueError,KeyError,TypeError):pass
-        flush_one(db,url,key,opener)
+        if flush_one(db,url,key,opener,archive=archive)=='archive_changed':status('archive_changed')
     finally: db.close()

@@ -23,17 +23,19 @@ struct GroupSnapshot: Codable, Equatable {
     private var scope = ""
     private var credential = ""
     private var base: URL?
+    private var archive: String?
     private var generation = UUID()
     private var configured = false
     private var cacheKey: String { "playlog.groups."+scope }
 
-    func configure(_ base: URL?,key: String) {
-        let scope = base?.absoluteString ?? "local"
+    func configure(_ base: URL?,key: String,archive: String? = nil) {
+        let scope = base.map { Archive.scope($0.absoluteString,archive ?? "") } ?? "local"
         if configured, self.scope == scope,credential == key { return }
         generation = UUID()
         configured = true
         self.scope = scope
         self.base = base
+        self.archive = archive
         credential = key
         busy = false
         error = ""
@@ -55,6 +57,7 @@ struct GroupSnapshot: Codable, Equatable {
         do {
             var request = URLRequest(url:base.appending(path:"game-groups"),timeoutInterval:15)
             request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+            try Archive.protect(&request,archive)
             let (data,response) = try await URLSession.shared.data(for:request)
             guard id == generation else { return }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
@@ -81,6 +84,7 @@ struct GroupSnapshot: Codable, Equatable {
             var request = URLRequest(url:base.appending(path:"game-groups"),timeoutInterval:20)
             request.httpMethod = "POST"
             request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+            try Archive.protect(&request,archive)
             request.setValue("application/json",forHTTPHeaderField:"Content-Type")
             request.httpBody = try JSONEncoder().encode(next)
             let (data,response) = try await URLSession.shared.data(for:request)

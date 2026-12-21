@@ -96,10 +96,11 @@ struct EntryEditor: View {
 }
 
 enum SyncProblem: LocalizedError {
-    case conflict, rejected
+    case conflict, rejected, archiveChanged
     var errorDescription: String? {
         switch self {
         case .conflict: return "版本冲突"
+        case .archiveChanged: return "服务器档案已变化，原记录保留"
         case .rejected: return "保存失败，请检查连接、密钥和字段长度。"
         }
     }

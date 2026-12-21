@@ -43,22 +43,32 @@ def migrate_legacy():
     try:
         target=tracker_store.destination(url.get())
         if not key.get(): raise ValueError()
-        if not messagebox.askyesno('迁移旧记录','请确认旧 tracker.db 的所有记录原本就属于此服务器。迁移将保留原文件，并在开始记录后同步。',parent=settings):return
-        tracker_store.import_legacy(target)
+        if not messagebox.askyesno('迁移旧记录','请确认旧版未绑定身份队列的所有记录原本就属于此服务器。迁移将保留原文件，并在开始记录后同步。',parent=settings):return
+        archive=tracker_store.archive_identity(target,key.get())
+        known=tracker_store.binding(target)
+        if known and archive!=known:raise tracker_store.ArchiveChanged('档案已变化')
+        tracker_store.recover_legacy(target,archive)
+        tracker_store.remember_binding(target,archive)
         messagebox.showinfo('迁移旧记录','已迁移到当前服务器专属队列；原文件保留。',parent=settings)
-    except (OSError,ValueError,sqlite3.Error): messagebox.showerror('迁移旧记录','请检查连接地址；只可迁移一次，且当前目标队列必须尚未创建。原档案不会被覆盖。',parent=settings)
+    except (OSError,ValueError,sqlite3.Error): messagebox.showerror('迁移旧记录','请检查连接地址；只可恢复一次，且旧队列不能与当前队列冲突。原档案不会被覆盖。',parent=settings)
 def pending_sync():
     if not url.get().strip():return messagebox.showinfo('待同步记录','本机记录不需要上传。',parent=settings)
     try:
-        path=tracker_store.database(url.get())
-        if not path.exists():
+        path=recording_db if proc and proc.poll() is None else tracker_store.database(url.get(),tracker_store.binding(url.get()))
+        choices=[p for p in [path,*tracker_store.archived_queues(url.get())] if p.exists()]
+        choices=list(dict.fromkeys(choices))
+        if not choices:
             return messagebox.showinfo('待同步记录','当前没有待同步档案。',parent=settings)
         win=tk.Toplevel(settings);win.title('待同步记录');win.geometry('610x390')
+        labels=['当前记录队列' if p==path else f'保留的旧档案 {i+1}' for i,p in enumerate(choices)]
+        selected_archive=ttk.Combobox(win,values=labels,state='readonly')
+        selected_archive.current(0);selected_archive.pack(fill='x',padx=14,pady=8)
+        def selected_path():return choices[selected_archive.current()]
         view=tk.Listbox(win);view.pack(fill='both',expand=True,padx=14,pady=8)
         def reload():
             view.delete(0,'end')
             ids.clear()
-            with tracker_store.open_db(path) as db:
+            with tracker_store.open_db(selected_path()) as db:
                 for ident,body,code in db.execute('SELECT q.id,q.body,e.code FROM queue q LEFT JOIN sync_errors e ON q.id=e.id ORDER BY q.rowid'):
                     row=json.loads(body);ids.append(ident)
                     text='待修正或冲突' if code else '等待上传'
@@ -67,16 +77,16 @@ def pending_sync():
         def retry():
             selected=view.curselection()
             if not selected or selected[0]>=len(ids):return
-            with tracker_store.open_db(path) as db:db.execute('DELETE FROM sync_errors WHERE id=?',(ids[selected[0]],))
+            with tracker_store.open_db(selected_path()) as db:db.execute('DELETE FROM sync_errors WHERE id=?',(ids[selected[0]],))
             reload()
         ids=[]
+        selected_archive.bind('<<ComboboxSelected>>',lambda _:reload())
         ttk.Button(win,text='刷新',command=reload).pack(side='left',padx=8,pady=8)
         ttk.Button(win,text='重试所选',command=retry).pack(side='right',padx=8,pady=8)
         reload()
     except (OSError,ValueError,sqlite3.Error):messagebox.showerror('待同步记录','暂时无法读取当前队列。',parent=settings)
 ttk.Button(options,text='待同步记录',command=pending_sync).pack(pady=4)
-if Path('tracker.db').exists() and not Path('tracker.db.migrated').exists():
-    ttk.Button(options,text='迁移旧记录',command=migrate_legacy).pack(pady=4)
+ttk.Button(options,text='迁移旧版队列',command=migrate_legacy).pack(pady=4)
 ttk.Button(options,text='完成',command=settings.withdraw).pack()
 ttk.Label(options,text='留空时仅记录到本机。连接设置仅本次有效。').pack()
 def platform_accounts():
@@ -121,7 +131,9 @@ def platform_accounts():
         def worker():
             try:
                 if host:
-                    receipt=upload_snapshot(batch,label,'heroic',host,secret)
+                    archive=tracker_store.resolve_archive(host,secret)
+                    if not archive:raise ValueError('档案未验证')
+                    receipt=upload_snapshot(batch,label,'heroic',host,secret,archive=archive)
                     outcome.put(f'已同步 {receipt["games"]} 款游戏，本次更新 {receipt["changed"]} 款。')
                 else:
                     target=Path('local-library.json')
@@ -271,11 +283,24 @@ def start():
     games[:]=merge_discovered(games,discover())
     ready=[g for g in games if g.get('enabled',True) and ((g.get('exe') and Path(g['exe']).is_file()) or (g.get('platform')=='Steam' and g.get('folder') and Path(g['folder']).is_dir()))]
     if not ready:return status.set('未找到已安装游戏。可以在高级设置选择特殊游戏程序。')
-    if not local and not messagebox.askyesno('多端同步','将向 '+host.hostname+' 发送游玩记录，确认开始？'):return
+    archive=None
+    if not local:
+        try:
+            archive=tracker_store.resolve_archive(url.get(),key.get())
+        except tracker_store.ArchiveChanged:
+            try:
+                candidate=tracker_store.archive_identity(url.get(),key.get())
+                if not messagebox.askyesno('同步档案已变化','此服务器已经更换档案。旧记录会留在原档案的队列，不会上传到新档案。是否开始新的同步档案？'):return
+                archive=tracker_store.switch_archive(url.get(),key.get(),candidate)
+            except (OSError,ValueError,KeyError,TypeError):return status.set('暂时无法确认新档案，请稍后重试。')
+        except (OSError,ValueError,KeyError,TypeError):return status.set('无法读取同步身份，请检查连接。')
+        if not archive:
+            if not messagebox.askyesno('暂时无法连接','还未确认服务器身份。先在本机记录，之后可以合并本机档案？'):return
+            local=True
     persist()
     Path('stop.flag').unlink(missing_ok=True)
-    recording_db=tracker_store.database(None if local else url.get())
-    proc=subprocess.Popen([sys.executable,'tracker.py'],env=dict(os.environ,PLAYLOG_LOCAL='1' if local else '0',PLAYLOG_KEY=key.get(),PLAYLOG_URL=url.get(),PLAYLOG_DEVICE=device.get(),PLAYLOG_STOP='stop.flag'))
+    recording_db=tracker_store.database(None if local else url.get(),archive if not local else None)
+    proc=subprocess.Popen([sys.executable,'tracker.py'],env=dict(os.environ,PLAYLOG_LOCAL='1' if local else '0',PLAYLOG_ARCHIVE_ID=archive or '',PLAYLOG_KEY=key.get(),PLAYLOG_URL=url.get(),PLAYLOG_DEVICE=device.get(),PLAYLOG_STOP='stop.flag'))
     status.set('自动记录中 · 可最小化窗口' if local else '自动记录中 · 手机可查看状态')
 def poll():
     global proc
@@ -290,9 +315,12 @@ def poll():
                     names=[json.loads(row[0])['title'] for row in db.execute('select body from active')]
                     pending=db.execute('select count(*) from queue').fetchone()[0]
                     blocked=db.execute('select count(*) from sync_errors').fetchone()[0]
+                    sync=db.execute("select value from tracker_meta where key='sync_status'").fetchone()
                 if not Path('stop.flag').exists():
                     label='正在记录：'+'、'.join(names) if names else '自动记录中 · 等待游戏启动'
                     if database.name!='local-tracker.db' and pending: label+=f' · {pending} 条待同步'+(f'，{blocked} 条待处理' if blocked else '')
+                    if sync and sync[0]=='archive_changed':label+=' · 同步暂停，服务器档案已变化'
+                    elif sync and sync[0]=='offline':label+=' · 离线，记录保留'
                     status.set(label)
         except (sqlite3.Error,ValueError,KeyError):pass
     root.after(1000,poll)

@@ -464,7 +464,11 @@ class API(BaseHTTPRequestHandler):
         if self.path=='/steam/start':
             try:
                 principal=self.principal
-                check=None if principal=='owner' else lambda:device_access.active(DB,principal)
+                with sqlite3.connect(DB) as c: pinned=archive_id(c)
+                def check():
+                    with sqlite3.connect(DB) as c:
+                        if archive_id(c)!=pinned:return False
+                    return principal=='owner' or device_access.active(DB,principal)
                 url=steam_login.begin(check,principal)
                 return self.reply(200,dict(url=url,attempt=steam_login.token_from_url(url)))
             except ValueError: return self.reply(503,dict(error='Steam configuration required'))

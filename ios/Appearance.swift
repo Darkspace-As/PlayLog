@@ -109,3 +109,13 @@ struct AppearanceSettings: View {
         }.navigationTitle("外观与主题").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 }
+
+private struct PlayLogArchiveKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+extension EnvironmentValues {
+    var playlogArchive: String? {
+        get { self[PlayLogArchiveKey.self] }
+        set { self[PlayLogArchiveKey.self] = newValue }
+    }
+}

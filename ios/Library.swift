@@ -21,14 +21,16 @@ struct SteamObservation {
 struct ActivityScope: Equatable {
     let base: URL?
     let key: String
+    let archive: String?
 }
 
 enum SteamActivityService {
-    static func read(base: URL,key: String,appId: Int? = nil) async throws -> [SteamAccountActivity] {
+    static func read(base: URL,key: String,archive: String?,appId: Int? = nil) async throws -> [SteamAccountActivity] {
         var url = base.appending(path:"steam/activity")
         if let appId { url = url.appending(queryItems:[URLQueryItem(name:"appId",value:String(appId))]) }
         var request = URLRequest(url:url,timeoutInterval:20)
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        try Archive.protect(&request,archive)
         let (data,response) = try await URLSession.shared.data(for:request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
         return try JSONDecoder().decode([SteamAccountActivity].self,from:data)
@@ -101,6 +103,7 @@ private struct Artwork: View {
 }
 
 struct GameShelf: View {
+    @Environment(\.playlogArchive) private var archive
     let entries: [Session]
     let base: URL?
     let key: String
@@ -115,7 +118,7 @@ struct GameShelf: View {
     @State private var observationScope: ActivityScope?
     @State private var observationError = false
     @State private var observationRequest = UUID()
-    private var scope: ActivityScope { ActivityScope(base:base,key:key) }
+    private var scope: ActivityScope { ActivityScope(base:base,key:key,archive:archive) }
     private var activityIndex: [String:[String:SteamObservation]] {
         guard observationScope == scope else { return [:] }
         return SteamActivityService.index(observations)
@@ -129,7 +132,7 @@ struct GameShelf: View {
         let generation = UUID()
         observationRequest = generation
         do {
-            let values = try await SteamActivityService.read(base:base,key:target.key)
+            let values = try await SteamActivityService.read(base:base,key:target.key,archive:target.archive)
             guard !Task.isCancelled,observationScope == target,observationRequest == generation else { return }
             observations = values
             observationError = false
@@ -320,6 +323,7 @@ struct SteamPlatformActivityCard: View {
 }
 
 private struct GameProfile: View {
+    @Environment(\.playlogArchive) private var archive
     let game: ShelfGame
     let base: URL?
     let key: String

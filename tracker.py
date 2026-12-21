@@ -109,7 +109,16 @@ def main():
     games=mapping(config)
     local=os.getenv('PLAYLOG_LOCAL')=='1'
     url=tracker_store.destination(url) if not local else ''
-    path=tracker_store.database(url)
+    archive=None
+    if not local:
+        archive=os.getenv('PLAYLOG_ARCHIVE_ID') or None
+        if archive is None:
+            try:archive=tracker_store.resolve_archive(url,key)
+            except tracker_store.ArchiveChanged:archive=tracker_store.binding(url)
+        if not archive:
+            print('尚未验证同步档案，先保存本机记录。',flush=True)
+            local=True
+    path=tracker_store.database(None if local else url,archive if not local else None)
     if not local and not path.exists() and Path('tracker.db').exists():
         print('旧 tracker.db 未指定原服务器；请在高级设置确认迁移后再同步。',flush=True)
     db=tracker_store.open_db(path)
@@ -128,7 +137,7 @@ def main():
                 tick(db,games,set() if stopping else running,stamp,device)
                 db.execute('INSERT OR REPLACE INTO tracker_meta VALUES(?,?)',('last_scan',str(stamp)))
             if not local and network is None:
-                network=threading.Thread(target=tracker_store.worker,args=(path,url,key,device,stop_worker),daemon=True)
+                network=threading.Thread(target=tracker_store.worker,args=(path,url,key,device,stop_worker),kwargs={'archive':archive},daemon=True)
                 network.start()
             if stopping: break
             time.sleep(5)
