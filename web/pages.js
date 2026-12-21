@@ -39,7 +39,7 @@ function todayPage(list,games){
   myWeek:()=>miniPanel(summary),
   reports:links
  }
- return heading+homeWidgets(cards,welcome)
+ return heading+homeWidgets(cards,welcome,summary)
 
 }
 function detailRecordSeed(members){
@@ -117,14 +117,18 @@ const homeCatalog=new Map([
  ['builtin.metrics','今日时长'],['builtin.recorder','记录器'],
  ['builtin.week','七天趋势'],['builtin.recent','最近游玩'],['builtin.reports','报告入口']
 ])
-function availableHome(){
+function availableHome(rows=typeof readTools==='function'?readTools().entries:[]){
  const catalog=new Map(homeCatalog)
  if(typeof readMini==='function'&&readMini().ready)catalog.set(weekTool.id,weekTool.name)
+ for(const row of rows)if(toolReady(row))catalog.set(toolSlot(row.app.id),row.app.name)
  return catalog
+}
+function homeBytes(d){
+ return JSON.stringify({schema:1,page:'today',revision:d.revision+1,items:d.items})
 }
 function saveHomeLayout(d){
  if(!canWriteArchive()||d.key!==homeKey()||localStorage[d.key]!==d.raw)throw Error()
- localStorage[d.key]=JSON.stringify({schema:1,page:'today',revision:d.revision+1,items:d.items})
+ localStorage[d.key]=homeBytes(d)
 }
 function defaultHome(){
  return Array.from(homeCatalog.keys(),id=>({id,visible:true,size:'wide'}))
@@ -150,34 +154,36 @@ function readHome(){
 function homeButton(action,label,id='',disabled=false){
  return '<button type="button" data-widget="'+action+'" data-card="'+esc(id)+'"'+(disabled?' disabled':'')+'>'+label+'</button>'
 }
-function homeControls(d){
+function homeControls(d,tools){
  const btn=homeButton
  const list=d.items.map(({id,visible,size},i)=>{
   const action=(op,label,off)=>btn(op,label,id,off)
-  const name=homeCatalog.get(id)||(typeof weekTool!=='undefined'&&id===weekTool.id?weekTool.name+(readMini().ready?'':'（已暂停）'):'暂不支持 · '+esc(id))
+  const localRow=tools.find(row=>toolSlot(row.app.id)===id)
+  const name=localRow?esc(localRow.app.name)+(toolReady(localRow)?'':'（已暂停）'):homeCatalog.get(id)||(typeof weekTool!=='undefined'&&id===weekTool.id?weekTool.name+(readMini().ready?'':'（已暂停）'):'暂不支持 · '+esc(id))
   return '<div class="homeSlot" data-slot="'+id+'" role="group" aria-label="'+name+'">'+
    '<strong draggable="true" data-grip="'+id+'">⠿ '+name+'</strong> · '+(visible?'显示中':'已隐藏')+' · '+(size==='wide'?'宽卡':'小卡')+
    '<div class="homeActions">'+action('up','上移',!i)+action('down','下移',i===d.items.length-1)+action('top','置顶',!i)+
    action('toggle',visible?'隐藏':'显示')+action('size',size==='wide'?'改小卡':'改宽卡')+action('remove','移除')+'</div></div>'
  }).join('')
- const add=Array.from(availableHome(),([id,name])=>d.items.some(x=>x.id===id)?'':btn('add','＋ '+name,id)).join('')
+ const add=Array.from(availableHome(tools),([id,name])=>d.items.some(x=>x.id===id)?'':btn('add','＋ '+esc(name),id)).join('')
  return '<div class="prefBlock homeEdit"><h2>编辑首页</h2><p>拖动标题或用按钮排序。小卡在宽屏可并排，仅保存在此浏览器的当前档案。</p>'+
   '<div class="homeActions">'+btn('save','保存')+btn('cancel','取消')+btn('reset','恢复默认')+(d.undo?btn('undo','撤销移除'):'')+'</div>'+
   '<div role="status">'+esc(d.notice||'')+'</div>'+list+'<h3>组件库</h3><div class="homeActions">'+(add||'已全部添加')+'</div></div><h2>首页预览</h2>'
 }
-function homeWidgets(cards,welcome){
+function homeWidgets(cards,welcome,summary){
  if(homeDraft&&homeDraft.key!==homeKey())homeDraft=null
  const d=homeDraft||readHome()
+ const tools=typeof readTools==='function'?readTools().entries:[]
  let controls=homeButton('edit','编辑首页')
- if(homeDraft)controls=homeControls(d)
+ if(homeDraft)controls=homeControls(d,tools)
  else if(d.error==='version')controls='<p>布局来自其他版本，已只读显示默认首页。</p>'
  else if(d.error==='unavailable')controls='<p>无法读取布局，暂时显示默认首页。</p>'+homeButton('retry','重试')
  else if(d.error==='corrupt')controls='<p>布局已损坏，当前显示默认首页。</p>'+homeButton('export','导出原布局')+homeButton('recover','重置布局')
- const catalog=availableHome()
+ const catalog=availableHome(tools)
  let content='',hasContent=false
  for(const item of d.items){
   if(!item.visible||!catalog.has(item.id))continue
-  const html=cards[item.id.slice(8)](item.size)
+  const html=item.id.startsWith('local.')?toolPanel(tools.find(r=>toolSlot(r.app.id)===item.id),summary,true):cards[item.id.slice(8)](item.size)
   if(html&&(item.id!=='builtin.recorder'||localStorage.key))hasContent=true
   if(html)content+='<div class="homeCard '+item.size+'">'+html+'</div>'
  }

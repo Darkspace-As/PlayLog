@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s),main=$('main'),editor=$('#editor'),modal=$('dialog')
-if((document.currentScript&&(typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v27'||!document.currentScript.src.endsWith('/app.js?shell=v27')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
+if((document.currentScript&&(typeof PlayLogLab!=='object'||typeof localToolsPage!=='function'||typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v28'||!document.currentScript.src.endsWith('/app.js?shell=v28')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
 const tabs=['今天','游戏库','足迹','我的','游玩统计','发现']
 let homeDraft=null,homeDrag=null
 let activeArchive=''
@@ -16,7 +16,7 @@ function selectArchive(id){
  if(!same&&localStorage[key]!==targetRaw){pauseWriter();throw new ArchiveConcurrencyError()}
  if(id)localStorage.playlogActiveArchive=id
  else delete localStorage.playlogActiveArchive
- if(!same)homeDraft=null
+ if(!same){homeDraft=null;if(typeof clearToolView==='function')clearToolView()}
  connectionEpoch++;clearSteamAttempt();activeArchive=id;if(!same){state=next;writerRawKey=key;writerRaw=targetRaw}
  groupSelected.clear();groupQuery='';detail='';day='';query='';shelfMessage='';bundleMessage='';progressFilter='';collectionFilter='';personalChoice='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
  if(typeof resetFootprint==='function')resetFootprint()
@@ -232,6 +232,7 @@ document.onclick=e=>{
   if(b.id==='resetCorruptArchive')recoverCorruptArchive()
   return
  }
+ if(b.dataset.tool){handleTool(b.dataset.tool,b.dataset.toolId);return}
  if(b.dataset.mini){handleMini(b.dataset.mini);return}
  if(b.dataset.widget){editHome(b.dataset.widget,b.dataset.card);return}
  if(homeDraft&&b.dataset.tab!==undefined){
@@ -239,6 +240,7 @@ document.onclick=e=>{
   homeDraft=null
  }
  if((b.dataset.tab!==undefined||b.dataset.profilePane||b.dataset.game||b.hasAttribute('data-profile-watch'))&&!allowSettingsLeave())return
+ if(typeof clearToolView==='function'&&(b.dataset.profilePane||b.dataset.tab!==undefined))clearToolView()
  const recordAction=Boolean(b.dataset.id||['add','detailAdd','emptyAdd'].includes(b.id))
  const discardingForRecord=recordAction&&$('#personalForm')?.dataset.dirty==='1'
  if((recordAction||b.dataset.tab!==undefined||b.dataset.game||b.dataset.openStore||b.hasAttribute('data-group-page')||b.id==='reloadPersonal')&&!allowPersonalLeave())return
@@ -324,7 +326,7 @@ document.onclick=e=>{
  }}
 }
 document.oninput=e=>{if(e.target.id==='footprintQuery')footprintDraft=e.target.value;if(e.target.id==='groupQuery'){groupQuery=e.target.value;filterGroups()}if(e.target.id==='q'){query=e.target.value;filter()}}
-document.onchange=e=>{if(e.target.id==='footprintPlatform'){footprintPlatform=e.target.value;draw();return}if(e.target.id==='importPersonal'){transferBundle(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='progressFilter'){progressFilter=e.target.value;draw()}if(e.target.id==='collectionFilter'){collectionFilter=e.target.value;draw()}if(e.target.id==='personalChoice'){const form=$('#personalForm');if(!allowPersonalLeave()){if(form)e.target.value=form.dataset.key;return}personalChoice=e.target.value;draw();const section=$('#personalDetails');if(section)section.open=true}if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'&&e.target.value){day=e.target.value;anchor=new Date(day+'T00:00:00');draw()}}
+document.onchange=e=>{if(e.target.id==='toolFile'){previewTool(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='footprintPlatform'){footprintPlatform=e.target.value;draw();return}if(e.target.id==='importPersonal'){transferBundle(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='progressFilter'){progressFilter=e.target.value;draw()}if(e.target.id==='collectionFilter'){collectionFilter=e.target.value;draw()}if(e.target.id==='personalChoice'){const form=$('#personalForm');if(!allowPersonalLeave()){if(form)e.target.value=form.dataset.key;return}personalChoice=e.target.value;draw();const section=$('#personalDetails');if(section)section.open=true}if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'&&e.target.value){day=e.target.value;anchor=new Date(day+'T00:00:00');draw()}}
 editor.onsubmit=e=>{
  e.preventDefault()
  let x={...editing,...Object.fromEntries(new FormData(editor))}
@@ -343,7 +345,7 @@ function initializeApplication(){
   const date=new Date().toDateString()
   if(date===shownDay||document.hidden)return
   shownDay=date
-  if(canWriteArchive()&&!archiveReadFailure&&(tab===0||(tab===3&&profilePane==='myWeek')))draw()
+  if(canWriteArchive()&&!archiveReadFailure&&(tab===0||(tab===3&&['tools','myWeek'].includes(profilePane))))draw()
  }
  document.addEventListener('visibilitychange',checkCalendar)
  setInterval(checkCalendar,60000)
@@ -390,6 +392,7 @@ document.addEventListener('drop',e=>{
 window.addEventListener('storage',e=>{
  if(!canWriteArchive()||(e.storageArea&&e.storageArea!==localStorage))return
  const key=e.key
+ if(typeof toolKey==='function'&&key===toolKey()&&!archiveReadFailure&&(tab===0||tab===3&&profilePane==='tools'))draw()
  if(typeof miniKey==='function'&&!archiveReadFailure&&
     ((key===miniKey()&&tab===0)||((key===miniKey()||key===homeKey())&&tab===3&&['tools','myWeek'].includes(profilePane))))draw()
  if(typeof homeKey==='function'&&key===homeKey()&&tab===0&&!archiveReadFailure){

@@ -46,7 +46,8 @@ function miniPage(list){
  const warning=pref.error|| (miniPaused.has(pref.key)?'保存失败，本页已暂停统计。请重试，重新加载可能恢复原设置。':'')
  if(profilePane==='tools')return '<button class="backLink" data-profile-pane="home">‹ 我的</button><h1>小程序</h1>'+
   '<p>启用、授权和首页位置仅保存在此浏览器的当前档案。</p>'+
-  '<div class="prefBlock menuGroup profileMenu"><button data-profile-pane="myWeek"><div><strong>我的七天</strong><small>内置 · '+status+'</small></div>›</button></div>'
+  '<div class="prefBlock menuGroup profileMenu"><button data-profile-pane="myWeek"><div><strong>我的七天</strong><small>内置 · '+status+'</small></div>›</button></div>'+
+  (typeof localToolsPage==='function'?localToolsPage(list,layout):'')
  miniView={...pref,layout}
  const actions=btn(pref.enabled?'disable':'enable',pref.enabled?'停用':'启用')+
   (pref.granted?btn('revoke','撤销授权'):pref.enabled?btn('grant','允许读取七天汇总'):'')+
@@ -69,16 +70,7 @@ function handleMini(op){
   draw();alert('设置已变更，请重新确认。');return
  }
  if(op==='pin'&&pref.ready){
-  const layout=readHome()
-  if(layout.error||layout.raw!==miniView.layout.raw){draw();alert('首页布局已变更，请重新确认。');return}
-  const item=layout.items.find(x=>x.id===weekTool.id)
-  if(!item&&layout.items.length>=128){alert('首页已满，请先移除一个组件。');return}
-  if(!item?.visible){
-   if(item)item.visible=true
-   else layout.items.push({id:weekTool.id,visible:true,size:'wide'})
-   try{saveHomeLayout(layout)}catch{draw();alert('未能固定，请检查首页布局和存储空间。');return}
-  }
-  tab=0;profilePane='';draw()
+  if(!pinToolSlot(weekTool.id,miniView.layout))return
   $('[data-mini="open"]')?.focus()
   return
  }
@@ -93,4 +85,18 @@ function handleMini(op){
   miniPaused.delete(pref.key)
  }catch{miniPaused.add(pref.key)}
  draw()
+}
+
+function pinToolSlot(slot,previous){
+  const layout=readHome()
+  if(layout.error||layout.raw!==previous.raw){draw();alert('首页布局已变更，请重新确认。');return}
+  const item=layout.items.find(x=>x.id===slot)
+  if(!item&&layout.items.length>=128){alert('首页已满，请先移除一个组件。');return}
+  if(!item?.visible){
+   if(item)item.visible=true
+   else layout.items.push({id:slot,visible:true,size:'wide'})
+   try{saveHomeLayout(layout)}catch{draw();alert('未能固定，请检查首页布局和存储空间。');return}
+  }
+  tab=0;profilePane='';draw()
+  return true
 }

@@ -190,3 +190,11 @@
 - M4.1–M4.3 完成 Web 代码。新增 web/miniapps.js，启用与只读授权分开，固定位置复用首页布局，授权按档案本机保存。合并重叠区间，渲染器仅接收总分钟和活跃日。历史暂停立即刷新旧视图，保存失败当前页暂停读取。壳 v26 → v27。
 - 新增 web-miniapps.test.js 并扩展浏览器流程。python verify_source.py --integration 通过 114 Python、27 Node、纽约 DST、语法及回环 HTTP。--browser 启动时找不到 /usr/lib/chromium/chromium，退出 127。未完成真实浏览器、触屏和 iOS 验收。
 - README、作者手册、架构、计划、验收与交接已更新。下一步 M5 本地 JSON 预览、安装、升级授权和卸载。产品版本不变，未合并 main 或发行。
+
+## 2026-12-22 · M5 本地清单安装
+
+- 已核对 PR #1 开放，fix/web-storage-durability 基线 ac9be61，main ea6b48c。开始复用 API 1 校验，接入本地预览、安装、权限变更、首页固定与卸载。
+- 实现 Web 壳 v28，工作台 API 1 校验器随壳分发并由测试检查一致性。选择本地 UTF-8 JSON 后先显示模拟预览，首次安装默认关闭，启用与授权分开。可下载 footprint.json 同内容示例。真实数据仅支持七天分钟和活跃日，待玩计数只在工作台演示。
+- 同 ID 更新检查版本与指标差异，扩权清除原授权。固定、隐藏、撤销授权与卸载按浏览器和档案隔离。卸载第二次写入失败时尝试恢复未被他人修改的布局，两键不能保证崩溃原子性。
+- node miniapps/check.js miniapps/examples/*.json 三份通过。python verify_source.py --integration 通过 114 Python、28 Node、纽约 DST、语法和回环 HTTP。新增 web-local-tools.test.js 覆盖真实脚本顺序下的 VM 冷重开、错误清单、更新、卸载回滚和迟到文件。--browser 找不到 /usr/lib/chromium/chromium，退出 127，真实文件选择与 PWA 离线重开待实测。
+- 更新 README、开发手册、架构、验收、计划与 AI 接手说明。下一步 M6 跨端契约与实机验证。未改变产品版本、合并 main 或发布。

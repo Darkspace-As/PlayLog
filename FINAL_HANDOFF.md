@@ -6,7 +6,7 @@
 
 - 仓库 Darkspace-As/PlayLog；审阅分支 `fix/web-storage-durability`；[PR #1](https://github.com/Darkspace-As/PlayLog/pull/1)。本轮基线 `1a9eabc40751a214f3ec4155a0bfa069c1d2f3aa`，main `ea6b48ce56d3fb50740137b6e2be2350b49ce96b`；本文件所在提交为本轮实际工作。
 - 既定 Web 五栏、核心/同步/个人/设置/页面抽取、服务端字段和静态注册表、桌面回执、临时数据库恢复演练已实施。现在统一 iOS Session 数据契约与同步/导入回执，校验 iOS 工程清单；iOS 在当前环境未编译。
-- Web PWA 壳 v27，年度/近七天/滚动统计改为一次排序合并区间再按本地自然日查询；原统计结果与合成基准一致。
+- Web PWA 壳 v28，年度/近七天/滚动统计改为一次排序合并区间再按本地自然日查询；原统计结果与合成基准一致。
 - 不变：API 路由、SQLite 数据格式、档案 ID 和旧队列归属、0.4 产品版本、UI 主题范围。新功能候选 C01–C06 未逐项确认。
 - 未触及用户真实账号、生产库和个人记录；不签名、安装、Build、Release，不自动合并 main。
 
@@ -18,7 +18,7 @@
 python verify_source.py --recorder --integration --performance
 ```
 
-- 114 个 Python 测试（含 iOS 工程清单与 Compose 绑定源检查）、27 个 Node 脚本、纽约 DST、JS 语法；真实 Linux 测试进程、临时 HTTP / 两个独立 Web VM / 桌面队列、在线 CLI 备份与隔离恢复。
+- 114 个 Python 测试（含 iOS 工程清单与 Compose 绑定源检查）、28 个 Node 脚本、纽约 DST、JS 语法；真实 Linux 测试进程、临时 HTTP / 两个独立 Web VM / 桌面队列、在线 CLI 备份与隔离恢复。
 - 性能输出为 CPU 基准，节点设备/负载变化会影响耗时，无强制耗时阈值。
 - 可选：`python verify_source.py --swift-contract` 在有 Swift CLI 的机器上执行纯 Foundation Session 字段/回执断言（不是构建 App）；这个环境没有 swift/Xcode，未执行。
 - 可选：安装 Playwright 与 Chromium 后，`python verify_source.py --browser`（支持 CHROMIUM_PATH；自动尝试 Playwright 安装的 Chromium）。在随机回环端口运行，三种宽度、六套布局、搜索/详情/草稿/设置、真实双页 Web Locks、SW 安装/断网记录重开和合成次代升级脚本；本环境 Chromium 启动器缺真正二进制。合成次代不是 v23 旧 worker 的实际迁移。
@@ -41,7 +41,7 @@ python verify_source.py --recorder --integration --performance
 | 顺序 | 操作与所需条件 | 通过标准 |
 |---|---|---|
 | 1 | 可运行 Chromium；执行 --browser | 无页面错误，无横向溢出，主题、搜索、详情、草稿、Web Locks、多代 SW 与离线重开正确 |
-| 2 | Safari/iPhone，保持已有测试档案 | 同样核心流程；实际 PWA 安装、v23/v24/v25/v26→v27 升级、BFCache、无锁后备、输入/焦点、动态字体与断网；旧客户端不要清除站点数据 |
+| 2 | Safari/iPhone，保持已有测试档案 | 同样核心流程；实际 PWA 安装、v23/v24/v25/v26/v27→v28 升级、BFCache、无锁后备、输入/焦点、动态字体与断网；旧客户端不要清除站点数据 |
 | 3 | Swift CLI、Mac + Xcode/XcodeGen；明确允许后构建 iOS | Swift contract 通过；Xcode 项目构建成功；真机登录/返回/队列/409/412/设备授权/个人导入一致，无数据覆盖 |
 | 4 | Windows/macOS 真实桌面及 Linux 游戏 | 游戏识别/启动停止、睡眠、异常退出、重复进程、停录补传；原档案队列及本机路径隐私 |
 | 5 | 用户授权的 Steam/Epic/GOG 与 Heroic 测试账户 | 官方流程、取消/过期/限流/空库、来源/时长对照；不得要求密码；Xbox/PSN 仍非已授权能力 |
@@ -54,7 +54,7 @@ python verify_source.py --recorder --integration --performance
 ## 5. 部署、升级与回退要点
 
 - 先阅读 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)；保留原代码、配置和数据库，使用 `python backup.py before-upgrade.db --source <测试数据库路径>` （只能生成新文件）。`python backup.py --inspect --source before-upgrade.db` 核对计数与完整性；备份/配置单独安全保管。
-- 整体更新同一 Git 提交，包括 Compose、web_shell.py、journal_schema.py、web 全目录。服务停止时切换部署；禁止服务运行时替换数据库/WAL。PWA v27 的标记、查询 URL、manifest、入口守卫和 SW 缓存必须同时一致；关闭所有旧网页后联网打开，不能靠清理站点数据来升级。
+- 整体更新同一 Git 提交，包括 Compose、web_shell.py、journal_schema.py、web 全目录。服务停止时切换部署；禁止服务运行时替换数据库/WAL。PWA v28 的标记、查询 URL、manifest、入口守卫和 SW 缓存必须同时一致；关闭所有旧网页后联网打开，不能靠清理站点数据来升级。
 - 数据恢复候选命令：`python backup.py recovered.db --source before-upgrade.db --restore`，检查新文件，新档案身份与旧授权撤销；停止测试服务后切换路径。保持故障库和旧客户端队列，不静默迁移。
 - 旧版 Web 锁并非全局保障；没有 Web Locks 的后备快照比较不是原子事务。个人草稿、一次性设备码不保证刷新后保留。已启动的网络提交可能已经到达服务器。
 - 新版 iOS 收据检查只接受匹配业务字段和前进 revision；服务端缓存损坏时重读已验证历史，本机记录与 outbox 重复 ID 时停止写入保留原文。Swift 源码变更未经过实际编译，后续重点检查这些路径。

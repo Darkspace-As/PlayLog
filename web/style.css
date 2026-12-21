@@ -295,3 +295,8 @@ button[data-widget]:focus-visible{outline:3px solid var(--accent);outline-offset
 button[data-mini]{min-height:44px;max-width:100%;white-space:normal}
 button[data-mini="open"]{font-size:1.1rem;font-weight:700}
 .miniWeek progress{width:100%;height:8px;display:block;accent-color:var(--accent);margin-bottom:10px}
+.toolImport,.toolImport h2,[data-tool]{overflow-wrap:anywhere}
+.toolImport input{display:block;max-width:100%;width:100%;margin-top:8px}
+button[data-tool]{max-width:100%;min-height:44px;white-space:normal}
+[data-tool="install"],[data-tool="grant"]{background:var(--accent);color:var(--paper)}
+[data-tool="open"]{display:block;font-size:1.1rem;font-weight:700}
