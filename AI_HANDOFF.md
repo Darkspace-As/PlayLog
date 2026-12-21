@@ -1,8 +1,10 @@
 # PlayLog · AI 接手说明
 
-> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。用户已要求细化 C03 与小程序开发。M0 为独立模拟工作台，M1 起属于正式接入计划，原验收门槛保留。
+> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。Web「今天 → 编辑首页」已接入 M1–M3，待浏览器实测。M0 仍独立，下一步 M4「我的 → 小程序」与只读授权，原验收门槛保留。
 
-> **后续规划更新** · 2026-12-22 以 21c9f00 为研究基线。见 [未来规划及 A1–D1 任务](FUTURE_PLAN.md) 和 [11 个开源项目调研](OPEN_SOURCE_RESEARCH.md)。原交接保留 0.4 的验收证据。新增功能仍是提案。
+> **后续规划更新** · 2026-12-22 以 21c9f00 为研究基线。见 [未来规划及 A1–D1 任务](FUTURE_PLAN.md) 和 [11 个开源项目调研](OPEN_SOURCE_RESEARCH.md)。原交接保留 0.4 的验收证据。实施状态见上方更新。
+
+**本轮接手**　先运行 node web-widgets.test.js 与 python verify_source.py --integration。Web 壳 v26，pages.js 管理组件，app.js 管理事件。浏览器用例已扩充，当前环境没有可运行的 Chromium。优先复测三宽、六布局、键盘、拖动、离线升级和旧页竞争，再按 COMPONENT_PLAN.md 实施 M4。不要把实验室 JSON 直接注入首页。
 
 最后更新时间：2026-12-22（北京时间）  
 适用：下一位开发者或 AI。先确认实际 HEAD 与 PR，分支内容优先于旧聊天。
@@ -30,27 +32,27 @@
 ## 下一位 AI 的具体顺序
 
 1. 确认 PR 当前 HEAD、阅读 [ARCHITECTURE.md](ARCHITECTURE.md)、[RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) 和最新 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。不要重复改造已实现的五栏。部署必须包含新 `web_shell.py`、`journal_schema.py` 模块和更新后的 Compose；桌面完整目录必须有 journal_schema.py。
-2. 有可运行真实 Chromium/Safari 时，运行 `python verify_source.py --browser`（隔离回环静态服务器，无账号），完成三宽/六布局、搜索、详情草稿、足迹、我的/设置、真实两页 Web Locks、SW 安装/接管/断网补录保留脚本；继续实测旧/新缓存混合、BFCache、焦点、缩放、对比度。**无 Web Locks 的 raw 比较 + storage 事件不是原子事务，旧客户端不遵循锁**；不要宣布 P0 已全部解决，也不要清除站点数据。升级时关闭旧页面。个人草稿与一次性设备码不保证刷新/崩溃恢复。v25 代际 URL 与完整安装已实现，但 v23 旧 worker 不遵守新策略，旧新升级仍未实测。不要清除站点数据；整体部署、关闭旧页面后联网重开。
+2. 有可运行真实 Chromium/Safari 时，运行 `python verify_source.py --browser`（隔离回环静态服务器，无账号），完成三宽/六布局、搜索、详情草稿、足迹、我的/设置、真实两页 Web Locks、SW 安装/接管/断网补录保留脚本；继续实测旧/新缓存混合、BFCache、焦点、缩放、对比度。**无 Web Locks 的 raw 比较 + storage 事件不是原子事务，旧客户端不遵循锁**；不要宣布 P0 已全部解决，也不要清除站点数据。升级时关闭旧页面。个人草稿与一次性设备码不保证刷新/崩溃恢复。v26 代际 URL 与完整安装已实现，但 v23 旧 worker 不遵守新策略，旧新升级仍未实测。不要清除站点数据；整体部署、关闭旧页面后联网重开。
 3. 在用户授权并提供真实设备/账号和合法测试环境后，从 RELEASE_CHECKLIST.md 的 R5 项逐个核实。Linux 隔离进程仅证明该测试进程检测和本机落盘，不等于真实 Steam/Windows/macOS/多端运行。iOS Swift 源码与工程清单已核对，后续先运行 --swift-contract，再确认 XcodeGen / 工程，明确 Build 许可后方始编译。
 4. R3/R4 后续工程工作以实测证据为准：进一步将共享全局依赖显式化、拆后端业务路由和桌面 UI 仅在行为测试覆盖足够时进行；iOS 分层迁移结合 Xcode。禁止整库重写、破坏性迁移或自动新增 C01–C06。真实验收通过后才讨论 R6、版本号与发布。
 
 ## 最终新增证据
 
 - iOS Session.swift 纯数据模型，历史与回执校验、重复 ID 缓存/outbox 防护、个人及本机合并回执范围校验，project.yml 静态清单测试。Swift CLI/Xcode 不可用，代码未编译；接手先走 --swift-contract。
-- Web interval union 统计：独立参考实现等价测试 + 一万条固定样本全年 5026.18→74.97ms（当前环境五次中位数，非手机或 UI 延迟）。--performance 可重跑。SW v25，并补合成次代升级自动化入口；真实浏览器仍未启动。
+- Web interval union 统计：独立参考实现等价测试 + 一万条固定样本全年 5026.18→74.97ms（当前环境五次中位数，非手机或 UI 延迟）。--performance 可重跑。SW v26，并补合成次代升级自动化入口；真实浏览器仍未启动。
 - 最终阶段按 FINAL_HANDOFF.md 表格逐条在具备环境时验收；无权限/环境则保留阻塞，不自动发布。
 
 ## R5 新增证据和下一步
 
 - `python verify_source.py --integration`：真实本地 API + 临时 SQLite + 两个独立 Web VM + recorder store；断网、回执丢失、去重、成功编辑与 409 保留、真实 backup.py CLI 在线快照/隔离恢复；3 事件 / 2 场次一致、原文件字节未变、旧设备撤销、旧 Web/桌面队列拒绝误传。不是实际浏览器或真实设备，不触及生产。
-- PWA v25：HTML/manifest/所有静态资源版本化；精确白名单仅接受本代请求及旧式无查询路径；SW 完整预缓存后正常激活，缓存优先，无运行时写入；缺失网络降级不混入旧 cache。需在部署时整体替换文件与 Python 注册表，有旧 worker 的浏览器仍待实测。
+- PWA v26：HTML/manifest/所有静态资源版本化；精确白名单仅接受本代请求及旧式无查询路径；SW 完整预缓存后正常激活，缓存优先，无运行时写入；缺失网络降级不混入旧 cache。需在部署时整体替换文件与 Python 注册表，有旧 worker 的浏览器仍待实测。
 - 下一步在可用 Chromium 机器运行 --browser；再 Safari/iOS、实际账号/平台、Win/macOS、跨设备 HTTPS 和生产备份副本演练。真实 UI/PWA/跨端没通过前不进入发布阶段。
 
 ## R2–R4 已落实边界
 
 - `web-profile-settings.test.js`：本机/服务器状态、授权所有者/独立设备、发码去重、迟到响应、跨档案 412、确认离开、备份计数、非法时间以及缺模块时禁止启动。设备码仅在当前页面内存/DOM 展示，未保存离开有确认；请求失败可能服务器已签发，刷新列表、撤销未保存连接码而非盲目重复。
 - `web-sync-receipt.test.js`：不完整历史、相同 ID 不同内容的成功响应、有效回执、损坏附加快照；Web 不清待传队列。桌面 `test_recorder_resilience.py` 新增异样回执和并发替换本地队列条目的保留测试；提交 receipt 必须对齐业务字段和 revision，保留历史证明。
-- `web_shell.py` 与 `test_web_shell.py` 对照脚本顺序、Service Worker 缓存清单、静态白名单和 Compose 模块路径；应用壳已从 v24 升为 v25；参见上面的部署与升级限制。
+- `web_shell.py` 与 `test_web_shell.py` 对照脚本顺序、Service Worker 缓存清单、静态白名单和 Compose 模块路径；应用壳已从 v25 升为 v26；参见上面的部署与升级限制。
 - [ARCHITECTURE.md](ARCHITECTURE.md) 记录 Web 各模块、后端/桌面/iOS 边界、HTTP/JSON 字段、安全及时间口径、验收。API、档案数据格式和产品版本不改。
 
 ## 回归入口（仓库根目录）

@@ -176,3 +176,10 @@
 - 新 README 以标志、已有账号设计图、五栏说明、快速启动、组件示例及 Mermaid 数据流组织。原 342 行完整内容保留在 README_HISTORY.md。新增 COMPONENT_PLAN.md 拆分 M0–M7，明确显隐、添加移除、停用卸载、权限、存储、跨端、实测与回退。
 - 新增 miniapps/README.md、两份清单、工作台及 CLI。API 1 仅接收声明式 JSON 和三种虚构汇总指标。编辑器支持布局调整、预览、读写清单，不连接正式客户端；布局仅本页有效。仅在独立目录运行，未修改 Web 壳、应用版本、授权及档案。
 - python verify_source.py 通过 114 Python、25 Node、纽约 DST 和语法。新增 miniapps.test.js 覆盖字段拒绝、CLI 重复、零值与未知、排序及最小 DOM 事件。独立回环 HTTP 测试页面与四个资源均为 200，手册样例清单、文档链接和 Markdown 解析通过。环境无可执行 Chromium，未验证真实浏览器外观、下载重开、GitHub 最终渲染、iOS 或多端。下一批 M1 先提取周趋势和默认布局对照。
+
+## 2026-12-22 · Web 首页 M1–M3
+
+- 开始前核对 PR #1 开放，分支 fix/web-storage-durability 基线 9271228，main ea6b48c。合并推进内置组件、首页编辑与本机偏好，保持小程序实验区独立。
+- 实现 web/pages.js 五项内置组件和惰性渲染，web/app.js 接入草稿控制、拖放和跨页面提示。单独保存当前档案布局，遇到冲突停止覆盖，配额失败保留草稿，未知版本只读，损坏可导出后重置。壳 v25 → v26，产品版本不变。
+- node web-widgets.test.js 及 python verify_source.py --integration 通过。114 项 Python 测试、26 个 Node 脚本、纽约 DST、JS 语法与回环 HTTP 同步、恢复和记录器集成通过。更新 README、接手说明及 M4 分解。
+- --browser 启动失败，/usr/bin/chromium 找不到 /usr/lib/chromium/chromium，退出 127。三宽六布局脚本已扩展，视觉、触摸、真实 PWA 升级与多端仍待验收。未发行，未合并 main。

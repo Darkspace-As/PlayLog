@@ -1,6 +1,7 @@
 const $=s=>document.querySelector(s),main=$('main'),editor=$('#editor'),modal=$('dialog')
-if((document.currentScript&&(document.documentElement.dataset.shell!=='v25'||!document.currentScript.src.endsWith('/app.js?shell=v25')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
+if((document.currentScript&&(typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v26'||!document.currentScript.src.endsWith('/app.js?shell=v26')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
 const tabs=['今天','游戏库','足迹','我的','游玩统计','发现']
+let homeDraft=null,homeDrag=null
 let activeArchive=''
 let state=blankArchive(),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=typeof layoutShelfGrid==='function'?layoutShelfGrid():localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,historyMismatch=false,legacyUnverified=false,steamActivityError=false
 const save=()=>commitState(state)
@@ -15,6 +16,7 @@ function selectArchive(id){
  if(!same&&localStorage[key]!==targetRaw){pauseWriter();throw new ArchiveConcurrencyError()}
  if(id)localStorage.playlogActiveArchive=id
  else delete localStorage.playlogActiveArchive
+ if(!same)homeDraft=null
  connectionEpoch++;clearSteamAttempt();activeArchive=id;if(!same){state=next;writerRawKey=key;writerRaw=targetRaw}
  groupSelected.clear();groupQuery='';detail='';day='';query='';shelfMessage='';bundleMessage='';progressFilter='';collectionFilter='';personalChoice='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
  if(typeof resetFootprint==='function')resetFootprint()
@@ -95,7 +97,7 @@ function paintRecorder(){
 async function refreshRecorder(){
  const scope=captureConnection(),credential=scope.key
  if(!canWriteArchive()||!credential||archiveReadFailure||archiveMismatch){recorderSnapshot=null;recorderFailed=false;recorderKey='';paintRecorder();return}
- if(recorderLoading)return
+ if(recorderLoading||(tab===0&&!$('#liveRecorder')))return
  if(recorderKey!==credential){recorderSnapshot=null;recorderFailed=false;recorderKey=credential}
  recorderLoading=true
  try{
@@ -230,6 +232,11 @@ document.onclick=e=>{
   if(b.id==='resetCorruptArchive')recoverCorruptArchive()
   return
  }
+ if(b.dataset.widget){editHome(b.dataset.widget,b.dataset.card);return}
+ if(homeDraft&&b.dataset.tab!==undefined){
+  if(!confirm('放弃未保存的首页布局？'))return
+  homeDraft=null
+ }
  if((b.dataset.tab!==undefined||b.dataset.profilePane||b.dataset.game||b.hasAttribute('data-profile-watch'))&&!allowSettingsLeave())return
  const recordAction=Boolean(b.dataset.id||['add','detailAdd','emptyAdd'].includes(b.id))
  const discardingForRecord=recordAction&&$('#personalForm')?.dataset.dirty==='1'
@@ -350,9 +357,33 @@ function startPlayLog(){
   }).catch(()=>pauseWriter())
  }catch{pauseWriter()}
 }
+window.addEventListener('beforeunload',e=>{
+ if(homeDraft){e.preventDefault();e.returnValue=''}
+})
+document.addEventListener('dragstart',e=>{
+ const handle=e.target.closest?.('[data-grip]')
+ if(!homeDraft||!handle)return
+ homeDrag=handle.dataset.grip
+ e.dataTransfer.setData('text/plain',homeDrag)
+})
+document.addEventListener('dragend',()=>{homeDrag=null})
+document.addEventListener('dragover',e=>{
+ if(homeDraft&&homeDrag&&e.target.closest?.('[data-slot]'))e.preventDefault()
+})
+document.addEventListener('drop',e=>{
+ const slot=e.target.closest?.('[data-slot]')
+ if(!slot||!homeDraft||!homeDrag)return
+ e.preventDefault()
+ editHome('move',homeDrag,slot.dataset.slot)
+ homeDrag=null
+})
 window.addEventListener('storage',e=>{
  if(!canWriteArchive()||(e.storageArea&&e.storageArea!==localStorage))return
  const key=e.key
+ if(typeof homeKey==='function'&&key===homeKey()&&tab===0&&!archiveReadFailure){
+  if(homeDraft)homeDraft.notice='布局已在其他页面变更，请取消后重新编辑。'
+  draw()
+ }
  // Preferences use independent keys and must not interrupt archive editing.
  if(key===null||key==='key'||key==='playlogActiveArchive'||key==='playlogScoped'||
     (key===writerRawKey&&e.newValue!==writerRaw))pauseWriter()

@@ -275,3 +275,17 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 .profileSyncCounts strong{font-size:22px}
 #deviceAccess .row button{flex:none}
 #issuedDevice input{max-width:100%}
+
+/* Today preferences share the current palette and layout. */
+.homeGrid{display:grid;grid-template-columns:minmax(0,1fr);column-gap:14px}
+.homeCard,.homeEdit,.homeSlot{min-width:0;overflow-wrap:anywhere}
+.homeCard.wide{grid-column:1/-1}
+.homeActions{display:flex;gap:6px;flex-wrap:wrap;margin-block:8px}
+.homeSlot{border-top:1px solid var(--line);padding-top:12px}
+.homeSlot strong{cursor:grab}
+button[data-widget]{min-height:44px;max-width:100%;padding:8px 12px;font-size:14px}
+button[data-widget]:disabled{opacity:.45}
+button[data-widget]:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.homeEdit [role=status]:not(:empty){padding-block:10px;color:var(--accent)}
+@media(min-width:720px){.homeGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.homeCard:has(>#liveRecorder:empty){display:none}

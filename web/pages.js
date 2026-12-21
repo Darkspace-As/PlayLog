@@ -16,17 +16,30 @@ function rows(list){
  }).join('')||'<p>暂无记录，点右上角「＋ 记录」添加一次游玩。</p>'
 }
 function todayPage(list,games){
- const summary=todaySummary(list),today=summary.days[6].day,layout=typeof appearance==='function'?appearance().layout:'journal'
- const dashboard=layout==='arena'||layout==='studio',peak=Math.max(1,...summary.days.map(d=>d.seconds))
+ const today=new Date(),layout=typeof appearance==='function'?appearance().layout:'journal'
+ const dashboard=layout==='arena'||layout==='studio'
  const dateLabel=d=>(d.getMonth()+1)+'月'+d.getDate()+'日'
- const recorder='<div id="liveRecorder">'+recorderMarkup()+'</div>'
- const links='<div class="homeLinks"><button id="openReport">游玩统计 ›</button><button data-tab="7">年度游戏报告 ›</button></div>'
+ const recorder=()=>'<div id="liveRecorder">'+recorderMarkup()+'</div>'
+ const links=()=>'<div class="homeLinks"><button id="openReport">游玩统计 ›</button><button data-tab="7">年度游戏报告 ›</button></div>'
  const heading='<div class="pageHeading"><h1>今天</h1><small>'+today.getFullYear()+'年'+dateLabel(today)+' · 周'+'日一二三四五六'[today.getDay()]+'</small></div>'
- if(!list.length)return heading+recorder+'<div class="pageEmpty prefBlock"><h2>开始记录你的游玩</h2><p>'+(games.size?'游戏库已有 '+games.size+' 款游戏，尚无实际游玩记录。':'还没有游玩记录。')+'</p><div class="actionRow"><button class="primary" id="emptyAdd">记录第一场游玩</button>'+(localStorage.key?'':'<button data-tab="3">连接与导入 ›</button>')+'</div></div>'+(games.size?'<button class="row" data-tab="1"><div>游戏库<small>已入库 '+games.size+' 款</small></div>›</button>':'')+links
- const metrics=dashboard?'<div class="dashboardMetrics"><div><small>今日时长</small><strong>'+fmt(summary.today)+'</strong></div><div><small>近七天活跃</small><strong>'+summary.active+' 天</strong></div><div><small>游戏库</small><strong>'+games.size+' 款</strong></div></div>':'<div class="todayLead"><small>今日已记录</small><strong>'+fmt(summary.today)+'</strong></div>'
- const week='<div class="hero weeklyHero"><small>近七天 · '+dateLabel(summary.days[0].day)+' – '+dateLabel(today)+'</small><b>'+fmt(summary.seconds)+'</b>'+
+ const welcome=list.length?'':'<div class="pageEmpty prefBlock"><h2>开始记录你的游玩</h2><p>'+(games.size?'游戏库已有 '+games.size+' 款游戏，尚无实际游玩记录。':'还没有游玩记录。')+'</p><div class="actionRow"><button class="primary" id="emptyAdd">记录第一场游玩</button>'+(localStorage.key?'':'<button data-tab="3">连接与导入 ›</button>')+'</div></div>'+(games.size?'<button class="row" data-tab="1"><div>游戏库<small>已入库 '+games.size+' 款</small></div>›</button>':'')
+ let snapshot
+ const summary=()=>snapshot??=todaySummary(list,today)
+ const metrics=summary=>dashboard?'<div class="dashboardMetrics"><div><small>今日时长</small><strong>'+fmt(summary.today)+'</strong></div><div><small>近七天活跃</small><strong>'+summary.active+' 天</strong></div><div><small>游戏库</small><strong>'+games.size+' 款</strong></div></div>':'<div class="todayLead"><small>今日已记录</small><strong>'+fmt(summary.today)+'</strong></div>'
+ const week=summary=>{
+ const peak=Math.max(1,...summary.days.map(d=>d.seconds))
+ return '<div class="hero weeklyHero"><small>近七天 · '+dateLabel(summary.days[0].day)+' – '+dateLabel(today)+'</small><b>'+fmt(summary.seconds)+'</b>'+
  (summary.active?'<div class="bars todayBars" role="list" aria-label="近七天每日游玩时长">'+summary.days.map(({day,seconds},i)=>'<span role="listitem" aria-label="'+dateLabel(day)+' '+fmt(seconds)+'" title="'+dateLabel(day)+' '+fmt(seconds)+'"><i aria-hidden="true" class="'+(seconds?'':'barZero')+'" style="height:'+(seconds?Math.max(3,65*seconds/peak):2)+'px"></i><span aria-hidden="true"'+(i===6?' class="todayBarLabel"':'')+'>'+ (i===6?'今':'日一二三四五六'[day.getDay()])+'</span></span>').join('')+'</div>':'<p class="weekEmpty">近七天没有游玩记录</p>')+'</div>'
- return heading+metrics+recorder+week+'<div class="sectionHeading"><h2>最近游玩</h2><button data-tab="2">查看足迹 ›</button></div>'+rows(list.slice(0,6))+links
+ }
+ const cards={
+  metrics:()=>list.length?metrics(summary()):'',
+  recorder,
+  week:()=>list.length?week(summary()):'',
+  recent:size=>list.length?'<div class="sectionHeading"><h2>最近游玩</h2><button data-tab="2">查看足迹 ›</button></div>'+rows(list.slice(0,size==='compact'?3:6)):'',
+  reports:links
+ }
+ return heading+homeWidgets(cards,welcome)
+
 }
 function detailRecordSeed(members){
  const chosen=chosenPersonalVersion(members)
@@ -96,4 +109,108 @@ function filter(){
  if(count&&results)count.textContent=matched+' / '+results.dataset.total+' 款'
  if(empty)empty.hidden=matched>0
  if(clear)clear.hidden=!query
+}
+
+// Local presentation preferences only. IDs never resolve to user-supplied markup.
+const homeCatalog=new Map([
+ ['builtin.metrics','今日时长'],['builtin.recorder','记录器'],
+ ['builtin.week','七天趋势'],['builtin.recent','最近游玩'],['builtin.reports','报告入口']
+])
+function defaultHome(){
+ return Array.from(homeCatalog.keys(),id=>({id,visible:true,size:'wide'}))
+}
+function homeKey(){return 'playlogLayout:today:'+(activeArchive||'local')}
+function readHome(){
+ const key=homeKey(),base={key,revision:0,items:defaultHome()}
+ let raw
+ try{raw=localStorage[key]}catch{return {...base,error:'unavailable'}}
+ if(raw===undefined||raw===null)return base
+ try{
+  const value=JSON.parse(raw)
+  if(Number.isInteger(value?.schema)&&value.schema!==1)return {...base,error:'version'}
+  const {revision,items}=value
+  if(value.schema!==1||value.page!=='today'||!Number.isSafeInteger(revision)||revision<0||
+     revision>=Number.MAX_SAFE_INTEGER||!Array.isArray(items)||items.length>128||
+     !items.every(x=>typeof x?.id==='string'&&/^[a-zA-Z0-9._-]{1,128}$/.test(x.id)&&
+       typeof x.visible==='boolean'&&['compact','wide'].includes(x.size))||
+     new Set(items.map(x=>x.id)).size!==items.length)throw Error()
+  return {key,raw,revision,items}
+ }catch{return {...base,raw,error:'corrupt'}}
+}
+function homeButton(action,label,id='',disabled=false){
+ return '<button type="button" data-widget="'+action+'" data-card="'+esc(id)+'"'+(disabled?' disabled':'')+'>'+label+'</button>'
+}
+function homeControls(d){
+ const btn=homeButton
+ const list=d.items.map(({id,visible,size},i)=>{
+  const action=(op,label,off)=>btn(op,label,id,off)
+  const name=homeCatalog.get(id)||'暂不支持 · '+esc(id)
+  return '<div class="homeSlot" data-slot="'+id+'" role="group" aria-label="'+name+'">'+
+   '<strong draggable="true" data-grip="'+id+'">⠿ '+name+'</strong> · '+(visible?'显示中':'已隐藏')+' · '+(size==='wide'?'宽卡':'小卡')+
+   '<div class="homeActions">'+action('up','上移',!i)+action('down','下移',i===d.items.length-1)+action('top','置顶',!i)+
+   action('toggle',visible?'隐藏':'显示')+action('size',size==='wide'?'改小卡':'改宽卡')+action('remove','移除')+'</div></div>'
+ }).join('')
+ const add=Array.from(homeCatalog,([id,name])=>d.items.some(x=>x.id===id)?'':btn('add','＋ '+name,id)).join('')
+ return '<div class="prefBlock homeEdit"><h2>编辑首页</h2><p>拖动标题或用按钮排序。小卡在宽屏可并排，仅保存在此浏览器的当前档案。</p>'+
+  '<div class="homeActions">'+btn('save','保存')+btn('cancel','取消')+btn('reset','恢复默认')+(d.undo?btn('undo','撤销移除'):'')+'</div>'+
+  '<div role="status">'+esc(d.notice||'')+'</div>'+list+'<h3>组件库</h3><div class="homeActions">'+(add||'已全部添加')+'</div></div><h2>首页预览</h2>'
+}
+function homeWidgets(cards,welcome){
+ if(homeDraft&&homeDraft.key!==homeKey())homeDraft=null
+ const d=homeDraft||readHome()
+ let controls=homeButton('edit','编辑首页')
+ if(homeDraft)controls=homeControls(d)
+ else if(d.error==='version')controls='<p>布局来自其他版本，已只读显示默认首页。</p>'
+ else if(d.error==='unavailable')controls='<p>无法读取布局，暂时显示默认首页。</p>'+homeButton('retry','重试')
+ else if(d.error==='corrupt')controls='<p>布局已损坏，当前显示默认首页。</p>'+homeButton('export','导出原布局')+homeButton('recover','重置布局')
+ let content='',hasContent=false
+ for(const item of d.items){
+  if(!item.visible||!homeCatalog.has(item.id))continue
+  const html=cards[item.id.slice(8)](item.size)
+  if(html&&(item.id!=='builtin.recorder'||localStorage.key))hasContent=true
+  if(html)content+='<div class="homeCard '+item.size+'">'+html+'</div>'
+ }
+ return controls+welcome+'<div class="homeGrid"'+(homeDraft?' inert':'')+'>'+content+'</div>'+
+  (hasContent?'':'<p>暂无可显示的组件，可在「编辑首页」中添加或显示。</p>')
+}
+function editHome(op,id='',target){
+ if(!canWriteArchive()||tab!==0||archiveReadFailure)return
+ let d=homeDraft
+ if(d&&d.key!==homeKey()){homeDraft=null;draw();return}
+ if(!d){
+  d=readHome()
+  if(op==='export'&&d.error==='corrupt')return download(d.raw,'playlog-layout.txt')
+  if(op==='recover'&&d.error==='corrupt'&&confirm('仅重置当前档案的首页布局，原布局将被覆盖。继续？')){
+   homeDraft=d;op='save'
+  }else if(op==='edit'&&!d.error)homeDraft=d
+  else{draw();return}
+ }
+ d.notice=''
+ const items=d.items,i=items.findIndex(x=>x.id===id),item=items[i]
+ if(op==='cancel')homeDraft=null
+ else if(op==='save'){
+  try{
+   if(localStorage[d.key]!==d.raw)d.notice='布局已变更，请取消后重新编辑。'
+   else{
+    localStorage[d.key]=JSON.stringify({schema:1,page:'today',revision:d.revision+1,items})
+    homeDraft=null
+   }
+  }catch{d.notice='保存失败，草稿已保留。请检查浏览器存储空间后重试。'}
+ }else if(op==='reset'){d.items=defaultHome();d.undo=null;d.notice='已预览默认布局，保存后生效。'}
+ else if(op==='undo'&&d.undo&&items.length<128){
+  items.splice(d.undo.index,0,d.undo.item);d.undo=null
+ }else if(op==='add'&&!item&&homeCatalog.has(id)){
+  if(items.length>=128)d.notice='组件数量已达上限，请先移除其他组件。'
+  else items.push({id,visible:true,size:'wide'})
+  if(d.undo?.item.id===id)d.undo=null
+ }else if(item){
+  if(op==='toggle')item.visible=!item.visible
+  if(op==='size')item.size=item.size==='wide'?'compact':'wide'
+  if(op==='remove'){d.undo={item,index:i};items.splice(i,1)}
+  const to={up:i-1,down:i+1,top:0,move:items.findIndex(x=>x.id===target)}[op]
+  if(Number.isInteger(to)&&to>=0&&to<items.length)items.splice(to,0,...items.splice(i,1))
+ }
+ draw()
+ const button=homeDraft?$('[data-widget="'+op+'"][data-card="'+id+'"]:not(:disabled)')||$('[data-widget="save"]'):$('[data-widget="edit"]')
+ button?.focus?.()
 }
