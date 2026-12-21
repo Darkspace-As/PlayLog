@@ -11,7 +11,7 @@
 | P0 | Web 同步请求超时和重试 | 网络挂起后退出忙碌状态；队列不丢；重试仍校验档案归属和回执 | 源码与回归通过 |
 | P0 | 损坏浏览器档案的保护 | 无法解析时不覆盖原文、不自动同步；提供可导出原始备份和明确恢复入口 | 源码与回归通过 |
 | P1 | PWA 离线应用壳可靠性 | 不缓存私有 API；缓存异常时不阻断正常网络响应；测试覆盖更新及离线回退 | 源码与回归通过 |
-| P1 | 全量回归和交接 | 所有 Python/Node 回归、静态检查及 Linux 记录器冒烟；更新文档，核对实际提交 | 本地回归通过，提交待核对 |
+| P1 | 全量回归和交接 | 所有 Python/Node 回归、静态检查及 Linux 记录器冒烟；更新文档，核对实际提交 | 源码、全量回归与远程提交核对通过 |
 | P2 | 浏览器实际渲染、多真实账号、多设备与 iOS 验收 | 必须有实际 Chromium/设备/账号及必要授权，不伪造通过 | 受外部条件限制 |
 
 ## 时间线
@@ -56,3 +56,9 @@
 | 5 / P1 | 候选验收、文档与发布评审 | 关闭明确的阻塞项、用户审阅并授权后再决定版本发布 |
 
 每次后续开发先读取本日志、最新分支 HEAD、PR 状态及验收清单；每个阶段结束写入实际证据，环境限制如实保留。
+
+### 2026-12-21 23:30 CST — 远端交付核对
+
+- 本轮分阶段提交：[计划启动](https://github.com/Darkspace-As/PlayLog/commit/2ad0ae1430b3ad777a3822f1b3160ed548bc3b52)、[网络期限](https://github.com/Darkspace-As/PlayLog/commit/82ca7afcdff234fb605b4f12a86cd4cd4cb14eb0)、[档案恢复](https://github.com/Darkspace-As/PlayLog/commit/2cb24433f83bd55f75ac58b49e985ba113495e20)、[PWA 与全量回归](https://github.com/Darkspace-As/PlayLog/commit/f7a92a72f8f9a64f0c477c43c54a3707fa77a36c)。
+- 远端 Git 树中本轮最终提交的文件 blob SHA 与本地测试版本一致。main 仍为 `ea6b48c`；[PR #1](https://github.com/Darkspace-As/PlayLog/pull/1) 保持开放，未合并、未发行。
+- 本轮源码任务已完成；下一轮从上方后续计划开始，真实浏览器、设备与账号验收仍待具备条件。
