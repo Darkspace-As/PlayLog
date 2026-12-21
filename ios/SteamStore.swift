@@ -183,16 +183,19 @@ enum SteamStore {
         let summary = data["query_summary"] as? Object ?? [:]
         guard let rawReviews = data["reviews"] as? [Object] else { throw Failure.invalid }
         let entries = rawReviews.compactMap { row -> SteamOpinion? in
-            guard let key = row["recommendationid"],let text = row["review"] as? String else { return nil }
-            return SteamOpinion(id:String(describing:key),text:text,positive:row["voted_up"] as? Bool ?? false,
+            guard let key = row["recommendationid"],let text = row["review"] as? String,let positive = row["voted_up"] as? Bool else { return nil }
+            return SteamOpinion(id:String(describing:key),text:text,positive:positive,
                                 created:row["timestamp_created"] as? Int,helpful:row["votes_up"] as? Int,
                                 minutes:(row["author"] as? Object)?["playtime_at_review"] as? Int)
         }
         let total = summary["total_reviews"] as? Int
         let matching = data["total_matching"] as? Int
         // Never present all-time totals as a recent score if upstream disagrees.
-        let comparable = days == nil || (matching != nil && matching == total)
+        let positive = summary["total_positive"] as? Int
+        let comparable = reviewType == 0 && (cursor == "*" || cursor.isEmpty) &&
+            (days == nil || (matching != nil && matching == total)) &&
+            (total.map { $0 >= 0 } ?? false) && (positive.map { $0 >= 0 && $0 <= (total ?? -1) } ?? false)
         return OpinionPage(entries:entries,cursor:data["cursor"] as? String,count:comparable ? total : nil,
-                           positive:comparable ? summary["total_positive"] as? Int : nil,label:comparable ? summary["review_score_desc"] as? String : nil)
+                           positive:comparable ? positive : nil,label:comparable ? summary["review_score_desc"] as? String : nil)
     }
 }

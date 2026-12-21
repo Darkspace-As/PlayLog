@@ -190,10 +190,10 @@ def reviews(ident,language,order,cursor,kind,days=0):
     summary=raw.get('query_summary',{})
     if not isinstance(summary,dict): summary={}
     count,positive=summary.get('total_reviews'),summary.get('total_positive')
-    valid=type(count) is int and count>0 and type(positive) is int and 0<=positive<=count and (not days or raw.get('total_matching')==count)
+    valid=kind=='0' and cursor in ('','*') and type(count) is int and count>=0 and type(positive) is int and 0<=positive<=count and (not days or raw.get('total_matching')==count)
     rows=[]
     for row in raw['reviews'][:12]:
-        if not isinstance(row,dict) or not isinstance(row.get('review'),str) or 'recommendationid' not in row: continue
+        if not isinstance(row,dict) or not isinstance(row.get('review'),str) or 'recommendationid' not in row or type(row.get('voted_up')) is not bool: continue
         author=row.get('author') or {}
         def number(x): return x if type(x) is int and x>=0 else None
         rows.append(dict(id=str(row['recommendationid'])[:60],text=row['review'][:12000],positive=row.get('voted_up') is True,

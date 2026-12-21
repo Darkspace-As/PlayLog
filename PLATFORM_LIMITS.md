@@ -1,0 +1,31 @@
+# PlayLog · 平台接入难点与攻坚记录（0.1）
+
+本文件是核心功能验收记录，不是 0.2 新功能调研。以下官方文档于本轮核对；平台接口可变化，未以个人真实账号实测的接入一律不能宣称正式可用。
+
+## 1. 最关键的难点：登录身份不等于完整游戏库授权
+
+| 平台 | 可引用的官方资料 | 当前实际方案 | 阻塞点与下一步 |
+| --- | --- | --- | --- |
+| Steam | [IPlayerService](https://partner.steamgames.com/doc/webapi/IPlayerService)、[Web API Overview](https://partner.steamgames.com/doc/webapi_overview) | OpenID 认证 + 服务端 Web API Key；GetOwnedGames 按可见性获取库。优先解析实际返回的活动字段 | 账号隐私、隐藏游戏、API Key 权限与实际响应差异；须用户自有账号和部署服务联调，不承诺所有字段都返回 |
+| Epic | [账号权限](https://dev.epicgames.com/docs/epic-online-services/accounts-and-social/eos-epic-account-services/getting-started)、[Ecom 产品权限](https://dev.epicgames.com/docs/epic-games-store/services/ecom/ecom-overview) | iOS 临时官方网页可见订单读取（实验）、桌面 Heroic 用户授权缓存 | EOS 账号基本资料/社交权限与产品购买授权不同；官方文档未提供通用全账号游戏库、历史时长、全部成就权限。未来仅使用 PlayLog 自有注册应用及被明确授予的权限；先验收现有网页与缓存，不能凭借其他客户端凭据冒充官方 |
+| GOG | [GALAXY SDK](https://docs.gog.com/galaxyapi/)、[授权概览](https://docs.gog.com/sdk-galaxy-feats-and-states/) | iOS 临时官方网页库读取（实验）、桌面 Heroic 用户授权缓存 | SDK 凭据与开发的商品关联；未确认公开通用账户库及全游戏时长授权。真实账号、分页、验证码及站点变化需联调 |
+| Amazon Games | [Login with Amazon Customer Profile](https://developer.amazon.com/docs/login-with-amazon/customer-profile.html) | 桌面 Heroic 已登录游戏库缓存（未实测） | Amazon 通用登录资料 scope 不等于 Amazon Games 游戏库权限；未找到满足 PlayLog 所需的官方通用游戏库/时长接口。原生直接账号接入仍阻塞，不使用其他客户端秘密或要求复制令牌 |
+| Xbox / PSN | 未来独立确认允许的开发者接入范围 | 仅明确标注尚未提供直接登录 | 官方许可及真实账号授权路径待攻坚 |
+
+## 2. 数据正确性
+
+- **平台活动 ≠ PlayLog 记录。** 平台累计可能与电脑本地追踪重叠，绝不能相加；近两周与最后游玩只作为平台快照显示，不构造每日记录或游戏场次。
+- Steam 的 GetOwnedGames 文档确认游戏库可见性限制；本轮按响应中可能存在的两项活动字段（playtime_2weeks、rtime_last_played）进行可选解析，实际字段需真账号验证。明确返回的 0 与未提供不同。列表总数不匹配、空响应、异常或权限问题，不替换上一份成功快照。
+- 多账号按 SteamID/AppID 严格隔离；同作品合并展示时，平台近两周最多展示最大已知值，而非相加。活动快照单独存储，定时获取不人为制造历史游玩事件。
+- 数据源失败、取消绑定、旧版缓存及同地址服务器被替换是独立风险。Web 已按档案 ID 隔离，iOS/桌面普通队列仍以 URL 分隔，同地址替换需要进一步绑定身份。
+
+## 3. Steam 商店与实时性
+
+[Steamworks IUserReviewsService](https://partner.steamgames.com/doc/webapi/IUserReviewsService) 说明旧评测接口已弃用，公开新接口仍有限流和最多 10 分钟匿名缓存；不承诺严格秒级。评测总数需要符合完整首屏口径，0 条不等于缺失，缺少投票标记不能视为差评。在线人数是采集时点值，不等于完整 SteamDB 历史；PlayLog 自己的采样从开始收集后生效，缺失时段保持缺失。
+
+## 4. 本轮实际交付与验收边界
+
+- 已实现 Steam 活动快照的授权读取路径、独立数据库表、失效与解绑处理、跨账号隔离、iPhone/Web 个人详情与排序；自动化使用模拟上游和本地 HTTP。
+- 已核对官方授权范围，但未得到 Epic/GOG/Amazon 的第三方全账户能力，也没有进行真实账号登录。
+- 尚未编译 iOS/在 iPhone 13 Pro 运行、部署公网服务、验证网络和不同地区。0.1 不因自动化通过而标记完成，不触发 Build/Release。
+- 下一步：真实 Steam 授权验证；Epic/GOG 可见网页读取与 Heroic 登录后缓存逐款对照；继续完成记录器身份隔离，再决策平台缺口是否接受暂时桥接。只有通过核心验收或用户明确认可边界，才进入 0.2。

@@ -24,9 +24,37 @@ function gameIdentity(rows,links=[]){
  return {key,appID,member,groups,title}
 }
 function gameTitle(rows){return rows.find(x=>x.kind==='library')?.title||rows[0]?.title||''}
-function platformMinutes(rows){
- const values=rows.filter(x=>x.kind==='library'&&Number.isInteger(x.minutes)&&x.minutes>=0).map(x=>x.minutes)
+function knownPlatformMinutes(rows,index){
+ return rows.filter(x=>x.kind==='library').map(x=>{
+  const observation=index?steamObservation(x,index):undefined
+  return observation?observation.minutes:x.minutes
+ }).filter(x=>Number.isInteger(x)&&x>=0)
+}
+function platformMinutes(rows,index){
+ const values=knownPlatformMinutes(rows,index)
  // A merged archive can include multiple accounts. Never sum unverified overlaps.
  return values.length?Math.max(...values):null
 }
 function currentGameGroups(){return typeof state!=='undefined'?(typeof localStorage!=='undefined'&&!localStorage.key?state.localGroups?.groups:state.groups?.groups)||[]:[]}
+
+function steamActivityIndex(accounts){
+ const index=new Map()
+ for(const account of Array.isArray(accounts)?accounts:[]){
+  if(!account||!Array.isArray(account.entries))continue
+  for(const game of account.entries){
+   if(!game||typeof game.appId!=='string')continue
+   index.set(JSON.stringify([account.uid,game.appId]),{...game,synced:account.synced,failed:account.failed,automatic:account.automatic})
+  }
+ }
+ return index
+}
+function steamObservation(row,index){
+ return row.platform==='Steam'&&row.kind==='library'?index.get(JSON.stringify([row.account,row.appId])):undefined
+}
+function steamRecentMinutes(rows,index){
+ const values=rows.map(r=>steamObservation(r,index)?.recentMinutes).filter(n=>Number.isInteger(n)&&n>=0)
+ return values.length?Math.max(...values):null
+}
+function lastGameActivity(rows,index){
+ return rows.reduce((latest,r)=>Math.max(latest,r.end||0,steamObservation(r,index)?.lastPlayed||0),0)
+}

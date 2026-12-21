@@ -218,6 +218,10 @@ struct SteamDetail: View {
     @State private var rating: OpinionPage?
     @State private var recentRating: OpinionPage?
     @State private var activity: MarketActivity?
+    @State private var personalActivity = [SteamAccountActivity]()
+    @State private var personalScope: ActivityScope?
+    @State private var personalError = false
+    @State private var personalTicket = UUID()
     @State private var readingPlayers = false
     @State private var detail: StoreItem?
     @State private var failed = false
@@ -238,6 +242,22 @@ struct SteamDetail: View {
     private var sessions: [Session] {
         let identity = GameIdentity(entries)
         return entries.filter { $0.kind != "library" && $0.platform == "Steam" && Int(identity.appID($0) ?? "") == seed.id }
+    }
+
+    @MainActor private func loadPersonal() async {
+        let target = ActivityScope(base:base,key:key)
+        if personalScope != target { personalScope = target;personalActivity = [];personalError = false }
+        guard let base,!owned.isEmpty else { return }
+        let ticket = UUID()
+        personalTicket = ticket
+        do {
+            let value = try await SteamActivityService.read(base:base,key:key,appId:seed.id)
+            guard !Task.isCancelled,personalTicket == ticket,personalScope == target else { return }
+            personalActivity = value
+            personalError = false
+        } catch {
+            if !Task.isCancelled,personalTicket == ticket,personalScope == target { personalError = true }
+        }
     }
 
     @MainActor private func loadPlayers() async {
@@ -502,9 +522,13 @@ struct SteamDetail: View {
                     LabeledContent("最近记录",value:Date(timeIntervalSince1970:Double(last.end)).formatted())
                 }
                 if !owned.isEmpty {
-                    Text("Steam 平台累计").font(.headline)
+                    Text("Steam 平台游玩数据").font(.headline)
+                    let index = personalScope == ActivityScope(base:base,key:key) ? SteamActivityService.index(personalActivity) : [:]
                     ForEach(owned) { version in
-                        LabeledContent(version.account ?? "Steam",value:version.minutes.map { String(format:"%.1f 小时",Double($0)/60) } ?? "未提供")
+                        SteamPlatformActivityCard(row:version,observation:index[version.account ?? ""]?[version.appId ?? ""])
+                    }
+                    if personalError && personalScope == ActivityScope(base:base,key:key) {
+                        Text("平台活动暂时无法刷新，可下拉重试。").font(.caption).foregroundStyle(.secondary)
                     }
                     Text("平台累计与本地场次可能重叠，不直接相加。").font(.caption).foregroundStyle(.secondary)
                 }
@@ -582,12 +606,14 @@ struct SteamDetail: View {
             }
          }
          .task(id:selection) { page = OpinionPage();updated = nil;more = false;await loadReviews() }
+         .task(id:tab) { if tab == "我的数据" { await loadPersonal() } }
          .refreshable {
             async let a: Void = loadReviews()
             async let b: Void = loadDetail()
             async let c: Void = loadPlayers()
             async let d: Void = loadRecent()
             _ = await (a,b,c,d)
+            if tab == "我的数据" { await loadPersonal() }
          }
     }
 }

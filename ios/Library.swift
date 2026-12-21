@@ -5,23 +5,72 @@ private func hours(_ seconds: Int) -> String {
     return String(format:"%.1fh",Double(seconds)/3600)
 }
 
+struct SteamGameActivity: Decodable {
+    let appId: String
+    let minutes, recentMinutes, lastPlayed: Int?
+}
+struct SteamAccountActivity: Decodable {
+    let uid: String
+    let synced, failed, automatic: Int
+    let entries: [SteamGameActivity]
+}
+struct SteamObservation {
+    let game: SteamGameActivity
+    let synced, failed, automatic: Int
+}
+struct ActivityScope: Equatable {
+    let base: URL?
+    let key: String
+}
+
+enum SteamActivityService {
+    static func read(base: URL,key: String,appId: Int? = nil) async throws -> [SteamAccountActivity] {
+        var url = base.appending(path:"steam/activity")
+        if let appId { url = url.appending(queryItems:[URLQueryItem(name:"appId",value:String(appId))]) }
+        var request = URLRequest(url:url,timeoutInterval:20)
+        request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        let (data,response) = try await URLSession.shared.data(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+        return try JSONDecoder().decode([SteamAccountActivity].self,from:data)
+    }
+    static func index(_ accounts:[SteamAccountActivity]) -> [String:[String:SteamObservation]] {
+        var result = [String:[String:SteamObservation]]()
+        for account in accounts {
+            for game in account.entries {
+                result[account.uid,default:[:]][game.appId] = SteamObservation(game:game,synced:account.synced,failed:account.failed,automatic:account.automatic)
+            }
+        }
+        return result
+    }
+}
+
 private struct ShelfGame: Identifiable {
     let id: String
     let title: String
     let versions, sessions: [Session]
     let recent, total: Int
-    var platformMinutes: Int? { versions.compactMap(\.minutes).max() }
-    var preferredTime: String { platformMinutes.map { (versions.compactMap(\.minutes).count > 1 ? "平台最长 " : "平台 ")+hours($0*60) } ?? (sessions.isEmpty ? "已入库" : "记录 "+hours(total)) }
+    let activity: [String:SteamObservation]
+    var platformRecent: Int? { activity.values.compactMap { $0.game.recentMinutes }.max() }
+    var platformLast: Int? { activity.values.compactMap { $0.game.lastPlayed }.max() }
+    var knownPlatformMinutes: [Int] {
+        versions.compactMap { row in
+            if let observation = activity[row.id] { return observation.game.minutes }
+            return row.minutes
+        }
+    }
+    var platformMinutes: Int? { knownPlatformMinutes.max() }
+    var preferredTime: String { platformMinutes.map { (knownPlatformMinutes.count > 1 ? "平台最长 " : "平台 ")+hours($0*60) } ?? (sessions.isEmpty ? "已入库" : "记录 "+hours(total)) }
     let cover: URL?
     let platforms: String
-    var last: Int { sessions.first?.end ?? 0 }
+    var last: Int { max(sessions.first?.end ?? 0,platformLast ?? 0) }
     var medals: [Session] {
         sessions.filter { !($0.achievement ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
     }
-    init(_ identity: String,_ items: [Session],_ since: Int, title: String? = nil) {
+    init(_ identity: String,_ items: [Session],_ since: Int, title: String? = nil, activity: [String:SteamObservation] = [:]) {
         id = identity
         self.title = title ?? items.first(where:{ $0.kind == "library" })?.title ?? items.first?.title ?? ""
         versions = items.filter { $0.kind == "library" }
+        self.activity = activity
         let plays = items.filter { $0.kind != "library" }.sorted { $0.end > $1.end }
         sessions = plays
         recent = playedSeconds(plays,since:since)
@@ -61,7 +110,33 @@ struct GameShelf: View {
     @State private var search = ""
     @State private var account = ""
     @State private var platform = "全部"
-    @State private var order = "最近游玩"
+    @State private var order = "最近活动"
+    @State private var observations = [SteamAccountActivity]()
+    @State private var observationScope: ActivityScope?
+    @State private var observationError = false
+    @State private var observationRequest = UUID()
+    private var scope: ActivityScope { ActivityScope(base:base,key:key) }
+    private var activityIndex: [String:[String:SteamObservation]] {
+        guard observationScope == scope else { return [:] }
+        return SteamActivityService.index(observations)
+    }
+
+    @MainActor private func refreshActivity(_ target: ActivityScope) async {
+        if observationScope != target {
+            observations = []; observationError = false; observationScope = target
+        }
+        guard let base = target.base else { return }
+        let generation = UUID()
+        observationRequest = generation
+        do {
+            let values = try await SteamActivityService.read(base:base,key:target.key)
+            guard !Task.isCancelled,observationScope == target,observationRequest == generation else { return }
+            observations = values
+            observationError = false
+        } catch {
+            if !Task.isCancelled,observationScope == target,observationRequest == generation { observationError = true }
+        }
+    }
     @AppStorage("shelfGrid") private var grid = false
     @Environment(\.dynamicTypeSize) private var type
     private var aliases: [String] {
@@ -78,11 +153,19 @@ struct GameShelf: View {
         let groups = identity.groups(filtered).filter { _,rows in
             search.isEmpty || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { $0.title.localizedCaseInsensitiveContains(search) }
         }
-        return groups.map { ShelfGame($0.key,$0.value,Int(since.timeIntervalSince1970),title:identity.title($0.value)) }.sorted { a,b in
-            if order == "近两周",a.recent != b.recent { return a.recent > b.recent }
+        let index = activityIndex
+        return groups.map { pair in
+            var activity = [String:SteamObservation]()
+            for row in pair.value where row.kind == "library" && row.platform == "Steam" {
+                if let uid = row.account,let appId = row.appId,let value = index[uid]?[appId] { activity[row.id] = value }
+            }
+            return ShelfGame(pair.key,pair.value,Int(since.timeIntervalSince1970),title:identity.title(pair.value),activity:activity)
+        }.sorted { a,b in
+            if order == "记录近两周",a.recent != b.recent { return a.recent > b.recent }
+            if order == "平台近两周",a.platformRecent != b.platformRecent { return (a.platformRecent ?? -1) > (b.platformRecent ?? -1) }
             if order == "平台时长",a.platformMinutes != b.platformMinutes { return (a.platformMinutes ?? -1) > (b.platformMinutes ?? -1) }
             if order == "记录时长",a.total != b.total { return a.total > b.total }
-            if order == "最近游玩",a.last != b.last { return a.last > b.last }
+            if order == "最近活动",a.last != b.last { return a.last > b.last }
             return a.title == b.title ? a.id < b.id : a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
     }
@@ -134,13 +217,17 @@ struct GameShelf: View {
                 Spacer()
                 Menu {
                     Picker("排序",selection:$order) {
-                        ForEach(["最近游玩","平台时长","记录时长","近两周","名称"],id:\.self) { Text($0).tag($0) }
+                        ForEach(["最近活动","平台时长","平台近两周","记录时长","记录近两周","名称"],id:\.self) { Text($0).tag($0) }
                     }
                 } label: { Label(order,systemImage:"arrow.up.arrow.down").font(.caption) }
                 Button { grid.toggle() } label: {
                     Image(systemName:grid ? "list.bullet" : "square.grid.2x2").frame(width:44,height:44)
                 }.accessibilityLabel(grid ? "切换列表" : "切换封面墙")
             }.padding(.horizontal,16)
+            if observationScope == scope && observationError {
+                Text("平台活动暂时无法刷新，保留最近已读取的数据。")
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal,16)
+            }
             if games.isEmpty {
                 ContentUnavailableView("暂无匹配游戏",systemImage:"gamecontroller",description:Text("试试切换平台，或在「我的」登录游戏账号。"))
             }
@@ -169,8 +256,11 @@ struct GameShelf: View {
                                     HStack {
                                         Text(game.preferredTime).bold()
                                         Spacer()
-                                        if !game.sessions.isEmpty { Text(game.platformMinutes != nil ? "记录 "+hours(game.total) : "两周 "+hours(game.recent)).foregroundStyle(.secondary) }
+                                        if !game.sessions.isEmpty { Text(game.platformMinutes != nil ? "记录 "+hours(game.total) : "记录两周 "+hours(game.recent)).foregroundStyle(.secondary) }
                                     }.font(.caption).monospacedDigit()
+                                    if let recent = game.platformRecent {
+                                        Text((game.activity.values.compactMap{ $0.game.recentMinutes }.count > 1 ? "Steam 近两周最长 " : "Steam 近两周 ")+hours(recent*60)).font(.caption2).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                         }
@@ -178,6 +268,15 @@ struct GameShelf: View {
                 }
             }.padding(.horizontal,16).padding(.bottom)
         }.navigationTitle("游戏库").navigationBarTitleDisplayMode(.inline)
+         .task(id:scope) {
+             let target = scope
+             while !Task.isCancelled {
+                 await refreshActivity(target)
+                 if target.base == nil { break }
+                 do { try await Task.sleep(for:.seconds(60)) } catch { break }
+             }
+         }
+         .refreshable { await refreshActivity(scope) }
          .searchable(text:$search,prompt:"搜索游戏")
          .toolbar { NavigationLink { VersionGroupsView(entries:entries) } label: { Label("版本管理",systemImage:"square.stack") } }
     }
@@ -188,6 +287,36 @@ private func metric(_ number:String,_ label:String) -> some View {
         Text(number).font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         Text(label).font(.caption).foregroundStyle(.secondary)
     }.frame(maxWidth:.infinity)
+}
+
+struct SteamPlatformActivityCard: View {
+    let row: Session
+    let observation: SteamObservation?
+    var body: some View {
+        let currentTotal = observation != nil ? observation?.game.minutes : row.minutes
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text(row.platform).font(.headline)
+                Spacer()
+                Text((row.account ?? "").isEmpty ? "默认档案" : row.account ?? "").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                metric(currentTotal.map{hours($0*60)} ?? "未提供","累计时长")
+                metric(observation?.game.recentMinutes.map{hours($0*60)} ?? "未提供","平台近两周")
+            }
+            Divider()
+            LabeledContent("平台最后游玩",value:observation?.game.lastPlayed.map {
+                Date(timeIntervalSince1970:Double($0)).formatted(date:.abbreviated,time:.omitted)
+            } ?? "未提供").font(.subheadline)
+            if let observation {
+                Text("截至 "+Date(timeIntervalSince1970:Double(observation.synced)).formatted()
+                     +(observation.failed == 1 ? " · 最近同步失败" : observation.automatic == 0 ? " · 自动同步暂停" : ""))
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("暂无平台活动快照，累计为已保存的历史数据。").font(.caption2).foregroundStyle(.secondary)
+            }
+        }.padding(14).background(.thinMaterial,in:.rect(cornerRadius:14))
+    }
 }
 
 private struct GameProfile: View {
@@ -209,8 +338,8 @@ private struct GameProfile: View {
                 }
             HStack {
                 metric(hours(game.total),"记录时长")
-                if let minutes = game.platformMinutes { metric(hours(minutes*60),"平台最长") }
-                metric(hours(game.recent),"近两周")
+                if let minutes = game.platformMinutes { metric(hours(minutes*60),game.knownPlatformMinutes.count > 1 ? "平台最长" : "平台累计") }
+                metric(hours(game.recent),"记录近两周")
                 metric(String(game.sessions.count),"场次")
             }.padding(.vertical)
             VStack(alignment:.leading,spacing:16) {
@@ -222,14 +351,14 @@ private struct GameProfile: View {
                         NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.title),entries:game.versions+game.sessions,base:base,key:key) } label: { Label("Steam 商店与玩家评测",systemImage:"text.bubble") }
                     }
                     if let row = game.sessions.first {
-                        LabeledContent("上次游玩",value:Date(timeIntervalSince1970:Double(row.end)).formatted())
+                        LabeledContent("最近本地记录",value:Date(timeIntervalSince1970:Double(row.end)).formatted())
                         WeeklySummary(rows:game.sessions,message:"近七天").padding(.horizontal)
                             .background(Color(red:0.09,green:0.17,blue:0.25),in:.rect(cornerRadius:12))
                     }
                     if !game.versions.isEmpty {
-                        Text("平台累计").font(.headline)
+                        Text("平台游玩数据").font(.headline)
                         ForEach(game.versions) { row in
-                            LabeledContent(row.platform+" · "+(row.account ?? ""),value:row.minutes.map{hours($0*60)} ?? "未提供")
+                            SteamPlatformActivityCard(row:row,observation:game.activity[row.id])
                         }
                     }
                 } else {

@@ -19,7 +19,7 @@ function shopPrice(g){return '<span class="storePrice">'+esc(g.price||'价格未
 function shopOwned(id){return Object.values(state.data).some(x=>!x.deleted&&x.kind==='library'&&x.platform==='Steam'&&String(x.appId)===String(id))}
 function shopCard(g,compact=false){return '<button type="button" class="storeTile '+(compact?'compact':'')+'" data-shop-game="'+g.id+'">'+shopArt(g)+'<div class="storeTileText"><strong>'+esc(g.name)+'</strong><div>'+shopPrice(g)+'</div>'+(shopOwned(g.id)?'<small class="owned">已入库</small>':'')+'</div></button>'}
 function shopMetric(v,t){return '<div class="shopMetric"><strong>'+esc(v)+'</strong><small>'+esc(t)+'</small></div>'}
-function shopRate(r){return r&&r.count>0&&r.positive!=null?Math.round(100*r.positive/r.count)+'%':'—'}
+function shopRate(r){return r&&r.count>0&&Number.isInteger(r.positive)&&r.positive>=0&&r.positive<=r.count?Math.round(100*r.positive/r.count)+'%':'—'}
 function shopDate(stamp){return stamp?new Date(stamp*1000).toLocaleDateString('zh-CN'):'—'}
 function shopStamp(stamp){return stamp?new Date(stamp*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'尚未获取'}
 function shopCount(n){return n==null?'—':Number(n).toLocaleString('zh-CN')}
@@ -86,13 +86,19 @@ function shopDetail(){
  } else if(s.pane==='评测'){
   const r=s.reviews
   html+='<section class="shopFilters"><label>语言<select '+((s.busy||s.followBusy)?'disabled':'')+' data-shop-filter="language"><option value="all">全部</option><option value="schinese" '+(s.language==='schinese'?'selected':'')+'>简体中文</option></select></label><label>排序<select '+((s.busy||s.followBusy)?'disabled':'')+' data-shop-filter="order"><option value="0">有帮助</option><option value="1" '+(s.order==='1'?'selected':'')+'>最新</option></select></label><label>评价<select '+((s.busy||s.followBusy)?'disabled':'')+' data-shop-filter="kind"><option value="0">全部</option><option value="1" '+(s.kind==='1'?'selected':'')+'>好评</option><option value="2" '+(s.kind==='2'?'selected':'')+'>差评</option></select></label></section>'
-  if(r?.count)html+='<div class="shopMetrics">'+shopMetric(shopRate(r),'好评率')+shopMetric(r.count.toLocaleString('zh-CN'),'评测数')+'</div>'
+  if(r?.count!=null)html+='<div class="shopMetrics">'+shopMetric(shopRate(r),'好评率')+shopMetric(r.count.toLocaleString('zh-CN'),'评测数')+'</div>'
   html+=r?r.entries.map(x=>'<article class="shopReview"><strong class="'+(x.positive?'owned':'')+'">'+(x.positive?'推荐':'不推荐')+'</strong><small> · '+shopDate(x.created)+(x.minutes==null?'':' · 评测时 '+fmt(x.minutes*60))+'</small><div class="shopDescription">'+esc(x.text)+'</div><small>'+(x.helpful??0)+' 人觉得有用</small></article>').join('')||'<p>暂无符合条件的评测</p>':s.reviewError?'<p>'+esc(s.reviewError)+' <button data-shop-review-retry>重试</button></p>':'<p>正在读取评测…</p>'
   if(r?.cursor&&r.entries.length)html+='<button data-shop-more '+((s.busy||s.followBusy)?'disabled':'')+'>更多评测</button>'
  } else {
   const entries=Object.values(state.data).filter(x=>!x.deleted),identity=gameIdentity(entries),all=entries.filter(x=>x.platform==='Steam'&&identity.appID(x)===String(g.id)),versions=all.filter(x=>x.kind==='library'),sessions=all.filter(x=>x.kind!=='library')
   html+='<div class="shopMetrics">'+shopMetric(fmt(total(sessions)),'本地记录')+shopMetric(sessions.length,'游玩场次')+'</div>'
-  if(versions.length)html+='<h2>Steam 平台累计</h2>'+versions.map(v=>'<div class="shopInfo"><span>'+esc(v.account||'Steam')+'</span><strong>'+esc(v.minutes==null?'未提供':fmt(v.minutes*60))+'</strong></div>').join('')
+  if(versions.length){
+   const activity=steamActivityIndex(state.steamActivity)
+   html+='<h2>Steam 平台游玩数据</h2>'+versions.map(v=>{
+    const observation=steamObservation(v,activity),minutes=observation?observation.minutes:v.minutes
+    return panel('<strong>'+esc(v.account||'Steam')+'</strong><div class="shopMetrics">'+shopMetric(minutes==null?'未提供':fmt(minutes*60),'累计时长')+shopMetric(observation?.recentMinutes==null?'未提供':fmt(observation.recentMinutes*60),'平台近两周')+'</div><div class="shopInfo"><span>平台最后游玩</span><strong>'+esc(observation?.lastPlayed?shopDate(observation.lastPlayed):'未提供')+'</strong></div><small>'+(observation?'截至 '+esc(shopStamp(observation.synced))+(observation.failed?' · 最近同步失败':observation.automatic?'':' · 自动同步暂停'):'暂无平台活动快照')+'</small>')
+   }).join('')
+  }
   else html+='<p>登录账号同步游戏库后可查看平台累计时长。</p>'
   html+='<p>平台累计时长不与本地记录相加。</p>'
  }

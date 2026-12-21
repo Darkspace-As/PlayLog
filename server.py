@@ -25,6 +25,9 @@ with sqlite3.connect(DB) as db:
     db.execute("""CREATE TABLE IF NOT EXISTS library_sources(
         platform TEXT, account TEXT, source TEXT, synced INTEGER, games INTEGER,
         PRIMARY KEY(platform,account,source))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS steam_activity(
+        uid TEXT NOT NULL, appid TEXT NOT NULL, minutes INTEGER,
+        recent INTEGER, last_played INTEGER, PRIMARY KEY(uid,appid))""")
     db.execute("""CREATE TABLE IF NOT EXISTS achievement_cache(
         uid TEXT, appid TEXT, generation TEXT, stamp INTEGER, body TEXT,
         PRIMARY KEY(uid,appid))""")
@@ -48,7 +51,9 @@ def import_library(items):
 
 def write_games(c,items):
     changed=0
-    for item in items:
+    for raw in items:
+        # Activity is written only from verified account refreshes, never generic imports.
+        item={k:v for k,v in raw.items() if k not in ('steamRecentMinutes','steamLastPlayed')}
         validate(item)
         if item.get('kind')!='library' or not item['id'].startswith('lib-') or item['start'] or item['end']: raise ValueError()
         if not isinstance(item.get('appId',''),str): raise ValueError()
@@ -160,6 +165,30 @@ def import_archive(payload):
                 counts['added']+=1
     return 200,counts
 
+def replace_steam_activity(c,uid,batch):
+    # Replace only the latest successful snapshot. Missing fields remain NULL;
+    # a game absent from this snapshot keeps its library/history but no current activity.
+    c.execute('delete from steam_activity where uid=?',(uid,))
+    for row in batch:
+        appid=row.get('appId','')
+        if row.get('platform')!='Steam' or row.get('account')!=uid:raise ValueError()
+        if not isinstance(appid,str) or not re.fullmatch('[1-9][0-9]{0,9}',appid) or int(appid)>4294967295:continue
+        def number(name,lo,hi):
+            value=row.get(name)
+            if value is not None and (type(value) is not int or not lo<=value<=hi):raise ValueError()
+            return value
+        c.execute('insert into steam_activity values(?,?,?,?,?)',
+                  (uid,appid,number('minutes',0,100000000),number('steamRecentMinutes',0,20160),number('steamLastPlayed',1,4102444800)))
+
+def steam_activity(appid=None):
+    with sqlite3.connect(DB) as c:
+        c.row_factory=sqlite3.Row
+        c.execute('begin')
+        accounts=c.execute('select uid,synced,failed,automatic from linked_steam order by uid').fetchall()
+        query='select appid as appId,minutes,recent as recentMinutes,last_played as lastPlayed from steam_activity where uid=?'
+        return [dict(a,entries=[dict(x) for x in c.execute(query+(' and appid=?' if appid is not None else '')+' order by appid',
+                                                          (a['uid'],appid) if appid is not None else (a['uid'],))]) for a in accounts]
+
 refresh_lock = threading.Lock()
 
 def link_steam(batch):
@@ -169,6 +198,7 @@ def link_steam(batch):
     with sqlite3.connect(DB,timeout=15) as c:
         c.execute('BEGIN IMMEDIATE')
         changed=write_games(c,batch)
+        replace_steam_activity(c,uid,batch)
         c.execute("""insert into linked_steam(uid,generation,synced,attempted,games,failed)
                      values(?,?,?,?,?,0) on conflict(uid) do update set
                      generation=excluded.generation,synced=excluded.synced,
@@ -196,6 +226,7 @@ def refresh_steam(uid,scheduled=False):
                 current=c.execute('select generation,automatic from linked_steam where uid=?',(uid,)).fetchone()
                 if not current or current[0]!=old[0] or (scheduled and not current[1]): return 409
                 write_games(c,batch)
+                replace_steam_activity(c,uid,batch)
                 stamp=int(time.time())
                 c.execute('update linked_steam set attempted=?,synced=?,failed=0,games=? where uid=?',
                           (stamp,stamp,len(batch),uid))
@@ -365,6 +396,11 @@ class API(BaseHTTPRequestHandler):
         if self.path=='/presence': return self.reply(200,presence.listing(DB))
         if self.path=='/game-groups': return self.reply(200,game_groups.get(DB))
         if self.path=='/steam/accounts': return self.reply(200,accounts())
+        if self.path=='/steam/activity': return self.reply(200,steam_activity())
+        if self.path.startswith('/steam/activity?'):
+            match=re.fullmatch(r'/steam/activity\?appId=([1-9][0-9]{0,9})',self.path)
+            if not match or int(match[1])>4294967295:return self.reply(400,{})
+            return self.reply(200,steam_activity(match[1]))
         if self.path=='/library/sources': return self.reply(200,library_sources())
         if self.path=='/archive/info':
             with sqlite3.connect(DB) as c:return self.reply(200,dict(id=archive_id(c)))
@@ -421,6 +457,7 @@ class API(BaseHTTPRequestHandler):
                 if verb=='unlink':
                     result=c.execute('delete from linked_steam where uid=?',(uid,))
                     c.execute('delete from achievement_cache where uid=?',(uid,))
+                    c.execute('delete from steam_activity where uid=?',(uid,))
                 else:
                     result=c.execute('update linked_steam set automatic=? where uid=?',(int(verb=='resume'),uid))
             return self.reply(200 if result.rowcount else 404,{})

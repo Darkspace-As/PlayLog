@@ -23,14 +23,14 @@ if(!localStorage.playlogScoped){
  localStorage.playlogScoped='1'
 }
 let activeArchive=localStorage.key&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
-let state=readArchive(activeArchive),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false
+let state=readArchive(activeArchive),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,steamActivityError=false
 if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
 const save=()=>localStorage[archiveKey(activeArchive)]=JSON.stringify(state)
 function selectArchive(id){
  save();activeArchive=id;state=readArchive(id)
  if(id)localStorage.playlogActiveArchive=id
  else delete localStorage.playlogActiveArchive
- groupSelected.clear();groupQuery='';detail='';day='';archiveNote='';archiveMismatch=false
+ groupSelected.clear();groupQuery='';detail='';day='';archiveNote='';archiveMismatch=false;steamActivityError=false
 }
 async function readArchiveIdentity(credential){
  const response=await fetch('/archive/info',{headers:{Authorization:'Bearer '+credential}})
@@ -170,8 +170,20 @@ async function sync(){
     }
    }
   }catch{}
+  try{
+   const response=await fetch('/steam/activity',{headers})
+   if(!response.ok)throw response
+   const value=await response.json()
+   if(!Array.isArray(value))throw Error()
+   if(current()){
+    if(steamActivityError||JSON.stringify(value)!==JSON.stringify(state.steamActivity)){
+     state.steamActivity=value;steamActivityError=false;save();dirty=true
+    }
+   }
+  }catch{if(current()&&!steamActivityError){steamActivityError=true;dirty=true}}
   $('#sync').textContent=Object.keys(state.conflicts||{}).length?'有冲突 · 我的':Object.keys(state.queue).length?'待上传':'已同步'
   if(dirty&&tab!==5&&!(tab===3&&profilePane)&&!$('main :focus')&&!$('#deviceToken'))draw()
+  else if(dirty&&tab===5&&typeof shopState!=='undefined'&&shopState.pane==='我的数据'&&shopState.id&&!shopState.busy&&!$('main :focus'))paintShop()
  }catch(e){$('#sync').textContent=e.status===401?'密钥无效':e.status?'同步失败':'离线'}
  finally{busy=false}
 }
@@ -197,6 +209,7 @@ function draw(){
  const archive=Object.values(state.data).filter(x=>!x.deleted).sort((a,b)=>b.start-a.start)
  const list=archive.filter(x=>x.kind!=="library")
  const identity=gameIdentity(archive,currentGameGroups()),games=identity.groups(archive)
+ const activity=steamActivityIndex(state.steamActivity)
  $('nav').innerHTML=[0,5,1,2,3].map(i=>'<button data-tab="'+i+'" aria-current="'+(tab===i?'page':'false')+'" class="'+(tab===i?'on':'')+'">'+playlogIcon(['today','library','footprint','profile','today','discover'][i])+'<span>'+tabs[i]+'</span></button>').join('')
  let html='<h1>'+tabs[tab]+'</h1>'
  if(tab===6){html='<button data-tab="0">‹ 今天</button><h1>设备状态</h1><div id="liveRecorder">'+recorderMarkup(true)+'</div>'}else if(tab===5){html='<div id="discoverPage"></div>'}else if(tab===4){html=reportPanel(list,archive)}else if(tab===0){
@@ -214,23 +227,27 @@ function draw(){
    let versions=members.filter(x=>x.kind==="library")
    let eligible=versions.filter(x=>x.platform==='Steam'&&/^[0-9]{17}$/.test(x.account||'')&&/^[1-9][0-9]{0,9}$/.test(x.appId||''))
    let achievements=localStorage.key&&eligible.length?'<details id="gameAchievements"><summary>Steam 成就</summary><label>Steam 账号<select id="achievementAccount">'+eligible.map(x=>'<option value="'+esc(x.account+'/'+x.appId)+'">Steam · '+esc(x.account.slice(-6))+'</option>').join('')+'</select></label><div id="achievementEntries" aria-live="polite"></div></details>':''
-   let snapshots=versions.map(x=>'<div class="row"><div>'+esc(x.platform)+' · '+esc(x.account)+'<small>平台累计 · 单独统计</small></div>'+ (x.minutes==null?'未提供':fmt(x.minutes*60))+'</div>').join('')
+   let snapshots=versions.map(x=>{
+    const observation=steamObservation(x,activity),minutes=observation?observation.minutes:x.minutes
+    return '<div class="prefBlock"><strong>'+esc(x.platform)+' · '+esc(x.account)+'</strong><div class="row"><div>累计时长</div>'+(minutes==null?'未提供':fmt(minutes*60))+'</div><div class="row"><div>平台近两周</div>'+(observation?.recentMinutes==null?'未提供':fmt(observation.recentMinutes*60))+'</div><div class="row"><div>平台最后游玩</div>'+(observation?.lastPlayed?esc(local(observation.lastPlayed).slice(0,10)):'未提供')+'</div><small>'+(observation?'截至 '+esc(local(observation.synced).replace('T',' '))+(observation.failed?' · 最近同步失败':observation.automatic?'':' · 自动同步暂停'):'暂无平台活动快照，累计为已保存的历史数据')+'</small></div>'
+   }).join('')
    const steam=members.find(x=>x.platform==='Steam'&&identity.appID(x));const id=steam?identity.appID(steam):''
    const storeLink=localStorage.key&&/^[1-9][0-9]{0,9}$/.test(id)?'<button data-open-store="'+id+'">Steam 游戏详情 ›</button>':''
-   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(identity.title(members))+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(members.map(x=>x.platform))].join(' / '))+'</div>'+storeLink+'<button data-group-page>版本管理 ›</button>'+snapshots+achievements+rows(g)
+   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(identity.title(members))+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(members.map(x=>x.platform))].join(' / '))+'</div>'+storeLink+'<button data-group-page>版本管理 ›</button>'+(steamActivityError?'<p>平台活动暂时无法刷新，已保留最近数据。</p>':'')+snapshots+achievements+rows(g)
   }else{
    const platforms=[...new Set(archive.map(x=>x.platform))].sort()
    if(!platforms.includes(shelfPlatform))shelfPlatform=''
    const filtered=[...identity.groups(archive.filter(x=>!shelfPlatform||x.platform===shelfPlatform))]
    filtered.sort((a,b)=>{
-    let diff=shelfOrder==='platform'?(platformMinutes(b[1])??-1)-(platformMinutes(a[1])??-1):shelfOrder==='tracked'?total(b[1])-total(a[1]):shelfOrder==='recent'?Math.max(...b[1].map(x=>x.end))-Math.max(...a[1].map(x=>x.end)):0
+    let diff=shelfOrder==='platform'?(platformMinutes(b[1],activity)??-1)-(platformMinutes(a[1],activity)??-1):shelfOrder==='tracked'?total(b[1])-total(a[1]):shelfOrder==='platformRecent'?(steamRecentMinutes(b[1],activity)??-1)-(steamRecentMinutes(a[1],activity)??-1):shelfOrder==='recent'?lastGameActivity(b[1],activity)-lastGameActivity(a[1],activity):0
     return diff||identity.title(a[1]).localeCompare(identity.title(b[1]),'zh-CN')
    })
-   const choices=[['recent','最近游玩'],['platform','平台时长'],['tracked','记录时长'],['title','名称']]
+   const choices=[['recent','最近活动'],['platform','平台时长'],['platformRecent','平台近两周'],['tracked','记录时长'],['title','名称']]
    html+='<div class="shelfTools"><select id="shelfPlatform" aria-label="平台"><option value="">全部平台</option>'+platforms.map(p=>'<option value="'+esc(p)+'" '+(p===shelfPlatform?'selected':'')+'>'+esc(p)+'</option>').join('')+'</select><select id="shelfOrder" aria-label="排序">'+choices.map(([key,label])=>'<option value="'+key+'" '+(key===shelfOrder?'selected':'')+'>'+label+'</option>').join('')+'</select><button id="toggleShelf">'+(shelfGrid?'列表':'封面墙')+'</button><button data-group-page>版本管理</button></div><input type="search" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="'+(shelfGrid?'tiles':'shelfList')+'">'+filtered.map(([id,g])=>{
-    let t=identity.title(g),minutes=platformMinutes(g),plays=g.filter(x=>x.kind!=='library')
-    let meta=esc([...new Set(g.map(x=>x.platform))].join(' · '))+' · '+(minutes!==null?(g.filter(x=>x.kind==='library'&&x.minutes!=null).length>1?'平台最长 ':'平台 ')+fmt(minutes*60):plays.length?'记录 '+fmt(total(plays)):'已入库')
-    const extra=minutes!==null&&plays.length?'<small>记录 '+fmt(total(plays))+'</small>':''
+    let t=identity.title(g),minutes=platformMinutes(g,activity),plays=g.filter(x=>x.kind!=='library')
+    let meta=esc([...new Set(g.map(x=>x.platform))].join(' · '))+' · '+(minutes!==null?(knownPlatformMinutes(g,activity).length>1?'平台最长 ':'平台 ')+fmt(minutes*60):plays.length?'记录 '+fmt(total(plays)):'已入库')
+    const recent=steamRecentMinutes(g,activity),recentCount=g.filter(x=>steamObservation(x,activity)?.recentMinutes!=null).length
+    const extra=(minutes!==null&&plays.length?'<small>记录 '+fmt(total(plays))+'</small>':'')+(recent!==null?'<small>Steam 近两周'+(recentCount>1?'最长 ':' ')+fmt(recent*60)+'</small>':'')
     return '<button class="'+(shelfGrid?'':'row')+'" data-game="'+esc(id)+'" data-search="'+esc([t,...g.map(x=>x.title+' '+x.platform)].join(' '))+'">'+art(g.find(x=>x.cover)||g[0])+'<div><strong>'+esc(t)+'</strong><small>'+meta+'</small>'+extra+'</div></button>'
    }).join('')+'</div>'
   }

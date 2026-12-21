@@ -1,5 +1,5 @@
 """One-way import. Never upload platform credentials or installation paths."""
-import csv, hashlib, json, re
+import csv, hashlib, json, re, time
 from urllib.parse import urlencode,urlsplit
 from urllib.request import Request,urlopen
 
@@ -9,12 +9,35 @@ def steam_cover(app):
 def steam_games(user,key):
     if not re.fullmatch('[0-9]{17}',user) or not key:
         raise ValueError('需要 17 位 SteamID 和 Web API Key')
-    args=urlencode(dict(steamid=user,key=key,include_appinfo=1,include_played_free_games=1))
+    # Public Web API host; never substitute a publisher credential or leak a key.
+    args=urlencode(dict(key=key,input_json=json.dumps(dict(steamid=int(user),include_appinfo=True,include_played_free_games=True),separators=(',',':'))))
     with urlopen('https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?'+args,timeout=20) as response:
-        games=json.load(response)['response'].get('games')
-    if not games: raise ValueError('没有返回游戏，请核对权限和隐私设置。原有记录未改动。')
-    return [dict(title=g.get('name') or str(g['appid']),platform='Steam',appId=str(g['appid']),
-                 minutes=g.get('playtime_forever')) for g in games]
+        body=response.read(16*1024*1024+1)
+    if len(body)>16*1024*1024:raise ValueError('Steam 游戏库响应过大')
+    envelope=json.loads(body)
+    root=envelope.get('response') if isinstance(envelope,dict) else None
+    games=root.get('games') if isinstance(root,dict) else None
+    # Missing and empty responses are ambiguous (privacy vs actually empty).
+    if not isinstance(games,list) or not 0<len(games)<=20000:
+        raise ValueError('没有返回游戏，请核对权限和隐私设置。原有记录未改动。')
+    count=root.get('game_count')
+    if count is not None and (type(count) is not int or count!=len(games)):
+        raise ValueError('Steam 返回的游戏数量与列表不一致')
+    def number(value,maximum,minimum=0):
+        return value if type(value) is int and minimum<=value<=maximum else None
+    result=[]
+    seen=set()
+    for g in games:
+        if not isinstance(g,dict) or number(g.get('appid'),4294967295,1) is None:raise ValueError('Steam 游戏库格式异常')
+        app=str(g['appid'])
+        if app in seen:raise ValueError('Steam 游戏库包含重复 AppID')
+        seen.add(app)
+        name=g.get('name')
+        result.append(dict(title=name.strip()[:300] if isinstance(name,str) and name.strip() else app,
+                           platform='Steam',appId=app,minutes=number(g.get('playtime_forever'),100000000),
+                           steamRecentMinutes=number(g.get('playtime_2weeks'),14*24*60),
+                           steamLastPlayed=number(g.get('rtime_last_played'),min(4102444800,int(time.time())+300),1)))
+    return result
 
 def records(games,alias):
     results={}
@@ -33,6 +56,12 @@ def records(games,alias):
         if g.get('minutes') not in (None,''):
             item['minutes']=int(g['minutes'])
             if not 0<=item['minutes']<=100000000: raise ValueError('累计分钟数超出范围')
+        if platform=='Steam':
+            for field,lower,upper in [('steamRecentMinutes',0,14*24*60),('steamLastPlayed',1,4102444800)]:
+                if field in g:
+                    value=g[field]
+                    if value is not None and (type(value) is not int or not lower<=value<=upper):raise ValueError('Steam 活动字段无效')
+                    item[field]=value
         if uid in results and results[uid]!=item: raise ValueError('同一游戏有多个值，请先合并')
         results[uid]=item
     return list(results.values())
