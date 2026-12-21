@@ -1,0 +1,19 @@
+# PlayLog 开发协作说明 / Agent guide
+
+本仓库是 PlayLog（游迹）个人游戏档案。接手时先确认真实 Git HEAD、当前分支及 PR，而不是假设 main 已含最新工作。
+
+## 首先阅读
+
+1. [AI_HANDOFF.md](AI_HANDOFF.md)：当前任务状态、接手步骤、验证命令与注意事项。
+2. [NEXT_WORK_PLAN.md](NEXT_WORK_PLAN.md)：用户批准的多维开发路线及候选范围。
+3. [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)：按时间记录已实施工作、测试和阻塞。
+4. [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)、[ROADMAP.md](ROADMAP.md)、[PLAN.md](PLAN.md)。
+
+## 开发约定
+
+- 保留现有用户数据、档案身份、历史校验、授权边界、离线队列与兼容性。先复现，再小步修复和回归；不整库重写或静默迁移。
+- 修订 Web 壳资源时，检查 server.py 的静态白名单、web/index.html 的脚本顺序及 web/sw.js 的缓存版本/清单。
+- 优先既定 R0–R2；新增大功能候选需用户选型，构建、签名、安装、版本号提升、Release 需明确同意。不得把夹具/模拟通过标为真实浏览器、账号或真机验收。
+- 不将用户记录、数据库、token、Cookie、密钥或导出的私有备份提交 Git。不索取平台密码。
+- 每轮先核对分支，更新任务状态；每批提交写入开发日志，结束时更新 AI_HANDOFF.md、任务和测试结果，指出尚未完成内容。
+- 当前采用审阅分支与 PR #1；除用户明确要求外不覆盖 main，不自动合并。以实际 Git 状态为准。
