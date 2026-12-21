@@ -5,7 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from urllib.parse import urlsplit
-from tracker import discover
+from tracker import discover, merge_discovered
 
 os.chdir(Path(__file__).resolve().parent)
 root=tk.Tk()
@@ -16,6 +16,7 @@ frame.pack(fill='both',expand=True)
 config=Path('games.json')
 games=json.loads(config.read_text(encoding='utf-8-sig')) if config.exists() else []
 proc=None
+recording_db=None
 ttk.Label(frame,text='PlayLog   /   电脑记录器',font=('',18,'bold')).pack(anchor='w')
 settings=tk.Toplevel(root)
 settings.withdraw()
@@ -142,21 +143,20 @@ title=field('游戏名',parent=editbox)
 platform=field('平台','本地',parent=editbox)
 account=field('账号别名',parent=editbox)
 exe=field('程序路径',parent=editbox)
-status=tk.StringVar(value='选择游戏主程序，保存后开始记录。')
+status=tk.StringVar(value='点击开始记录，自动识别已安装游戏。')
 def render():
     gamesbox.delete(0,'end')
     for g in games:
-        gamesbox.insert('end',g['platform']+'    '+g['title']+'   '+g.get('account','')+('' if g.get('exe') else ' · 需要选择程序'))
+        gamesbox.insert('end',g['platform']+'    '+g['title']+'   '+g.get('account','')+(' · 已暂停追踪' if g.get('enabled',True) is False else ' · 指定程序' if g.get('exe') else ' · 自动识别' if g.get('folder') else ' · 需要选择程序'))
 def pick(event):
     if gamesbox.curselection():
         edit_game()
         g=games[gamesbox.curselection()[0]]
         for v,k in [(title,'title'),(platform,'platform'),(exe,'exe'),(account,'account')]: v.set(g.get(k,''))
 def scan():
-    for g in discover():
-        if not any((x['platform'],x.get('appId') or x['title'])==(g['platform'],g.get('appId') or g['title']) for x in games): games.append(g)
+    games[:]=merge_discovered(games,discover())
     render()
-    status.set('核对游戏列表后点击开始记录。未识别的游戏可手动选择程序。')
+    status.set('已识别安装游戏；开始记录后自动检测运行。个别未识别游戏可在设置中补充。')
 def persist():
     tmp=config.with_suffix('.tmp')
     tmp.write_text(json.dumps(games,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -175,8 +175,10 @@ def save():
     persist()
     editbox.pack_forget()
 def remove():
-    if gamesbox.curselection() and messagebox.askyesno('移除','仅移除本地映射，保留游玩历史？'):
-        games.pop(gamesbox.curselection()[0]);persist()
+    if gamesbox.curselection():
+        row=games[gamesbox.curselection()[0]]
+        row['enabled']=not row.get('enabled',True)
+        persist()
 def new():
     edit_game()
     platform.set('本地')
@@ -188,24 +190,34 @@ def stop():
         Path('stop.flag').touch()
         status.set('正在结算并保存场次…')
 def start():
-    global proc
+    global proc,recording_db
     if proc and proc.poll() is None:return
     host=urlsplit(url.get())
     local=not key.get() and not url.get()
     if not local and (not host.hostname or (host.scheme!='https' and not (host.scheme=='http' and host.hostname in ['127.0.0.1','localhost'])) or len(key.get())<24 or not device.get().strip()):
         return status.set('请检查高级设置中的多端同步信息。')
-    ready=[g for g in games if g.get('exe') and Path(g['exe']).is_file()]
-    if not ready:return status.set('请先扫描游戏，或选择游戏程序并保存。')
+    games[:]=merge_discovered(games,discover())
+    ready=[g for g in games if g.get('enabled',True) and ((g.get('exe') and Path(g['exe']).is_file()) or (g.get('platform')=='Steam' and g.get('folder') and Path(g['folder']).is_dir()))]
+    if not ready:return status.set('未找到已安装游戏。可以在高级设置选择特殊游戏程序。')
     if not local and not messagebox.askyesno('多端同步','将向 '+host.hostname+' 发送游玩记录，确认开始？'):return
     persist()
     Path('stop.flag').unlink(missing_ok=True)
+    recording_db=Path('local-tracker.db' if local else 'tracker.db')
     proc=subprocess.Popen([sys.executable,'tracker.py'],env=dict(os.environ,PLAYLOG_LOCAL='1' if local else '0',PLAYLOG_KEY=key.get(),PLAYLOG_URL=url.get(),PLAYLOG_DEVICE=device.get(),PLAYLOG_STOP='stop.flag'))
-    status.set('本机记录中 · 可最小化窗口' if local else '记录中 · 退出游戏后同步')
+    status.set('自动记录中 · 可最小化窗口' if local else '自动记录中 · 退出游戏后同步')
 def poll():
     global proc
     if proc and proc.poll() is not None:
         status.set('记录器已停止' if proc.returncode==0 else '启动失败，请检查配置和 psutil 依赖')
         proc=None
+    if proc and proc.poll() is None:
+        try:
+            database=recording_db
+            if database and database.exists():
+                with sqlite3.connect(database,timeout=0.1) as db:
+                    names=[json.loads(row[0])['title'] for row in db.execute('select body from active')]
+                if not Path('stop.flag').exists():status.set('正在记录：'+'、'.join(names) if names else '自动记录中 · 等待游戏启动')
+        except (sqlite3.Error,ValueError,KeyError):pass
     root.after(1000,poll)
 def close():
     if proc and proc.poll() is None:
@@ -219,7 +231,7 @@ def choose():
         if not title.get():title.set(Path(path).stem)
 for label,fn in [('选程序',choose),('保存',save),('取消',editbox.pack_forget)]:
     ttk.Button(editbox,text=label,command=fn).pack(side='left')
-for label,fn in [('开始记录',start),('停止',stop),('扫描',scan),('新增',new),('移除',remove)]:
+for label,fn in [('开始记录',start),('停止',stop),('扫描',scan),('新增',new),('暂停/恢复',remove)]:
     ttk.Button(bar,text=label,command=fn,width=10).pack(side='left',padx=2)
 ttk.Label(frame,textvariable=status).pack(anchor='w')
 gamesbox.bind('<<ListboxSelect>>',pick)

@@ -40,7 +40,8 @@ def fetch(endpoint,query,ttl=300):
         'search':STORE+'/api/storesearch/',
         'detail':STORE+'/api/appdetails',
         'players':API+'/ISteamUserStats/GetNumberOfCurrentPlayers/v1/',
-        'reviews':API+'/IUserReviewsService/GetAppReviews/v1/'
+        'reviews':API+'/IUserReviewsService/GetAppReviews/v1/',
+        'news':API+'/ISteamNews/GetNewsForApp/v2/'
     }
     url=addresses[endpoint]+'?'+urlencode(query)
     with lock:
@@ -51,7 +52,7 @@ def fetch(endpoint,query,ttl=300):
         if stamp<blocked_until: raise Throttled()
     if not semaphore.acquire(timeout=1): raise Throttled()
     try:
-        with opener.open(Request(url,headers={'User-Agent':'PlayLog/0.1','Accept':'application/json'}),timeout=15) as response:
+        with opener.open(Request(url,headers={'User-Agent':'PlayLog/1.0','Accept':'application/json'}),timeout=15) as response:
             raw=response.read(MAX_BODY+1)
         if len(raw)>MAX_BODY: raise Unavailable()
         result=json.loads(raw)
@@ -109,6 +110,23 @@ def item(raw):
     release=raw.get('release_date')
     release=clean(release.get('date'),100) if isinstance(release,dict) else ''
     features=strings(raw.get('categories'),'description')
+    categories=raw.get('categories')
+    ids={v['id'] for v in categories if isinstance(v,dict) and type(v.get('id')) is int} if isinstance(categories,list) else set()
+    # Store capability IDs, not translated text heuristics. Absence is not
+    # proof that a game does not support a mode or can be played offline.
+    capability=[label for group,label in [
+        ({2},'单人'),({1,9,20,36,37,38,39,47,48,49},'多人'),
+        ({36,38,20},'在线多人'),({9,38,39,48},'合作'),
+        ({24,37,39},'本地分屏'),({44},'远程同乐'),({23},'Steam 云存档'),
+        ({28},'完整控制器支持'),({18},'部分控制器支持'),({30},'创意工坊')] if ids & group]
+    meta=raw.get('metacritic')
+    score=meta.get('score') if isinstance(meta,dict) else None
+    achievements=raw.get('achievements')
+    total=achievements.get('total') if isinstance(achievements,dict) else None
+    dlc=[v for v in raw.get('dlc',[])[:100] if type(v) is int and 0<v<=4294967295] if isinstance(raw.get('dlc'),list) else []
+    release_info=raw.get('release_date')
+    coming=release_info.get('coming_soon') if isinstance(release_info,dict) else None
+    coming=coming if type(coming) is bool else None
     genres=strings(raw.get('genres'),'description')
     systems=[label for key,label in [('windows','Windows'),('mac','macOS'),('linux','Linux')] if isinstance(raw.get('platforms'),dict) and raw['platforms'].get(key) is True]
     requirements=[]
@@ -122,7 +140,11 @@ def item(raw):
     return dict(id=ident,name=name,image=https(raw.get('header_image')) or https(raw.get('large_capsule_image')) or f'https://cdn.cloudflare.steamstatic.com/steam/apps/{ident}/header.jpg',
                 amount=amount,currency=currency,initial=initial,price=label,original=clean(price.get('initial_formatted'),40) if initial else None,discount=discount,free=free,
                 description=clean(raw.get('short_description')),release=release,developers=names('developers'),publishers=names('publishers'),
-                genres=genres,features=features,systems=systems,languages=clean(raw.get('supported_languages'),3000),requirements=requirements,shots=[s for s in shots if s])
+                genres=genres,features=features,capabilities=capability,coming_soon=coming,
+                full_description=clean(raw.get('about_the_game') or raw.get('detailed_description'),18000),
+                metacritic=score if type(score) is int and 0<=score<=100 else None,
+                achievement_total=total if type(total) is int and total>=0 else None,dlc=dlc,
+                systems=systems,languages=clean(raw.get('supported_languages'),3000),requirements=requirements,shots=[s for s in shots if s])
 
 def browse(shop,query=''):
     params=dict(cc=region(shop),l='schinese')
@@ -142,10 +164,12 @@ def browse(shop,query=''):
 
 def details(ident,shop):
     ident=appid(ident)
-    raw=fetch('detail',dict(appids=ident,cc=region(shop),l='schinese'),300).get(str(ident))
+    response=fetch('detail',dict(appids=ident,cc=region(shop),l='schinese'),300)
+    raw=response.get(str(ident))
     if not isinstance(raw,dict) or raw.get('success') is not True: raise Unavailable()
     result=item(raw.get('data'))
     if not result or result['id']!=ident: raise Unavailable()
+    result['checked']=response.get('_playlog_received')
     return result
 
 def players(ident):
@@ -160,7 +184,8 @@ def reviews(ident,language,order,cursor,kind,days=0):
     if days:
         end=int(time.time())//3600*3600
         query.update(date_range_start=end-days*86400,date_range_end=end,num_per_page=1)
-    raw=fetch('reviews',dict(input_json=json.dumps(query,separators=(',',':'))),600).get('response')
+    response=fetch('reviews',dict(input_json=json.dumps(query,separators=(',',':'))),600)
+    raw=response.get('response')
     if not isinstance(raw,dict) or not isinstance(raw.get('reviews'),list): raise Unavailable()
     summary=raw.get('query_summary',{})
     if not isinstance(summary,dict): summary={}
@@ -175,4 +200,21 @@ def reviews(ident,language,order,cursor,kind,days=0):
                          created=number(row.get('timestamp_created')),helpful=number(row.get('votes_up')),minutes=number(author.get('playtime_at_review')) if isinstance(author,dict) else None))
     next_cursor=raw.get('cursor')
     return dict(entries=rows,cursor=next_cursor if isinstance(next_cursor,str) and len(next_cursor)<=1024 else None,
-                count=count if valid else None,positive=positive if valid else None,label=clean(summary.get('review_score_desc'),120) if valid else None)
+                checked=response.get('_playlog_received'),count=count if valid else None,positive=positive if valid else None,label=clean(summary.get('review_score_desc'),120) if valid else None)
+
+def news(ident):
+    ident=appid(ident)
+    root=fetch('news',dict(appid=ident,count=12,maxlength=400),600)
+    source=root.get('appnews')
+    if not isinstance(source,dict) or not isinstance(source.get('newsitems'),list):raise Unavailable()
+    result=[]
+    for raw in source['newsitems'][:12]:
+        if not isinstance(raw,dict):continue
+        title=clean(raw.get('title'),300)
+        stamp=raw.get('date')
+        if not title or type(stamp) is not int or stamp<=0:continue
+        gid=str(raw.get('gid',''))
+        address=https(raw.get('url')) or f'https://store.steampowered.com/news/app/{ident}'
+        excerpt=clean(re.sub(r"\[(?:/?[a-zA-Z][^\]]{0,100})\]",'',raw.get('contents',''))[:2500],400) if isinstance(raw.get('contents'),str) else ''
+        result.append(dict(id=gid[:80],title=title,date=stamp,source=clean(raw.get('feedlabel'),100),url=address,excerpt=excerpt))
+    return dict(entries=result,checked=root.get('_playlog_received'))

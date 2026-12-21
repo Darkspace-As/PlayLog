@@ -259,7 +259,7 @@ struct Accounts: View {
             Section("同步说明") {
                 Text("Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。只保存勾选的条目。")
             }
-        }.navigationTitle("游戏账号")
+        }.navigationTitle("游戏账号").toolbar(.hidden,for:.tabBar)
         .task { await fetchLinks() }
         .refreshable { await fetchLinks(); await reload() }
         .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in

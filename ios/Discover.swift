@@ -30,6 +30,7 @@ private struct PriceLine: View {
 }
 
 struct Discover: View {
+    @Environment(\.playlogAccent) private var accent
     let entries: [Session]
     var base: URL? = nil
     var key = ""
@@ -41,6 +42,8 @@ struct Discover: View {
     @State private var board = "热销"
     @State private var search = ""
     @State private var groups = [String:[StoreItem]]()
+    @State private var followed = [MarketFollowed]()
+    @State private var followIssue = false
     @State private var loading = false
     @State private var error = ""
     @State private var ticket = UUID()
@@ -62,6 +65,11 @@ struct Discover: View {
             if ticket == request && !Task.isCancelled { self.error = "暂时无法读取 Steam 商店" }
         }
     }
+    @MainActor private func loadFollowed() async {
+        guard let base else { return }
+        do { followed = try await MarketService.followed(base:base,key:key);followIssue=false }
+        catch { if !Task.isCancelled { followIssue=true } }
+    }
     private func tile(_ item: StoreItem,compact:Bool) -> some View {
         NavigationLink { SteamDetail(seed:item,entries:entries,base:base,key:key) } label: {
             let layout = compact ? AnyLayout(HStackLayout(spacing:12)) : AnyLayout(VStackLayout(alignment:.leading,spacing:7))
@@ -71,7 +79,7 @@ struct Discover: View {
                     Text(item.name).font(.subheadline.bold()).lineLimit(2)
                     PriceLine(game:item)
                     if owned.contains(item.id) {
-                        Label("已入库",systemImage:"checkmark").font(.caption2.bold()).foregroundStyle(.teal)
+                        Label("已入库",systemImage:"checkmark").font(.caption2.bold()).foregroundStyle(accent)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
@@ -95,18 +103,43 @@ struct Discover: View {
                         if query.isEmpty {
                             ScrollView(.horizontal,showsIndicators:false) {
                                 HStack(spacing:20) {
-                                    ForEach(["热销","特惠","新品","即将推出"],id:\.self) { name in
+                                    ForEach(["热销","特惠","新品","即将推出","关注在线"],id:\.self) { name in
                                         Button { board = name } label: {
                                             Text(name).font(.subheadline.bold()).padding(.vertical,9)
                                                 .foregroundStyle(board == name ? Color.primary : Color.secondary)
                                                 .overlay(alignment:.bottom) {
-                                                    if board == name { Capsule().fill(.teal).frame(height:3) }
+                                                    if board == name { Capsule().fill(accent).frame(height:3) }
                                                 }
                                         }
                                     }
                                 }
                             }
                         }
+                        if query.isEmpty && board == "关注在线" {
+                            Text("按收藏游戏最近一次 Steam 在线数据排序，不代表全站排行。").font(.caption).foregroundStyle(.secondary)
+                            if base == nil {
+                                ContentUnavailableView("尚未连接服务器",systemImage:"chart.line.uptrend.xyaxis",description:Text("连接个人服务器后可持续采集收藏游戏的在线人数。"))
+                            } else {
+                                if followIssue { Button("暂时无法读取 · 重试") { Task { await loadFollowed() } } }
+                                ForEach(followed) { row in
+                                    NavigationLink {
+                                        SteamDetail(seed:StoreItem(id:row.appid,name:row.name,image:row.image),entries:entries,base:base,key:key)
+                                    } label: {
+                                        HStack(spacing:12) {
+                                            StoreArt(address:row.image).frame(width:110).clipShape(.rect(cornerRadius:8))
+                                            VStack(alignment:.leading,spacing:4) {
+                                                Text(row.name).font(.subheadline.bold()).foregroundStyle(.primary)
+                                                Text((row.players.map{$0.formatted()} ?? "—")+" 在线").font(.subheadline.weight(.medium)).foregroundStyle(accent)
+                                                if row.stale { Text("暂未更新").font(.caption).foregroundStyle(.secondary) }
+                                            }
+                                            Spacer()
+                                        }
+                                    }.buttonStyle(.plain)
+                                }
+                                if followed.isEmpty && !followIssue { Text("尚无关注游戏").font(.subheadline).foregroundStyle(.secondary) }
+                            }
+                            Link("Steam 官方全站在线排行 ↗",destination:URL(string:"https://store.steampowered.com/charts/mostplayed")!)
+                        }else{
                         let results = groups[query.isEmpty ? board : "搜索"] ?? []
                         if results.isEmpty && !loading && error.isEmpty { Text("没有找到游戏").foregroundStyle(.secondary) }
                         ForEach(Array(results.enumerated()),id:\.offset) { index,game in
@@ -114,6 +147,7 @@ struct Discover: View {
                                 if query.isEmpty { Text(String(index+1)).monospacedDigit().foregroundStyle(.secondary) }
                                 tile(game,compact:true)
                             }
+                        }
                         }
                     } else {
                         if let lead = groups["热销"]?.first {
@@ -163,12 +197,14 @@ struct Discover: View {
                 }
              }
              .task(id:region+"|"+query) { groups = [:];await load(delay:true) }
-             .refreshable { await load(delay:false) }
+             .task(id:category+"|"+board) { if category=="榜单" && board=="关注在线" { await loadFollowed() } }
+             .refreshable { if category=="榜单" && board=="关注在线" { await loadFollowed() } else { await load(delay:false) } }
         }
     }
 }
 
 struct SteamDetail: View {
+    @Environment(\.playlogAccent) private var accent
     let seed:StoreItem
     var entries: [Session] = []
     var base: URL? = nil
@@ -177,12 +213,12 @@ struct SteamDetail: View {
     @AppStorage("steamRegion") private var savedRegion = "cn"
     private var region: String { shopRegion ?? savedRegion }
     @Environment(\.scenePhase) private var scene
-    @State private var tab = "游戏"
+    @State private var tab = "概览"
     @State private var reviewType = 0
     @State private var rating: OpinionPage?
     @State private var recentRating: OpinionPage?
-    @State private var players: Int?
-    @State private var playerUpdated: Date?
+    @State private var activity: MarketActivity?
+    @State private var readingPlayers = false
     @State private var detail: StoreItem?
     @State private var failed = false
     @State private var language = "all"
@@ -205,12 +241,14 @@ struct SteamDetail: View {
     }
 
     @MainActor private func loadPlayers() async {
+        guard !readingPlayers else { return }
+        readingPlayers=true
+        defer { readingPlayers=false }
         do {
-            let value = try await SteamStore.players(seed.id)
+            let value = try await MarketService.activity(seed.id,base:base,key:key)
             guard !Task.isCancelled else { return }
-            players = value
-            playerUpdated = .now
-        } catch { /* Keep last successful observation with its timestamp. */ }
+            activity = value
+        } catch { if !Task.isCancelled { activity?.stale=true } }
     }
 
     @MainActor private func loadRecent() async {
@@ -302,13 +340,13 @@ struct SteamDetail: View {
             if let count = page.count,count > 0,let likes = page.positive,likes >= 0,likes <= count {
                 let ratio = Double(likes)/Double(count)
                 HStack {
-                    Text(ratio.formatted(.percent.precision(.fractionLength(1)))).font(.title.bold()).foregroundStyle(.teal)
+                    Text(ratio.formatted(.percent.precision(.fractionLength(1)))).font(.title.bold()).foregroundStyle(accent)
                     VStack(alignment:.leading) {
                         Text(page.label ?? "好评率").bold()
                         Text("\(count.formatted()) 条 Steam 购买评测").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                ProgressView(value:ratio).tint(.teal)
+                ProgressView(value:ratio).tint(accent)
             }
         }
     }
@@ -317,7 +355,7 @@ struct SteamDetail: View {
         VStack(alignment:.leading,spacing:9) {
             HStack {
                 Label(row.positive ? "推荐" : "不推荐",systemImage:row.positive ? "hand.thumbsup.fill" : "hand.thumbsdown.fill")
-                    .font(.subheadline.bold()).foregroundStyle(row.positive ? Color.teal : Color.orange)
+                    .font(.subheadline.bold()).foregroundStyle(row.positive ? accent : Color.orange)
                 Spacer()
                 if let value = row.created { Text(Date(timeIntervalSince1970:Double(value)),style:.date).font(.caption).foregroundStyle(.secondary) }
             }
@@ -342,57 +380,111 @@ struct SteamDetail: View {
             .background(Color.secondary.opacity(0.075),in:.rect(cornerRadius:10))
     }
 
+    private func infoPage<T:View>(_ title:String,@ViewBuilder content:()->T) -> some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:15,content:content).frame(maxWidth:.infinity,alignment:.leading).padding(16)
+        }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+    private func nextLabel(_ title:String,_ icon:String) -> some View {
+        HStack(spacing:10) {
+            Image(systemName:icon).foregroundStyle(accent).frame(width:24)
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+            Spacer()
+            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical,13)
+    }
+    private func contentPanel<T:View>(@ViewBuilder content:()->T) -> some View {
+        VStack(alignment:.leading,spacing:10,content:content).frame(maxWidth:.infinity,alignment:.leading)
+            .padding(14).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:16))
+    }
+    private var externalLinks: some View {
+        VStack(alignment:.leading,spacing:0) {
+            Link(destination:URL(string:"https://store.steampowered.com/recommended/morelike/app/\(game.id)/")!) { nextLabel("类似游戏 · Steam","square.stack") }
+            if !game.dlc.isEmpty {
+                Divider()
+                Link(destination:URL(string:"https://store.steampowered.com/dlc/\(game.id)/")!) { nextLabel("DLC 与扩展 · \(game.dlc.count) 项","square.on.square") }
+            }
+            Divider()
+            Link(destination:URL(string:"https://steamdb.info/app/\(game.id)/")!) { nextLabel("SteamDB 更多数据","arrow.up.right") }
+        }
+    }
     private var overview: some View {
-        VStack(alignment:.leading,spacing:16) {
+        VStack(alignment:.leading,spacing:14) {
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:8) {
+                metric(activity?.countLabel ?? "—","当前在线 · Steam")
                 metric(rate(rating),"Steam 总体好评率")
                 metric(rate(recentRating),"近30天评测好评率")
-                metric(players.map { $0.formatted() } ?? "—","Steam 在线人数")
-                metric(game.achievementTotal.map(String.init) ?? "—","游戏成就数")
+                metric(activity?.peak24.map{$0.formatted()} ?? "—","24小时采样峰值")
             }
-            if let playerUpdated {
-                Text("在线人数读取于 "+playerUpdated.formatted(date:.omitted,time:.shortened))
-                    .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text(activity?.freshness ?? "正在读取在线人数").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("刷新") { Task { await loadPlayers() } }.font(.caption).disabled(readingPlayers)
             }
-            PriceWatchPanel(game:game,region:region,base:base,key:key,confirmed:detail != nil)
-            if !game.description.isEmpty {
-                Text("游戏简介").font(.headline)
-                Text(verbatim:game.description).font(.subheadline).lineSpacing(4)
-            }
-            ForEach(game.metadata.indices,id:\.self) { index in
-                LabeledContent(game.metadata[index].0,value:game.metadata[index].1).font(.subheadline)
-            }
-            if !game.systems.isEmpty { LabeledContent("支持系统",value:game.systems.joined(separator:" / ")).font(.subheadline) }
-            if let score = game.metacritic { LabeledContent("Metacritic",value:String(score)+"/100").font(.subheadline) }
-            if !game.features.isEmpty {
-                Text("游戏特性").font(.headline)
-                Text(game.features.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
-            }
-            if !game.languages.isEmpty {
-                DisclosureGroup("支持语言") { Text(verbatim:game.languages).font(.subheadline).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6) }
-            }
-            if !game.requirements.isEmpty {
-                DisclosureGroup("系统配置") {
-                    ForEach(game.requirements.indices,id:\.self) { index in
-                        VStack(alignment:.leading,spacing:6) {
-                            Text(game.requirements[index].0).bold()
-                            Text(verbatim:game.requirements[index].1).foregroundStyle(.secondary)
-                        }.font(.subheadline).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
-                    }
-                }
-            }
-            Link(destination:URL(string:"https://store.steampowered.com/recommended/morelike/app/\(game.id)/")!) {
-                HStack { Text("在 Steam 浏览类似游戏"); Spacer(); Image(systemName:"arrow.up.right") }.font(.subheadline)
-            }
-            if !game.dlc.isEmpty {
-                Link(destination:URL(string:"https://store.steampowered.com/dlc/\(game.id)/")!) {
-                    HStack {
-                        Text("DLC 与扩展内容")
-                        Spacer()
-                        Text("\(game.dlc.count) 项 · Steam").foregroundStyle(.secondary)
-                        Image(systemName:"arrow.up.right")
+            contentPanel {
+                HStack {
+                    Text("游戏简介").font(.headline)
+                    Spacer()
+                    NavigationLink("全文 ›") {
+                        infoPage("游戏简介") { Text(verbatim:game.fullDescription.isEmpty ? (game.description.isEmpty ? "暂无简介" : game.description) : game.fullDescription).font(.body).lineSpacing(5).textSelection(.enabled) }
                     }.font(.subheadline)
                 }
+                Text(verbatim:game.description.isEmpty ? "Steam 暂未提供简介" : game.description).font(.subheadline).lineSpacing(4)
+                Divider()
+                ForEach(game.metadata.indices,id:\.self) { index in
+                    LabeledContent(game.metadata[index].0,value:game.metadata[index].1).font(.subheadline)
+                }
+                if !game.systems.isEmpty { LabeledContent("支持系统",value:game.systems.joined(separator:" / ")).font(.subheadline) }
+                if let coming=game.comingSoon { LabeledContent("发售状态",value:coming ? "即将推出" : "已发行").font(.subheadline) }
+                LabeledContent("游戏模式",value:game.capabilities.isEmpty ? "Steam 未标注" : game.capabilities.joined(separator:" · ")).font(.subheadline)
+            }
+            contentPanel {
+                VStack(spacing:0) {
+                    NavigationLink {
+                        infoPage("游戏特性") {
+                            Text("游戏功能").font(.headline)
+                            if game.features.isEmpty { Text("Steam 未提供特性").foregroundStyle(.secondary) }
+                            ForEach(Array(game.features.enumerated()),id:\.offset) { _,value in
+                                Label(value,systemImage:"checkmark.circle").font(.subheadline).foregroundStyle(.primary)
+                            }
+                            Divider()
+                            Text("支持语言").font(.headline)
+                            Text(verbatim:game.languages.isEmpty ? "Steam 未提供语言信息" : game.languages).font(.subheadline)
+                            Text("商店未标注的功能不能据此判断一定不支持；在线多人也不代表单人必须联网。").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } label: { nextLabel("游戏特性与语言","checkmark.seal") }
+                    Divider()
+                    NavigationLink {
+                        infoPage("系统配置") {
+                            if game.requirements.isEmpty { Text("Steam 暂未提供配置").foregroundStyle(.secondary) }
+                            ForEach(game.requirements.indices,id:\.self) { index in
+                                Text(game.requirements[index].0).font(.headline)
+                                Text(verbatim:game.requirements[index].1).font(.subheadline).lineSpacing(3).textSelection(.enabled)
+                                Divider()
+                            }
+                        }
+                    } label: { nextLabel("系统配置","desktopcomputer") }
+                    Divider()
+                    NavigationLink { GameNewsView(id:game.id,base:base,key:key) } label: { nextLabel("游戏公告","newspaper") }
+                    Divider()
+                    externalLinks
+                }
+            }
+        }
+    }
+    private var market: some View {
+        VStack(alignment:.leading,spacing:14) {
+            contentPanel { MarketTrend(activity:activity,base:base);Button("刷新在线人数") { Task { await loadPlayers() } }.font(.subheadline).disabled(readingPlayers) }
+            contentPanel {
+                Text("其他指标").font(.headline)
+                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:8) {
+                    metric(game.achievementTotal.map{$0.formatted()} ?? "—","Steam 成就数")
+                    metric(game.metacritic.map{"\($0)/100"} ?? "—","Metacritic")
+                    metric(rating?.count.map{$0.formatted()} ?? "—","Steam 购买评测数")
+                    metric(rate(rating),"Steam 好评率")
+                }
+                if let checked=game.checked { Text("商店资料更新于 "+checked.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary) }
+                externalLinks
             }
         }
     }
@@ -431,24 +523,39 @@ struct SteamDetail: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment:.leading,spacing:16) {
-                gallery
+                gallery.clipShape(.rect(cornerRadius:16)).padding(.horizontal,16)
                 VStack(alignment:.leading,spacing:12) {
                     HStack(alignment:.firstTextBaseline) {
                         Text(game.name).font(.title2.bold())
                         Spacer(minLength:4)
-                        if !owned.isEmpty { Label("已入库",systemImage:"checkmark.circle.fill").font(.caption.bold()).foregroundStyle(.teal) }
+                        if !owned.isEmpty { Label("已入库",systemImage:"checkmark.circle.fill").font(.caption.bold()).foregroundStyle(accent) }
                     }
                     HStack {
                         PriceLine(game:game)
                         Spacer()
                         Link("Steam 商店 ↗",destination:game.link).font(.subheadline.bold())
                     }
+                    let tags = Array((game.genres+game.capabilities).prefix(6))
+                    if !tags.isEmpty {
+                        ScrollView(.horizontal,showsIndicators:false) {
+                            HStack(spacing:6) {
+                                ForEach(Array(tags.enumerated()),id:\.offset) { _,tag in
+                                    Text(tag).font(.caption.weight(.medium)).padding(.horizontal,9).padding(.vertical,5)
+                                        .background(Color.secondary.opacity(0.08),in:.rect(cornerRadius:6))
+                                }
+                            }
+                        }
+                    }
                     Text("商店地区："+(SteamStore.regions[region] ?? "中国大陆")).font(.caption).foregroundStyle(.secondary)
                     if failed { Button("商店资料读取失败 · 重试") { Task { await loadDetail() } } }
                     Picker("游戏详情",selection:$tab) {
-                        ForEach(["游戏","评测","我的数据"],id:\.self) { Text($0).tag($0) }
+                        ForEach(["概览","数据","评测","我的数据"],id:\.self) { Text($0).tag($0) }
                     }.pickerStyle(.segmented)
-                    if tab == "游戏" { overview }
+                    if tab == "概览" || tab == "数据" {
+                        PriceWatchPanel(game:game,region:region,base:base,key:key,confirmed:detail != nil,compact:tab=="概览")
+                    }
+                    if tab == "概览" { overview }
+                    if tab == "数据" { market }
                     if tab == "我的数据" { personal }
                     if tab == "评测" { summary }
                 }.padding(.horizontal)
@@ -461,8 +568,8 @@ struct SteamDetail: View {
                         else if more { Button("查看更多评测") { Task { await loadReviews(append:true) } } }
                     }.frame(maxWidth:.infinity)
                 }
-            }.padding(.bottom,30)
-        }.navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline)
+            }.padding(.top,8).padding(.bottom,30)
+        }.background(Color(uiColor:.systemGroupedBackground)).navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline)
          .toolbar(.hidden,for:.tabBar)
          .toolbar { ShareLink(item:game.link) }
          .task { await loadDetail() }

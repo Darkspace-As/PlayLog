@@ -4,7 +4,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const local=t=>{let d=new Date(t*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19)}
 const now=()=>Math.floor(Date.now()/1000)
 const fmt=s=>Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'
-let state=JSON.parse(localStorage.playlog||'{"data":{},"queue":{},"cursor":0}'),tab=0,detail='',day='',query='',busy=false,editing
+let state=JSON.parse(localStorage.playlog||'{"data":{},"queue":{},"cursor":0}'),tab=0,detail='',day='',query='',profilePane='',busy=false,editing
 if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
 const save=()=>localStorage.playlog=JSON.stringify(state)
 function change(x){
@@ -43,7 +43,7 @@ async function sync(){
    save();if(list.length<500)break
   }
   $('#sync').textContent=Object.keys(state.conflicts||{}).length?'有冲突 · 我的':Object.keys(state.queue).length?'待上传':'已同步'
-  if(dirty&&tab!==5&&!$('main :focus')&&!$('#deviceToken'))draw()
+  if(dirty&&tab!==5&&!(tab===3&&profilePane)&&!$('main :focus')&&!$('#deviceToken'))draw()
  }catch(e){$('#sync').textContent=e.status===401?'密钥无效':e.status?'同步失败':'离线'}
  finally{busy=false}
 }
@@ -53,6 +53,15 @@ function art(x){
 }
 function rows(list){
  return list.map(x=>'<button class="row" data-id="'+esc(x.id)+'">'+art(x)+'<div>'+esc(x.title)+'<small>'+esc(x.platform)+' · '+local(x.start).slice(5,16).replace('T',' ')+'</small><small>'+esc(x.achievement||x.note||x.device)+'</small></div><em>'+fmt(x.end-x.start)+'</em></button>').join('')||'<p>暂无记录，点右上角「＋ 记录」添加一次游玩。</p>'
+}
+function profilePage(games,list){
+ const back='<button class="backLink" data-profile-pane="home">‹ 我的</button>'
+ if(profilePane==='appearance')return back+'<h1>外观与主题</h1>'+appearancePanel()
+ if(profilePane==='accounts')return back+'<h1>游戏账号</h1>'+(localStorage.key?'<div id="steamLinks"></div><button class="primary" data-steam="start">登录 Steam</button>':'<p>连接个人服务器后可登录 Steam。</p><button data-profile-pane="advanced">连接个人服务器 ›</button>')+'<div class="prefBlock"><h2>其他平台</h2><p>Epic、GOG 通过 iPhone 登录页面读取或通过桌面 Heroic 游戏库同步，Amazon Games 通过桌面游戏库同步。网页版当前只开放 Steam 直接登录。</p></div>'
+ if(profilePane==='advanced')return back+'<h1>高级设置</h1><div class="prefBlock"><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>待上传 '+Object.keys(state.queue).length+' 条。断开后保留本机档案。</p></div>'+
+ (localStorage.key?'<div class="prefBlock"><h2>设备授权</h2><div id="deviceAccess"></div><button id="loadDevices">管理设备授权</button></div>':'')+
+ (Object.keys(state.conflicts||{}).length?'<div class="prefBlock"><h2>待处理同步记录</h2>'+Object.entries(state.conflicts).map(([id,code])=>'<div class="row"><div>'+esc(state.queue[id]?.title||'记录')+'<small>'+ (code===409?'其他设备已修改':'记录格式需要修正')+'</small></div>'+(code===409&&!state.queue[id]?.deleted?'<button data-copy-pending="'+esc(id)+'">另存副本</button>':'')+'<button data-discard-pending="'+esc(id)+'">放弃修改</button></div>').join('')+'</div>':'')+'<div class="prefBlock"><h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button></div>'
+ return '<h1>我的</h1><div class="hero profileHero"><small>个人游戏档案</small><b>'+fmt(total(list))+'</b><div class="profileCounts"><span><strong>'+games.size+'</strong><small>游戏</small></span><span><strong>'+list.length+'</strong><small>游玩记录</small></span><span><strong>'+new Set(list.map(x=>x.platform)).size+'</strong><small>记录平台</small></span></div></div><div class="prefBlock menuGroup"><button data-profile-pane="accounts">游戏账号 <small>'+ (localStorage.key?'管理与同步':'未连接服务器')+' ›</small></button><button data-profile-watch>收藏与降价提醒 <small>›</small></button><button data-profile-pane="appearance">外观与主题 <small>›</small></button><button data-profile-pane="advanced">高级设置 <small>›</small></button></div><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
 }
 function draw(){
  const archive=Object.values(state.data).filter(x=>!x.deleted).sort((a,b)=>b.start-a.start)
@@ -73,7 +82,9 @@ function draw(){
    let eligible=versions.filter(x=>x.platform==='Steam'&&/^[0-9]{17}$/.test(x.account||'')&&/^[1-9][0-9]{0,9}$/.test(x.appId||''))
    let achievements=localStorage.key&&eligible.length?'<details id="gameAchievements"><summary>Steam 成就</summary><label>Steam 账号<select id="achievementAccount">'+eligible.map(x=>'<option value="'+esc(x.account+'/'+x.appId)+'">Steam · '+esc(x.account.slice(-6))+'</option>').join('')+'</select></label><div id="achievementEntries" aria-live="polite"></div></details>':''
    let snapshots=versions.map(x=>'<div class="row"><div>'+esc(x.platform)+' · '+esc(x.account)+'<small>平台累计 · 单独统计</small></div>'+ (x.minutes==null?'未提供':fmt(x.minutes*60))+'</div>').join('')
-   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(gameTitle(members))+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(g.map(x=>x.platform))].join(' / '))+'</div>'+snapshots+achievements+rows(g)
+   const id=members[0]&&members[0].platform==='Steam'?identity.appID(members[0]):''
+   const storeLink=localStorage.key&&/^[1-9][0-9]{0,9}$/.test(id)?'<button data-open-store="'+id+'">Steam 游戏详情 ›</button>':''
+   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(gameTitle(members))+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(g.map(x=>x.platform))].join(' / '))+'</div>'+storeLink+snapshots+achievements+rows(g)
   }else{
    html+='<input type="search" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="tiles">'+[...games].map(([id,g])=>{
     let t=gameTitle(g)
@@ -88,10 +99,11 @@ function draw(){
    html+='<button id="backStats">‹ 统计</button><input type="date" id="day" value="'+day+'"><h2>当日 '+fmt(total(g,a,b))+'</h2><small>以下展示完整场次</small>'+rows(g)
   }else html+=analytics(list,archive)+'<h2>全部记录</h2>'+rows(list)
  }else{
-  html+='<div class="hero">'+games.size+' 款游戏 · '+list.length+' 条记录<b>'+fmt(total(list))+'</b>已合并重叠时段</div>'+(localStorage.key?'<h2>游戏账号</h2><div id="steamLinks"></div><button data-steam="start">登录 Steam</button>':'')+'<details><summary>高级设置</summary><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>仅连接当前站点。断开后仍保留本机档案，待上传 '+Object.keys(state.queue).length+' 条。</p>'+(localStorage.key?'<h2>设备授权</h2><div id="deviceAccess"></div><button id="loadDevices">管理设备授权</button>':'')+(Object.keys(state.conflicts||{}).length?'<h2>待处理同步记录</h2>'+Object.entries(state.conflicts).map(([id,code])=>'<div class="row"><div>'+esc(state.queue[id]?.title||'记录')+'<small>'+ (code===409?'其他设备已修改':'记录格式需要修正')+'</small></div>'+(code===409&&!state.queue[id]?.deleted?'<button data-copy-pending="'+esc(id)+'">另存副本</button>':'')+'<button data-discard-pending="'+esc(id)+'">放弃修改</button></div>').join(''):'')+'<h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button></details><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
+  html=profilePage(games,list)
+
  }
  main.innerHTML=html
- $('nav').hidden=tab===4||(tab===1&&Boolean(detail))||(tab===2&&Boolean(day))
+ $('nav').hidden=tab===4||(tab===1&&Boolean(detail))||(tab===2&&Boolean(day))||(tab===3&&Boolean(profilePane))
  if(tab===5)mountDiscover()
  if(tab===3)showAccounts()
  if($('#q'))filter()
@@ -116,7 +128,10 @@ document.onclick=e=>{
  if(b.dataset.bar!==undefined){selectedBar=selectedBar===+b.dataset.bar?-1:+b.dataset.bar;draw()}
  if(b.dataset.reportgame||b.id==='backReport'){reportGame=b.dataset.reportgame||'';draw();scrollTo(0,0)}
  let {id,tab:i,game}=b.dataset
- if(i!==undefined){if(tab===5)shopEpoch++;day='';tab=+i;detail='';if(tab===5)shopState.id=null;draw();scrollTo(0,0)}
+ if(i!==undefined){if(tab===5)shopEpoch++;day='';tab=+i;detail='';profilePane='';if(tab===5){shopState.id=null;shopState.fromLibrary=null}draw();scrollTo(0,0)}
+ if(b.dataset.profilePane){profilePane=b.dataset.profilePane==='home'?'':b.dataset.profilePane;draw();scrollTo(0,0)}
+ if(b.hasAttribute('data-profile-watch')){tab=5;profilePane='';shopState.id=null;shopState.fromLibrary=null;shopState.mode='收藏';draw();scrollTo(0,0)}
+ if(b.dataset.openStore){shopState.fromLibrary=detail;shopState.id=Number(b.dataset.openStore);tab=5;draw();openShop(b.dataset.openStore);return}
  if(game){tab=1;detail=game;draw();scrollTo(0,0)}
  if(b.dataset.period){period=period==='year'?'month':'year';draw()}
  if(b.dataset.move){anchor=new Date(anchor.getFullYear(),anchor.getMonth()+Number(b.dataset.move)*(period==='year'?12:1),1);draw()}
@@ -157,7 +172,7 @@ draw();sync();setInterval(sync,20000);window.ononline=sync
 document.addEventListener('error',e=>{
  if(e.target instanceof HTMLImageElement){
   let label=document.createElement('span')
-  label.className=e.target.classList.contains('storeArt')?'storeArt storeArtFallback':'art';label.style.background='#137779';label.innerHTML=playlogIcon('library')
+  label.className=e.target.classList.contains('galleryArt')?'galleryFallback':e.target.classList.contains('storeArt')?'storeArt storeArtFallback':'art';label.style.background='#137779';label.innerHTML=playlogIcon('library')
   e.target.replaceWith(label)
  }
 },true)

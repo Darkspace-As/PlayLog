@@ -17,7 +17,7 @@ class ShellTest(unittest.TestCase):
             self.assertEqual(mime,'application/manifest+json')
             self.assertEqual(json.loads(data)['display'],'standalone')
             self.assertIn('manifest.webmanifest',read('/')[1])
-            for path in ('/sw.js','/app-icon.svg','/discover.js','/identity.js','/app.js','/style.css','/icons.js','/stats.js'):
+            for path in ('/theme.js','/sw.js','/app-icon.svg','/discover.js','/identity.js','/app.js','/style.css','/icons.js','/stats.js'):
                 self.assertTrue(read(path)[1].strip())
             self.assertIn("r.headers.has('Authorization')",read('/sw.js')[1])
         finally:

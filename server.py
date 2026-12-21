@@ -1,5 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
-import steam_login, steam_achievements, store_catalog, watchlist, device_access, threading
+import steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,6 +11,7 @@ if len(KEY)<24 or not KEY.isascii():
     raise ValueError("Set a random ASCII PLAYLOG_KEY (24+ characters)")
 with sqlite3.connect(DB) as db:
     watchlist.init(db)
+    market_monitor.init(db)
     device_access.init(db)
     db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, id TEXT, body TEXT)")
     db.execute("""CREATE TABLE IF NOT EXISTS linked_steam(
@@ -148,6 +149,12 @@ def price_scheduler():
         except Exception: print('Price scheduler: temporarily unavailable',flush=True)
         time.sleep(30)
 
+def market_scheduler():
+    while True:
+        try: market_monitor.refresh_one(DB)
+        except Exception: print("Market scheduler: temporarily unavailable",flush=True)
+        time.sleep(15)
+
 def scheduler():
     while True:
         try:
@@ -207,7 +214,7 @@ class API(BaseHTTPRequestHandler):
                 return self.reply(400,'登录或读取失败，请返回游迹检查游戏隐私设置并重新登录。'.encode(),'text/plain; charset=utf-8')
             return self.reply(200,f'Steam 已读取 {len(batch)} 款游戏，更新 {count} 款。请返回游迹。'.encode(),'text/plain; charset=utf-8')
 
-        files={'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/app-icon.svg':('app-icon.svg','image/svg+xml'),'/discover.js':('discover.js','text/javascript'),'/identity.js':('identity.js','text/javascript'),'/icons.js':('icons.js','text/javascript'),'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
+        files={'/theme.js':('theme.js','text/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/app-icon.svg':('app-icon.svg','image/svg+xml'),'/discover.js':('discover.js','text/javascript'),'/identity.js':('identity.js','text/javascript'),'/icons.js':('icons.js','text/javascript'),'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
         if self.path in files:
             name,mime=files[self.path]
             return self.reply(200,(Path(__file__).parent/'web'/name).read_bytes(),mime)
@@ -222,6 +229,9 @@ class API(BaseHTTPRequestHandler):
                 route=parsed.path
                 if route=='/store/browse':return self.reply(200,store_catalog.browse(q.get('region','cn'),q.get('q','')))
                 if route=='/store/details':return self.reply(200,store_catalog.details(q['id'],q.get('region','cn')))
+                if route=='/store/activity':return self.reply(200,market_monitor.activity(DB,q['id']))
+                if route=='/store/followed':return self.reply(200,market_monitor.followed(DB))
+                if route=='/store/news':return self.reply(200,store_catalog.news(q['id']))
                 if route=='/store/players':return self.reply(200,store_catalog.players(q['id']))
                 if route=='/store/reviews':return self.reply(200,store_catalog.reviews(q['id'],q.get('language','all'),q.get('order','0'),q.get('cursor','*'),q.get('kind','0'),int(q.get('days','0'))))
                 if route=='/watch/list':return self.reply(200,watchlist.list_items(DB))
@@ -298,4 +308,5 @@ class API(BaseHTTPRequestHandler):
 if __name__=='__main__':
     threading.Thread(target=scheduler,daemon=True).start()
     threading.Thread(target=price_scheduler,daemon=True).start()
+    threading.Thread(target=market_scheduler,daemon=True).start()
     ThreadingHTTPServer((os.getenv('HOST','127.0.0.1'),8787),API).serve_forever()

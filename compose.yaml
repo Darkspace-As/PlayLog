@@ -15,6 +15,7 @@ services:
       - ./steam_login.py:/app/steam_login.py:ro
       - ./steam_achievements.py:/app/steam_achievements.py:ro
       - ./store_catalog.py:/app/store_catalog.py:ro
+      - ./market_monitor.py:/app/market_monitor.py:ro
       - ./watchlist.py:/app/watchlist.py:ro
       - ./device_access.py:/app/device_access.py:ro
       - ./library_sync.py:/app/library_sync.py:ro

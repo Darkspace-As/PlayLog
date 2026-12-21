@@ -169,11 +169,13 @@ private struct PriceWatchClient {
 }
 
 struct PriceWatchPanel: View {
+    @Environment(\.playlogAccent) private var accent
     let game: StoreItem
     let region: String
     let base: URL?
     let key: String
     let confirmed: Bool
+    var compact: Bool = false
     @State private var row: WatchedGame?
     @State private var busy = false
     @State private var loaded = false
@@ -218,7 +220,7 @@ struct PriceWatchPanel: View {
                     Button("重试") { Task { await load() } }.font(.caption)
                 }
             }
-            if let row {
+            if let row,!compact {
                 HStack {
                     VStack(alignment:.leading,spacing:4) {
                         Text(row.price?.label ?? "—").font(.title3.bold())
@@ -226,7 +228,7 @@ struct PriceWatchPanel: View {
                     }
                     Spacer()
                     VStack(alignment:.leading,spacing:4) {
-                        Text(row.lowest?.label ?? "—").font(.title3.bold()).foregroundStyle(.teal)
+                        Text(row.lowest?.label ?? "—").font(.title3.bold()).foregroundStyle(accent)
                         Text("已记录最低价").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -234,9 +236,9 @@ struct PriceWatchPanel: View {
                 if !history.isEmpty {
                     Chart(history) { point in
                         LineMark(x:.value("日期",point.date),y:.value("价格",Double(point.amount)/100))
-                            .foregroundStyle(Color.teal)
+                            .foregroundStyle(accent)
                         PointMark(x:.value("日期",point.date),y:.value("价格",Double(point.amount)/100))
-                            .foregroundStyle(Color.teal).symbolSize(13)
+                            .foregroundStyle(accent).symbolSize(13)
                     }.chartYAxis { AxisMarks(position:.leading) }.frame(height:120)
                         .accessibilityLabel("已采集的价格趋势")
                 }

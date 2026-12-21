@@ -25,6 +25,61 @@ def discover():
                     except OSError: continue
         except OSError: pass
 
+def normalized(path):
+    return os.path.normcase(os.path.realpath(path))
+
+def mapping(entries):
+    """Prefer user-selected executables, else precise Steam install folder.
+    Keys are stable game identifiers, not individual helper processes.
+    """
+    result={}
+    for g in entries:
+        if g.get('enabled',True) is False:continue
+        exe=g.get('exe','').strip()
+        folder=g.get('folder','').strip() if g.get('platform')=='Steam' else ''
+        if not exe and not folder:continue
+        if not g.get('title') or not g.get('platform'):continue
+        stable=(g['platform']+':'+str(g['appId'])) if g.get('appId') else normalized(exe or folder)
+        result[stable]=dict(g,exe=normalized(exe) if exe else '',folder=normalized(folder) if folder else '')
+    return result
+
+def match_processes(games,executables):
+    """Directory observations are conservative and local. Do not read process
+    environment variables, process arguments or unrelated activity.
+    """
+    exact={g['exe']:key for key,g in games.items() if g.get('exe')}
+    candidates=[(g['folder'],key) for key,g in games.items() if not g.get('exe') and g.get('folder') and g['platform']=='Steam']
+    candidates.sort(key=lambda x:len(x[0]),reverse=True)
+    result=set()
+    for path in executables:
+        if not path:continue
+        path=normalized(path)
+        if path in exact:
+            result.add(exact[path]);continue
+        name=Path(path).name.lower()
+        # Don't count common crash handlers, setup/install tools or launchers.
+        if any(word in name for word in ('crashreport','crashpad','unins','setup','redist','launcher','cefsubprocess','webhelper','unitycrashhandler','anticheat')):continue
+        for folder,key in candidates:
+            try:
+                if path!=folder and os.path.commonpath([path,folder])==folder:
+                    result.add(key);break
+            except ValueError:continue
+    return result
+
+def merge_discovered(config,detected):
+    """Installed games are auto-added; explicit mappings remain authoritative."""
+    result=[dict(g) for g in config]
+    ids={(g.get('platform'),str(g.get('appId') or g.get('title'))):g for g in result}
+    for g in detected:
+        ident=(g.get('platform'),str(g.get('appId') or g.get('title')))
+        if ident not in ids:
+            row=dict(g);result.append(row);ids[ident]=row
+        else:
+            prior=ids[ident]
+            if not prior.get('exe') and g.get('exe'):prior['exe']=g['exe']
+            if g.get('folder'):prior['folder']=g['folder']
+    return result
+
 def tick(db,games,running,now,device):
     for path,body in db.execute('select path,body from active').fetchall():
         x=json.loads(body)
@@ -47,12 +102,18 @@ def main():
     import psutil
     url=os.environ['PLAYLOG_URL'].rstrip('/')
     key=os.environ['PLAYLOG_KEY']
-    games={os.path.normcase(os.path.realpath(g['exe'])):g for g in json.loads(Path('games.json').read_text(encoding='utf-8-sig')) if g.get('exe','').strip()}
+    config=json.loads(Path('games.json').read_text(encoding='utf-8-sig')) if Path('games.json').exists() else []
+    auto=os.getenv('PLAYLOG_AUTO_DISCOVER','1')=='1'
+    scanned=0
+    games=mapping(config)
     local=os.getenv('PLAYLOG_LOCAL')=='1'
     db=sqlite3.connect('local-tracker.db' if local else 'tracker.db')
     db.executescript('create table if not exists active(path text primary key,body text);create table if not exists queue(id text primary key,body text);')
     while True:
-        running={os.path.normcase(os.path.realpath(p.info['exe'])) for p in psutil.process_iter(['exe']) if p.info['exe']}
+        if auto and (scanned==0 or time.monotonic()-scanned>=300):
+            games=mapping(merge_discovered(config,discover()))
+            scanned=time.monotonic()
+        running=match_processes(games,(p.info['exe'] for p in psutil.process_iter(['exe']) if p.info['exe']))
         stopping=bool(os.getenv('PLAYLOG_STOP')) and Path(os.environ['PLAYLOG_STOP']).exists()
         with db: tick(db,games,set() if stopping else running,int(time.time()),os.getenv('PLAYLOG_DEVICE',socket.gethostname()))
         if local:

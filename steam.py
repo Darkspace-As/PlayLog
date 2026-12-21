@@ -1,4 +1,4 @@
-"""Read local Steam manifests. Never guess a game's executable."""
+"""Read local Steam manifests; capture verified install directories."""
 import os
 import re
 import json
@@ -24,8 +24,9 @@ def catalog(locations=None):
             for path in (lib/'steamapps').glob('appmanifest_*.acf'):
                 try:
                     data=dict(re.findall(r'"(\w+)"\s+"([^"]+)"',path.read_text(encoding='utf-8-sig')))
-                    folder=path.parent/'common'/data['installdir']
-                    if not folder.is_dir() or data['appid'] in seen: continue
+                    common=(path.parent/'common').resolve()
+                    folder=(common/data['installdir']).resolve()
+                    if common not in folder.parents or not folder.is_dir() or data['appid'] in seen or data['appid']=='228980':continue
                     entry=dict(title=data['name'],platform='Steam',appId=data['appid'],folder=str(folder),exe='')
                     seen.add(entry['appId'])
                     yield entry

@@ -10,6 +10,11 @@ struct StoreItem: Identifiable {
     var original: String? = nil
     var discount = 0
     var description = ""
+    var fullDescription = ""
+    var genres = [String]()
+    var capabilities = [String]()
+    var comingSoon: Bool?
+    var checked: Date?
     var metadata: [(String,String)] = []
     var shots: [String] = []
     var requirements: [(String,String)] = []
@@ -91,9 +96,14 @@ enum SteamStore {
                 if game.discount == 0 { game.discount = Int((100-Double(value)*100/Double(initial)).rounded()) }
             }
         }
-        game.description = plain(obj["short_description"] as? String ?? "")
+        game.description = String(plain(obj["short_description"] as? String ?? "").prefix(8000))
+        game.fullDescription = String(plain((obj["about_the_game"] ?? obj["detailed_description"]) as? String ?? "").prefix(18000))
         game.languages = plain(obj["supported_languages"] as? String ?? "")
-        game.features = (obj["categories"] as? [Object] ?? []).compactMap { $0["description"] as? String }
+        let categories = obj["categories"] as? [Object] ?? []
+        game.features = categories.compactMap { $0["description"] as? String }
+        let ids = Set(categories.compactMap { $0["id"] as? Int })
+        let groups: [([Int],String)] = [([2],"单人"),([1,9,20,36,37,38,39,47,48,49],"多人"),([20,36,38],"在线多人"),([9,38,39,48],"合作"),([24,37,39],"本地分屏"),([44],"远程同乐"),([23],"Steam 云存档"),([28],"完整控制器支持"),([18],"部分控制器支持"),([30],"创意工坊")]
+        game.capabilities = groups.compactMap { ids.isDisjoint(with:$0.0) ? nil : $0.1 }
         game.dlc = (obj["dlc"] as? [Int] ?? []).filter { $0 > 0 }
         game.achievementTotal = (obj["achievements"] as? Object)?["total"] as? Int
         game.metacritic = (obj["metacritic"] as? Object)?["score"] as? Int
@@ -111,7 +121,9 @@ enum SteamStore {
         }
         game.shots = (obj["screenshots"] as? [Object] ?? []).compactMap { $0["path_full"] as? String }
         let date = (obj["release_date"] as? Object)?["date"] as? String
+        game.comingSoon = (obj["release_date"] as? Object)?["coming_soon"] as? Bool
         let genres = (obj["genres"] as? [Object] ?? []).compactMap { $0["description"] as? String }
+        game.genres = genres
         let fields = [("发行日期",date ?? ""),("开发商",(obj["developers"] as? [String] ?? []).joined(separator:"、")),
                       ("发行商",(obj["publishers"] as? [String] ?? []).joined(separator:"、")),("类型",genres.joined(separator:" · "))]
         game.metadata = fields.filter { !$0.1.isEmpty }
@@ -145,7 +157,8 @@ enum SteamStore {
         var params = parameters(region)
         params["appids"] = String(id)
         let result = try await fetch("https://store.steampowered.com/api/appdetails",params)
-        guard let data = (result[String(id)] as? Object)?["data"] as? Object,let game = item(data) else { throw Failure.invalid }
+        guard let raw = result[String(id)] as? Object,raw["success"] as? Bool == true,let data = raw["data"] as? Object,var game = item(data),game.id == id else { throw Failure.invalid }
+        game.checked = .now
         return game
     }
 

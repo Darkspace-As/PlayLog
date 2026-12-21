@@ -51,6 +51,7 @@ struct WeeklySummary: View {
 }
 
 struct ActivityCalendar: View {
+    @Environment(\.playlogAccent) private var accent
     let rows: [Session]
     @Binding var selected: Date
     var body: some View {
@@ -69,8 +70,8 @@ struct ActivityCalendar: View {
                     Button { selected = day.id } label: {
                         Text(String(cal.component(.day,from:day.id))).font(.caption.bold())
                             .frame(maxWidth:.infinity,minHeight:32)
-                            .background(Color.indigo.opacity(day.seconds == 0 ? 0.05 : min(0.55,0.15+Double(day.seconds)/36000)),in:.rect(cornerRadius:8))
-                            .overlay(RoundedRectangle(cornerRadius:8).stroke(cal.isDate(day.id,inSameDayAs:selected) ? Color.indigo : .clear,lineWidth:2))
+                            .background(accent.opacity(day.seconds == 0 ? 0.05 : min(0.55,0.15+Double(day.seconds)/36000)),in:.rect(cornerRadius:8))
+                            .overlay(RoundedRectangle(cornerRadius:8).stroke(cal.isDate(day.id,inSameDayAs:selected) ? accent : .clear,lineWidth:2))
                     }.buttonStyle(.plain).disabled(day.id > .now)
                 }
             }
@@ -133,7 +134,7 @@ struct PlayReport: View {
                     VStack(spacing:7) {
                         Spacer(minLength:0)
                         RoundedRectangle(cornerRadius:7)
-                            .fill(focus == bar.id ? Color.mint : Color.indigo.opacity(focus == nil ? 0.86 : 0.32))
+                            .fill(focus == bar.id ? Color.mint : accent.opacity(focus == nil ? 0.86 : 0.32))
                             .frame(height:4+92*CGFloat(bar.seconds)/peak)
                         Text(bar.label).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
                     }.frame(maxWidth:.infinity).contentShape(Rectangle())

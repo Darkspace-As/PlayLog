@@ -31,6 +31,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 }
 
 struct Home: View {
+    @AppStorage("appearanceMode") private var appearanceMode = PlayLogMode.system.rawValue
+    @AppStorage("appearancePalette") private var appearancePalette = PlayLogPalette.sea.rawValue
+    @AppStorage("appearanceGlass") private var appearanceGlass = true
+    private var palette: PlayLogPalette { PlayLogPalette(rawValue:appearancePalette) ?? .sea }
+    private var themeMode: PlayLogMode { PlayLogMode(rawValue:appearanceMode) ?? .system }
     @State private var selected = Date.now
     @State private var remember = true
     @State private var editing: Session?
@@ -210,9 +215,9 @@ struct Home: View {
             NavigationStack {
                 List {
                     WeeklySummary(rows:visible,message:message)
-                        .listRowBackground(LinearGradient(colors:[Color(red:0.07,green:0.15,blue:0.25),Color(red:0.09,green:0.27,blue:0.33),Color(red:0.08,green:0.37,blue:0.39)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                        .listRowBackground(LinearGradient(colors:palette.hero,startPoint:.topLeading,endPoint:.bottomTrailing))
                     if connected && !pendingRows.isEmpty {
-                        NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(.teal) }
+                        NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
                     }
                     NavigationLink {
                         PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
@@ -226,11 +231,11 @@ struct Home: View {
                     Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
                         .disabled(busy && !connected)
                 }.refreshable { await refresh() }
-            }.tabItem { NavigationGlyph.today.label }
-            Discover(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key).tabItem { NavigationGlyph.discover.label }
+            }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.today.label }
+            Discover(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.discover.label }
             NavigationStack {
                 GameShelf(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key,record:{ createEntry($0) }) { editing = $0 }
-            }.tabItem { NavigationGlyph.library.label }
+            }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.library.label }
             NavigationStack {
                 List {
                     ActivityCalendar(rows:visible,selected:$selected)
@@ -241,7 +246,7 @@ struct Home: View {
                         history(matches)
                     }
                 }.navigationTitle("足迹")
-            }.tabItem { NavigationGlyph.footprint.label }
+            }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.footprint.label }
             NavigationStack {
                 Form {
                     Section {
@@ -256,6 +261,7 @@ struct Home: View {
                         LabeledContent("当前档案",value:connected ? "多端同步" : "本机")
                     }
                     Section {
+                        NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
                         NavigationLink {
                             Form {
                                 Section {
@@ -279,20 +285,29 @@ struct Home: View {
                                         Archive.clear(); connected=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;loadLocal()
                                     }.disabled(busy)
                                 }
-                            }.navigationTitle("高级设置")
+                            }.navigationTitle("高级设置").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
                         } label: { Label("高级设置",systemImage:"gearshape") }
                     }
-                    Section("设备与平台") {
-                        ForEach(Set(visible.map(\.device)).sorted(),id:\.self) { name in
-                            LabeledContent(name,value:duration(visible.filter{$0.device == name}))
-                        }
-                        ForEach(Set(visible.map(\.platform)).sorted(),id:\.self) { name in
-                            LabeledContent(name,value:duration(visible.filter{$0.platform == name}))
-                        }
+                    Section {
+                        NavigationLink {
+                            List {
+                                Section("按设备") {
+                                    ForEach(Set(visible.map(\.device)).sorted(),id:\.self) { name in
+                                        LabeledContent(name,value:duration(visible.filter{$0.device == name}))
+                                    }
+                                }
+                                Section("按平台") {
+                                    ForEach(Set(visible.map(\.platform)).sorted(),id:\.self) { name in
+                                        LabeledContent(name,value:duration(visible.filter{$0.platform == name}))
+                                    }
+                                }
+                            }.navigationTitle("设备与平台").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+                        } label: { Label("设备与平台统计",systemImage:"chart.pie") }
                     }
+
                 }.navigationTitle("我的")
-            }.tabItem { NavigationGlyph.profile.label }
-        }.tint(.teal)
+            }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.profile.label }
+        }.tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
             EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
         }
