@@ -228,3 +228,18 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 .libraryActions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:4px 0 12px}.libraryActions small{margin-right:auto;font-variant-numeric:tabular-nums}.libraryActions button{padding-inline:8px}
 #shelfNoResults[hidden],#clearShelfSearch[hidden],#shelfResults [hidden]{display:none!important}
 @media(max-width:350px){.pageHeading{gap:8px}.todayLead{padding:12px}.libraryActions button{padding-inline:5px}.pageEmpty{padding:18px 14px}}
+
+/* R2 game detail: actual records and platform data are intentionally separate. */
+.detailBack{min-height:44px;background:transparent;color:var(--accent);padding:8px 2px}
+.gameDetailIntro{display:flex;align-items:center;gap:16px;margin:8px 0 18px}
+.gameDetailIntro>.art{width:84px;height:112px;object-fit:cover;flex:none;border-radius:var(--shape,12px)}
+.gameDetailIntro>div{min-width:0;flex:1}.gameDetailIntro h1{margin:0 0 7px;overflow-wrap:anywhere}.gameDetailIntro p{margin:0;overflow-wrap:anywhere}
+.gameDetailMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0}
+.gameDetailMetrics>div{min-width:0;padding:14px 12px;border:1px solid var(--line);background:var(--card);border-radius:var(--shape,14px)}
+.gameDetailMetrics small,.gameDetailMetrics strong{display:block}.gameDetailMetrics strong{font-size:clamp(17px,4vw,27px);margin:8px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.detailActions{margin:12px 0}.detailActions button{min-height:44px;overflow-wrap:anywhere;text-align:left}.detailActions .primary{flex:1;text-align:center}
+.platformSnapshot{margin:10px 0}.platformSnapshot h3{margin:0 0 6px;font-size:16px;overflow-wrap:anywhere}.platformSnapshot>small{overflow-wrap:anywhere}
+.snapshotMetrics{display:grid;gap:8px;margin:14px 0}.snapshotMetrics>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:8px}.snapshotMetrics dt{font-size:13px;color:var(--soft)}.snapshotMetrics dd{font-weight:600;margin:0;font-variant-numeric:tabular-nums}
+#personalFields{border:0;margin:0;padding:0;min-width:0}.personalFieldGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.personalFieldGrid select{min-height:44px}
+.profileVersion{font-size:13px;overflow-wrap:anywhere}#personalForm .actionRow button{min-height:44px}#personalForm h3 small{font-weight:400;margin-left:6px}#personalMessage{margin-bottom:0;min-height:1.4em}
+@media(max-width:350px){.gameDetailIntro{gap:10px}.gameDetailIntro>.art{width:66px;height:88px}.gameDetailMetrics>div{padding:10px 8px}.personalFieldGrid{gap:6px}}

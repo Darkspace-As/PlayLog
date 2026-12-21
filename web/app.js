@@ -213,28 +213,83 @@ function personalOptions(){
 function challengeMarkup(c){
  return '<div class="challengeLine" data-challenge="'+esc(c.id)+'" data-done="'+(c.doneAt||'')+'"><label><input type="checkbox" '+(c.doneAt?'checked':'')+'> '+esc(c.title)+'</label><button type="button" data-remove-challenge>移除</button><input type="hidden" value="'+esc(c.title)+'"></div>'
 }
+// A personal profile belongs to an explicit platform/product, not a merged
+// group or an individual platform account. Prefer imported product IDs.
+function personalVersions(members){
+ const options=new Map()
+ for(const row of [...members].sort((a,b)=>Number(b.kind==='library')-Number(a.kind==='library'))){
+  const key=personalKey(personalIdentity(row))
+  if(!options.has(key))options.set(key,row)
+ }
+ return [...options]
+}
+function chosenPersonalVersion(members){
+ const options=personalVersions(members)
+ return options.find(([key])=>key===personalChoice)||options[0]
+}
+function versionLabel(row){
+ return row.platform+' · '+row.title+(row.appId?' · '+row.appId:' · 手动名称')
+}
+function personalSummary(p){return '个人档案 · '+p.status+(p.favorite?' · 已收藏':'')}
 function profilePanel(members){
- const options=[...new Map(members.map(row=>[personalKey(personalIdentity(row)),row])).entries()]
- if(!options.length)return ''
- const chosen=options.find(([key])=>key===personalChoice)||options[0],row=chosen[1],id=personalIdentity(row),p=profileFor(id)
- return '<details id="personalDetails"><summary>个人档案 · '+esc(p.status)+(p.favorite?' · 已收藏':'')+'</summary><form id="personalForm" data-key="'+esc(chosen[0])+'" data-revision="'+esc(p.revision)+'">'+
- (options.length>1?'<label>游戏版本<select id="personalChoice">'+options.map(([key,r])=>'<option value="'+esc(key)+'" '+(key===chosen[0]?'selected':'')+'>'+esc(r.platform+' · '+r.title)+'</option>').join('')+'</select></label>':'')+
- '<label>进度<select name="status">'+personalStatuses.map(v=>'<option '+(v===p.status?'selected':'')+'>'+v+'</option>').join('')+'</select></label><label class="personalCheck"><input type="checkbox" name="favorite" '+(p.favorite?'checked':'')+'> 收藏游戏</label>'+
- '<label>个人评分<select name="rating"><option value="">未评分</option>'+Array.from({length:10},(_,i)=>'<option value="'+(i+1)+'" '+(p.rating===i+1?'selected':'')+'>'+(i+1)+' / 10</option>').join('')+'</select></label>'+
- '<label>通关日期（可选）<input name="completed" type="date" max="'+local(now()).slice(0,10)+'" value="'+(p.completedAt?local(p.completedAt).slice(0,10):'')+'"></label>'+
+ const options=personalVersions(members),chosen=chosenPersonalVersion(members)
+ if(!chosen)return ''
+ const row=chosen[1],p=profileFor(personalIdentity(row))
+ return '<details id="personalDetails"><summary id="personalSummary">'+esc(personalSummary(p))+'</summary><form id="personalForm" data-key="'+esc(chosen[0])+'" data-revision="'+esc(p.revision)+'" data-dirty="0"><fieldset id="personalFields">'+
+ (options.length>1?'<label>游戏版本<select id="personalChoice">'+options.map(([key,r])=>'<option value="'+esc(key)+'" '+(key===chosen[0]?'selected':'')+'>'+esc(versionLabel(r))+'</option>').join('')+'</select></label>':'<p class="profileVersion">'+esc(versionLabel(row))+'</p>')+
+ '<div class="personalFieldGrid"><label>进度<select name="status">'+personalStatuses.map(v=>'<option '+(v===p.status?'selected':'')+'>'+v+'</option>').join('')+'</select></label><label>个人评分<select name="rating"><option value="">未评分</option>'+Array.from({length:10},(_,i)=>'<option value="'+(i+1)+'" '+(p.rating===i+1?'selected':'')+'>'+(i+1)+' / 10</option>').join('')+'</select></label></div>'+
+ '<label class="personalCheck"><input type="checkbox" name="favorite" '+(p.favorite?'checked':'')+'> 收藏游戏</label>'+
+ '<label>通关日期（首次未填使用当天）<input name="completed" type="date" max="'+local(now()).slice(0,10)+'" value="'+(p.completedAt?local(p.completedAt).slice(0,10):'')+'"></label>'+
  '<label>收藏夹<input name="collections" maxlength="400" value="'+esc(p.collections.join('，'))+'" placeholder="独立游戏，周末游玩"></label><label>个人笔记<textarea name="note" maxlength="2000">'+esc(p.note)+'</textarea></label>'+
- '<h3>个人挑战</h3><div id="personalChallenges">'+p.challenges.map(challengeMarkup).join('')+'</div><div class="challengeLine"><input id="newChallenge" maxlength="120" placeholder="新增挑战"><button type="button" id="addChallenge">添加</button></div>'+
- '<p id="personalMessage" aria-live="polite"></p><button class="primary" type="submit">保存档案</button> <button type="button" id="reloadPersonal">重新读取</button></form></details>'
+ '<h3>个人挑战 <small id="personalChallengeCount">'+p.challenges.filter(c=>c.doneAt).length+' / '+p.challenges.length+' 已完成</small></h3><div id="personalChallenges">'+p.challenges.map(challengeMarkup).join('')+'</div><div class="challengeLine"><input id="newChallenge" aria-label="新增挑战" maxlength="120" placeholder="新增挑战"><button type="button" id="addChallenge">添加</button></div>'+
+ '<div class="actionRow"><button class="primary" type="submit">保存档案</button> <button type="button" id="reloadPersonal">重新读取</button></div></fieldset><p id="personalMessage" role="status" aria-live="polite"></p></form></details>'
+}
+let dirtyPersonalForm=null
+function beforePersonalUnload(event){
+ if(dirtyPersonalForm?.dataset.dirty==='1'){event.preventDefault();event.returnValue=''}
+}
+function setPersonalDirty(form,dirty){
+ if(!form)return
+ form.dataset.dirty=dirty?'1':'0'
+ if(dirty){
+  if(!dirtyPersonalForm)window.addEventListener('beforeunload',beforePersonalUnload)
+  dirtyPersonalForm=form
+ }else if(dirtyPersonalForm===form){
+  dirtyPersonalForm=null;window.removeEventListener?.('beforeunload',beforePersonalUnload)
+ }
+}
+function markPersonalDirty(form=$('#personalForm')){
+ if(!form)return
+ setPersonalDirty(form,true)
+ const message=form.querySelector('#personalMessage');if(message)message.textContent='有未保存的修改。'
+ const count=form.querySelector('#personalChallengeCount')
+ if(count&&form.querySelectorAll){const challenges=[...form.querySelectorAll('[data-challenge]')];count.textContent=challenges.filter(row=>row.querySelector('input[type=checkbox]').checked).length+' / '+challenges.length+' 已完成'}
+}
+function allowPersonalLeave(){
+ const form=$('#personalForm')
+ if(!form)return true
+ if(personalSaving){alert('正在保存个人档案，请稍后再操作。');return false}
+ if(form.dataset.dirty==='1'&&!confirm('个人档案有未保存的修改，确定放弃草稿？'))return false
+ setPersonalDirty(form,false);return true
 }
 function personalDraft(form){
- const [platform,kind,value]=JSON.parse(form.dataset.key)
+ const [platform,kind,value]=JSON.parse(form.dataset.key),identity={platform,kind,value}
  const status=form.elements.status.value, rating=form.elements.rating.value
  const collections=[...new Set(form.elements.collections.value.split(/[,，]/).map(v=>v.trim()).filter(Boolean))]
+ if(form.querySelector('#newChallenge')?.value.trim())throw Error('请先添加或清空尚未加入的挑战。')
  const challenges=[...form.querySelectorAll('[data-challenge]')].map(el=>({id:el.dataset.challenge,title:el.querySelector('input[type=hidden]').value,doneAt:el.querySelector('input[type=checkbox]').checked?(Number(el.dataset.done)||now()):null}))
- const completed=form.elements.completed.value
- const completedAt=status==='通关'?(completed?Math.floor(new Date(completed+'T00:00:00')/1000):now()):null
- if(!personalStatuses.includes(status)||collections.length>12||collections.some(t=>t.length>40)||challenges.length>30||challenges.some(c=>!c.title.trim()||c.title.length>120)||completedAt>now()+300)throw Error('请检查收藏夹、挑战或通关日期。')
- return {identity:{platform,kind,value},revision:form.dataset.revision,status,favorite:form.elements.favorite.checked,rating:rating?Number(rating):null,collections,note:form.elements.note.value,completedAt,challenges}
+ const completed=form.elements.completed.value,previous=profileFor(identity).completedAt
+ // Do not turn an unchanged completion timestamp into local midnight.
+ const completedAt=status==='通关'?(completed?(previous&&completed===local(previous).slice(0,10)?previous:Math.floor(new Date(completed+'T00:00:00')/1000)):(previous||now())):null
+ const draft={identity,revision:form.dataset.revision,status,favorite:form.elements.favorite.checked,rating:rating?Number(rating):null,collections,note:form.elements.note.value,completedAt,challenges}
+ return {...checkedBundle({format:'playlog-personal',version:1,profiles:[draft],shelves:[]}).profiles[0],revision:draft.revision}
+}
+function checkedPersonalReceipt(result,value,conflict=false){
+ if(!result||!result.identity||personalKey(result.identity)!==personalKey(value.identity)||!/^[a-f0-9]{32}$/.test(result.revision||'')||result.revision===value.revision)throw Error('未确认保存，草稿保留。请同步后重试。')
+ const clean=checkedBundle({format:'playlog-personal',version:1,profiles:[result],shelves:[]}).profiles[0]
+ const requested=checkedBundle({format:'playlog-personal',version:1,profiles:[value],shelves:[]}).profiles[0]
+ if(!conflict&&JSON.stringify(clean)!==JSON.stringify(requested))throw Error('保存回执与提交内容不一致，草稿保留。请同步后重试。')
+ return {...clean,revision:result.revision}
 }
 async function savePersonalForm(form){
  if(personalSaving)return
@@ -242,11 +297,14 @@ async function savePersonalForm(form){
  let value
  try{value=personalDraft(form)}catch(e){message().textContent=e.message;return}
  const scope=activeArchive,credential=localStorage.key
- const current=()=>scope===activeArchive&&credential===localStorage.key
+ const current=()=>canWriteArchive()&&scope===activeArchive&&credential===localStorage.key
  const update=p=>{commitState({...state,personalProfiles:[...(state.personalProfiles||[]).filter(x=>personalKey(x.identity)!==personalKey(p.identity)),p]});personalRevision++}
  if(profileFor(value.identity).revision!==value.revision){message().textContent='档案已更新，草稿保留。点击重新读取后编辑。';return}
  personalSaving=true
+ const fields=form.querySelector('#personalFields');if(fields)fields.disabled=true
+ message().textContent='正在保存…'
  try{
+  let saved
   if(credential){
    const r=await archiveFetch('/personal/profiles',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify(value)})
    if(!current())return
@@ -254,15 +312,22 @@ async function savePersonalForm(form){
    if(r.status!==200&&r.status!==409)throw Error('未确认保存，草稿保留。')
    const result=await r.json()
    if(!current())return
-   if(result.identity&&personalKey(result.identity)===personalKey(value.identity))update(result)
+   if(r.status===409&&result&&Object.keys(result).length===0){message().textContent='服务器未返回当前版本，草稿保留。请先同步后重新读取。';return}
+   saved=checkedPersonalReceipt(result,value,r.status===409)
+   update(saved)
    if(r.status===409){message().textContent='其他设备已修改，草稿保留。重新读取后编辑。';return}
-   if(!result.revision)throw Error('未确认保存')
-   form.dataset.revision=result.revision
   }else{
-   value.revision=crypto.randomUUID().replaceAll('-','');update(value);form.dataset.revision=value.revision
+   saved={...value,revision:crypto.randomUUID().replaceAll('-','')};update(saved)
   }
+  form.dataset.revision=saved.revision
+  const savedChallenges=new Map(saved.challenges.map(c=>[c.id,c.doneAt]))
+  for(const row of form.querySelectorAll?.('[data-challenge]')||[])row.dataset.done=savedChallenges.get(row.dataset.challenge)||''
+  if(form.elements?.completed)form.elements.completed.value=saved.completedAt?local(saved.completedAt).slice(0,10):''
+  if(form.elements?.note)form.elements.note.value=saved.note
+  setPersonalDirty(form,false)
+  const summary=$('#personalSummary');if(summary)summary.textContent=personalSummary(saved)
   message().textContent='已保存。'
- }catch(e){if(current())message().textContent=e.message}finally{personalSaving=false}
+ }catch(e){if(current())message().textContent=e.message}finally{if(fields)fields.disabled=false;personalSaving=false}
 }
 function metadataMarkup(data){
  if(!data)return '<p>暂无已确认的对应资料，不按同名游戏自动匹配。</p>'
@@ -271,10 +336,11 @@ function metadataMarkup(data){
  return '<h3>'+esc(data.name)+'</h3>'+(images.length?'<div class="shopGallery">'+images.map(src=>'<img class="galleryArt" loading="lazy" src="'+esc(src)+'" alt="">').join('')+'</div>':'')+(data.description?'<p>'+esc(data.description)+'</p>':'')+attrs.map(([k,v])=>'<div class="row"><div>'+k+'</div>'+esc(v||'未提供')+'</div>').join('')+'<small>'+esc(data.source)+' · '+(data.stale?'上次成功 ':'')+esc(data.checked?local(data.checked).replace('T',' '):'')+'</small>'
 }
 function metadataPanel(members){
- const row=members.find(x=>x.platform!=='Steam'&&x.appId)
+ const selected=chosenPersonalVersion(members)?.[1]
+ const row=selected&&selected.platform!=='Steam'&&selected.appId?selected:members.find(x=>x.platform!=='Steam'&&x.appId)
  if(!row||!localStorage.key)return ''
  const key=personalKey(personalIdentity(row))
- return '<details id="personalMetadata" data-key="'+esc(key)+'"><summary>游戏详细资料</summary><div id="metadataContent">'+(personalMetadata.has(key)?metadataMarkup(personalMetadata.get(key)):'<p>读取游戏资料…</p>')+'</div></details>'
+ return '<details id="personalMetadata" data-key="'+esc(key)+'"><summary>游戏详细资料 · ' +esc(versionLabel(row))+'</summary><div id="metadataContent">'+(personalMetadata.has(key)?metadataMarkup(personalMetadata.get(key)):'<p>读取游戏资料…</p>')+'</div></details>'
 }
 async function loadMetadata(panel){
  const key=panel.dataset.key,host=panel.querySelector('#metadataContent')
@@ -664,7 +730,7 @@ async function sync(){
   }catch(e){if(e instanceof ArchiveStorageError||signal?.aborted)throw e;personalRefreshOK=false}
   if(!current())return
   $('#sync').textContent=Object.keys(state.conflicts||{}).length?'有冲突 · 我的':Object.keys(state.queue).length?'待上传':personalRefreshOK?'已同步':'记录已同步 · 档案待刷新'
-  if(dirty&&detail!=='@shelves'&&!$('#personalDetails')?.open&&tab!==5&&!(tab===3&&profilePane)&&!$('main :focus')&&!$('#deviceToken'))draw()
+  if(dirty&&detail!=='@shelves'&&!$('#personalDetails')?.open&&!dirtyPersonalForm&&!personalSaving&&tab!==5&&!(tab===3&&profilePane)&&!$('main :focus')&&!$('#deviceToken'))draw()
   else if(dirty&&tab===5&&typeof shopState!=='undefined'&&shopState.pane==='我的数据'&&shopState.id&&!shopState.busy&&!$('main :focus'))paintShop()
  }catch(e){if(!canWriteArchive())return;if(e instanceof ArchiveReadError){reportArchiveReadFailure(e);return}$('#sync').textContent=e instanceof ArchiveStorageError?'本机存储失败 · 待重试':signal?.aborted?'同步超时 · 待重试':e.status===401?'密钥无效':e.status?'同步失败':'离线'}
  finally{busy=false}
@@ -714,6 +780,34 @@ function todayPage(list,games){
  (summary.active?'<div class="bars todayBars" role="list" aria-label="近七天每日游玩时长">'+summary.days.map(({day,seconds},i)=>'<span role="listitem" aria-label="'+dateLabel(day)+' '+fmt(seconds)+'" title="'+dateLabel(day)+' '+fmt(seconds)+'"><i aria-hidden="true" class="'+(seconds?'':'barZero')+'" style="height:'+(seconds?Math.max(3,65*seconds/peak):2)+'px"></i><span aria-hidden="true"'+(i===6?' class="todayBarLabel"':'')+'>'+ (i===6?'今':'日一二三四五六'[day.getDay()])+'</span></span>').join('')+'</div>':'<p class="weekEmpty">近七天没有游玩记录</p>')+'</div>'
  return heading+metrics+recorder+week+'<div class="sectionHeading"><h2>最近游玩</h2><button data-tab="2">全部足迹 ›</button></div>'+rows(list.slice(0,6))+links
 }
+function detailRecordSeed(members){
+ const chosen=chosenPersonalVersion(members)
+ if(!chosen)return {}
+ const matching=members.filter(row=>personalKey(personalIdentity(row))===chosen[0])
+ const accounts=[...new Set(matching.map(row=>row.account).filter(Boolean))]
+ return {...chosen[1],account:accounts.length===1?accounts[0]:''}
+}
+function platformSnapshot(row,activity){
+ const observation=steamObservation(row,activity),minutes=observation?observation.minutes:row.minutes
+ const time=value=>Number.isInteger(value)&&value>=0?fmt(value*60):'未提供'
+ const account=row.account?(row.platform==='Steam'&&/^\d{17}$/.test(row.account)?'Steam 账号尾号 '+row.account.slice(-6):row.account):'未标记账号'
+ return '<div class="prefBlock platformSnapshot"><h3>'+esc(row.platform)+' · '+esc(account)+'</h3><small>'+esc(row.title+(row.appId?' · '+row.appId:''))+'</small><dl class="snapshotMetrics"><div><dt>累计时长</dt><dd>'+time(minutes)+'</dd></div><div><dt>平台近两周</dt><dd>'+time(observation?.recentMinutes)+'</dd></div><div><dt>平台最后游玩</dt><dd>'+(Number.isFinite(observation?.lastPlayed)&&observation.lastPlayed>0?esc(local(observation.lastPlayed).slice(0,10)):'未提供')+'</dd></div></dl><small>'+(observation?(Number.isFinite(observation.synced)&&observation.synced>0?'截至 '+esc(local(observation.synced).replace('T',' ')):'同步时间未提供')+(observation.failed?' · 最近同步失败':observation.automatic?'':' · 自动同步暂停'):'暂无平台活动快照，累计为已保存的历史数据')+'</small></div>'
+}
+function gameDetailPage(members,identity,activity){
+ const sessions=members.filter(row=>row.kind!=='library'),versions=members.filter(row=>row.kind==='library'),platforms=[...new Set(members.map(row=>row.platform))]
+ const eligible=[...new Map(versions.filter(x=>x.platform==='Steam'&&/^[0-9]{17}$/.test(x.account||'')&&/^[1-9][0-9]{0,9}$/.test(x.appId||'')).map(row=>[row.account+'/'+row.appId,row])).values()]
+ const achievements=localStorage.key&&eligible.length?'<details id="gameAchievements"><summary>Steam 成就</summary><label>账号与游戏版本<select id="achievementAccount">'+eligible.map(x=>'<option value="'+esc(x.account+'/'+x.appId)+'">'+esc('Steam · '+x.account.slice(-6)+' · '+x.title+' · '+x.appId)+'</option>').join('')+'</select></label><div id="achievementEntries" aria-live="polite"></div></details>':''
+ const storeProducts=[...new Map(members.filter(row=>row.platform==='Steam'&&/^[1-9][0-9]{0,9}$/.test(identity.appID(row))).map(row=>[identity.appID(row),row])).entries()]
+ const storeLinks=localStorage.key?storeProducts.map(([id,row])=>'<button data-open-store="'+id+'">Steam 商店 · '+esc(row.title+' · '+id)+' ›</button>').join(''):''
+ const minutes=platformMinutes(members,activity),known=knownPlatformMinutes(members,activity),cover=members.find(row=>row.cover)||members[0]
+ return '<button class="detailBack" data-tab="1">‹ 游戏库</button><div class="gameDetailIntro">'+art(cover)+'<div><h1>'+esc(identity.title(members))+'</h1><p>'+esc(platforms.join(' / '))+'</p></div></div>'+
+ '<div class="gameDetailMetrics"><div><small>PlayLog 实际记录</small><strong>'+(sessions.length?fmt(total(sessions)):'暂无记录')+'</strong><small>'+sessions.length+' 场 · 重叠只计一次</small></div><div><small>平台累计'+(known.length>1?'（最长）':'')+'</small><strong>'+(minutes===null?'未提供':fmt(minutes*60))+'</strong><small>不与实际记录相加</small></div></div>'+
+ '<div class="actionRow detailActions"><button class="primary" id="detailAdd">添加游玩记录</button><button data-group-page>版本管理 ›</button></div>'+
+ profilePanel(members)+
+ '<div class="sectionHeading"><h2>平台账号数据</h2></div>'+(steamActivityError?'<p>平台活动暂时无法刷新，显示已保留的快照或未提供。</p>':'')+
+ (versions.length?versions.map(row=>platformSnapshot(row,activity)).join(''):'<p>暂无已导入的平台账号数据。</p>')+achievements+metadataPanel(members)+(storeLinks?'<div class="actionRow detailActions">'+storeLinks+'</div>':'')+
+ '<div class="sectionHeading"><h2>游玩记录</h2><small>'+sessions.length+' 场</small></div>'+(sessions.length?rows(sessions):'<div class="pageEmpty prefBlock"><p>还没有实际游玩记录。可通过上方按钮添加。</p></div>')
+}
 function draw(){
  if(!canWriteArchive()){writerScreen();return}
  if(archiveReadFailure){archiveFailureScreen();return}
@@ -732,17 +826,7 @@ function draw(){
   }else if(detail){
    let members=games.get(detail)||[]
    if(!members.length){detail='';draw();return}
-   let g=members.filter(x=>x.kind!=="library")
-   let versions=members.filter(x=>x.kind==="library")
-   let eligible=versions.filter(x=>x.platform==='Steam'&&/^[0-9]{17}$/.test(x.account||'')&&/^[1-9][0-9]{0,9}$/.test(x.appId||''))
-   let achievements=localStorage.key&&eligible.length?'<details id="gameAchievements"><summary>Steam 成就</summary><label>Steam 账号<select id="achievementAccount">'+eligible.map(x=>'<option value="'+esc(x.account+'/'+x.appId)+'">Steam · '+esc(x.account.slice(-6))+'</option>').join('')+'</select></label><div id="achievementEntries" aria-live="polite"></div></details>':''
-   let snapshots=versions.map(x=>{
-    const observation=steamObservation(x,activity),minutes=observation?observation.minutes:x.minutes
-    return '<div class="prefBlock"><strong>'+esc(x.platform)+' · '+esc(x.account)+'</strong><div class="row"><div>累计时长</div>'+(minutes==null?'未提供':fmt(minutes*60))+'</div><div class="row"><div>平台近两周</div>'+(observation?.recentMinutes==null?'未提供':fmt(observation.recentMinutes*60))+'</div><div class="row"><div>平台最后游玩</div>'+(observation?.lastPlayed?esc(local(observation.lastPlayed).slice(0,10)):'未提供')+'</div><small>'+(observation?'截至 '+esc(local(observation.synced).replace('T',' '))+(observation.failed?' · 最近同步失败':observation.automatic?'':' · 自动同步暂停'):'暂无平台活动快照，累计为已保存的历史数据')+'</small></div>'
-   }).join('')
-   const steam=members.find(x=>x.platform==='Steam'&&identity.appID(x));const id=steam?identity.appID(steam):''
-   const storeLink=localStorage.key&&/^[1-9][0-9]{0,9}$/.test(id)?'<button data-open-store="'+id+'">Steam 游戏详情 ›</button>':''
-   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(identity.title(members))+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(members.map(x=>x.platform))].join(' / '))+'</div>'+profilePanel(members)+metadataPanel(members)+storeLink+'<button data-group-page>版本管理 ›</button>'+(steamActivityError?'<p>平台活动暂时无法刷新，已保留最近数据。</p>':'')+snapshots+achievements+rows(g)
+   html=gameDetailPage(members,identity,activity)
   }else{
    const platforms=[...new Set(archive.map(x=>x.platform))].sort()
    if(shelfPlatform&&!platforms.includes(shelfPlatform))platforms.push(shelfPlatform)
@@ -783,7 +867,11 @@ function draw(){
  if(tab===5)mountDiscover()
  if(tab===3){showAccounts();if(profilePane==='milestones')loadMilestones()}
  const metadata=$('#personalMetadata');if(metadata)metadata.addEventListener('toggle',()=>{if(metadata.open)loadMetadata(metadata)})
- const form=$('#personalForm');if(form)form.addEventListener('submit',event=>{event.preventDefault();savePersonalForm(form)})
+ const form=$('#personalForm');if(form){
+  form.addEventListener('submit',event=>{event.preventDefault();savePersonalForm(form)})
+  const edited=event=>{if(event.target.id!=='personalChoice')markPersonalDirty(form)}
+  form.addEventListener('input',edited);form.addEventListener('change',edited)
+ }
  if($('#q'))filter()
  if($('#groupQuery'))filterGroups()
  const achievementPanel=$('#gameAchievements')
@@ -861,6 +949,12 @@ document.onclick=e=>{
   if(b.id==='resetCorruptArchive')recoverCorruptArchive()
   return
  }
+ const recordAction=Boolean(b.dataset.id||['add','detailAdd','emptyAdd'].includes(b.id))
+ const discardingForRecord=recordAction&&$('#personalForm')?.dataset.dirty==='1'
+ if((recordAction||b.dataset.tab!==undefined||b.dataset.game||b.dataset.openStore||b.hasAttribute('data-group-page')||b.id==='reloadPersonal')&&!allowPersonalLeave())return
+ // The underlying form must not display an untracked discarded draft if the
+ // record dialog is then cancelled.
+ if(discardingForRecord)draw()
  if(b.dataset.exportCorrupt?.startsWith('playlogCorruptBackup:')){exportCorrupt(b.dataset.exportCorrupt);return}
  if(b.id==='recoverLocalArchive'&&localArchiveReadFailure){reportArchiveReadFailure(localArchiveReadFailure);return}
  if(b.hasAttribute('data-shelf-page')){detail='@shelves';shelfMessage='';draw();scrollTo(0,0);return}
@@ -875,10 +969,10 @@ document.onclick=e=>{
  if(b.id==='exportPersonal'){exportPersonal();return}
  if(b.id==='addChallenge'){
   const field=$('#newChallenge'),host=$('#personalChallenges'),title=field?.value.trim()
-  if(title&&host&&host.children.length<30){host.insertAdjacentHTML('beforeend',challengeMarkup({id:crypto.randomUUID(),title,doneAt:null}));field.value=''}
+  if(title&&host&&host.children.length<30){host.insertAdjacentHTML('beforeend',challengeMarkup({id:crypto.randomUUID(),title,doneAt:null}));field.value='';markPersonalDirty()}
   return
  }
- if(b.hasAttribute('data-remove-challenge')){b.closest('[data-challenge]')?.remove();return}
+ if(b.hasAttribute('data-remove-challenge')){b.closest('[data-challenge]')?.remove();markPersonalDirty();return}
  if(b.id==='reloadPersonal'){draw();const section=$('#personalDetails');if(section)section.open=true;return}
  if(b.dataset.personalYear){personalYear=Math.max(1970,Math.min(new Date().getFullYear(),personalYear+Number(b.dataset.personalYear)));draw();return}
  if(b.dataset.annualDay){day=b.dataset.annualDay;tab=2;draw();return}
@@ -917,7 +1011,8 @@ document.onclick=e=>{
  let data=Object.values(state.data).filter(x=>!x.deleted)
  switch(b.id){
  case 'emptyAdd':
- case 'add': {const items=gameIdentity(data,currentGameGroups()).groups(data).get(detail)||[],g=items.find(x=>x.kind==='library')||items[0];edit({id:crypto.randomUUID(),rev:0,title:g?.title||'',device:'本机',platform:g?.platform||'本地',account:g?.account||'',appId:g?.appId||'',cover:g?.cover||'',start:now()-1800,end:now()});break}
+ case 'detailAdd':
+ case 'add': {const items=gameIdentity(data,currentGameGroups()).groups(data).get(detail)||[],g=detailRecordSeed(items);edit({id:crypto.randomUUID(),rev:0,title:g?.title||'',device:'本机',platform:g?.platform||'本地',account:g?.account||'',appId:g?.appId||'',cover:g?.cover||'',start:now()-1800,end:now()});break}
  case 'cancel': modal.close();break
  case 'remove': if(confirm('确认删除该记录？'))change({...editing,deleted:true});break
  case 'connect':if(busy||archiveImporting||groupSaving||personalSaving)return alert('正在同步，请稍后连接');if($('#key').value){const k=$('#key').value;$('#key').value='';connectArchive(k)}break
@@ -935,7 +1030,7 @@ document.onclick=e=>{
  }}
 }
 document.oninput=e=>{if(e.target.id==='groupQuery'){groupQuery=e.target.value;filterGroups()}if(e.target.id==='q'){query=e.target.value;filter()}}
-document.onchange=e=>{if(e.target.id==='importPersonal'){transferBundle(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='progressFilter'){progressFilter=e.target.value;draw()}if(e.target.id==='collectionFilter'){collectionFilter=e.target.value;draw()}if(e.target.id==='personalChoice'){personalChoice=e.target.value;draw();const section=$('#personalDetails');if(section)section.open=true}if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'){day=e.target.value;draw()}}
+document.onchange=e=>{if(e.target.id==='importPersonal'){transferBundle(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='progressFilter'){progressFilter=e.target.value;draw()}if(e.target.id==='collectionFilter'){collectionFilter=e.target.value;draw()}if(e.target.id==='personalChoice'){const form=$('#personalForm');if(!allowPersonalLeave()){if(form)e.target.value=form.dataset.key;return}personalChoice=e.target.value;draw();const section=$('#personalDetails');if(section)section.open=true}if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'){day=e.target.value;draw()}}
 editor.onsubmit=e=>{
  e.preventDefault()
  let x={...editing,...Object.fromEntries(new FormData(editor))}
@@ -1063,17 +1158,20 @@ document.addEventListener('click',async event=>{
 })
 window.addEventListener('pageshow',e=>{if(e.persisted&&!canWriteArchive()){location.reload();return}if(canWriteArchive()&&tab===3){showAccounts();sync()}})
 
+let achievementRequestEpoch=0
 async function showAchievements(){
  const panel=$('#gameAchievements'),select=$('#achievementAccount'),host=$('#achievementEntries')
  if(!panel||!select||!host)return
  const value=select.value, parts=value.split('/')
  if(parts.length!==2||!/^\d{17}$/.test(parts[0])||!/^\d+$/.test(parts[1]))return
- const secret=localStorage.key
+ const secret=localStorage.key,scope=activeArchive,epoch=++achievementRequestEpoch
  panel.dataset.loaded='true'
  host.textContent='正在读取成就…'
- const relevant=()=>host.isConnected&&select.value===value&&secret===localStorage.key
+ const relevant=()=>canWriteArchive()&&host.isConnected&&epoch===achievementRequestEpoch&&select.value===value&&secret===localStorage.key&&scope===activeArchive
  try{
   const response=await archiveFetch('/steam/'+parts[0]+'/achievements/'+parts[1],{headers:protectedHeaders(secret)})
+  if(!relevant())return
+  if(await failedGuard(response)){if(relevant()){host.textContent='档案同步已暂停，请重新连接后再读取成就。';delete panel.dataset.loaded}return}
   if(!response.ok)throw Error('成就暂不可读取')
   const data=await response.json()
   if(!relevant())return

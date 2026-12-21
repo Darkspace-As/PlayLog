@@ -99,3 +99,16 @@
 - 新增 web-home-library.test.js 夹具覆盖上述分支、输入和搜索按钮、筛选复位、跳转、统计标签、HTML 转义和档案不变。全量本地：111 Python、19 Node（17 Web）、纽约 DST、Web JS 语法均通过。
 - 扩展 web-theme-browser.smoke.js：三宽度/六布局、真实可见搜索结果与清除筛选、空态录入及真实两页 Web Locks 接管；限制仅回环地址、隔离 context 并阻止外网请求、禁用 Service Worker。重试时浏览器启动阶段退出 127（/usr/lib/chromium/chromium: not found），未得到渲染、多页真实或焦点证据；离线 PWA、BFCache、混合版本仍待实测。
 - 更新 UI_SPEC、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一步真实浏览器条件、游戏详情、发现/足迹/我的分批精修，R3 小步模块化。没有改版本、主分支、数据库、真实账号；未执行 iOS Build/Release。
+
+
+### 2026-12-22 00:54 CST — R2 游戏详情与个人档案启动
+
+- 用户要求继续开发。核对 PR #1 起始 HEAD 为 8c09b60；86 个本地已取得的 Web、Python、测试和文档文件与远端 blob SHA 一致。按 AGENTS 与 AI_HANDOFF 执行第三批源码改造。
+
+### 2026-12-22 00:58 CST — 详情页、草稿及保存回执
+
+- web/app.js 提取 gameDetailPage、platformSnapshot、personalVersions、detailRecordSeed 等函数。标题/封面、实际游玩区间并集与平台最长累计独立展示、空记录与未知明确、各账号/商品快照分离；保留个人档案、资料、成就、各 Steam 商品入口、版本管理及场次。默认优先导入商品 ID；补录根据当前个人版本预填，同一商品有多个不同已知账号时账号留空、不擅自选择。Steam 显示尾号；仍可编辑记录字段。
+- 个人档案增加 dirty 输入/挑战跟踪、取消/确认离开和版本切换、重新读取、记录编辑之前确认；保存期间禁用表单，拒绝离开；常规 sync 不重绘脏表单（即使折叠）。保存回执需要正确身份、新 revision、完整有效字段，200 与提交内容相符；409 更新已确认缓存但保留旧编辑草稿。首次通关未填日期用当天，未修改通关日期保留原时间戳；新保存挑战时间写回表单，重复保存不改时间。未加入挑战不会被静默丢弃。beforeunload 为尽力提示，未实现持久化草稿；崩溃、强制刷新、档案安全屏替换仍可能失去当前表单。
+- Steam 成就请求增加请求代次、当前账号/商品以及档案/凭据检查，旧响应不能覆盖当前结果；历史保护失败显示明确暂停。CSS 使用现有 token 及移动栅格；无新静态资源，server.py 白名单和 index.html 加载顺序不变，sw.js 应用壳版本 v21。
+- 新增 web-game-detail.test.js：合并作品多商品/多账号、时长不叠加、未知/零区分、选择版本、补录、草稿与时间戳、错误/冲突/成功回执、持久化及乱序请求。全量本地回归：111 Python、20 Node（18 Web）、纽约 DST、Web JS 语法通过。扩展 web-theme-browser.smoke.js 的游戏详情与未保存草稿弹窗检查；再次启动 Chromium 失败（/usr/lib/chromium/chromium: not found），未真实渲染或验证 Steam/iOS。
+- 已更新 UI_SPEC、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一步发现页 -> 足迹/统计 -> 我的/设置，在有真实浏览器条件时优先实测前三批页面和多标签锁。不修改产品版本、main、真实账号、数据库，不构建或发行。
