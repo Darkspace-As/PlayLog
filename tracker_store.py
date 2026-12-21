@@ -1,5 +1,6 @@
 """Recorder-local state and bounded network operations. No process paths leave the PC."""
 import hashlib, json, re, sqlite3, time, uuid
+import archive_history
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -169,7 +170,7 @@ def merge_local_archive(url,key,rows,opener=safe_open):
     if known and known!=archive:raise ArchiveChanged('archive changed')
     # Whitelist again in case callers supplied other local fields.
     clean=[{k:item[k] for k in ARCHIVE_FIELDS if k in item} for item in rows]
-    return post(target,key,'/archive/import',dict(archiveId=archive,rows=clean),opener,60,archive=archive)
+    return post(target,key,'/archive/import',dict(archiveId=archive,rows=clean),opener,60,archive=archive,history=saved_history(target,archive))
 
 def checkpoint(db,device,now,stopped=False):
     instance=db.execute("SELECT value FROM tracker_meta WHERE key='instance'").fetchone()[0]
@@ -185,29 +186,87 @@ def checkpoint(db,device,now,stopped=False):
             sessions.append(data)
     return dict(instance=instance,device=device,sampled=now,stopped=stopped,sessions=sessions)
 
-def post(url,key,route,payload,opener=safe_open,timeout=4,archive=None):
+def history_guard(db):
+    row=db.execute("SELECT value FROM tracker_meta WHERE key='history_guard'").fetchone()
+    if row is None:return None
+    proof=json.loads(row[0])
+    if not archive_history.valid(proof):raise ValueError('invalid history guard')
+    return proof
+
+def set_history(db,proof):
+    if not archive_history.valid(proof):raise ValueError('invalid history guard')
+    old=history_guard(db)
+    if old and proof['cursor']==old['cursor'] and proof!=old:raise ValueError('history disagrees')
+    if old is None or proof['cursor']>=old['cursor']:
+        db.execute("INSERT OR REPLACE INTO tracker_meta VALUES('history_guard',?)",(json.dumps(proof),))
+
+def saved_history(url,archive):
+    path=database(url,archive)
+    if not path.exists():return None
+    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tracker_meta'").fetchone():return None
+        return history_guard(db)
+
+
+def verify_history(db,url,key,archive,opener=safe_open):
+    headers={'Authorization':'Bearer '+key,'X-PlayLog-Archive':archive}
+    prior=history_guard(db)
+    if prior:headers.update(archive_history.headers(prior))
+    with opener(Request(url+'/archive/info',headers=headers),timeout=5) as response:
+        data=json.load(response)
+    if data.get('id')!=archive:raise ArchiveChanged('archive changed')
+    proof={k:data.get(k) for k in ('cursor','checkpoint')}
+    if not archive_history.valid(proof) or (prior and proof['cursor']<prior['cursor']):
+        raise ValueError('unverified history')
+    with db:set_history(db,proof)
+    return proof
+
+def rejection(error):
+    try:
+        return 'history_changed' if json.load(error).get('error')=='history_changed' else 'archive_changed'
+    except (ValueError,TypeError,AttributeError):return 'archive_changed'
+
+
+def post(url,key,route,payload,opener=safe_open,timeout=4,archive=None,history=None,receipt=False):
     body=payload.encode() if isinstance(payload,str) else json.dumps(payload,ensure_ascii=False).encode()
     req=Request(url+route,body,{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
     if archive: req.add_header('X-PlayLog-Archive',archive)
+    if history:
+        for name,value in archive_history.headers(history).items():req.add_header(name,value)
     with opener(req,timeout=timeout) as res:
-        return json.load(res)
+        data=json.load(res)
+        if not receipt:return data
+        proof=dict(cursor=int(res.headers[archive_history.CURSOR]),checkpoint=res.headers[archive_history.TOKEN])
+        if not archive_history.valid(proof) or proof['cursor']!=data.get('rev'):raise ValueError('invalid receipt')
+        return data,proof
 
-def flush_one(db,url,key,opener=safe_open,archive=None):
+def flush_one(db,url,key,opener=safe_open,archive=None,require_history=False):
     if not valid_archive(archive):raise ValueError("queue requires a verified archive")
     row=db.execute('SELECT id,body FROM queue WHERE id NOT IN (SELECT id FROM sync_errors) ORDER BY rowid LIMIT 1').fetchone()
     if not row: return 'empty'
     ident,body=row
+    proof=history_guard(db) if require_history else None
+    if require_history and not proof:return 'retry'
     try:
-        if post(url,key,'/events',body,opener,archive=archive)['id']!=ident: return 'retry'
+        if require_history:
+            data,ack=post(url,key,'/events',body,opener,archive=archive,history=proof,receipt=True)
+        else:
+            data=post(url,key,'/events',body,opener,archive=archive)
+            ack=None
+        if data['id']!=ident:return 'retry'
     except HTTPError as err:
-        if err.code==412:return 'archive_changed'
+        if err.code==412:return rejection(err)
         if err.code in (400,409):
             # Do not discard a conflicting or malformed record, but don't block later records.
             with db: db.execute('INSERT OR REPLACE INTO sync_errors VALUES(?,?)',(ident,err.code))
             return 'blocked'
         return 'retry'
     except (OSError,ValueError,KeyError,TypeError): return 'retry'
-    with db: db.execute('DELETE FROM queue WHERE id=?',(ident,))
+    try:
+        with db:
+            if ack:set_history(db,ack)
+            db.execute('DELETE FROM queue WHERE id=?',(ident,))
+    except ValueError:return 'history_changed'
     return 'sent'
 
 def worker(path,url,key,device,stop,opener=safe_open,archive=None):
@@ -219,23 +278,34 @@ def worker(path,url,key,device,stop,opener=safe_open,archive=None):
     try:
         last_presence=-1000.
         delay=0.
+        verified=False
         while not stop.is_set():
             if time.monotonic()-last_presence>=15:
                 try:
+                    proof=verify_history(db,url,key,archive,opener)
+                    verified=True
                     snapshot=checkpoint(db,device,int(time.time()))
-                    if snapshot is not None:post(url,key,'/presence',snapshot,opener,archive=archive)
+                    if snapshot is not None:post(url,key,'/presence',snapshot,opener,archive=archive,history=proof)
                     status('connected')
                 except HTTPError as err:
-                    status('archive_changed' if err.code==412 else 'offline')
+                    verified=False
+                    status(rejection(err) if err.code==412 else 'offline')
                     if err.code==412:return
-                except (OSError,ValueError,KeyError,TypeError): status('offline')
+                except ArchiveChanged:status('archive_changed');return
+                except (OSError,ValueError,KeyError,TypeError): verified=False;status('offline')
                 last_presence=time.monotonic()
-            result=flush_one(db,url,key,opener,archive=archive)
-            if result=='archive_changed':status(result);return
+            result=flush_one(db,url,key,opener,archive=archive,require_history=True) if verified else 'retry'
+            if result in ('archive_changed','history_changed'):status(result);return
             delay=0.25 if result in ('sent','blocked') else 3
             if stop.wait(delay):break
-        # Explicit stop, then one bounded final upload. Remaining rows persist for next launch.
-        try: post(url,key,'/presence',checkpoint(db,device,int(time.time()),True),opener,archive=archive)
-        except (OSError,ValueError,KeyError,TypeError):pass
-        if flush_one(db,url,key,opener,archive=archive)=='archive_changed':status('archive_changed')
+        # Do not send anything on stop unless the server has confirmed its history.
+        try:
+            proof=verify_history(db,url,key,archive,opener)
+            post(url,key,'/presence',checkpoint(db,device,int(time.time()),True),opener,archive=archive,history=proof)
+        except HTTPError as err:
+            status(rejection(err) if err.code==412 else 'offline');return
+        except ArchiveChanged:status('archive_changed');return
+        except (OSError,ValueError,KeyError,TypeError):status('offline');return
+        result=flush_one(db,url,key,opener,archive=archive,require_history=True)
+        if result in ('archive_changed','history_changed'):status(result)
     finally: db.close()

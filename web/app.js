@@ -4,7 +4,35 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const local=t=>{let d=new Date(t*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19)}
 const now=()=>Math.floor(Date.now()/1000)
 const fmt=s=>Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'
+const zeroProof=()=>({cursor:0,checkpoint:'0'.repeat(32)})
+const validProof=p=>p&&Number.isSafeInteger(p.cursor)&&p.cursor>=0&&/^[a-f0-9]{32}$/.test(p.checkpoint||'')
+const proofHeaders=p=>({'X-PlayLog-Cursor':String(p.cursor),'X-PlayLog-Checkpoint':p.checkpoint})
+function responseProof(response,cursor){
+ const raw=response.headers?.get('X-PlayLog-Cursor')
+ if(typeof raw!=='string'||!/^\d{1,18}$/.test(raw))throw Error('未确认历史游标')
+ const proof={cursor:Number(raw),checkpoint:response.headers?.get('X-PlayLog-Checkpoint')}
+ if(!validProof(proof)||proof.cursor!==cursor)throw Error('未确认历史校验')
+ return proof
+}
 const blankArchive=()=>({data:{},queue:{},cursor:0})
+function protectedHeaders(key,extra={}){
+ if(!activeArchive||archiveMismatch||!validProof(state.proof))throw Error('请先完成档案同步')
+ return {Authorization:'Bearer '+key,'X-PlayLog-Archive':activeArchive,...proofHeaders(state.proof),...extra}
+}
+function commitState(next){
+ localStorage[archiveKey(activeArchive)]=JSON.stringify(next)
+ state=next
+}
+function pauseHistory(history,legacy=false){
+ archiveMismatch=true;historyMismatch=history;legacyUnverified=legacy;recorderSnapshot=null;recorderKey='';paintRecorder()
+ $('#sync').textContent=legacy?'旧版修改待确认 · 同步暂停':history?'服务器历史已回退或不同 · 同步暂停':'服务器档案已变化 · 请重新连接'
+ if(tab===3&&profilePane==='advanced')draw()
+}
+async function failedGuard(response){
+ if(response.status!==412)return false
+ let body={};try{body=await response.json()}catch{}
+ pauseHistory(body.error==='history_changed');return true
+}
 const archiveKey=id=>id?'playlogRemote:'+id:'playlogLocal'
 const readArchive=id=>{
  const value=JSON.parse(localStorage[archiveKey(id)]||JSON.stringify(blankArchive()))
@@ -23,14 +51,14 @@ if(!localStorage.playlogScoped){
  localStorage.playlogScoped='1'
 }
 let activeArchive=localStorage.key&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
-let state=readArchive(activeArchive),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,steamActivityError=false
+let state=readArchive(activeArchive),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,historyMismatch=false,legacyUnverified=false,steamActivityError=false
 if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
 const save=()=>localStorage[archiveKey(activeArchive)]=JSON.stringify(state)
 function selectArchive(id){
  save();activeArchive=id;state=readArchive(id)
  if(id)localStorage.playlogActiveArchive=id
  else delete localStorage.playlogActiveArchive
- groupSelected.clear();groupQuery='';detail='';day='';archiveNote='';archiveMismatch=false;steamActivityError=false
+ groupSelected.clear();groupQuery='';detail='';day='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
 }
 async function readArchiveIdentity(credential){
  const response=await fetch('/archive/info',{headers:{Authorization:'Bearer '+credential}})
@@ -41,7 +69,7 @@ async function readArchiveIdentity(credential){
 }
 const localArchiveRows=()=>Object.values(readArchive('').data).filter(x=>!x.deleted)
 async function copyLocalArchive(){
- if(busy||groupSaving||archiveImporting||!activeArchive||!localStorage.key)return
+ if(busy||groupSaving||archiveImporting||archiveMismatch||!activeArchive||!localStorage.key||!validProof(state.proof))return
  const credential=localStorage.key,id=activeArchive,rows=localArchiveRows()
  if(!rows.length)return
  if(!confirm('将 '+rows.length+' 条本机游戏与游玩记录合并到当前服务器？现有服务器版本和本机原件均保留。'))return
@@ -51,7 +79,8 @@ async function copyLocalArchive(){
   if(credential!==localStorage.key||id!==activeArchive)return
   const fields=['id','title','platform','device','start','end','rev','account','note','status','cover','achievement','appId','kind','minutes']
   const clean=rows.map(row=>Object.fromEntries(fields.filter(k=>row[k]!=null).map(k=>[k,row[k]])))
-  const result=await fetch('/archive/import',{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},body:JSON.stringify({archiveId:id,rows:clean})})
+  const result=await fetch('/archive/import',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify({archiveId:id,rows:clean})})
+  if(await failedGuard(result))throw Error('档案保护')
   if(!result.ok)throw Error('合并失败')
   const receipt=await result.json()
   if(credential!==localStorage.key||id!==activeArchive)return
@@ -70,8 +99,9 @@ async function connectArchive(credential){
   $('#sync').textContent='已连接';draw()
  }catch{alert('无法确认服务器连接，请检查密钥和服务端版本。');return}
  finally{busy=false}
- if(localArchiveRows().length)await copyLocalArchive()
  await sync()
+ if(!archiveMismatch)draw()
+ if(!archiveMismatch&&validProof(state.proof)&&localArchiveRows().length)await copyLocalArchive()
 }
 let recorderSnapshot=null,recorderReceived=0,recorderFailed=false,recorderLoading=false,recorderKey=''
 function recorderState(device,stamp=Date.now()){
@@ -98,19 +128,29 @@ function paintRecorder(){
  if(target){const markup=recorderMarkup(tab===6);if(target._lastRecorderMarkup!==markup){target.innerHTML=markup;target._lastRecorderMarkup=markup}}
 }
 async function refreshRecorder(){
- const credential=localStorage.key
+ const credential=localStorage.key,archive=activeArchive
  if(!credential||archiveMismatch){recorderSnapshot=null;recorderFailed=false;recorderKey='';paintRecorder();return}
  if(recorderLoading)return
  if(recorderKey!==credential){recorderSnapshot=null;recorderFailed=false;recorderKey=credential}
  recorderLoading=true
  try{
-  const response=await fetch('/presence',{headers:{Authorization:'Bearer '+credential},...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(8000)}:{})})
+  const response=await fetch('/presence',{headers:protectedHeaders(credential),...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(8000)}:{})})
+  if(credential!==localStorage.key||archive!==activeArchive)return
+  if(await failedGuard(response))return
   if(!response.ok)throw Error('unavailable')
   const data=await response.json()
   if(credential!==localStorage.key)return
   recorderSnapshot=data;recorderReceived=Date.now();recorderFailed=false
  }catch{if(credential===localStorage.key)recorderFailed=true}
  finally{recorderLoading=false;paintRecorder()}
+}
+async function awaitLegacyRecovery(){
+ if(busy||!legacyUnverified||!activeArchive||!confirm('保留当前档案与未提交修改的备份，然后重新读取服务器？旧修改不会自动上传。'))return
+ const backup='playlogHistoryRecovery:'+activeArchive
+ if(localStorage[backup])return alert('已有旧修改备份，请先导出并妥善保留，避免覆盖。')
+ try{localStorage[backup]=JSON.stringify(state);commitState(blankArchive());archiveMismatch=false;historyMismatch=false;legacyUnverified=false;draw()}
+ catch{alert('无法保存备份，原档案未删除。');return}
+ await sync()
 }
 function change(x){
  if(activeArchive){state.data[x.id]=state.queue[x.id]=x}
@@ -127,42 +167,63 @@ async function sync(){
  try{
   const verified=await readArchiveIdentity(credential)
   if(!current())return
-  if(activeArchive&&activeArchive!==verified){
-   archiveMismatch=true;recorderSnapshot=null;recorderKey='';paintRecorder()
-   $('#sync').textContent='服务器档案已变化 · 请重新连接'
-   return
-  }
+  if(activeArchive&&activeArchive!==verified){pauseHistory(false);return}
   if(!activeArchive){selectArchive(verified);draw()}
-  archiveMismatch=false;headers['X-PlayLog-Archive']=verified
-  for(let x of Object.values(state.queue)){
-   if(state.conflicts?.[x.id])continue
-   let r=await fetch('/events',{method:'POST',headers,body:JSON.stringify(x)})
-   if(!current())return
-   if(r.status===409||r.status===400){state.conflicts??={};state.conflicts[x.id]=r.status;save();continue}
-   if(r.status===412){archiveMismatch=true;$('#sync').textContent='服务器档案已变化 · 请重新连接';return}
-   if(!r.ok)throw r
-   let y=await r.json()
-   if(!current())return
-   if(state.queue[x.id]===x){delete state.queue[x.id];state.data[x.id]=y}
-   else state.queue[x.id].rev=y.rev
-   save()
-  }
-  let dirty=false
+  // Validate and read before uploading; the acknowledged guard may be newer than the GET cursor.
+  const upgrading=!validProof(state.proof)
+  const expected=new Map(Object.values(state.data).filter(x=>!state.queue[x.id]&&x.rev>0).map(x=>[x.rev,x]))
+  if(upgrading&&Object.values(state.queue).some(x=>x.rev>0)){pauseHistory(true,true);return}
+  const same=(a,b)=>JSON.stringify(Object.keys(a).sort().map(k=>[k,a[k]]))===JSON.stringify(Object.keys(b).sort().map(k=>[k,b[k]]))
+  let cursor=upgrading?0:state.cursor,proof=upgrading?zeroProof():state.proof
+  let data=upgrading||cursor===0?{}:{...state.data},dirty=upgrading||cursor===0
   while(true){
-   let r=await fetch('/events?after='+state.cursor,{headers})
-   if(r.status===412){archiveMismatch=true;$('#sync').textContent='服务器档案已变化 · 请重新连接';return}
-   if(!r.ok)throw r
-   let list=await r.json()
+   const r=await fetch('/events?after='+cursor,{headers:{...headers,'X-PlayLog-Archive':verified,...proofHeaders(proof)}})
    if(!current())return
-   for(let x of list){
-    if(!state.queue[x.id])state.data[x.id]=x
-    state.cursor=x.rev;dirty=true
+   if(await failedGuard(r))return
+   if(!r.ok)throw r
+   const list=await r.json()
+   if(!current())return
+   if(!Array.isArray(list))throw Error('invalid history')
+   for(const x of list){
+    if(!Number.isSafeInteger(x.rev)||x.rev<=cursor)throw Error('invalid cursor')
+    if(upgrading&&expected.has(x.rev)){
+     if(!same(expected.get(x.rev),x)){pauseHistory(true);return}
+     expected.delete(x.rev)
+    }
+    if(!data[x.id]||data[x.id].rev<=x.rev)data[x.id]=x
+    cursor=x.rev;dirty=true
    }
-   save();if(list.length<500)break
+   const observed=responseProof(r,cursor)
+   if(observed.cursor===proof.cursor&&observed.checkpoint!==proof.checkpoint){pauseHistory(true);return}
+   if(observed.cursor>=proof.cursor)proof=observed
+   if(list.length<500)break
   }
+  if(upgrading&&(expected.size||cursor<state.cursor)){pauseHistory(true);return}
+  commitState({...state,data:{...data,...state.queue},cursor,proof})
+  archiveMismatch=false;historyMismatch=false;legacyUnverified=false
+  Object.assign(headers,protectedHeaders(credential,{'Content-Type':'application/json'}))
+  for(const x of Object.values(state.queue)){
+   if(state.conflicts?.[x.id])continue
+   const r=await fetch('/events',{method:'POST',headers:{...headers,...proofHeaders(state.proof)},body:JSON.stringify(x)})
+   if(!current())return
+   if(await failedGuard(r))return
+   if(r.status===409||r.status===400){state.conflicts??={};state.conflicts[x.id]=r.status;save();continue}
+   if(!r.ok)throw r
+   const y=await r.json()
+   if(!current())return
+   if(y.id!==x.id||!Number.isSafeInteger(y.rev)||y.rev<=0)throw Error('未确认提交')
+   const ack=responseProof(r,y.rev)
+   if(ack.cursor===state.proof.cursor&&ack.checkpoint!==state.proof.checkpoint){pauseHistory(true);return}
+   const next={...state,queue:{...state.queue},data:{...state.data},proof:ack.cursor>=state.proof.cursor?ack:state.proof}
+   if(next.queue[x.id]===x){delete next.queue[x.id];next.data[x.id]=y}
+   else if(next.queue[x.id]){next.queue[x.id]={...next.queue[x.id],rev:y.rev};next.data[x.id]=next.queue[x.id]}
+   commitState(next);dirty=true
+  }
+  Object.assign(headers,proofHeaders(state.proof))
   // A group snapshot has independent optimistic revision; preserve cached groups on failure.
   try{
    const response=await fetch('/game-groups',{headers})
+   if(await failedGuard(response))return
    if(response.ok&&current()){
     const value=await response.json()
     if(current()&&(!state.groups||JSON.stringify(value)!==JSON.stringify(state.groups))){
@@ -172,6 +233,7 @@ async function sync(){
   }catch{}
   try{
    const response=await fetch('/steam/activity',{headers})
+   if(await failedGuard(response))return
    if(!response.ok)throw response
    const value=await response.json()
    if(!Array.isArray(value))throw Error()
@@ -199,6 +261,8 @@ function profilePage(games,list){
  if(profilePane==='appearance')return back+'<h1>外观与主题</h1>'+appearancePanel()
  if(profilePane==='accounts')return back+'<h1>游戏账号</h1>'+(localStorage.key?'<div id="steamLinks"></div><button class="primary" data-steam="start">登录 Steam</button>':'<p>连接个人服务器后可登录 Steam。</p><button data-profile-pane="advanced">连接个人服务器 ›</button>')+'<div class="prefBlock"><h2>其他平台</h2><div id="librarySources"></div><p>Epic、GOG 通过 iPhone 登录页面读取或通过桌面 Heroic 游戏库同步，Amazon Games 通过桌面游戏库同步。网页版当前只开放 Steam 直接登录。</p></div>'
  if(profilePane==='advanced')return back+'<h1>高级设置</h1><div class="prefBlock"><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接</button> <button id="stop">切回本机</button><p>待上传 '+Object.keys(state.queue).length+' 条。切回本机时保留云端缓存和待上传记录。</p></div>'+
+ (historyMismatch?'<div class="prefBlock"><h2>同步保护</h2><p>'+(legacyUnverified?'旧版未同步修改缺少历史校验信息。可保留原始修改并重新读取服务器档案。':'服务器历史已回退或不同。旧档案及待上传记录仍保留，恢复原档案或安全恢复服务器后重新连接。')+'</p><button id="exportProtected">导出保留档案</button>'+(legacyUnverified?'<button id="rebuildLegacy">保留旧修改并重新读取</button>':'')+'</div>':'')+
+ (activeArchive&&localStorage['playlogHistoryRecovery:'+activeArchive]?'<div class="prefBlock"><h2>旧修改备份</h2><p>保留了升级前的本机档案与未提交修改。</p><button id="exportLegacyHistory">导出旧修改备份</button></div>':'')+
  (activeArchive&&localArchiveRows().length?'<div class="prefBlock"><h2>本机档案</h2><p>'+localArchiveRows().length+' 条本机条目</p><button id="copyLocal">合并本机档案</button>'+(archiveNote?'<p>'+esc(archiveNote)+'</p>':'')+'</div>':'')+
  (localStorage.playlogRecovery?'<div class="prefBlock"><h2>旧版档案备份</h2><p>旧版同步归属无法确认，已保留原始缓存与待同步数据。</p><button id="recoverArchive">导出旧版档案</button></div>':'')+
  (localStorage.key?'<div class="prefBlock"><h2>设备授权</h2><div id="deviceAccess"></div><button id="loadDevices">管理设备授权</button></div>':'')+
@@ -288,8 +352,9 @@ async function saveGameGroups(groups){
  try{
   if(credential){
    if(!old||!activeArchive||await readArchiveIdentity(credential)!==activeArchive)throw Error('请先确认当前服务器档案')
-   const response=await fetch('/game-groups',{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json','X-PlayLog-Archive':activeArchive},body:JSON.stringify(next)})
+   const response=await fetch('/game-groups',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify(next)})
    if(credential!==localStorage.key)return
+   if(await failedGuard(response))return
    if(response.status===409){state.groups=await response.json();save();throw Error('其他设备已修改版本，请重新选择')}
    if(!response.ok)throw Error('暂时无法保存，请检查网络')
    state.groups=await response.json()
@@ -362,6 +427,9 @@ document.onclick=e=>{
  case 'connect':if(busy||archiveImporting||groupSaving)return alert('正在同步，请稍后连接');if($('#key').value){const k=$('#key').value;$('#key').value='';connectArchive(k)}break
  case 'stop':if(busy||archiveImporting||groupSaving)return alert('正在同步，请稍后切换');selectArchive('');delete localStorage.key;recorderSnapshot=null;recorderKey='';$('#sync').textContent='本机';draw();break
  case 'copyLocal':copyLocalArchive();break
+ case 'exportProtected':download(JSON.stringify(state,null,2),'PlayLog-保留档案.json');break
+ case 'exportLegacyHistory':download(localStorage['playlogHistoryRecovery:'+activeArchive],'PlayLog-旧修改备份.json');break
+ case 'rebuildLegacy':awaitLegacyRecovery();break
  case 'recoverArchive':download(localStorage.playlogRecovery,'PlayLog-旧版档案.json');break
  
  case 'json':download(JSON.stringify(data,null,2),'PlayLog.json');break
@@ -394,7 +462,7 @@ document.addEventListener('error',e=>{
 async function steamAPI(path,method='GET'){
  const key=localStorage.key
  if(!key)throw Error('请先连接个人服务器')
- const response=await fetch('/steam/'+path,{method,headers:{Authorization:'Bearer '+key}})
+ const response=await fetch('/steam/'+path,{method,headers:protectedHeaders(key)})
  if(localStorage.key!==key)throw Error('连接已变更')
  if(!response.ok)throw Error(response.status===503?'服务器尚未配置 Steam 登录':'操作失败，请检查连接或游戏隐私设置')
  return response.json()
@@ -403,7 +471,7 @@ async function showLibrarySources(){
  const host=$('#librarySources'),key=localStorage.key
  if(!host||!key)return
  try{
-  const response=await fetch('/library/sources',{headers:{Authorization:'Bearer '+key}})
+  const response=await fetch('/library/sources',{headers:protectedHeaders(key)})
   if(!response.ok)throw Error()
   const sources=await response.json()
   if(key!==localStorage.key||host!==$('#librarySources'))return
@@ -461,7 +529,7 @@ async function showAchievements(){
  host.textContent='正在读取成就…'
  const relevant=()=>host.isConnected&&select.value===value&&secret===localStorage.key
  try{
-  const response=await fetch('/steam/'+parts[0]+'/achievements/'+parts[1],{headers:{Authorization:'Bearer '+secret}})
+  const response=await fetch('/steam/'+parts[0]+'/achievements/'+parts[1],{headers:protectedHeaders(secret)})
   if(!response.ok)throw Error('成就暂不可读取')
   const data=await response.json()
   if(!relevant())return
@@ -483,7 +551,7 @@ async function showAchievements(){
 
 async function deviceAPI(path,body){
  const secret=localStorage.key
- const response=await fetch('/devices'+path,{headers:{Authorization:'Bearer '+secret,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
+ const response=await fetch('/devices'+path,{headers:protectedHeaders(secret,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
  if(!response.ok||secret!==localStorage.key)throw Error(response.status===403?'仅档案所有者可以管理设备授权':'暂时无法管理设备授权')
  return response.json()
 }

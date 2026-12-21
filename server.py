@@ -1,5 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
-import presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, threading
+import archive_history, presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +16,7 @@ with sqlite3.connect(DB) as db:
     device_access.init(db)
     presence.init(db)
     db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, id TEXT, body TEXT)")
+    archive_history.init(db)
     db.execute("""CREATE TABLE IF NOT EXISTS linked_steam(
         uid TEXT PRIMARY KEY, generation TEXT, synced INTEGER, attempted INTEGER,
         games INTEGER, failed INTEGER, automatic INTEGER DEFAULT 1)""")
@@ -297,7 +298,7 @@ def scheduler():
         time.sleep(60)
 
 class API(BaseHTTPRequestHandler):
-    def reply(self,status,obj,mime='application/json'):
+    def reply(self,status,obj,mime='application/json',headers=None):
         data=obj if isinstance(obj,bytes) else json.dumps(obj).encode()
         self.send_response(status)
         self.send_header("Content-Type",mime)
@@ -305,6 +306,7 @@ class API(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("Referrer-Policy","no-referrer")
         self.send_header("Content-Security-Policy","default-src 'self'; img-src https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        for name,value in (headers or {}).items(): self.send_header(name,value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -316,6 +318,14 @@ class API(BaseHTTPRequestHandler):
         elif header.startswith('Bearer '):
             self.principal=device_access.authenticate(DB,header[7:])
         return self.principal is not None
+
+    def guard_archive(self,c):
+        expected=self.headers.get('X-PlayLog-Archive')
+        if expected is not None and archive_id(c)!=expected:
+            self.reply(412,dict(error='archive_changed'));return False
+        if not archive_history.matches(c,self.headers):
+            self.reply(412,dict(error='history_changed'));return False
+        return True
 
     def device_routes(self):
         if self.path=='/devices/me':
@@ -363,10 +373,8 @@ class API(BaseHTTPRequestHandler):
             name,mime=files[self.path]
             return self.reply(200,(Path(__file__).parent/'web'/name).read_bytes(),mime)
         if not self.authorized(): return self.reply(401,{})
-        expected=self.headers.get('X-PlayLog-Archive')
-        if expected is not None:
-            with sqlite3.connect(DB) as c:
-                if archive_id(c)!=expected:return self.reply(412,{})
+        with sqlite3.connect(DB) as c:
+            if not self.guard_archive(c):return
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
         if self.path.startswith('/store/') or self.path.startswith('/watch/'):
             try:
@@ -403,7 +411,10 @@ class API(BaseHTTPRequestHandler):
             return self.reply(200,steam_activity(match[1]))
         if self.path=='/library/sources': return self.reply(200,library_sources())
         if self.path=='/archive/info':
-            with sqlite3.connect(DB) as c:return self.reply(200,dict(id=archive_id(c)))
+            with sqlite3.connect(DB) as c:
+                c.execute('BEGIN')
+                if not self.guard_archive(c):return
+                return self.reply(200,dict(id=archive_id(c),**archive_history.get(c)))
         achievement=re.fullmatch(r'/steam/([0-9]{17})/achievements/([1-9][0-9]{0,9})',self.path)
         if achievement and int(achievement[2])<=4294967295:
             status,result=achievement_snapshot(*achievement.groups())
@@ -411,15 +422,19 @@ class API(BaseHTTPRequestHandler):
         match=re.fullmatch(r'/events\?after=([0-9]{1,18})',self.path)
         if not match: return self.reply(404,{})
         with sqlite3.connect(DB) as c:
-            rows=c.execute('SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT 500',(int(match[1]),))
-            self.reply(200,[dict(json.loads(b),rev=s) for s,b in rows])
+            c.execute('BEGIN')
+            if not self.guard_archive(c):return
+            after=int(match[1])
+            proof=archive_history.get(c,after)
+            if proof is None:return self.reply(412,dict(error='history_changed'))
+            rows=list(c.execute('SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT 500',(after,)))
+            checkpoint=archive_history.get(c,rows[-1][0]) if rows else proof
+            self.reply(200,[dict(json.loads(b),rev=s) for s,b in rows],headers=archive_history.headers(checkpoint))
 
     def do_POST(self):
         if not self.authorized(): return self.reply(401,{})
-        expected=self.headers.get('X-PlayLog-Archive')
-        if expected is not None:
-            with sqlite3.connect(DB) as c:
-                if archive_id(c)!=expected:return self.reply(412,{})
+        with sqlite3.connect(DB) as c:
+            if not self.guard_archive(c):return
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
         if self.path=='/presence':
             try:
@@ -465,9 +480,11 @@ class API(BaseHTTPRequestHandler):
             try:
                 principal=self.principal
                 with sqlite3.connect(DB) as c: pinned=archive_id(c)
+                # HTTPMessage lookup is case-insensitive; preserve canonical keys.
+                proof={name:self.headers.get(name) for name in (archive_history.CURSOR,archive_history.TOKEN)}
                 def check():
                     with sqlite3.connect(DB) as c:
-                        if archive_id(c)!=pinned:return False
+                        if archive_id(c)!=pinned or not archive_history.matches(c,proof):return False
                     return principal=='owner' or device_access.active(DB,principal)
                 url=steam_login.begin(check,principal)
                 return self.reply(200,dict(url=url,attempt=steam_login.token_from_url(url)))
@@ -499,6 +516,7 @@ class API(BaseHTTPRequestHandler):
             return self.reply(400,{})
         with sqlite3.connect(DB,timeout=10) as c:
             c.execute('BEGIN IMMEDIATE')
+            if not self.guard_archive(c):return
             old=c.execute('SELECT seq,body FROM events WHERE id=? ORDER BY seq DESC LIMIT 1',(x['id'],)).fetchone()
             if old and json.loads(old[1])==x:
                 rev=old[0]
@@ -506,7 +524,8 @@ class API(BaseHTTPRequestHandler):
                 return self.reply(409,dict(json.loads(old[1]),rev=old[0]) if old else {})
             else:
                 rev=c.execute('INSERT INTO events(id,body) VALUES(?,?)',(x['id'],json.dumps(x))).lastrowid
-        self.reply(200,dict(x,rev=rev))
+            received=archive_history.get(c,rev)
+        self.reply(200,dict(x,rev=rev),headers=archive_history.headers(received))
 
 if __name__=='__main__':
     threading.Thread(target=scheduler,daemon=True).start()

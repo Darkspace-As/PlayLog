@@ -31,6 +31,7 @@ private struct PriceLine: View {
 
 struct Discover: View {
     @Environment(\.playlogArchive) private var archive
+    @Environment(\.playlogProof) private var proof
     @Environment(\.playlogAccent) private var accent
     let entries: [Session]
     var base: URL? = nil
@@ -68,7 +69,7 @@ struct Discover: View {
     }
     @MainActor private func loadFollowed() async {
         guard let base else { return }
-        do { followed = try await MarketService.followed(base:base,key:key,archive:archive);followIssue=false }
+        do { followed = try await MarketService.followed(base:base,key:key,archive:archive,proof:proof);followIssue=false }
         catch { if !Task.isCancelled { followIssue=true } }
     }
     private func tile(_ item: StoreItem,compact:Bool) -> some View {
@@ -206,6 +207,7 @@ struct Discover: View {
 
 struct SteamDetail: View {
     @Environment(\.playlogArchive) private var archive
+    @Environment(\.playlogProof) private var proof
     @Environment(\.playlogAccent) private var accent
     let seed:StoreItem
     var entries: [Session] = []
@@ -253,7 +255,7 @@ struct SteamDetail: View {
         let ticket = UUID()
         personalTicket = ticket
         do {
-            let value = try await SteamActivityService.read(base:base,key:key,archive:archive,appId:seed.id)
+            let value = try await SteamActivityService.read(base:base,key:key,archive:archive,proof:proof,appId:seed.id)
             guard !Task.isCancelled,personalTicket == ticket,personalScope == target else { return }
             personalActivity = value
             personalError = false
@@ -267,7 +269,7 @@ struct SteamDetail: View {
         readingPlayers=true
         defer { readingPlayers=false }
         do {
-            let value = try await MarketService.activity(seed.id,base:base,key:key,archive:archive)
+            let value = try await MarketService.activity(seed.id,base:base,key:key,archive:archive,proof:proof)
             guard !Task.isCancelled else { return }
             activity = value
         } catch { if !Task.isCancelled { activity?.stale=true } }

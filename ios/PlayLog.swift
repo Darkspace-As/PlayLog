@@ -45,6 +45,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var pendingRows = [Session]()
     @State private var pendingProblems = [String:String]()
     @State private var serverCursor = 0
+    @State private var historyProof: Archive.Proof?
+    @State private var historyChanged = false
     @State private var archiveId: String?
     @State private var archiveChanged = false
     @State private var legacyPending = 0
@@ -57,11 +59,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         legacyPending = (try? PendingJournal.read(host).count) ?? 0
         otherPending = (try? PendingJournal.otherCount(host:host,scope:scope)) ?? 0
     }
-    private func pauseArchive() {
+    private func pauseArchive(history:Bool = false) {
+        historyChanged = history
         archiveChanged = true
+        versionGroups.configure(URL(string:host),key:key,archive:archiveId,proof:nil)
         recorderSnapshot = nil
         recorderFailed = false
-        message = "同步暂停 · 服务器档案已变化，原记录已保留"
+        message = history ? "同步暂停 · 服务器历史已回退或不同，原记录已保留" : "同步暂停 · 服务器档案已变化，原记录已保留"
     }
 
     private func mergeRows() {
@@ -125,9 +129,24 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var mergingLocal = false
     @State private var localMergeNote = ""
 
-    private struct ArchiveInfo: Decodable { let id: String }
+    private struct ArchiveInfo: Decodable { let id: String; let cursor: Int; let checkpoint: String }
+    private struct ArchiveFailure: Decodable { let error: String? }
+    private func archiveFailure(_ body: Data) -> SyncProblem {
+        (try? JSONDecoder().decode(ArchiveFailure.self,from:body).error) == "history_changed" ? .historyChanged : .archiveChanged
+    }
     private struct ArchiveCopy: Encodable { let archiveId: String; let rows: [Session] }
     private struct ArchiveReceipt: Decodable { let added, existing, retained, total: Int }
+    private struct RecoveryExport: Encodable {
+        let confirmed: [Session]
+        let pending: [Session]
+        let cursor: Int
+    }
+    private var recoveryText: String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
+        guard let data = try? encoder.encode(RecoveryExport(confirmed:confirmedRows,pending:pendingRows,cursor:serverCursor)) else { return nil }
+        return String(data:data,encoding:.utf8)
+    }
 
     private func localArchiveRows() throws -> [Session] {
         try LocalJournal.read().filter { $0.deleted != true }
@@ -157,10 +176,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             request.httpMethod = "POST"
             request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
             request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-            try Archive.protect(&request,pinned)
+            try Archive.protectVerified(&request,pinned,historyProof)
             request.httpBody = try JSONEncoder().encode(ArchiveCopy(archiveId:pinned,rows:snapshot))
             let (data,result) = try await URLSession.shared.data(for:request)
-            if (result as? HTTPURLResponse)?.statusCode == 412 { pauseArchive();throw SyncProblem.archiveChanged }
+            if (result as? HTTPURLResponse)?.statusCode == 412 { let failure = archiveFailure(data); pauseArchive(history:failure == .historyChanged);throw failure }
             guard (result as? HTTPURLResponse)?.statusCode == 200,connected,host == target,key == credential else { throw SyncProblem.rejected }
             let receipt = try JSONDecoder().decode(ArchiveReceipt.self,from:data)
             localMergeNote = "新增 \(receipt.added) 条，已存在 \(receipt.existing) 条，保留服务器版本 \(receipt.retained) 条。本机原件保留。"
@@ -190,10 +209,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         do {
             var req = URLRequest(url:base.appending(path:"presence"),timeoutInterval:8)
             req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
-            try Archive.protect(&req,pinned)
+            try Archive.protectVerified(&req,pinned,historyProof)
             let (data,response) = try await URLSession.shared.data(for:req)
             guard !Task.isCancelled,connected,host == target,key == credential,archiveId == pinned else { return }
-            if (response as? HTTPURLResponse)?.statusCode == 412 { pauseArchive();return }
+            if (response as? HTTPURLResponse)?.statusCode == 412 { pauseArchive(history:archiveFailure(data) == .historyChanged);return }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             recorderSnapshot = try JSONDecoder().decode(RecorderSnapshot.self,from:data)
             recorderReceived = .now
@@ -220,47 +239,71 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             identityRequest.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
             let (identityData,identityResponse) = try await URLSession.shared.data(for:identityRequest)
             guard (identityResponse as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
-            let pinned = try JSONDecoder().decode(ArchiveInfo.self,from:identityData).id
-            guard Archive.valid(pinned) else { throw SyncProblem.rejected }
+            let info = try JSONDecoder().decode(ArchiveInfo.self,from:identityData)
+            let pinned = info.id
+            guard Archive.valid(pinned),Archive.Proof(cursor:info.cursor,checkpoint:info.checkpoint).valid else { throw SyncProblem.rejected }
             if let archiveId, archiveId != pinned { throw SyncProblem.archiveChanged }
             let queueScope = Archive.scope(target,pinned)
-            // Verify the server before enabling its outbox. A new connection
-            // never reads local-only records into the server archive.
-            var data = Dictionary(uniqueKeysWithValues:(connected ? confirmedRows : []).map { ($0.id,$0) })
-            var cursor = connected ? serverCursor : 0
+            let initialQueue = try PendingJournal.read(queueScope)
+            let cache = Archive.read(target,pinned)
+            let prior = connected ? confirmedRows : cache.rows
+            let priorCursor = connected ? serverCursor : cache.revision
+            let priorProof = [connected ? historyProof : cache.proof,Archive.storedProof(target,pinned)].compactMap{$0}.max(by:{$0.cursor < $1.cursor})
+            // A pre-checkpoint cache cannot be trusted merely because its cursor exists.
+            // Replay immutable history and verify every cached confirmed revision.
+            let upgrading = priorProof == nil
+            var expected = Dictionary(uniqueKeysWithValues:prior.filter{$0.rev > 0}.map{($0.rev,$0)})
+            if !connected {
+                archiveId = pinned; confirmedRows = prior; serverCursor = priorCursor
+                historyProof = priorProof;pendingRows = initialQueue;connected = true;mergeRows()
+            }
+            if upgrading && initialQueue.contains(where: { row in
+                row.rev > 0 && !prior.contains(where:{$0.id == row.id && $0.rev == row.rev})
+            }) { throw SyncProblem.historyChanged }
+            var data = Dictionary(uniqueKeysWithValues:(upgrading ? [] : prior).map { ($0.id,$0) })
+            var cursor = upgrading ? 0 : priorCursor
+            var proof = priorProof ?? Archive.Proof.zero
             repeat {
                 let url = base.appending(path:"events").appending(queryItems:[URLQueryItem(name:"after",value:String(cursor))])
                 var req = URLRequest(url:url,timeoutInterval:20)
                 req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
-                try Archive.protect(&req,pinned)
+                try Archive.protect(&req,pinned,proof)
                 let (body,response) = try await URLSession.shared.data(for:req)
-                if (response as? HTTPURLResponse)?.statusCode == 412 { throw SyncProblem.archiveChanged }
+                if (response as? HTTPURLResponse)?.statusCode == 412 { throw archiveFailure(body) }
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
                 let page = try JSONDecoder().decode([Session].self,from:body)
                 for row in page {
                     guard row.rev > cursor else { throw SyncProblem.rejected }
+                    if upgrading,let previous = expected.removeValue(forKey:row.rev),previous != row { throw SyncProblem.historyChanged }
                     if (data[row.id]?.rev ?? -1) <= row.rev { data[row.id] = row }
                     cursor = row.rev
                 }
+                let observed = try Archive.Proof.read(response,revision:cursor)
+                if observed.cursor == proof.cursor && observed != proof { throw SyncProblem.historyChanged }
+                if observed.cursor >= proof.cursor { proof = observed }
                 if page.count < 500 { break }
             } while true
+            if upgrading && (!expected.isEmpty || cursor < priorCursor) { throw SyncProblem.historyChanged }
             let queue = try PendingJournal.read(queueScope)
+            try Archive.saveProof(target,pinned,proof)
             if remember {
-                if !connected { try Archive.remember(target,credential,pinned) }
-                try Archive.write(target,pinned,Array(data.values),cursor:cursor)
+                if isNewConnection || Archive.credentials(target)?.identity != pinned { try Archive.remember(target,credential,pinned) }
+                try Archive.write(target,pinned,Array(data.values),cursor:cursor,proof:proof)
             }
             confirmedRows = Array(data.values)
             serverCursor = cursor
+            historyProof = proof
             pendingRows = queue
             archiveId = pinned
             archiveChanged = false
+            historyChanged = false
             connected = true
             checkPendingArchives()
             if isNewConnection {
                 checkLocalArchive()
                 offerLocalCopy = localArchiveCount > 0
             }
-            versionGroups.configure(base,key:credential,archive:pinned)
+            versionGroups.configure(base,key:credential,archive:pinned,proof:historyProof)
             mergeRows()
             await versionGroups.refresh()
             // Independent records can still sync when another one conflicts.
@@ -272,17 +315,15 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 req.httpMethod = "POST"
                 req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
                 req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-                try Archive.protect(&req,pinned)
+                try Archive.protectVerified(&req,pinned,historyProof)
                 req.httpBody = try JSONEncoder().encode(sent)
                 let (body,response) = try await URLSession.shared.data(for:req)
                 let status = (response as? HTTPURLResponse)?.statusCode
-                if status == 412 { throw SyncProblem.archiveChanged }
+                if status == 412 { throw archiveFailure(body) }
                 if status == 409 || status == 400 {
                     pendingProblems[sent.id] = status == 409 ? "其他设备已修改" : "记录格式需要修正"
-                    if let remote = try? JSONDecoder().decode(Session.self,from:body),remote.id == sent.id {
-                        confirmedRows.removeAll { $0.id == remote.id }
-                        confirmedRows.append(remote)
-                    }
+                    // The conflict payload is not a history page. Only ingest its
+                    // confirmed version through a later verified GET.
                     continue
                 }
                 guard status == 200 else { throw SyncProblem.rejected }
@@ -292,7 +333,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 // another device may have written intervening revisions.
                 confirmedRows.removeAll { $0.id == received.id }
                 confirmedRows.append(received)
-                if remember { try Archive.write(target,pinned,confirmedRows,cursor:serverCursor) }
+                let acknowledged = try Archive.Proof.read(response,revision:received.rev)
+                if let current = historyProof,current.cursor == acknowledged.cursor,current != acknowledged { throw SyncProblem.historyChanged }
+                if historyProof == nil || acknowledged.cursor >= (historyProof?.cursor ?? 0) { historyProof = acknowledged }
+                if let proof = historyProof { try Archive.saveProof(target,pinned,proof) }
+                if remember,let proof = historyProof { try Archive.write(target,pinned,confirmedRows,cursor:serverCursor,proof:proof) }
                 pendingRows = try PendingJournal.update(queueScope) { queue in
                     if let index = queue.firstIndex(where:{$0.id == sent.id}) {
                         if queue[index] == sent { queue.remove(at:index) }
@@ -305,11 +350,14 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             mergeRows()
             message = pendingRows.isEmpty ? "已同步 · "+Date.now.formatted(date:.omitted,time:.shortened) :
                       "\(pendingRows.count) 条待同步"+(pendingProblems.isEmpty ? "" : " · 有冲突")
+        } catch SyncProblem.historyChanged {
+            pauseArchive(history:true)
+            mergeRows()
         } catch SyncProblem.archiveChanged {
             pauseArchive()
             mergeRows()
         } catch {
-            if archiveChanged { pauseArchive();return }
+            if archiveChanged { pauseArchive(history:historyChanged);return }
             if connected {
                 message = pendingRows.isEmpty ? "暂时离线 · 已保留档案" : "离线 · \(pendingRows.count) 条已保存在本机"
                 mergeRows()
@@ -418,7 +466,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                                     Text("连接后显示服务器档案。离线记录只同步到原档案；更换档案后不会误传。切回本机不会删除待同步记录。")
                                 }.disabled(connected || busy)
                                 Text(message).foregroundStyle(archiveChanged ? Color.orange : Color.primary)
-                                if archiveChanged {
+                                if archiveChanged && historyChanged {
+                                    Text("原档案仍在本机。若历史已回退，需安全恢复服务器；原档案恢复正常后也可直接重试。").font(.caption)
+                                    if let recoveryText { ShareLink(item:recoveryText) { Label("分享保留档案",systemImage:"square.and.arrow.up") } }
+                                } else if archiveChanged {
                                     Button("连接新档案") { showArchiveSwitch = true }.disabled(busy || mergingLocal)
                                 }
                                 if connected && !pendingRows.isEmpty {
@@ -439,7 +490,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                                     .disabled(busy || mergingLocal || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
                                 if connected {
                                     Button("切回本机",role:.destructive) {
-                                        Archive.clear(); connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;localMergeNote="";loadLocal()
+                                        Archive.clear(); connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;historyProof=nil;historyChanged=false;localMergeNote="";loadLocal()
                                     }.disabled(busy || mergingLocal)
                                 }
                             }.navigationTitle("高级设置").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
@@ -464,7 +515,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
                 }.navigationTitle("我的")
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.profile.label }
-        }.environmentObject(versionGroups).environment(\.playlogArchive,archiveId).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
+        }.environmentObject(versionGroups).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}
@@ -473,9 +524,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
         .alert("连接新档案？",isPresented:$showArchiveSwitch) {
             Button("连接新档案") {
-                guard archiveChanged,!busy,!mergingLocal else { return }
+                guard archiveChanged,!historyChanged,!busy,!mergingLocal else { return }
                 connected = false;archiveId = nil;archiveChanged = false
-                confirmedRows = [];pendingRows = [];pendingProblems = [:];serverCursor = 0
+                confirmedRows = [];pendingRows = [];pendingProblems = [:];serverCursor = 0;historyProof = nil;historyChanged = false
                 recorderSnapshot = nil;localMergeNote = ""
                 loadLocal()
                 Task { await refresh() }
@@ -513,12 +564,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     let cache = Archive.read(host,identity)
                     confirmedRows = cache.rows
                     serverCursor = cache.revision
+                    historyProof = [cache.proof,Archive.storedProof(host,identity)].compactMap{$0}.max(by:{$0.cursor < $1.cursor})
                     do { pendingRows = try PendingJournal.read(scope) }
                     catch { message = "暂时无法读取待同步记录，未覆盖原文件" }
                     connected = true
                     checkLocalArchive()
                     checkPendingArchives()
-                    versionGroups.configure(URL(string:host),key:key,archive:identity)
+                    versionGroups.configure(URL(string:host),key:key,archive:identity,proof:historyProof)
                     mergeRows()
                 } else { loadLocal() }
                 await refresh()

@@ -119,3 +119,13 @@ extension EnvironmentValues {
         set { self[PlayLogArchiveKey.self] = newValue }
     }
 }
+
+private struct PlayLogProofKey: EnvironmentKey {
+    static let defaultValue: Archive.Proof? = nil
+}
+extension EnvironmentValues {
+    var playlogProof: Archive.Proof? {
+        get { self[PlayLogProofKey.self] }
+        set { self[PlayLogProofKey.self] = newValue }
+    }
+}

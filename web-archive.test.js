@@ -6,14 +6,28 @@ const pending={id:'pending',title:'Cloud A',platform:'Steam',device:'Web',start:
 const old={data:{local},queue:{local},cursor:0}
 const calls=[]
 let remote=A,allowMerge=false
+const histories={[A]:[],[B]:[]}
+let seq=0
+const proof=(r)=>r?String(r.rev).padStart(32,'0'):'0'.repeat(32)
 const env={
  document:{querySelector:s=>({'main':main,'nav':nav,'#editor':editor,'#sync':syncLabel,'dialog':{close(){}}}[s]||null),querySelectorAll:()=>[],addEventListener:()=>{}},
  localStorage:{playlog:JSON.stringify(old)},sessionStorage:{},navigator:{},window:{addEventListener:()=>{}},setInterval:()=>{},scrollTo:()=>{},console,
  alert:s=>{throw Error(s)},confirm:()=>allowMerge,crypto:{randomUUID:()=>'generated'},
  fetch:async(path,options={})=>{
   calls.push({path,options})
-  const result=path==='/archive/info'?{id:remote}:path==='/archive/import'?{added:1,existing:0,retained:0,total:1}:path==='/game-groups'?{revision:0,groups:[]}:path==='/events'?{...JSON.parse(options.body),rev:2}:[]
-  return {ok:true,json:async()=>result}
+  let rows=histories[remote],last=rows.at(-1),result=[],cursor=0,token=proof(null)
+  if(path==='/archive/info')result={id:remote,cursor:last?.rev||0,checkpoint:proof(last)}
+  else if(path==='/archive/import')result={added:1,existing:0,retained:0,total:1}
+  else if(path==='/game-groups')result={revision:0,groups:[]}
+  else if(path==='/events'){
+   result={...JSON.parse(options.body),rev:++seq};rows.push(result);cursor=result.rev;token=proof(result)
+  }else if(path.startsWith('/events?after=')){
+   const after=Number(path.split('=')[1]),guard=Number(options.headers['X-PlayLog-Cursor'])
+   if(guard&&!rows.some(r=>r.rev===guard&&proof(r)===options.headers['X-PlayLog-Checkpoint']))return {ok:false,status:412,json:async()=>({error:'history_changed'})}
+   result=rows.filter(r=>r.rev>after);last=result.at(-1)||rows.find(r=>r.rev===after)
+   cursor=last?.rev||0;token=proof(last)
+  }
+  return {ok:true,headers:{get:k=>k==='X-PlayLog-Cursor'?String(cursor):token},json:async()=>result}
  }
 }
 vm.createContext(env)
@@ -49,5 +63,30 @@ for(const file of ['identity','stats','app'])run(fs.readFileSync('web/'+file+'.j
  await run("connectArchive('key-A')")
  assert(calls.some(c=>c.path==='/events'&&c.options.method==='POST'&&c.options.headers['X-PlayLog-Archive']===A))
  assert(!run('state.queue.pending'))
+ assert(run('state.proof.cursor>0'))
+ // Same server ID, but a restored history has lost the acknowledged event.
+ const saved=histories[A].slice();histories[A]=[]
+ run("state.data.later=state.queue.later={id:'later',title:'Later',platform:'Steam',device:'Web',start:2,end:10,rev:0};save()")
+ const writes=calls.filter(c=>c.path==='/events'&&c.options.method==='POST').length
+ await run('sync()')
+ assert(run('historyMismatch'))
+ assert(run('state.queue.later.id==="later"'))
+ assert.equal(calls.filter(c=>c.path==='/events'&&c.options.method==='POST').length,writes)
+ assert(syncLabel.textContent.includes('历史已回退'))
+ histories[A]=saved
+ await run('sync()')
+ assert(!run('state.queue.later'))
+ assert(!run('historyMismatch'))
+ // Old cached edits with no checkpoint must not be automatically sent.
+ run("delete state.proof;state.data.pending=state.queue.pending={...state.data.pending,title:'Old edited record'};save()")
+ const legacyWrites=calls.filter(c=>c.path==='/events'&&c.options.method==='POST').length
+ await run('sync()')
+ assert(run('legacyUnverified'))
+ assert.equal(calls.filter(c=>c.path==='/events'&&c.options.method==='POST').length,legacyWrites)
+ allowMerge=true
+ await run('awaitLegacyRecovery()')
+ assert(!run('legacyUnverified'))
+ assert(!run('state.queue.pending'))
+ assert.equal(run("JSON.parse(localStorage['playlogHistoryRecovery:'+activeArchive]).queue.pending.title"),'Old edited record')
  console.log('Web archive isolation, old local migration, explicit copy and mismatched server protection passed')
 })().catch(e=>{console.error(e);process.exitCode=1})

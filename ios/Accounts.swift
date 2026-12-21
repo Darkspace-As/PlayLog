@@ -15,6 +15,7 @@ struct StoreBrowser: UIViewRepresentable {
 
 struct LoginSheet: View {
     @Environment(\.playlogArchive) private var archive
+    @Environment(\.playlogProof) private var proof
     let store: String
     let initialAlias: String
     let base: URL?
@@ -81,7 +82,7 @@ struct LoginSheet: View {
                 ["title":$0.title,"appId":$0.appId,"cover":$0.cover,"platform":store]
             }
             req.httpBody = try JSONSerialization.data(withJSONObject:["source":"web-login","account":account,"games":games])
-            try Archive.protect(&req,archive)
+            try Archive.protectVerified(&req,archive,proof)
             let (_,response) = try await URLSession.shared.data(for:req)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             dismiss()
@@ -157,6 +158,7 @@ struct ImportedLibrary: Decodable, Identifiable {
 
 struct Accounts: View {
     @Environment(\.playlogArchive) private var archive
+    @Environment(\.playlogProof) private var proof
     @State private var links = [SteamLink]()
     @State private var imported = [ImportedLibrary]()
     @State private var importError = false
@@ -167,7 +169,7 @@ struct Accounts: View {
         var request = URLRequest(url:base.appending(path:"library/sources"))
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         do {
-            try Archive.protect(&request,archive)
+            try Archive.protectVerified(&request,archive,proof)
             let (data,response) = try await URLSession.shared.data(for:request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             imported = try JSONDecoder().decode([ImportedLibrary].self,from:data)
@@ -202,7 +204,7 @@ struct Accounts: View {
         var request = URLRequest(url:base.appending(path:"steam/accounts"))
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         do {
-            try Archive.protect(&request,archive)
+            try Archive.protectVerified(&request,archive,proof)
             let (data,response) = try await URLSession.shared.data(for:request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             links = try JSONDecoder().decode([SteamLink].self,from:data)
@@ -216,7 +218,7 @@ struct Accounts: View {
         request.httpMethod = "POST"
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         do {
-            try Archive.protect(&request,archive)
+            try Archive.protectVerified(&request,archive,proof)
             let (_,response) = try await URLSession.shared.data(for:request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             message = action == "unlink" ? "已解绑，游戏与历史已保留。" : ""
@@ -276,7 +278,7 @@ struct Accounts: View {
             let url = base.appending(path:"steam/status").appending(queryItems:[URLQueryItem(name:"attempt",value:token)])
             var request = URLRequest(url:url,timeoutInterval:12)
             request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
-            try Archive.protect(&request,archive)
+            try Archive.protectVerified(&request,archive,proof)
             let (data,response) = try await URLSession.shared.data(for:request)
             guard attempt == token else { return }
             if (response as? HTTPURLResponse)?.statusCode == 404 {
@@ -302,7 +304,7 @@ struct Accounts: View {
         req.httpMethod = "POST"
         req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         do {
-            try Archive.protect(&req,archive)
+            try Archive.protectVerified(&req,archive,proof)
             let (data,http) = try await URLSession.shared.data(for:req)
             guard (http as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             let response = try JSONDecoder().decode([String:String].self,from:data)

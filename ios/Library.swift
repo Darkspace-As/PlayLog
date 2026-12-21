@@ -25,12 +25,12 @@ struct ActivityScope: Equatable {
 }
 
 enum SteamActivityService {
-    static func read(base: URL,key: String,archive: String?,appId: Int? = nil) async throws -> [SteamAccountActivity] {
+    static func read(base: URL,key: String,archive: String?,proof: Archive.Proof?,appId: Int? = nil) async throws -> [SteamAccountActivity] {
         var url = base.appending(path:"steam/activity")
         if let appId { url = url.appending(queryItems:[URLQueryItem(name:"appId",value:String(appId))]) }
         var request = URLRequest(url:url,timeoutInterval:20)
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
-        try Archive.protect(&request,archive)
+        try Archive.protectVerified(&request,archive,proof)
         let (data,response) = try await URLSession.shared.data(for:request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
         return try JSONDecoder().decode([SteamAccountActivity].self,from:data)
@@ -104,6 +104,7 @@ private struct Artwork: View {
 
 struct GameShelf: View {
     @Environment(\.playlogArchive) private var archive
+    @Environment(\.playlogProof) private var proof
     let entries: [Session]
     let base: URL?
     let key: String
@@ -132,7 +133,7 @@ struct GameShelf: View {
         let generation = UUID()
         observationRequest = generation
         do {
-            let values = try await SteamActivityService.read(base:base,key:target.key,archive:target.archive)
+            let values = try await SteamActivityService.read(base:base,key:target.key,archive:target.archive,proof:proof)
             guard !Task.isCancelled,observationScope == target,observationRequest == generation else { return }
             observations = values
             observationError = false
@@ -324,6 +325,7 @@ struct SteamPlatformActivityCard: View {
 
 private struct GameProfile: View {
     @Environment(\.playlogArchive) private var archive
+    @Environment(\.playlogProof) private var proof
     let game: ShelfGame
     let base: URL?
     let key: String

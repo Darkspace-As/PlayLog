@@ -10,6 +10,7 @@ const context=vm.createContext({
  localStorage:{key:'fixture'},setInterval:()=>{},scrollTo:()=>{},confirm:()=>true,
  URLSearchParams,Intl,console,Date,Math,Number,Set,JSON,
  esc:s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),
+ protectedHeaders:(key,extra={})=>({Authorization:'Bearer '+key,'X-PlayLog-Archive':'a'.repeat(32),'X-PlayLog-Cursor':'0','X-PlayLog-Checkpoint':'0'.repeat(32),...extra}),
  state:{data:{}},total:()=>0,fmt:()=>'',gameIdentity:()=>({appID:()=>''}),
  fetch:async(path)=>({ok:true,json:async()=>path.startsWith('/store/details')?game:path.startsWith('/store/activity')?activity:path.startsWith('/watch/item')?null:path.startsWith('/store/reviews')?{entries:[],positive:90,count:100}:path.startsWith('/store/news')?{entries:[{title:'Update',source:'Steam',url:'https://store.steampowered.com/news/app/12',date:111,excerpt:'News'}],checked:123}:[]})
 })

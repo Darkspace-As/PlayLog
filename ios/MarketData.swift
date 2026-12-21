@@ -36,26 +36,26 @@ struct GameNews: Codable, Identifiable {
 struct GameNewsPage: Codable { let entries: [GameNews]; let checked: Int? }
 
 enum MarketService {
-    private static func request<T: Decodable>(_ base:URL,_ key:String,_ path:String,archive:String?,appid:Int?=nil) async throws -> T {
+    private static func request<T: Decodable>(_ base:URL,_ key:String,_ path:String,archive:String?,proof:Archive.Proof?,appid:Int?=nil) async throws -> T {
         guard base.scheme == "https",!key.isEmpty else { throw SyncProblem.rejected }
         var url = base.appending(path:path)
         if let appid { url = url.appending(queryItems:[URLQueryItem(name:"id",value:String(appid))]) }
         var req = URLRequest(url:url,timeoutInterval:25)
         req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
-        try Archive.protect(&req,archive)
+        try Archive.protectVerified(&req,archive,proof)
         let (body,response) = try await URLSession.shared.data(for:req)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
         return try JSONDecoder().decode(T.self,from:body)
     }
-    static func activity(_ id:Int,base:URL?,key:String,archive:String?) async throws -> MarketActivity {
-        if let base { return try await request(base,key,"store/activity",archive:archive,appid:id) }
+    static func activity(_ id:Int,base:URL?,key:String,archive:String?,proof:Archive.Proof?) async throws -> MarketActivity {
+        if let base { return try await request(base,key,"store/activity",archive:archive,proof:proof,appid:id) }
         return .direct(id,try await SteamStore.players(id))
     }
-    static func followed(base:URL,key:String,archive:String?) async throws -> [MarketFollowed] {
-        try await request(base,key,"store/followed",archive:archive)
+    static func followed(base:URL,key:String,archive:String?,proof:Archive.Proof?) async throws -> [MarketFollowed] {
+        try await request(base,key,"store/followed",archive:archive,proof:proof)
     }
-    static func news(_ id:Int,base:URL?,key:String,archive:String?) async throws -> GameNewsPage {
-        if let base { return try await request(base,key,"store/news",archive:archive,appid:id) }
+    static func news(_ id:Int,base:URL?,key:String,archive:String?,proof:Archive.Proof?) async throws -> GameNewsPage {
+        if let base { return try await request(base,key,"store/news",archive:archive,proof:proof,appid:id) }
         let raw = try await SteamStore.fetch("https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/",[
             "appid":String(id),"count":"12","maxlength":"400"])
         guard let rows = (raw["appnews"] as? SteamStore.Object)?["newsitems"] as? [SteamStore.Object] else { throw SteamStore.Failure.invalid }
@@ -124,6 +124,7 @@ struct MarketTrend: View {
 
 struct GameNewsView: View {
     @Environment(\.playlogArchive) private var archive
+    @Environment(\.playlogProof) private var proof
     let id: Int
     let base: URL?
     let key: String
@@ -134,7 +135,7 @@ struct GameNewsView: View {
         guard !busy else { return }
         busy=true;error=false
         defer { busy=false }
-        do { let result = try await MarketService.news(id,base:base,key:key,archive:archive);if !Task.isCancelled { page=result } }
+        do { let result = try await MarketService.news(id,base:base,key:key,archive:archive,proof:proof);if !Task.isCancelled { page=result } }
         catch { if !Task.isCancelled { error=true } }
     }
     var body: some View {

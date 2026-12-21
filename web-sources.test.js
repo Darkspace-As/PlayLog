@@ -13,7 +13,7 @@ const run=source=>vm.runInContext(source,env)
 run("function playlogIcon(){return ''}")
 for(const file of ['identity','stats','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
 ;(async()=>{
- run("localStorage.key='fixture'")
+ run("localStorage.key='fixture';activeArchive='a'.repeat(32);state.proof=zeroProof()")
  await run('showLibrarySources()')
  assert(host.innerHTML.includes('205 个条目'))
  assert(host.innerHTML.includes('Amazon Games'))

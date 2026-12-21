@@ -9,29 +9,70 @@ enum Archive {
     private static func url(_ identity: String) -> URL {
         URL.applicationSupportDirectory.appending(path:"playlog-cache-"+identity+".json")
     }
+    struct Proof: Codable, Equatable {
+        let cursor: Int
+        let checkpoint: String
+        static let zero = Proof(cursor:0,checkpoint:String(repeating:"0",count:32))
+        var valid: Bool { cursor >= 0 && Archive.valid(checkpoint) }
+        static func read(_ response: URLResponse,revision: Int) throws -> Proof {
+            guard let http = response as? HTTPURLResponse,
+                  let raw = http.value(forHTTPHeaderField:"X-PlayLog-Cursor"),
+                  let cursor = Int(raw),cursor == revision,
+                  let token = http.value(forHTTPHeaderField:"X-PlayLog-Checkpoint") else { throw SyncProblem.rejected }
+            let result = Proof(cursor:cursor,checkpoint:token)
+            guard result.valid else { throw SyncProblem.rejected }
+            return result
+        }
+    }
     struct Cache: Codable {
         let host: String
         let identity: String
         let rows: [Session]
         let cursor: Int
+        let proof: Proof?
         var revision: Int { cursor }
     }
     static func read(_ host: String,_ identity: String) -> Cache {
-        let empty = Cache(host:host,identity:identity,rows:[],cursor:0)
+        let empty = Cache(host:host,identity:identity,rows:[],cursor:0,proof:nil)
         guard valid(identity),let data = try? Data(contentsOf:url(identity)),
               let cache = try? JSONDecoder().decode(Cache.self,from:data),
               cache.host == host,cache.identity == identity else { return empty }
         return cache
     }
-    static func write(_ host: String,_ identity: String,_ rows: [Session],cursor:Int) throws {
+    static func write(_ host: String,_ identity: String,_ rows: [Session],cursor:Int,proof:Proof) throws {
         guard valid(identity) else { throw SyncProblem.rejected }
         let target = url(identity)
         try FileManager.default.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try JSONEncoder().encode(Cache(host:host,identity:identity,rows:rows,cursor:cursor)).write(to:target,options:[.atomic,.completeFileProtection])
+        try JSONEncoder().encode(Cache(host:host,identity:identity,rows:rows,cursor:cursor,proof:proof)).write(to:target,options:[.atomic,.completeFileProtection])
     }
-    static func protect(_ request: inout URLRequest,_ identity: String?) throws {
+    private struct SavedProof: Codable { let host: String; let proof: Proof }
+    private static func proofURL(_ identity: String) -> URL {
+        URL.applicationSupportDirectory.appending(path:"playlog-proof-"+identity+".json")
+    }
+    static func storedProof(_ host: String,_ identity: String) -> Proof? {
+        guard valid(identity),let data = try? Data(contentsOf:proofURL(identity)),
+              let saved = try? JSONDecoder().decode(SavedProof.self,from:data),
+              saved.host == host,saved.proof.valid else { return nil }
+        return saved.proof
+    }
+    static func saveProof(_ host: String,_ identity: String,_ proof: Proof) throws {
+        guard valid(identity),proof.valid else { throw SyncProblem.rejected }
+        let target = proofURL(identity)
+        try FileManager.default.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(SavedProof(host:host,proof:proof)).write(to:target,options:[.atomic,.completeFileProtection])
+    }
+    static func protectVerified(_ request: inout URLRequest,_ identity: String?,_ proof: Proof?) throws {
+        guard let proof else { throw SyncProblem.rejected }
+        try protect(&request,identity,proof)
+    }
+    static func protect(_ request: inout URLRequest,_ identity: String?,_ proof: Proof? = nil) throws {
         guard let identity,valid(identity) else { throw SyncProblem.rejected }
         request.setValue(identity,forHTTPHeaderField:"X-PlayLog-Archive")
+        if let proof {
+            guard proof.valid else { throw SyncProblem.rejected }
+            request.setValue(String(proof.cursor),forHTTPHeaderField:"X-PlayLog-Cursor")
+            request.setValue(proof.checkpoint,forHTTPHeaderField:"X-PlayLog-Checkpoint")
+        }
     }
     static let query: [String:Any] = [
         kSecClass as String:kSecClassGenericPassword,

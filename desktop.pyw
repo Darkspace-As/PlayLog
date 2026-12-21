@@ -319,7 +319,8 @@ def poll():
                 if not Path('stop.flag').exists():
                     label='正在记录：'+'、'.join(names) if names else '自动记录中 · 等待游戏启动'
                     if database.name!='local-tracker.db' and pending: label+=f' · {pending} 条待同步'+(f'，{blocked} 条待处理' if blocked else '')
-                    if sync and sync[0]=='archive_changed':label+=' · 同步暂停，服务器档案已变化'
+                    if sync and sync[0]=='history_changed':label+=' · 同步暂停，服务器历史已回退或不同'
+                    elif sync and sync[0]=='archive_changed':label+=' · 同步暂停，服务器档案已变化'
                     elif sync and sync[0]=='offline':label+=' · 离线，记录保留'
                     status.set(label)
         except (sqlite3.Error,ValueError,KeyError):pass

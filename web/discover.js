@@ -8,7 +8,7 @@ function shopURL(path,params={}){return path+'?'+new URLSearchParams(params)}
 async function shopAPI(path,body){
  const key=localStorage.key
  if(!key)throw Error('请先连接个人服务器')
- const r=await fetch(path,{headers:{Authorization:'Bearer '+key,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
+ const r=await fetch(path,{headers:protectedHeaders(key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
  if(key!==localStorage.key)throw Error('连接已变更')
  if(!r.ok)throw Error(r.status===429?'Steam 请求较多，请稍后重试':r.status===401?'连接已失效，请重新连接':'暂时无法读取数据，请稍后重试')
  return r.json()

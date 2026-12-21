@@ -67,7 +67,8 @@ def records(games,alias):
     return list(results.values())
 
 def upload(items,base,key):
-    from tracker_store import archive_identity,binding,safe_open,ArchiveChanged
+    from tracker_store import archive_identity,binding,safe_open,ArchiveChanged,saved_history
+    from archive_history import headers as proof_headers
     base=base.rstrip('/')
     u=urlsplit(base)
     if not u.hostname or (u.scheme!='https' and not (u.scheme=='http' and u.hostname in ('localhost','127.0.0.1'))):
@@ -75,6 +76,8 @@ def upload(items,base,key):
     archive=archive_identity(base,key)
     if binding(base) not in (None,archive):raise ArchiveChanged('档案已变化，请先确认新连接')
     headers={'Authorization':'Bearer '+key,'Content-Type':'application/json','X-PlayLog-Archive':archive}
+    proof=saved_history(base,archive)
+    if proof:headers.update(proof_headers(proof))
     count=0
     for i in range(0,len(items),100):
         req=Request(base+'/library',json.dumps(items[i:i+100],ensure_ascii=False).encode(),headers)
@@ -83,7 +86,8 @@ def upload(items,base,key):
 
 def upload_snapshot(games,alias,source,base,key,archive=None):
     """Send one complete confirmed catalog; no partial batch success."""
-    from tracker_store import archive_identity,binding,safe_open,ArchiveChanged
+    from tracker_store import archive_identity,binding,safe_open,ArchiveChanged,saved_history
+    from archive_history import headers as proof_headers
     base=base.rstrip('/')
     u=urlsplit(base)
     if not u.hostname or (u.scheme!='https' and not (u.scheme=='http' and u.hostname in ('localhost','127.0.0.1'))):
@@ -94,6 +98,9 @@ def upload_snapshot(games,alias,source,base,key,archive=None):
     archive=archive or archive_identity(base,key)
     if binding(base) not in (None,archive):raise ArchiveChanged('档案已变化，请先确认新连接')
     req.add_header('X-PlayLog-Archive',archive)
+    proof=saved_history(base,archive)
+    if proof:
+        for name,value in proof_headers(proof).items():req.add_header(name,value)
     with safe_open(req,timeout=60) as response:return json.load(response)
 
 def window():
