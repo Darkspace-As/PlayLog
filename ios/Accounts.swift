@@ -15,7 +15,7 @@ struct StoreBrowser: UIViewRepresentable {
 
 struct LoginSheet: View {
     let store: String
-    let base: URL
+    let base: URL?
     let key: String
     @Environment(\.dismiss) private var dismiss
     @State private var browser: WKWebView = {
@@ -57,6 +57,12 @@ struct LoginSheet: View {
                     "appId":game.appId,"cover":game.cover,"kind":"library","device":"导入","start":0,"end":0,"rev":0]
         }
         do {
+            guard let base else {
+                let data = try JSONSerialization.data(withJSONObject:batch)
+                _ = try LocalJournal.save(JSONDecoder().decode([Session].self,from:data))
+                dismiss()
+                return
+            }
             for i in stride(from:0,to:batch.count,by:100) {
                 var req = URLRequest(url:base.appending(path:"library"))
                 req.httpMethod = "POST"
@@ -67,7 +73,7 @@ struct LoginSheet: View {
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             }
             dismiss()
-        } catch { self.error = "同步未完成。之前成功的批次已保留，可重试。" }
+        } catch { self.error = base == nil ? "本机保存失败，请稍后重试。" : "同步未完成，已保存的游戏会保留。" }
     }
 
     var body: some View {
@@ -81,12 +87,12 @@ struct LoginSheet: View {
                 } else {
                     List {
                         Section {
-                            TextField("账号别名",text:$alias)
+                            DisclosureGroup("多账号选项") { TextField("账号别名",text:$alias) }
                             Button(selected.isEmpty ? "全选" : "取消全选") {
                                 selected = selected.isEmpty ? Set(items.map(\.id)) : []
                             }
                         } footer: {
-                            Text(store == "Epic" ? "订单可能含 DLC 和其他商品，请核对后同步。" : "不同账号请填写不同别名。")
+                            Text(store == "Epic" ? "订单可能含 DLC 和其他商品，请核对后同步。" : "已默认选中全部游戏。")
                         }
                         ForEach(items) { game in
                             Button {
@@ -96,7 +102,7 @@ struct LoginSheet: View {
                             }
                         }
                     }
-                    Button("同步所选 · "+String(selected.count)) { Task { await send() } }
+                    Button("加入游戏库 · "+String(selected.count)) { Task { await send() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
@@ -127,6 +133,7 @@ struct Accounts: View {
     @State private var syncing = Set<String>()
 
     @MainActor func fetchLinks() async {
+        guard let base else { return }
         var request = URLRequest(url:base.appending(path:"steam/accounts"))
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         do {
@@ -137,7 +144,7 @@ struct Accounts: View {
     }
 
     @MainActor func manage(_ link: SteamLink,_ action: String) async {
-        guard syncing.insert(link.uid).inserted else { return }
+        guard let base, syncing.insert(link.uid).inserted else { return }
         defer { syncing.remove(link.uid) }
         var request = URLRequest(url:base.appending(path:"steam/"+link.uid+"/"+action))
         request.httpMethod = "POST"
@@ -177,7 +184,7 @@ struct Accounts: View {
         }.padding(.vertical,5)
     }
 
-    let base: URL
+    let base: URL?
     let key: String
     let reload: () async -> Void
     @Environment(\.openURL) private var openURL
@@ -188,6 +195,7 @@ struct Accounts: View {
     @State private var waiting = false
 
     @MainActor func steam() async {
+        guard let base else { return }
         var req = URLRequest(url:base.appending(path:"steam/start"))
         req.httpMethod = "POST"
         req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
@@ -198,7 +206,7 @@ struct Accounts: View {
             waiting = true
             message = "请在 Steam 完成登录，返回后刷新。"
             openURL(link)
-        } catch { message = "请检查服务器连接及 Steam Web API 配置。" }
+        } catch { message = "Steam 登录暂不可用，请稍后重试。" }
     }
 
     var body: some View {
@@ -207,7 +215,7 @@ struct Accounts: View {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
             }
             Section("选择平台") {
-                ForEach(["Steam","Epic","GOG"],id:\.self) { name in
+                ForEach(base == nil ? ["Epic","GOG"] : ["Steam","Epic","GOG"],id:\.self) { name in
                     Button {
                         if name == "Steam" { Task { await steam() } }
                         else { store = name; show = true }
@@ -224,11 +232,11 @@ struct Accounts: View {
                         }
                     }
                 }
-                LabeledContent("Amazon Games",value:"暂不支持登录")
+                if base == nil { LabeledContent("Steam",value:"需开启多端同步") }
             }
             if !message.isEmpty { Text(message) }
             Section("同步说明") {
-                Text("Steam 登录后由服务器每 6 小时刷新可见游戏库，可随时暂停或解绑。Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。Epic 和 GOG 只同步勾选的条目。")
+                Text("Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。只保存勾选的条目。")
             }
         }.navigationTitle("游戏账号")
         .task { await fetchLinks() }

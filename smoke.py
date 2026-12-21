@@ -7,6 +7,7 @@ with sync_playwright() as p:
   page.on('pageerror',lambda e:print(e))
   page.goto(url)
   page.click('[data-tab="3"]')
+  page.click('summary:text-is("高级设置")')
   page.fill('#key',server.KEY)
   page.click('#connect')
   page.wait_for_selector('text=已同步')

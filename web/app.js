@@ -78,7 +78,7 @@ function draw(){
    html+='<button id="backStats">‹ 统计</button><input type="date" id="day" value="'+day+'"><h2>当日 '+fmt(total(g,a,b))+'</h2><small>以下展示完整场次</small>'+rows(g)
   }else html+=analytics(list)+'<h2>全部记录</h2>'+rows(list)
  }else{
-  html+='<div class="hero">'+games.length+' 款游戏 · '+list.length+' 条记录<b>'+fmt(total(list))+'</b>已合并重叠时段</div><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>仅连接当前站点。断开后仍保留本机档案，待上传 '+Object.keys(state.queue).length+' 条。</p>'+(state.conflict?'<button id="resolve">导出本机冲突记录并采用服务器版本</button>':'')+'<h2>游戏账号</h2><div id="steamLinks"></div><button data-steam="start">登录 Steam</button><h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
+  html+='<div class="hero">'+games.length+' 款游戏 · '+list.length+' 条记录<b>'+fmt(total(list))+'</b>已合并重叠时段</div>'+(localStorage.key?'<h2>游戏账号</h2><div id="steamLinks"></div><button data-steam="start">登录 Steam</button>':'')+'<details><summary>高级设置</summary><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>仅连接当前站点。断开后仍保留本机档案，待上传 '+Object.keys(state.queue).length+' 条。</p>'+(state.conflict?'<button id="resolve">导出本机冲突记录并采用服务器版本</button>':'')+'<h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button></details><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
  }
  main.innerHTML=html
  if(tab===3)showAccounts()
@@ -106,10 +106,10 @@ document.onclick=e=>{
  if(id)edit(state.data[id])
  let data=Object.values(state.data).filter(x=>!x.deleted)
  switch(b.id){
- case 'add': edit({id:crypto.randomUUID(),rev:0,title:detail,device:'手机',platform:'Epic',start:now()-1800,end:now()});break
+ case 'add': edit({id:crypto.randomUUID(),rev:0,title:detail,device:'本机',platform:Object.values(state.data).find(x=>!x.deleted&&x.title===detail)?.platform||'本地',start:now()-1800,end:now()});break
  case 'cancel': modal.close();break
  case 'remove': if(confirm('确认删除该记录？'))change({...editing,deleted:true});break
- case 'connect': if($('#key').value){localStorage.key=$('#key').value;$('#key').value='';sync();showAccounts()}break
+ case 'connect': if($('#key').value){localStorage.key=$('#key').value;$('#key').value='';draw();sync()}break
  case 'stop':delete localStorage.key;$('#sync').textContent='本机';draw();break
  case 'resolve':if(!busy){let k=state.conflict;download(JSON.stringify(state.queue[k]),'conflict.json');delete state.queue[k];delete state.conflict;state.cursor=0;save();draw();sync()}break
  case 'json':download(JSON.stringify(data,null,2),'PlayLog.json');break

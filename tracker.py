@@ -47,12 +47,17 @@ def main():
     url=os.environ['PLAYLOG_URL'].rstrip('/')
     key=os.environ['PLAYLOG_KEY']
     games={os.path.normcase(os.path.realpath(g['exe'])):g for g in json.loads(Path('games.json').read_text(encoding='utf-8-sig')) if g.get('exe','').strip()}
-    db=sqlite3.connect('tracker.db')
+    local=os.getenv('PLAYLOG_LOCAL')=='1'
+    db=sqlite3.connect('local-tracker.db' if local else 'tracker.db')
     db.executescript('create table if not exists active(path text primary key,body text);create table if not exists queue(id text primary key,body text);')
     while True:
         running={os.path.normcase(os.path.realpath(p.info['exe'])) for p in psutil.process_iter(['exe']) if p.info['exe']}
         stopping=bool(os.getenv('PLAYLOG_STOP')) and Path(os.environ['PLAYLOG_STOP']).exists()
         with db: tick(db,games,set() if stopping else running,int(time.time()),os.getenv('PLAYLOG_DEVICE',socket.gethostname()))
+        if local:
+            if stopping:break
+            time.sleep(5)
+            continue
         for uid,body in db.execute('select * from queue limit 20').fetchall():
             try:
                 req=Request(url+'/events',body.encode(),{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
@@ -63,6 +68,8 @@ def main():
             except (OSError,ValueError,KeyError): break
         if stopping: break
         time.sleep(5)
+
+    db.close()
 
 if __name__=='__main__':
     if '--scan' in sys.argv:

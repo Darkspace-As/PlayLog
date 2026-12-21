@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GameShelf: View {
     let entries: [Session]
+    let record: (Session) -> Void
     let open: (Session) -> Void
     @State private var search = ""
     @State private var account = ""
@@ -32,7 +33,7 @@ struct GameShelf: View {
                 }.pickerStyle(.menu)
             }
             if groups.isEmpty {
-                ContentUnavailableView("没有匹配的游戏",systemImage:"square.grid.2x2",description:Text("在电脑上导入游戏库，或在今天页添加游玩记录。"))
+                ContentUnavailableView("没有匹配的游戏",systemImage:"square.grid.2x2",description:Text("在「我的」登录游戏平台，或到「今天」添加记录。"))
             }
             LazyVGrid(columns:[GridItem(.adaptive(minimum:145),spacing:14)],spacing:20) {
                 ForEach(groups.keys.sorted(),id:\.self) { name in
@@ -41,6 +42,18 @@ struct GameShelf: View {
                     let cover = games.compactMap(\.cover).first { $0.hasPrefix("https://") }
                     NavigationLink {
                         List {
+                            Section {
+                                let versions = games.filter { $0.kind == "library" }
+                                if versions.count > 1 {
+                                    Menu("记录游玩") {
+                                        ForEach(versions) { game in
+                                            Button(game.platform+" · "+(game.account ?? "")) { record(game) }
+                                        }
+                                    }
+                                } else if let game = versions.first ?? games.first {
+                                    Button { record(game) } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
+                                }
+                            }
                             Section("PlayLog 记录") {
                                 LabeledContent("累计游玩",value:duration(sessions))
                                 LabeledContent("场次",value:String(sessions.count))

@@ -26,11 +26,15 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
 struct Home: View {
     @State private var selected = Date.now
-    @State private var remember = false
+    @State private var remember = true
     @State private var editing: Session?
 
     @MainActor func submit(_ value: Session) async throws {
-        guard connected, let base = URL(string: host), base.scheme == "https" else { throw SyncProblem.rejected }
+        if !connected {
+            rows = try LocalJournal.save([value])
+            return
+        }
+        guard let base = URL(string: host), base.scheme == "https" else { throw SyncProblem.rejected }
         var request = URLRequest(url: base.appending(path:"events"))
         request.httpMethod = "POST"
         request.setValue("Bearer " + key, forHTTPHeaderField:"Authorization")
@@ -43,17 +47,20 @@ struct Home: View {
         await refresh()
     }
 
-    func createEntry() {
+    func createEntry(_ game: Session? = nil) {
         let end = Int(Date.now.timeIntervalSince1970)
-        editing = Session(id:UUID().uuidString,title:"",platform:"Epic",device:"iPhone",start:end-1800,end:end,rev:0)
+        editing = Session(id:UUID().uuidString,title:game?.title ?? "",platform:game?.platform ?? "本地",device:"iPhone",start:end-1800,end:end,rev:0,account:game?.account,cover:game?.cover)
     }
 
     @AppStorage("host") var host = ""
     @State private var key = ""
     @State private var rows = [Session]()
-    @State private var message = "请输入服务器地址与密钥"
+    @State private var message = "本机档案"
     @State private var busy = false
-    @State private var query = ""
+    func loadLocal() {
+        do { rows = try LocalJournal.read(); message = "本机档案" }
+        catch { rows = []; message = "本机档案暂时无法读取，请稍后重试" }
+    }
     @State private var connected = false
 
     @MainActor func refresh() async {
@@ -75,11 +82,12 @@ struct Home: View {
                 for row in page { data[row.id] = row; cursor = row.rev }
                 if page.count < 500 { break }
             } while true
-            rows = data.values.sorted { $0.start > $1.start }
+            let updated = data.values.sorted { $0.start > $1.start }
             if remember {
                 if !connected { try Archive.remember(host,key) }
-                try Archive.write(host,rows)
+                try Archive.write(host,updated)
             }
+            rows = updated
             connected = true
             message = "已同步 · " + Date.now.formatted(date:.omitted,time:.shortened)
         } catch { message = error.localizedDescription }
@@ -111,17 +119,17 @@ struct Home: View {
                     WeeklySummary(rows:visible,message:message)
                         .listRowBackground(LinearGradient(colors:[Color(red:0.20,green:0.17,blue:0.56),.indigo,Color(red:0.41,green:0.33,blue:0.91)],startPoint:.topLeading,endPoint:.bottomTrailing))
                     if visible.isEmpty {
-                        ContentUnavailableView(connected ? "还没有游玩记录" : "连接个人服务器",systemImage:"gamecontroller",description:Text(connected ? "点右上角加号记录第一次游玩" : "在「我的」填写服务器地址和密钥"))
+                        ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
                     }
                     Section("最近游玩") { history(Array(visible.prefix(8))) }
                 }.navigationTitle("今天")
                 .toolbar {
                     Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
-                        .disabled(!connected || busy)
+                        .disabled(busy && !connected)
                 }.refreshable { await refresh() }
             }.tabItem { Label("今天",systemImage:"sun.max") }
             NavigationStack {
-                GameShelf(entries:rows.filter { $0.deleted != true }) { editing = $0 }
+                GameShelf(entries:rows.filter { $0.deleted != true },record:{ createEntry($0) }) { editing = $0 }
             }.tabItem { Label("游戏库",systemImage:"square.grid.2x2") }
             NavigationStack {
                 List {
@@ -137,18 +145,34 @@ struct Home: View {
             NavigationStack {
                 Form {
                     Section {
-                        if connected, let base = URL(string:host) {
-                            NavigationLink("游戏账号") { Accounts(base:base,key:key,reload:refresh) }
-                        } else { Text("连接个人服务器后可登录游戏平台").foregroundStyle(.secondary) }
+                        NavigationLink {
+                            Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
+                                if connected { await refresh() } else { loadLocal() }
+                            })
+                        } label: { Label("游戏账号",systemImage:"person.2.fill") }
+                        LabeledContent("当前档案",value:connected ? "多端同步" : "本机")
                     }
-                    Section("个人服务器") {
-                        TextField("https://",text:$host).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        SecureField("同步密钥",text:$key)
-                        Toggle("记住连接并缓存档案",isOn:$remember)
-                    }.disabled(connected || busy)
-                    Text(message)
-                    Button(connected ? "刷新" : "连接") { Task { await refresh() } }.disabled(busy)
-                    Button("断开",role:.destructive) { Archive.clear(); connected=false; rows=[]; key=""; message="已断开" }.disabled(busy)
+                    Section {
+                        NavigationLink {
+                            Form {
+                                Section {
+                                    TextField("https://",text:$host).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                    SecureField("同步密钥",text:$key)
+                                    Toggle("记住连接并缓存档案",isOn:$remember)
+                                } header: { Text("多端同步") } footer: {
+                                    Text("连接后显示服务器档案。本机记录单独保留，不自动上传。断开即可切回。")
+                                }.disabled(connected || busy)
+                                Text(message)
+                                Button(connected ? "刷新" : "连接") { Task { await refresh() } }
+                                    .disabled(busy || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
+                                if connected {
+                                    Button("切回本机",role:.destructive) {
+                                        Archive.clear(); connected=false; key=""; loadLocal()
+                                    }.disabled(busy)
+                                }
+                            }.navigationTitle("高级设置")
+                        } label: { Label("高级设置",systemImage:"gearshape") }
+                    }
                     Section("设备与平台") {
                         ForEach(Set(visible.map(\.device)).sorted(),id:\.self) { name in
                             LabeledContent(name,value:duration(visible.filter{$0.device == name}))
@@ -170,7 +194,7 @@ struct Home: View {
                 rows = Archive.read(host)
                 connected = true
                 await refresh()
-            }
+            } else { loadLocal() }
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(25)) } catch { break }
                 if connected { await refresh() }

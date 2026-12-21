@@ -48,8 +48,6 @@ struct EntryEditor: View {
                             }
                         }
                     }
-                    TextField("账号别名",text:text(\.account))
-                    TextField("设备",text:$entry.device)
                     Picker("进度",selection:text(\.status)) {
                         Text("未设置").tag("")
                         ForEach(["在玩","通关","搁置","未玩"],id:\.self) { Text($0).tag($0) }
@@ -65,7 +63,11 @@ struct EntryEditor: View {
                 Section("足迹") {
                     TextField("解锁成就",text:text(\.achievement))
                     TextField("游玩笔记",text:text(\.note),axis:.vertical).lineLimit(3...8)
+                    DisclosureGroup("更多选项") {
+                    TextField("账号别名",text:text(\.account))
+                    TextField("设备",text:$entry.device)
                     TextField("封面 https://",text:text(\.cover)).keyboardType(.URL).textInputAutocapitalization(.never)
+                    }
                 }
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
                 if conflict {
@@ -83,7 +85,7 @@ struct EntryEditor: View {
                 }
             }
             .disabled(saving)
-            .confirmationDialog("删除后会同步到其他设备",isPresented:$deleting,titleVisibility:.visible) {
+            .confirmationDialog("确认删除这条游玩记录？",isPresented:$deleting,titleVisibility:.visible) {
                 Button("删除",role:.destructive) { save(delete:true) }
             }
         }.interactiveDismissDisabled(saving)

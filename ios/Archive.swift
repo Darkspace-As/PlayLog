@@ -43,3 +43,29 @@ enum Archive {
         try? FileManager.default.removeItem(at:url)
     }
 }
+
+// Independent from the disposable server cache, including on disconnect.
+enum LocalJournal {
+    static let url = URL.applicationSupportDirectory.appending(path:"playlog-local.json")
+
+    static func read() throws -> [Session] {
+        do { return try JSONDecoder().decode([Session].self,from:Data(contentsOf:url)) }
+        catch CocoaError.fileReadNoSuchFile { return [] }
+    }
+
+    static func save(_ changes: [Session]) throws -> [Session] {
+        let saved = try read()
+        var index = Dictionary(uniqueKeysWithValues:saved.map { ($0.id,$0) })
+        for var row in changes {
+            let previous = index[row.id]?.rev ?? 0
+            if row.kind != "library" && previous != row.rev { throw SyncProblem.conflict }
+            row.rev = previous + 1
+            if row.deleted == true { index.removeValue(forKey:row.id) }
+            else { index[row.id] = row }
+        }
+        let result = index.values.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start > $1.start }
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(result).write(to:url,options:[.atomic,.completeFileProtection])
+        return result
+    }
+}
