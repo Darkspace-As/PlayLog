@@ -1,7 +1,6 @@
 """Run deterministic source checks; real process/browser checks are explicit opt-ins."""
 import argparse
-from functools import partial
-from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import os
 import subprocess
@@ -16,7 +15,19 @@ def check(args,env=None,timeout=120):
 
 def browser():
     # Serve only static fixture assets, not a production server or private API.
-    host=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(ROOT/'web')))
+    import web_shell
+    class FixtureShell(BaseHTTPRequestHandler):
+        def do_GET(self):
+            result=web_shell.asset(self.path)
+            if result is None:return self.send_error(404)
+            data,mime=result
+            self.send_response(200)
+            self.send_header('Content-Type',mime)
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+    host=ThreadingHTTPServer(('127.0.0.1',0),FixtureShell)
     worker=threading.Thread(target=host.serve_forever,daemon=True)
     worker.start()
     try:
@@ -27,6 +38,7 @@ def browser():
 def main():
     options=argparse.ArgumentParser(description=__doc__)
     options.add_argument('--recorder',action='store_true',help='Linux isolated real process smoke (requires psutil)')
+    options.add_argument('--integration',action='store_true',help='actual HTTP, independent Web VM clients, recorder queue and isolated backup restore')
     options.add_argument('--browser',action='store_true',help='isolated Playwright/Chromium smoke; requires installed browser')
     opts=options.parse_args()
     check([sys.executable,'-m','unittest','discover','-p','test*.py'])
@@ -35,9 +47,12 @@ def main():
     check(['node','stats.test.js'],env={**os.environ,'TZ':'America/New_York'})
     for script in sorted((ROOT/'web').glob('*.js')):check(['node','--check',str(script.relative_to(ROOT))])
     check(['node','--check','web-theme-browser.smoke.js'])
+    check(['node','--check','web-r5-integration.js'])
     print(f'PASS: Python, {len(scripts)} Node scripts, DST, JavaScript syntax',flush=True)
     if opts.recorder:check([sys.executable,'recorder_smoke.py'],timeout=60)
     else:print('SKIP: real process smoke (opt in with --recorder)')
+    if opts.integration:check([sys.executable,'r5_integration.py'],timeout=150)
+    else:print('SKIP: loopback HTTP recovery rehearsal (opt in with --integration)')
     if opts.browser:browser()
     else:print('SKIP: real browser smoke (opt in with --browser)')
     print('Not a release or real-account / multi-device / iOS acceptance.',flush=True)

@@ -327,3 +327,9 @@ iOS 与网页在「今天 → 游玩统计」切换近 7、30、90 个自然日�
 - Web 中 `core.js`、`sync.js`、`personal.js`、`profile.js`、`pages.js` 分担原 app.js，经典脚本顺序保持；壳 v23。服务端 `web_shell.py` 精确静态白名单与 `journal_schema.py` 共享字段/收据；部署需完整更新 compose 和两个新模块，桌面目录也加入 journal_schema.py。
 - Web/桌面确认提交内容后才移除待传场次，异常回执保留；Web 拒绝无效时间输入、个人导入不确认错误计数、损坏附加快照不覆盖原缓存。
 - `python verify_source.py`：112 Python / 24 Node（22 Web）、DST 与语法通过；`--recorder` 隔离 Linux 实进程测试通过。`--browser` 需要能运行 Chromium（本环境缺二进制）。[架构与契约](ARCHITECTURE.md) · [接手与验收](AI_HANDOFF.md)。iOS 未构建、未发布、PR 未合并。
+
+
+### R5 验收进展（2026-12-22）
+
+- PWA v24 通过静态资源精确代次 URL、完整预缓存、缓存优先和更新守卫降低旧新资源不兼容；不要清除站点数据。部署时完整更新同一提交并关闭旧网页后联网重开。旧 worker 和实际 Safari/Chromium 升级尚未通过实测。
+- `python verify_source.py --recorder --integration`：源码回归 + 独立 Linux 进程 + 真实回环 HTTP/SQLite、两独立 Web VM 与桌面待传队列、在线快照/隔离恢复演练。无真实账户数据，不等于真实浏览器或跨设备 TLS 验收。需可用 Chromium 执行 `--browser`；新脚本含离线 PWA 重载用例。[日志](DEVELOPMENT_LOG.md) · [交接](AI_HANDOFF.md) · [验收](RELEASE_CHECKLIST.md)。

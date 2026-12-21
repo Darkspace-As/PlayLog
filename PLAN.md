@@ -294,3 +294,6 @@ P0–P2 约 5–7 周。首轮必须测试同一游戏跨设备重叠、跨午�
 - [x] R3 第一轮：Web core/sync/personal/profile/pages 模块、后端静态白名单和共享事件校验；更新 Compose、加载顺序、PWA v23、[架构/契约](ARCHITECTURE.md)。
 - [x] R4 本轮核心收尾：Web/桌面验证收据再删队列、异常快照隔离、备份回执/时间输入；verify_source.py，112 Python / 24 Node、DST、语法、Linux 实进程通过。
 - [ ] R5：真实浏览器/PWA/混合缓存、账号与 Windows/macOS、iOS/双设备；R3 更深路由及 iOS 分层按实测结果小步处理。Build 与 Release 仍需授权。
+
+
+- [x] R5 隔离 HTTP/SQLite 恢复演练与 v24 壳代次源码：独立 Web VM、记录器待传、真实备份 CLI、恢复 ID/旧设备撤销、旧队列隔离；新增 --integration。真实 PWA/旧代升级/生产副本/真机仍待。

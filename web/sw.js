@@ -1,20 +1,22 @@
 // Offline application shell only. Never cache API responses or private records.
-const CACHE='playlog-shell-v23';
-const FILES=['/','/style.css','/theme.js','/app.js','/core.js','/sync.js','/profile.js','/personal.js','/pages.js','/stats.js','/icons.js','/identity.js','/discover.js','/manifest.webmanifest','/app-icon.svg'];
-self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES))));
+// Install a complete generation; never refresh individual cached files in place.
+const CACHE='playlog-shell-v24';
+const FILES=['/','/style.css?shell=v24','/theme.js?shell=v24','/app.js?shell=v24','/core.js?shell=v24','/sync.js?shell=v24','/profile.js?shell=v24','/personal.js?shell=v24','/pages.js?shell=v24','/stats.js?shell=v24','/icons.js?shell=v24','/identity.js?shell=v24','/discover.js?shell=v24','/manifest.webmanifest?shell=v24','/app-icon.svg?shell=v24'];
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ const root=await fetch('/',{cache:'reload'});
+ if(!root.ok||root.redirected||!(await root.clone().text()).includes('data-shell="v24"'))throw Error('PlayLog shell generation mismatch');
+ const cache=await caches.open(CACHE);
+ await cache.addAll(FILES.slice(1).map(path=>new Request(new URL(path,self.location.origin),{cache:'reload'})));
+ await cache.put('/',root);
+})()));
+// Let the normal waiting lifecycle protect existing pages; no skipWaiting/claim.
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('playlog-shell-')&&k!==CACHE).map(k=>caches.delete(k))))));
 self.addEventListener('fetch',event=>{
  const r=event.request,u=new URL(r.url);
- if(r.method!=='GET'||u.origin!==self.location.origin||u.search||!FILES.includes(u.pathname)||r.headers.has('Authorization'))return;
- const network=fetch(r);
- // Cache refresh is best effort and must not delay or replace a valid response.
- event.waitUntil(network.then(async response=>{
-  if(!response.ok||response.redirected)return;
-  try{const copy=response.clone(),cache=await caches.open(CACHE);await cache.put(r,copy)}catch{}
- }).catch(()=>{}));
- event.respondWith(network.catch(async()=>{
-  // Only the current shell version may satisfy an offline request.
-  try{const cache=await caches.open(CACHE);return await cache.match(r)||Response.error()}
-  catch{return Response.error()}
- }));
+ if(r.method!=='GET'||u.origin!==self.location.origin||!FILES.includes(u.pathname+u.search)||r.headers.has('Authorization'))return;
+ event.respondWith((async()=>{
+  try{const cached=await (await caches.open(CACHE)).match(r);if(cached)return cached}catch{}
+  // Eviction or unavailable storage: try live HTTP, without mixing generations.
+  try{return await fetch(r)}catch{return Response.error()}
+ })());
 });

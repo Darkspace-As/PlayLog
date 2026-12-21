@@ -5,34 +5,40 @@
 
 ## 当前基线与证据
 
-- 私有仓库 Darkspace-As/PlayLog；工作分支 `fix/web-storage-durability`，开放 [PR #1](https://github.com/Darkspace-As/PlayLog/pull/1)，未合并。进入本轮 HEAD `b89499e`，main `ea6b48c`。最新开发版本以本文件所在分支 Git 日志为准。
+- 私有仓库 Darkspace-As/PlayLog；工作分支 `fix/web-storage-durability`，开放 [PR #1](https://github.com/Darkspace-As/PlayLog/pull/1)，未合并。进入本轮 HEAD `b47153d`，main `ea6b48c`。最新开发版本以本文件所在分支 Git 日志为准。
 - 用户确认继续开发剩余既有范围。R2 五栏 Web 源码、R3 小步核心与页面拆分、R4 既有功能可靠性收尾已实施并通过下述回归。新增大功能候选 C01–C06 未逐项确认；iOS Xcode、安装、版本号、发布与 main 合并未授权。
-- 本轮测试：112 Python、24 Node（22 Web）、纽约 DST、Web 语法、独立 Linux 实际进程记录均通过。真实浏览器启动器报 `/usr/lib/chromium/chromium: not found`，未获得 UI 渲染或 PWA/真实 Web Locks 证据。iOS 未在本环境完整检出 Swift 源码或编译；平台真实账号、多设备仍待测试。
+- 本轮测试：112 Python、24 Node（22 Web）、纽约 DST、Web 语法、独立 Linux 实际进程、真实回环 HTTP/SQLite 恢复演练（独立 Web VM 与记录器队列）通过。真实浏览器启动器报 `/usr/lib/chromium/chromium: not found`，未获得 UI 渲染或 PWA/真实 Web Locks 证据。iOS 未在本环境完整检出 Swift 源码或编译；平台真实账号、多设备仍待测试。
 
 ## 阶段进度
 
 | 阶段 | 真实状态 | 本轮与既有成果 |
 |---|---|---|
-| R0 基线审查 | 源码通过 | 89 个已有 Web/Python/测试/文档与远端 blob 一致，开始时确认 HEAD |
+| R0 基线审查 | 源码通过 | 101 个已有 Web/Python/测试/文档与远端 blob 一致，开始时确认 HEAD |
 | R1 数据安全 | 源码与夹具通过；多页面实测待办 | Web Locks、快照比较、存储事件、BFCache、档案身份与历史证明、离线恢复；桌面和 Web 补传只在确认匹配回执后清理 |
 | R2 UI 信息架构 | 五栏 Web 源码及夹具通过；真实视觉待办 | 今天、发现、游戏库/详情、足迹/统计、我的/设置；保留 6 布局、8 配色 |
 | R3 模块化 | Web 核心与页面、服务端小边界、跨端文档完成第一轮 | core/sync/personal/profile/pages.js；journal_schema.py、web_shell.py；仍为经典脚本共享状态，iOS、桌面更深拆分与后端大路由未贸然重写 |
 | R4 既有功能精修 | 本轮确认范围源码/夹具通过；集成实测仍待 | 账号/设备请求隔离、回执与记录校验、个人备份计数、页面状态、统一验证命令；已知平台能力限制不变 |
-| R5 外部验收 | 部分（Linux 实进程），其余受环境和用户许可限制 | Chromium/Safari、PWA、真实账号、Windows/macOS、iOS、多端 HTTPS、真实恢复/升级 |
+| R5 外部验收 | 部分（Linux 实进程、真实回环 HTTP/SQLite 恢复演练），其余受环境和许可限制 | Chromium/Safari、PWA、真实账号、Windows/macOS、iOS、多端 HTTPS、生产副本恢复/升级 |
 | R6 发布评审 | 待 R5 且用户明确授权 | 不改版本、不 Build/签名/安装、不 Release、不合并 main |
 
 ## 下一位 AI 的具体顺序
 
 1. 确认 PR 当前 HEAD、阅读 [ARCHITECTURE.md](ARCHITECTURE.md)、[RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) 和最新 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。不要重复改造已实现的五栏。部署必须包含新 `web_shell.py`、`journal_schema.py` 模块和更新后的 Compose；桌面完整目录必须有 journal_schema.py。
-2. 有可运行真实 Chromium/Safari 时，运行 `python verify_source.py --browser`（隔离回环静态服务器，无账号），完成三宽/六布局、搜索、详情草稿、足迹、我的/设置、真实两页 Web Locks；补充真实 PWA 离线、旧/新缓存混合、BFCache、焦点、缩放、对比度。**无 Web Locks 的 raw 比较 + storage 事件不是原子事务，旧客户端不遵循锁**；不要宣布 P0 已全部解决，也不要清除站点数据。升级时关闭旧页面。个人草稿与一次性设备码不保证刷新/崩溃恢复。旧/新资源混合未实际验收，新增静态加载守卫只能降低不完整启动风险。
+2. 有可运行真实 Chromium/Safari 时，运行 `python verify_source.py --browser`（隔离回环静态服务器，无账号），完成三宽/六布局、搜索、详情草稿、足迹、我的/设置、真实两页 Web Locks、SW 安装/接管/断网补录保留脚本；继续实测旧/新缓存混合、BFCache、焦点、缩放、对比度。**无 Web Locks 的 raw 比较 + storage 事件不是原子事务，旧客户端不遵循锁**；不要宣布 P0 已全部解决，也不要清除站点数据。升级时关闭旧页面。个人草稿与一次性设备码不保证刷新/崩溃恢复。v24 代际 URL 与完整安装已实现，但 v23 旧 worker 不遵守新策略，旧新升级仍未实测。不要清除站点数据；整体部署、关闭旧页面后联网重开。
 3. 在用户授权并提供真实设备/账号和合法测试环境后，从 RELEASE_CHECKLIST.md 的 R5 项逐个核实。Linux 隔离进程仅证明该测试进程检测和本机落盘，不等于真实 Steam/Windows/macOS/多端运行。iOS 后续先完整 checkout，确认 XcodeGen / 工程，再请求明确 Build 许可，不盲改未检出的 Swift 文件。
 4. R3/R4 后续工程工作以实测证据为准：进一步将共享全局依赖显式化、拆后端业务路由和桌面 UI 仅在行为测试覆盖足够时进行；iOS 分层迁移结合 Xcode。禁止整库重写、破坏性迁移或自动新增 C01–C06。真实验收通过后才讨论 R6、版本号与发布。
 
-## 本轮新增边界
+## R5 新增证据和下一步
+
+- `python verify_source.py --integration`：真实本地 API + 临时 SQLite + 两个独立 Web VM + recorder store；断网、回执丢失、去重、成功编辑与 409 保留、真实 backup.py CLI 在线快照/隔离恢复；3 事件 / 2 场次一致、原文件字节未变、旧设备撤销、旧 Web/桌面队列拒绝误传。不是实际浏览器或真实设备，不触及生产。
+- PWA v24：HTML/manifest/所有静态资源版本化；精确白名单仅接受本代请求及旧式无查询路径；SW 完整预缓存后正常激活，缓存优先，无运行时写入；缺失网络降级不混入旧 cache。需在部署时整体替换文件与 Python 注册表，有旧 worker 的浏览器仍待实测。
+- 下一步在可用 Chromium 机器运行 --browser；再 Safari/iOS、实际账号/平台、Win/macOS、跨设备 HTTPS 和生产备份副本演练。真实 UI/PWA/跨端没通过前不进入发布阶段。
+
+## R2–R4 已落实边界
 
 - `web-profile-settings.test.js`：本机/服务器状态、授权所有者/独立设备、发码去重、迟到响应、跨档案 412、确认离开、备份计数、非法时间以及缺模块时禁止启动。设备码仅在当前页面内存/DOM 展示，未保存离开有确认；请求失败可能服务器已签发，刷新列表、撤销未保存连接码而非盲目重复。
 - `web-sync-receipt.test.js`：不完整历史、相同 ID 不同内容的成功响应、有效回执、损坏附加快照；Web 不清待传队列。桌面 `test_recorder_resilience.py` 新增异样回执和并发替换本地队列条目的保留测试；提交 receipt 必须对齐业务字段和 revision，保留历史证明。
-- `web_shell.py` 与 `test_web_shell.py` 对照脚本顺序、Service Worker 缓存清单、静态白名单和 Compose 模块路径；应用壳升级 v23。旧 PWA 混用仍需要实测。
+- `web_shell.py` 与 `test_web_shell.py` 对照脚本顺序、Service Worker 缓存清单、静态白名单和 Compose 模块路径；应用壳已从 v23 升为 v24；参见上面的部署与升级限制。
 - [ARCHITECTURE.md](ARCHITECTURE.md) 记录 Web 各模块、后端/桌面/iOS 边界、HTTP/JSON 字段、安全及时间口径、验收。API、档案数据格式和产品版本不改。
 
 ## 回归入口（仓库根目录）
@@ -40,6 +46,7 @@
 ```sh
 python3 verify_source.py
 python3 verify_source.py --recorder   # Linux，临时目录与测试进程
+python3 verify_source.py --integration # 临时真实 HTTP 与恢复演练
 python3 verify_source.py --browser    # 需要 Playwright 和可用 Chromium；本环境阻塞
 ```
 
@@ -53,7 +60,7 @@ for f in web/*.js; do node --check "$f" || exit; done
 python3 recorder_smoke.py
 ```
 
-真实脚本只允许回环地址、隔离 context，阻止外部请求，当前禁用 Service Worker；PWA/BFCache/混合版本仍需单独测试。支持 CHROMIUM_PATH 指定浏览器。未在真实账号、线上数据库或真实个人记录上试验。
+真实脚本只允许回环地址、隔离 context，阻止外部请求，常规页面/多标签 context 禁用 SW，新增独立允许 SW 的 PWA 测试；真实浏览器未启动，BFCache/混合版本仍需单独验证。支持 CHROMIUM_PATH 指定浏览器。未在真实账号、线上数据库或真实个人记录上试验。
 
 ## 交接纪律
 

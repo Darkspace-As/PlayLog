@@ -1,6 +1,5 @@
 // Optional real-browser smoke (Playwright + system Chromium), testing local UI only.
-// Run against an isolated static server: python -m http.server 8788 --bind 127.0.0.1 --directory web
-// PLAYLOG_TEST_URL=http://127.0.0.1:8788 node web-theme-browser.smoke.js
+// Run: python verify_source.py --browser (isolated exact static shell registry).
 const assert=require('node:assert/strict')
 const {chromium}=require('playwright')
 const origin=new URL(process.env.PLAYLOG_TEST_URL||'http://127.0.0.1:8788').origin
@@ -41,6 +40,34 @@ async function runContention(browser){
   assert.equal(await second.evaluate(()=>localStorage.playlogLocal),saved)
   assert.deepEqual(errors,[])
   console.log('PASS: real two-page Web Locks, empty-state recording and handoff')
+ }finally{await context.close()}
+}
+// Separate context with genuine Service Worker lifecycle and offline reload.
+async function runOfflineShell(browser){
+ const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'allow'})
+ try{
+  await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort())
+  const page=await context.newPage(),errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  await page.goto(origin+'/');await page.locator('#emptyAdd').waitFor()
+  await page.waitForFunction(async()=>!!(await navigator.serviceWorker.getRegistration())?.active)
+  await page.reload();await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+  await page.locator('#emptyAdd').click()
+  await page.locator('dialog input[name="title"]').fill('Offline shell fixture')
+  await page.locator('dialog button.primary').click()
+  await page.locator('.sessionRow').filter({hasText:'Offline shell fixture'}).waitFor()
+  const raw=await page.evaluate(()=>localStorage.playlogLocal)
+  const version=await page.locator('html').getAttribute('data-shell')
+  const entries=await page.evaluate(async version=>(await (await caches.open('playlog-shell-'+version)).keys()).map(r=>new URL(r.url).pathname+new URL(r.url).search),version)
+  assert(entries.includes('/')&&entries.includes('/app.js?shell='+version)&&entries.includes('/style.css?shell='+version))
+  assert(!entries.some(path=>path.startsWith('/events')||path.startsWith('/archive/')))
+  await context.setOffline(true)
+  await page.reload()
+  await page.locator('.sessionRow').filter({hasText:'Offline shell fixture'}).waitFor()
+  assert.equal(await page.evaluate(()=>localStorage.playlogLocal),raw)
+  assert.equal(await page.locator('#add').isEnabled(),true)
+  assert.deepEqual(errors,[])
+  console.log('PASS: real Service Worker install/control, offline shell reload and durable local record')
  }finally{await context.close()}
 }
 async function run(){
@@ -174,6 +201,7 @@ async function run(){
    console.log('PASS: '+width+'px, six layouts, shelf preference, navigation, persistence and record isolation')
   }
   await runContention(browser)
+  await runOfflineShell(browser)
  }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1})

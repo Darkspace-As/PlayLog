@@ -141,3 +141,15 @@
 - R4：同步在删除队列前校验回执 ID、业务字段及新增 revision；桌面 DELETE 限制原始 body，已替换的条目保留。Web 拒绝畸形历史/可选快照和非整数/负时间，个人导入数量回执须与输入一致；备份导出先校验。具体错误/冲突不覆盖原缓存；不改 API、数据库格式、产品版本。账号及设备、里程碑、记录器状态防迟到响应；服务器已经发出的请求不能保证取消，失败须刷新确认。
 - 新增 ARCHITECTURE.md（加载、模块、HTTP/事件契约、时间和身份口径）、verify_source.py（隔离 Python/Node/DST/语法，选配真实 Linux 和 Chromium）；扩充设置/收据/桌面收据、壳与浏览器脚本。实际 112 Python、24 Node（22 Web）、纽约 DST、语法均通过；Linux 独立实进程观测 5 秒并落盘一条完整场次、未包含进程路径。Chromium 启动失败 127（缺 /usr/lib/chromium/chromium），不能声称视觉/PWA/真实 Web Locks 或 Steam 真账户通过。
 - 已更新 AI_HANDOFF、NEXT_WORK_PLAN、UI_SPEC v1.4、README/PLAN/ROADMAP/RELEASE_CHECKLIST。R2 五栏源码完成；R3 第一轮结构拆分、R4 本轮核心收尾完成；iOS 深层改造和后端/桌面深层拆分按测试和环境逐步执行。R5 未完成：真实 Chromium/Safari、实机主题、真实账号、Win/macOS、iOS、跨设备、真实恢复/升级；R6 待授权。无锁后备仍非原子，刷新不保证个人草稿和一次性连接码恢复。不实施未经逐项选择的新候选，不 Build 或 Release，不合并 main。
+
+### 2026-12-22 CST — R5 本地真实 HTTP / 恢复验收启动
+
+- 用户确认继续。PR #1 起始 HEAD b47153d，main ea6b48c；复核 101 个已有 Web/Python/Node/文档及 Compose 文件的 blob，全部与分支一致。真实 Chromium 可执行文件与 Xcode 仍不可用；本轮优先隔离端到端演练和 PWA 壳代际风险，不接触个人数据与线上服务。
+
+### 2026-12-22 CST — R5 壳代际保护与隔离恢复演练
+
+- web/index.html、manifest、web_shell.py、app.js、sw.js：静态壳 v24 以精确 ?shell=v24 资源 URL 和 HTML data-shell 标记统一代次；保留无查询路径兼容，拒绝旧代次别名/任意查询。SW 安装先校验网络 HTML 代次，再完整预缓存资源并写根页；正常 waiting/activate，不强制接管旧页面；缓存优先读取已安装代次，网络降级不写入旧 cache；仅处理同源 GET 白名单且无 Authorization。新入口在不匹配 HTML/脚本版本或缺模块时禁止初始化，原档案数据不变。部署仍需停服务后整体更新同一提交，关闭全部旧页面、联网重新打开；v23 及更旧客户端不受新策略控制，未实际验证旧版升级、淘汰或 Safari。
+- test_web_shell.py / web-sw.test.js：精确 HTTP 路径、脚本顺序、版本化 manifest、完整安装/失败不写根页、旧代次及认证绕过、缓存优先/淘汰/离线失败、旧 HTML + 新入口不触及存储。新增真实浏览器脚本分支：允许 SW 的独立 context 安装/接管、补录、断网重载并比对 localStorage；原三宽/六布局及多页锁仍保留。
+- r5_integration.py + web-r5-integration.js：使用临时 SQLite、回环 HTTP 的真实 API、随机一次性夹具凭据及独立 Node VM Web 客户端（非真实浏览器）与真实 recorder store。桌面首条回执后删除队列；Web A 断网落盘、服务已确认后丢失回执、再次提交不重复；设备 B 读取、同 revision 竞争编辑 409 后仍留本地队列。实际服务 3 个事件 / 2 个场次。在线调用 backup.py 生成新快照、inspect 数量报告不含笔记；停服务生成 restore 候选，同一回环地址启动新档案。验证源/快照文件字节未变、已有文件拒绝覆盖、恢复副本数量一致且身份更换、两旧设备令牌 401；旧 Web 队列自动暂停且原缓存字节不变，明确重新连接后仍隔离；旧桌面队列原样保留，不误传。夹具无个人数据；未演练生产部署或 HTTPS/真设备、真实价格采样。
+- verify_source.py 新增 --integration，--browser 使用精确静态注册表。全量证据与剩余验收请见 AI_HANDOFF、RELEASE_CHECKLIST。Chromium 启动器本轮再次退出 127（/usr/lib/chromium/chromium: not found），PWA 安装/真实离线、页面渲染、多标签真实锁、升级、账号、Windows/macOS、iOS 真机、跨设备 TLS 仍是 R5 未解决门槛；不宣称发布就绪，不改产品版本/UI 方案/main、不 Build/Release、不新增 C01–C06。
+- 本轮最终回归：`python verify_source.py --recorder --integration`：112 Python、24 Node（22 Web）、纽约 DST、Web/冒烟 JS 语法、Linux 独立真实进程（5 秒，无路径泄露）、真实 HTTP 恢复演练全部通过；--browser 未通过启动门槛。计划、架构、README、交接、路线图和发布清单已更新；Git 仅提交当前审阅分支，main 保持 ea6b48c。
