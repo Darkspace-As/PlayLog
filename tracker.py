@@ -1,5 +1,6 @@
 """Run beside your games. Requires psutil."""
-import os,json,time,uuid,sqlite3,socket,sys
+import os,json,time,uuid,sqlite3,socket,sys,threading
+import tracker_store
 from pathlib import Path
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
@@ -100,38 +101,43 @@ def tick(db,games,running,now,device):
 
 def main():
     import psutil
-    url=os.environ['PLAYLOG_URL'].rstrip('/')
-    key=os.environ['PLAYLOG_KEY']
+    url=os.getenv('PLAYLOG_URL','').rstrip('/')
+    key=os.getenv('PLAYLOG_KEY','')
     config=json.loads(Path('games.json').read_text(encoding='utf-8-sig')) if Path('games.json').exists() else []
     auto=os.getenv('PLAYLOG_AUTO_DISCOVER','1')=='1'
     scanned=0
     games=mapping(config)
     local=os.getenv('PLAYLOG_LOCAL')=='1'
-    db=sqlite3.connect('local-tracker.db' if local else 'tracker.db')
-    db.executescript('create table if not exists active(path text primary key,body text);create table if not exists queue(id text primary key,body text);')
-    while True:
-        if auto and (scanned==0 or time.monotonic()-scanned>=300):
-            games=mapping(merge_discovered(config,discover()))
-            scanned=time.monotonic()
-        running=match_processes(games,(p.info['exe'] for p in psutil.process_iter(['exe']) if p.info['exe']))
-        stopping=bool(os.getenv('PLAYLOG_STOP')) and Path(os.environ['PLAYLOG_STOP']).exists()
-        with db: tick(db,games,set() if stopping else running,int(time.time()),os.getenv('PLAYLOG_DEVICE',socket.gethostname()))
-        if local:
-            if stopping:break
+    url=tracker_store.destination(url) if not local else ''
+    path=tracker_store.database(url)
+    if not local and not path.exists() and Path('tracker.db').exists():
+        print('旧 tracker.db 未指定原服务器；请在高级设置确认迁移后再同步。',flush=True)
+    db=tracker_store.open_db(path)
+    device=os.getenv('PLAYLOG_DEVICE',socket.gethostname()).strip()[:120] or '电脑'
+    stop_worker=threading.Event()
+    network=None
+    try:
+        while True:
+            if auto and (scanned==0 or time.monotonic()-scanned>=300):
+                games=mapping(merge_discovered(config,discover()))
+                scanned=time.monotonic()
+            running=match_processes(games,(p.info['exe'] for p in psutil.process_iter(['exe']) if p.info['exe']))
+            stopping=bool(os.getenv('PLAYLOG_STOP')) and Path(os.environ['PLAYLOG_STOP']).exists()
+            with db:
+                stamp=int(time.time())
+                tick(db,games,set() if stopping else running,stamp,device)
+                db.execute('INSERT OR REPLACE INTO tracker_meta VALUES(?,?)',('last_scan',str(stamp)))
+            if not local and network is None:
+                network=threading.Thread(target=tracker_store.worker,args=(path,url,key,device,stop_worker),daemon=True)
+                network.start()
+            if stopping: break
             time.sleep(5)
-            continue
-        for uid,body in db.execute('select * from queue limit 20').fetchall():
-            try:
-                req=Request(url+'/events',body.encode(),{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
-                with urlopen(req,timeout=4) as res:
-                    if json.load(res)['id']==uid:
-                        with db: db.execute('delete from queue where id=?',(uid,))
-            except HTTPError as err: print('Sync failed',uid,err.code)
-            except (OSError,ValueError,KeyError): break
-        if stopping: break
-        time.sleep(5)
-
-    db.close()
+    finally:
+        # Normal or exceptional shutdown: close at last observation, never wall-clock now.
+        with db: tick(db,games,set(),int(time.time()),device)
+        stop_worker.set()
+        if network:network.join(timeout=10)
+        db.close()
 
 if __name__=='__main__':
     if '--scan' in sys.argv:

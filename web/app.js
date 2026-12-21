@@ -7,6 +7,45 @@ const fmt=s=>Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'
 let state=JSON.parse(localStorage.playlog||'{"data":{},"queue":{},"cursor":0}'),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list'
 if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
 const save=()=>localStorage.playlog=JSON.stringify(state)
+let recorderSnapshot=null,recorderReceived=0,recorderFailed=false,recorderLoading=false,recorderKey=''
+function recorderState(device,stamp=Date.now()){
+ if(device.state==='stopped')return 'stopped'
+ const elapsed=(stamp-recorderReceived)/1000
+ if(recorderFailed||elapsed<0||Math.max(0,recorderSnapshot.serverTime-device.lastSeen)+elapsed>recorderSnapshot.expiresAfter)return 'unknown'
+ return device.state
+}
+const recorderLabels={playing:'正在游玩',idle:'等待游戏',stopped:'上次已停止',unknown:'状态未知'}
+function activeRecorderGames(device){
+ return recorderState(device)==='playing'?device.sessions.filter(x=>!state.data[x.id]):[]
+}
+function recorderMarkup(full=false){
+ if(recorderKey!==localStorage.key||!localStorage.key)return ''
+ if(!recorderSnapshot?.devices.length)return recorderFailed?'<p>电脑状态暂不可读取</p>':full?'<p>尚无已连接的电脑记录器。</p>':''
+ const devices=recorderSnapshot.devices
+ const games=devices.flatMap(d=>activeRecorderGames(d).map(g=>({g,d})))
+ if(full)return '<div class="prefBlock">'+devices.map(d=>'<div class="recorderDevice"><strong>'+esc(d.name)+'</strong><span class="recorderState '+recorderState(d)+'">'+esc(recorderLabels[recorderState(d)]||'状态未知')+'</span><small>最后连接 '+esc(local(d.lastSeen).replace('T',' '))+'</small>'+activeRecorderGames(d).map(g=>'<div class="liveGame">'+art(g)+'<div><strong>'+esc(g.title)+'</strong><small>'+esc(g.platform)+'</small></div><em>'+fmt(g.end-g.start)+'</em></div>').join('')+'</div>').join('')+'</div>'
+ return '<div class="prefBlock"><div class="recorderHeading"><h2>'+(games.length?'正在游玩':'电脑记录器')+'</h2><button id="deviceStatus">设备状态 ›</button></div>'+
+ (games.length?games.slice(0,3).map(({g,d})=>'<div class="liveGame">'+art(g)+'<div><strong>'+esc(g.title)+'</strong><small>'+esc(g.platform+' · '+d.name)+'</small></div><em>'+fmt(g.end-g.start)+'</em></div>').join('')+'<small>最近一次采集的时长，游戏结束后计入足迹。</small>':'<small>'+(recorderFailed||devices.some(d=>recorderState(d)==='unknown')?'部分设备状态未知':'暂无正在游玩的游戏')+'</small>')+'</div>'
+}
+function paintRecorder(){
+ const target=$('#liveRecorder')
+ if(target){const markup=recorderMarkup(tab===6);if(target._lastRecorderMarkup!==markup){target.innerHTML=markup;target._lastRecorderMarkup=markup}}
+}
+async function refreshRecorder(){
+ const credential=localStorage.key
+ if(!credential){recorderSnapshot=null;recorderFailed=false;recorderKey='';paintRecorder();return}
+ if(recorderLoading)return
+ if(recorderKey!==credential){recorderSnapshot=null;recorderFailed=false;recorderKey=credential}
+ recorderLoading=true
+ try{
+  const response=await fetch('/presence',{headers:{Authorization:'Bearer '+credential},...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(8000)}:{})})
+  if(!response.ok)throw Error('unavailable')
+  const data=await response.json()
+  if(credential!==localStorage.key)return
+  recorderSnapshot=data;recorderReceived=Date.now();recorderFailed=false
+ }catch{if(credential===localStorage.key)recorderFailed=true}
+ finally{recorderLoading=false;paintRecorder()}
+}
 function change(x){
  state.data[x.id]=state.queue[x.id]=x
  if(state.conflicts)delete state.conflicts[x.id]
@@ -79,11 +118,11 @@ function draw(){
  const identity=gameIdentity(archive,currentGameGroups()),games=identity.groups(archive)
  $('nav').innerHTML=[0,5,1,2,3].map(i=>'<button data-tab="'+i+'" aria-current="'+(tab===i?'page':'false')+'" class="'+(tab===i?'on':'')+'">'+playlogIcon(['today','library','footprint','profile','today','discover'][i])+'<span>'+tabs[i]+'</span></button>').join('')
  let html='<h1>'+tabs[tab]+'</h1>'
- if(tab===5){html='<div id="discoverPage"></div>'}else if(tab===4){html=reportPanel(list,archive)}else if(tab===0){
+ if(tab===6){html='<button data-tab="0">‹ 今天</button><h1>设备状态</h1><div id="liveRecorder">'+recorderMarkup(true)+'</div>'}else if(tab===5){html='<div id="discoverPage"></div>'}else if(tab===4){html=reportPanel(list,archive)}else if(tab===0){
   let d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-6)
   let weeks=Array.from({length:7},()=>{let a=+d/1000,label='日一二三四五六'[d.getDay()];d.setDate(d.getDate()+1);return [label,total(list,a,+d/1000)]})
   let peak=Math.max(1,...weeks.map(x=>x[1]))
-  html+='<div class="hero">近七天 · 今日 '+fmt(weeks[6][1])+'<b>'+fmt(weeks.reduce((s,x)=>s+x[1],0))+'</b><div class="bars">'+weeks.map(([l,v])=>'<span><i style="height:'+(3+65*v/peak)+'px"></i>'+l+'</span>').join('')+'</div></div><button class="row" id="openReport">游玩统计　›</button><h2>最近游玩</h2>'+rows(list.slice(0,6))
+  html+='<div class="hero">近七天 · 今日 '+fmt(weeks[6][1])+'<b>'+fmt(weeks.reduce((s,x)=>s+x[1],0))+'</b><div class="bars">'+weeks.map(([l,v])=>'<span><i style="height:'+(3+65*v/peak)+'px"></i>'+l+'</span>').join('')+'</div></div><div id="liveRecorder">'+recorderMarkup()+'</div><button class="row" id="openReport">游玩统计　›</button><h2>最近游玩</h2>'+rows(list.slice(0,6))
  }else if(tab===1){
   if(detail==='@groups'){
    html=versionGroupPage(archive)
@@ -126,7 +165,7 @@ function draw(){
 
  }
  main.innerHTML=html
- $('nav').hidden=tab===4||(tab===1&&Boolean(detail))||(tab===2&&Boolean(day))||(tab===3&&Boolean(profilePane))
+ $('nav').hidden=tab===6||tab===4||(tab===1&&Boolean(detail))||(tab===2&&Boolean(day))||(tab===3&&Boolean(profilePane))
  if(tab===5)mountDiscover()
  if(tab===3)showAccounts()
  if($('#q'))filter()
@@ -190,6 +229,7 @@ function download(body,name){
 }
 document.onclick=e=>{
  let b=e.target.closest('button');if(!b)return
+ if(b.id==='deviceStatus'){tab=6;draw();scrollTo(0,0);return}
  if(b.id==='openReport'){tab=4;reportGame='';selectedBar=-1;sourceFilter='';draw();scrollTo(0,0)}
  if(b.id==='closeReport'){tab=0;draw()}
  if(b.dataset.span){windowDays=+b.dataset.span;selectedBar=-1;draw()}
@@ -222,7 +262,7 @@ document.onclick=e=>{
  case 'cancel': modal.close();break
  case 'remove': if(confirm('确认删除该记录？'))change({...editing,deleted:true});break
  case 'connect': if(busy)return alert('正在同步，请稍后再连接');if($('#key').value){localStorage.key=$('#key').value;$('#key').value='';draw();sync()}break
- case 'stop':if(busy)return alert('正在同步，请稍后断开');delete localStorage.key;$('#sync').textContent='本机';draw();break
+ case 'stop':if(busy)return alert('正在同步，请稍后断开');delete localStorage.key;recorderSnapshot=null;recorderKey='';$('#sync').textContent='本机';draw();break
  
  case 'json':download(JSON.stringify(data,null,2),'PlayLog.json');break
  case 'csv':{
@@ -241,7 +281,7 @@ editor.onsubmit=e=>{
  change(x)
 }
 if(sessionStorage.steamAttempt&&localStorage.key){tab=3;profilePane='accounts'}
-draw();sync();setInterval(sync,20000);window.ononline=sync
+draw();sync();refreshRecorder();setInterval(sync,20000);setInterval(refreshRecorder,15000);setInterval(paintRecorder,5000);window.ononline=()=>{sync();refreshRecorder()}
 
 document.addEventListener('error',e=>{
  if(e.target instanceof HTMLImageElement){

@@ -1,5 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
-import game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, threading
+import presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +14,7 @@ with sqlite3.connect(DB) as db:
     watchlist.init(db)
     market_monitor.init(db)
     device_access.init(db)
+    presence.init(db)
     db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, id TEXT, body TEXT)")
     db.execute("""CREATE TABLE IF NOT EXISTS linked_steam(
         uid TEXT PRIMARY KEY, generation TEXT, synced INTEGER, attempted INTEGER,
@@ -259,6 +260,7 @@ class API(BaseHTTPRequestHandler):
         if status_match:
             result=steam_login.outcome(status_match[1],self.principal)
             return self.reply(200,result) if result else self.reply(404,{})
+        if self.path=='/presence': return self.reply(200,presence.listing(DB))
         if self.path=='/game-groups': return self.reply(200,game_groups.get(DB))
         if self.path=='/steam/accounts': return self.reply(200,accounts())
         achievement=re.fullmatch(r'/steam/([0-9]{17})/achievements/([1-9][0-9]{0,9})',self.path)
@@ -274,6 +276,14 @@ class API(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized(): return self.reply(401,{})
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
+        if self.path=='/presence':
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=262144: raise ValueError()
+                status=presence.update(DB,self.principal,json.loads(self.rfile.read(n)))
+                return self.reply(status,{})
+            except (ValueError,TypeError,KeyError,UnicodeError):
+                return self.reply(400,{})
         if self.path=='/game-groups':
             try:
                 n=int(self.headers['Content-Length'])

@@ -13,6 +13,7 @@ services:
     volumes:
       - ./server.py:/app/server.py:ro
       - ./game_groups.py:/app/game_groups.py:ro
+      - ./presence.py:/app/presence.py:ro
       - ./steam_login.py:/app/steam_login.py:ro
       - ./steam_achievements.py:/app/steam_achievements.py:ro
       - ./store_catalog.py:/app/store_catalog.py:ro

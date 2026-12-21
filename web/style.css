@@ -72,3 +72,10 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 .shelfList .art{width:108px;height:62px;flex:none}
 .shelfList .row div,.tiles button div{min-width:0}
 .tiles button strong,.shelfList strong{line-height:1.35;overflow-wrap:anywhere}
+
+/* Live observations are distinct from archived playtime. */
+.recorderHeading{display:flex;align-items:center;justify-content:space-between;gap:7px}
+.recorderHeading h2{margin:0}.recorderHeading button{font-size:13px;color:var(--accent);background:transparent}
+.liveGame{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line)}
+.liveGame .art{width:73px;height:43px;flex:none}.liveGame div{min-width:0;flex:1}.liveGame strong{overflow-wrap:anywhere}.liveGame em{font-style:normal;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
+.recorderDevice{padding:12px 0;border-bottom:1px solid var(--line)}.recorderDevice:last-child{border:0}.recorderDevice>small{display:block;margin:5px 0 8px}.recorderState{float:right;color:var(--soft);font-size:13px}.recorderState.playing,.recorderState.idle{color:var(--accent)}

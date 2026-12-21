@@ -108,6 +108,29 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         catch { rows = []; message = "本机档案暂时无法读取，请稍后重试" }
     }
     @State private var connected = false
+    @State private var recorderSnapshot: RecorderSnapshot?
+    @State private var recorderReceived = Date.distantPast
+    @State private var recorderFailed = false
+    @State private var presenceBusy = false
+
+    private func refreshPresence() async {
+        guard connected,!presenceBusy,let base = URL(string:host) else { return }
+        let target = host,credential = key
+        presenceBusy = true
+        defer { presenceBusy = false }
+        do {
+            var req = URLRequest(url:base.appending(path:"presence"),timeoutInterval:8)
+            req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+            let (data,response) = try await URLSession.shared.data(for:req)
+            guard !Task.isCancelled,connected,host == target,key == credential else { return }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            recorderSnapshot = try JSONDecoder().decode(RecorderSnapshot.self,from:data)
+            recorderReceived = .now
+            recorderFailed = false
+        } catch {
+            if !Task.isCancelled,connected,host == target,key == credential { recorderFailed = true }
+        }
+    }
 
     @MainActor func refresh() async {
         guard !busy, let base = URL(string:host),base.scheme == "https",
@@ -220,6 +243,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 List {
                     WeeklySummary(rows:visible,message:message)
                         .listRowBackground(LinearGradient(colors:palette.hero,startPoint:.topLeading,endPoint:.bottomTrailing))
+                    if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
+                        RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
+                                            confirmed:Set(confirmedRows.map(\.id)))
+                    }
                     if connected && !pendingRows.isEmpty {
                         NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
                     }
@@ -234,7 +261,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 .toolbar {
                     Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
                         .disabled(busy && !connected)
-                }.refreshable { await refresh() }
+                }.refreshable { await refresh(); await refreshPresence() }
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.today.label }
             Discover(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.discover.label }
             NavigationStack {
@@ -314,6 +341,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }.environmentObject(versionGroups).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
             EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
+        }
+        .task(id:connected) {
+            if !connected { recorderSnapshot = nil;recorderFailed = false;return }
+            while !Task.isCancelled {
+                await refreshPresence()
+                do { try await Task.sleep(for:.seconds(15)) } catch { break }
+            }
         }
         .task {
             if let saved = Archive.credentials(host) {
