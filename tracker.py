@@ -1,6 +1,7 @@
 """Run beside your games. Requires psutil."""
 import os,json,time,uuid,sqlite3,socket,sys,threading
 import tracker_store
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
@@ -8,6 +9,8 @@ from urllib.error import HTTPError
 def discover():
     from steam import catalog
     yield from catalog()
+    from heroic_library import installed
+    yield from installed()
     root=Path(os.getenv('PROGRAMDATA','C:/ProgramData'))/'Epic/EpicGamesLauncher/Data/Manifests'
     for f in root.glob('*.item'):
         try:
@@ -37,7 +40,7 @@ def mapping(entries):
     for g in entries:
         if g.get('enabled',True) is False:continue
         exe=g.get('exe','').strip()
-        folder=g.get('folder','').strip() if g.get('platform')=='Steam' else ''
+        folder=g.get('folder','').strip() if g.get('platform')=='Steam' or g.get('source')=='heroic' else ''
         if not exe and not folder:continue
         if not g.get('title') or not g.get('platform'):continue
         stable=(g['platform']+':'+str(g['appId'])) if g.get('appId') else normalized(exe or folder)
@@ -48,22 +51,28 @@ def match_processes(games,executables):
     """Directory observations are conservative and local. Do not read process
     environment variables, process arguments or unrelated activity.
     """
-    exact={g['exe']:key for key,g in games.items() if g.get('exe')}
-    candidates=[(g['folder'],key) for key,g in games.items() if not g.get('exe') and g.get('folder') and g['platform']=='Steam']
-    candidates.sort(key=lambda x:len(x[0]),reverse=True)
+    exact={}
+    folders={}
+    for key,g in games.items():
+        if g.get('exe'):exact.setdefault(g['exe'],set()).add(key)
+        if not g.get('exe') and g.get('folder') and (g['platform']=='Steam' or g.get('source')=='heroic'):
+            folders.setdefault(g['folder'],set()).add(key)
+    candidates=sorted(folders.items(),key=lambda x:len(x[0]),reverse=True)
     result=set()
     for path in executables:
         if not path:continue
         path=normalized(path)
         if path in exact:
-            result.add(exact[path]);continue
+            if len(exact[path])==1:result.update(exact[path])
+            continue
         name=Path(path).name.lower()
         # Don't count common crash handlers, setup/install tools or launchers.
         if any(word in name for word in ('crashreport','crashpad','unins','setup','redist','launcher','cefsubprocess','webhelper','unitycrashhandler','anticheat')):continue
-        for folder,key in candidates:
+        for folder,keys in candidates:
             try:
                 if path!=folder and os.path.commonpath([path,folder])==folder:
-                    result.add(key);break
+                    if len(keys)==1:result.update(keys)
+                    break
             except ValueError:continue
     return result
 
@@ -78,14 +87,63 @@ def merge_discovered(config,detected):
         else:
             prior=ids[ident]
             if not prior.get('exe') and g.get('exe'):prior['exe']=g['exe']
-            if g.get('folder'):prior['folder']=g['folder']
+            if g.get('folder'):
+                prior['folder']=g['folder']
+                if g.get('source')=='heroic':prior['source']='heroic'
     return result
 
-def tick(db,games,running,now,device):
+class RecorderBusy(RuntimeError):
+    pass
+
+@contextmanager
+def recorder_lock(path=None):
+    """One recorder per installation, including multiple archive destinations.
+    OS releases the lock if the recorder crashes; never delete a locked file.
+    """
+    path=Path(path) if path is not None else Path('recorder.lock')
+    with path.open('a+b') as f:
+        f.seek(0,os.SEEK_END)
+        if f.tell()==0:
+            f.write(b'0')
+            f.flush()
+        f.seek(0)
+        try:
+            if os.name=='nt':
+                import msvcrt
+                msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as e:
+            raise RecorderBusy('记录器已运行，请先停止原记录器。') from e
+        try:yield
+        finally:
+            f.seek(0)
+            if os.name=='nt':msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+            else:fcntl.flock(f.fileno(),fcntl.LOCK_UN)
+
+def recover_active(db):
+    """A restart is a new observation, even if it occurs within 45 seconds."""
+    for path,body in db.execute('select path,body from active').fetchall():
+        item=json.loads(body)
+        item['note']='记录器重新启动，按最后心跳结束'
+        encoded=json.dumps(item)
+        existing=db.execute('select body from queue where id=?',(item['id'],)).fetchone()
+        if existing and json.loads(existing[0])!=item:raise ValueError('conflicting unfinished session')
+        db.execute('insert or ignore into queue values(?,?)',(item['id'],encoded))
+        db.execute('delete from active where path=?',(path,))
+
+def interrupted_sample(previous,current):
+    """Detect suspension or a wall clock adjustment independent of network activity."""
+    if previous is None:return False
+    wall,mono=current[0]-previous[0],current[1]-previous[1]
+    return not 0<=wall<=45 or not 0<=mono<=45 or abs(wall-mono)>5
+
+def tick(db,games,running,now,device,interrupted=False):
     for path,body in db.execute('select path,body from active').fetchall():
         x=json.loads(body)
-        if path not in running or not 0<=now-x['end']<=45:
-            if now-x['end']>45: x['note']='休眠或中断，按最后心跳结束'
+        if interrupted or path not in running or not 0<=now-x['end']<=45:
+            if interrupted or not 0<=now-x['end']<=45: x['note']='休眠、时钟变化或中断，按最后心跳结束'
             db.execute('insert into queue values(?,?)',(x['id'],json.dumps(x)))
             db.execute('delete from active where path=?',(path,))
     for path in games.keys() & running:
@@ -100,6 +158,10 @@ def tick(db,games,running,now,device):
         db.execute('insert or replace into active values(?,?)',(path,json.dumps(x)))
 
 def main():
+    with recorder_lock():
+        run_recorder()
+
+def run_recorder():
     import psutil
     url=os.getenv('PLAYLOG_URL','').rstrip('/')
     key=os.getenv('PLAYLOG_KEY','')
@@ -122,9 +184,11 @@ def main():
     if not local and not path.exists() and Path('tracker.db').exists():
         print('旧 tracker.db 未指定原服务器；请在高级设置确认迁移后再同步。',flush=True)
     db=tracker_store.open_db(path)
+    with db:recover_active(db)
     device=os.getenv('PLAYLOG_DEVICE',socket.gethostname()).strip()[:120] or '电脑'
     stop_worker=threading.Event()
     network=None
+    previous_sample=None
     try:
         while True:
             if auto and (scanned==0 or time.monotonic()-scanned>=300):
@@ -133,8 +197,10 @@ def main():
             running=match_processes(games,(p.info['exe'] for p in psutil.process_iter(['exe']) if p.info['exe']))
             stopping=bool(os.getenv('PLAYLOG_STOP')) and Path(os.environ['PLAYLOG_STOP']).exists()
             with db:
-                stamp=int(time.time())
-                tick(db,games,set() if stopping else running,stamp,device)
+                sample=(time.time(),time.monotonic())
+                stamp=int(sample[0])
+                tick(db,games,set() if stopping else running,stamp,device,interrupted_sample(previous_sample,sample))
+                previous_sample=sample
                 db.execute('INSERT OR REPLACE INTO tracker_meta VALUES(?,?)',('last_scan',str(stamp)))
             if not local and network is None:
                 network=threading.Thread(target=tracker_store.worker,args=(path,url,key,device,stop_worker),kwargs={'archive':archive},daemon=True)
@@ -155,4 +221,8 @@ if __name__=='__main__':
             json.dump(list(discover()),f,indent=2,ensure_ascii=False)
         print('Review candidates.json and copy selected games to games.json')
     elif '--discover' in sys.argv: print(json.dumps(list(discover()),indent=2))
-    else: main()
+    else:
+        try:main()
+        except RecorderBusy as e:
+            print(str(e),file=sys.stderr)
+            sys.exit(2)

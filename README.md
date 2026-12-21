@@ -202,3 +202,11 @@ iOS 与网页在「今天 → 游玩统计」切换近 7、30、90 个自然日�
 - 首次连接和刷新可选读取 [GetPlayerSummaries](https://partner.steamgames.com/doc/webapi/ISteamUser#GetPlayerSummaries) 提供的公开昵称和 Steam 图像地址，校验返回 SteamID 与图片主机；失败不阻塞连接或同步，解绑删除昵称与头像快照。
 - Epic/GOG 新档案自动分配未使用的别名，更新既有档案不再要求重新填写别名；本机库显示可更新账号条目。网页读取要求稳定商品标识和完整分页，异常不写库。由于还没有确认通用账户授权和稳定账号身份，暂不持久化网页会话，也不声称后台自动同步。
 - 仍未进行真实账号登录、iOS 编译或安装验证。登录 Steam 所需的服务端 HTTPS / API Key 是部署前置条件，不作为玩家的日常操作。Amazon Games 仍为电脑 Heroic 缓存桥接，而非原生登录。
+
+
+## 0.1 · 核心收尾与下一阶段
+
+- 记录器每次启动结算上次未结束场次（按最后心跳），用采样的单调时钟和墙上时钟识别中断/时钟跳变；同一工作目录禁止并发启动两个记录器。并发游戏分开记录，共用相同执行路径或安装目录且无法辨别时不猜测归属。
+- 读取 Heroic 相同本机档案中的已安装游戏元数据和安装目录，包括 Epic/GOG/Amazon；只匹配已知商品 ID 与存在的安装目录/可执行程序，路径不上传。支持空游戏列表先启动记录器并定期扫描。Wine/Proton 进程、真实 Heroic 缓存格式与多版本路径仍需实测。不是 Amazon 原生授权或历史时长导入。
+- Steam 在已成功读取游戏库且近两周时长缺失时，尝试 [GetRecentlyPlayedGames](https://partner.steamgames.com/doc/webapi/IPlayerService#GetRecentlyPlayedGames) 仅补入明确返回的已有 AppID 数据；不覆盖有效值，不将缺席当 0，不注入游戏或虚构场次。
+- 0.1 核心源码大体收尾，按用户要求开启 0.2 调研选型；真实授权、跨端、真机以及发行验收仍未完成。功能选择清单见 [OPEN_SOURCE_REVIEW.md](OPEN_SOURCE_REVIEW.md)，候选未批准前不开始实现，不 Build/Release。

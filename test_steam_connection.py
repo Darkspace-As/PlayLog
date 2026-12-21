@@ -14,6 +14,8 @@ class SteamConnection(unittest.TestCase):
     profile={'name':'Test Player','avatar':'https://avatars.steamstatic.com/example.jpg'}
     raw=[dict(title='One',platform='Steam',appId='92171',minutes=60)]
     def setUp(self):
+        recent=patch.object(steam_login,"steam_recent",return_value={})
+        recent.start();self.addCleanup(recent.stop)
         with sqlite3.connect(server.DB) as c:
             for table in ('linked_steam','steam_profiles','steam_activity'):
                 c.execute('delete from '+table)
@@ -77,3 +79,19 @@ class SteamConnection(unittest.TestCase):
                     profile=steam_profile(self.uid,'test')
                     self.assertEqual(profile['avatar'],avatar if avatar==self.profile['avatar'] else '')
                 self.assertEqual(urlsplit(request.call_args.args[0]).hostname,'api.steampowered.com')
+
+    def test_recent_is_optional_and_only_enriches_owned_games(self):
+        rows=[dict(title='A',platform='Steam',appId='11',minutes=50,steamRecentMinutes=None),
+              dict(title='B',platform='Steam',appId='12',minutes=60,steamRecentMinutes=0),
+              dict(title='C',platform='Steam',appId='13',minutes=70)]
+        with patch.object(steam_login,'steam_games',return_value=rows),patch.object(steam_login,'steam_recent',return_value={'11':23,'12':40,'99':10}),patch.object(steam_login,'steam_profile',return_value=None):
+            result=steam_login.read_account(self.uid)['games']
+        self.assertEqual({r['appId']:r.get('steamRecentMinutes') for r in result},{'11':23,'12':0,'13':None})
+        from library_sync import steam_recent
+        body={'response':{'total_count':2,'games':[{'appid':11,'playtime_2weeks':23},{'appid':12,'playtime_2weeks':False}]}}
+        with patch.object(library_sync,'urlopen',return_value=io.BytesIO(json.dumps(body).encode())) as request:
+            self.assertEqual(steam_recent(self.uid,'test'),{'11':23})
+            self.assertEqual(urlsplit(request.call_args.args[0]).hostname,'api.steampowered.com')
+        body['response']['total_count']=3
+        with patch.object(library_sync,'urlopen',return_value=io.BytesIO(json.dumps(body).encode())):
+            with self.assertRaises(ValueError):steam_recent(self.uid,'test')

@@ -12,3 +12,5 @@ local-library.json
 local-library.tmp
 
 tracker-*.archive*
+
+recorder.lock

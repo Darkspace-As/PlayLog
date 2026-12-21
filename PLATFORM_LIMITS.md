@@ -46,3 +46,10 @@
 - Steam OpenID 只验证账号身份，库访问还受 Web API 权限和用户隐私约束。首次库读取失败时建立账号连接但不假报 0 款；后续同步失败保留最近成功记录。公开昵称/头像来自 [ISteamUser.GetPlayerSummaries](https://partner.steamgames.com/doc/webapi/ISteamUser#GetPlayerSummaries)，匹配 SteamID、限制头像主机，显示失败不影响库同步。没有启用新的第三方私有权限。
 - Epic/GOG 网页读取需要页面端真实、稳定的商品 ID 和完整分页；商品身份缺失或分页异常拒绝整批提交。订单与玩家真正拥有的游戏并不总是等价，仍保留用户确认。由于没有稳定的官方账户身份/刷新授权，暂不自动跨会话重用网页登录 Cookie，以避免切错账号时污染档案。更新已有档案与添加新账号必须分开。Amazon 尚无确认的官方全库接口。
 - 真机、真实账户、跨端部署验证仍未通过。0.1 仍处于开发和待真实验收阶段，不启动 Build/Release。
+
+
+## 6. 自动记录与真实数据补齐
+
+- Heroic/Nile 的本机安装清单只作为识别游戏平台游戏进程的辅助；以同一档案的游戏库映射商品 ID。模拟 Epic/GOG/Amazon 结构通过，真实客户版本、Wine/Proton 进程对应、native/兼容层及同商品多安装目录尚未实测。安装路径不上传；未确认路径则不猜测。没有因此增加任何平台原生账户授权或历史时长能力。
+- Steam 官方 [GetRecentlyPlayedGames](https://partner.steamgames.com/doc/webapi/IPlayerService#GetRecentlyPlayedGames) 可以查询近期运行游戏；PlayLog 只在成功读取拥有库之后补入明确响应的相同 AppID 近两周分钟数，遇到无权限/分页或异常仍保持未知；未拿到的历史不倒推、不做零值替代。
+- 按用户要求 0.1 源码收尾后开始 0.2 调研/选型；真实账号、设备、服务与发布验收仍是阻塞项，详见 ROADMAP 和 OPEN_SOURCE_REVIEW。

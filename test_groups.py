@@ -53,7 +53,7 @@ class LoginHTTPTests(unittest.TestCase):
             uid='76561198000000009'
             fields.update(state=start['attempt'])
             fields.update({'openid.mode':'id_res','openid.identity':'https://steamcommunity.com/openid/id/'+uid,'openid.claimed_id':'https://steamcommunity.com/openid/id/'+uid,'openid.op_endpoint':server.steam_login.OP,'openid.signed':'op_endpoint,identity,claimed_id,response_nonce,return_to,assoc_handle'})
-            with patch.object(server.steam_login,'urlopen') as verify,patch.object(server.steam_login,'steam_games',return_value=[dict(title='Game',platform='Steam',appId='40',minutes=50)]):
+            with patch.object(server.steam_login,'steam_profile',return_value=None),patch.object(server.steam_login,'steam_recent',return_value={}),patch.object(server.steam_login,'urlopen') as verify,patch.object(server.steam_login,'steam_games',return_value=[dict(title='Game',platform='Steam',appId='40',minutes=50)]):
                 verify.return_value.__enter__.return_value.read.return_value=b'is_valid:true\n'
                 result=urlopen(url+'/steam/return?'+urlencode(fields))
                 self.assertIn('Steam 连接成功',result.read().decode())

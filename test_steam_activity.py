@@ -13,6 +13,8 @@ class SteamActivity(unittest.TestCase):
     raw=[dict(title='Played',platform='Steam',appId='441001',minutes=600,steamRecentMinutes=90,steamLastPlayed=1700000000),
          dict(title='Unreported',platform='Steam',appId='441002',minutes=0,steamRecentMinutes=None,steamLastPlayed=None)]
     def setUp(self):
+        recent=patch.object(server.steam_login,"steam_recent",return_value={})
+        recent.start();self.addCleanup(recent.stop)
         profile=patch.object(server.steam_login,"steam_profile",return_value=None)
         profile.start();self.addCleanup(profile.stop)
         with sqlite3.connect(server.DB) as c:

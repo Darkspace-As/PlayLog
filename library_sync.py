@@ -39,6 +39,32 @@ def steam_games(user,key):
                            steamLastPlayed=number(g.get('rtime_last_played'),min(4102444800,int(time.time())+300),1)))
     return result
 
+def steam_recent(user,key):
+    """Return only explicitly reported recent playtime; absence is not zero."""
+    if not re.fullmatch('[0-9]{17}',user) or not key:raise ValueError()
+    args=urlencode(dict(key=key,input_json=json.dumps(dict(steamid=int(user),count=0),separators=(',',':'))))
+    with urlopen('https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v1/?'+args,timeout=8) as response:
+        body=response.read(4*1024*1024+1)
+    if len(body)>4*1024*1024:raise ValueError()
+    envelope=json.loads(body)
+    root=envelope.get('response') if isinstance(envelope,dict) else None
+    if not isinstance(root,dict):raise ValueError()
+    games=root.get('games')
+    count=root.get('total_count')
+    if count==0 and type(count) is int and games in (None,[]):return {}
+    if not isinstance(games,list) or len(games)>20000:raise ValueError()
+    if count is not None and (type(count) is not int or count!=len(games)):raise ValueError()
+    result={}
+    seen=set()
+    for game in games:
+        if not isinstance(game,dict):raise ValueError()
+        app=game.get('appid')
+        if type(app) is not int or not 1<=app<=4294967295 or app in seen:raise ValueError()
+        seen.add(app)
+        minutes=game.get('playtime_2weeks')
+        if type(minutes) is int and 0<=minutes<=20160:result[str(app)]=minutes
+    return result
+
 def steam_profile(user,key):
     """Optional public profile from Steam; never a prerequisite for library sync."""
     if not re.fullmatch('[0-9]{17}',user) or not key: raise ValueError()

@@ -391,7 +391,7 @@ struct Accounts: View {
             }
             Section("其他平台") {
                 LabeledContent("Amazon Games",value:"电脑端 Heroic 游戏库")
-                Text("在电脑记录器的「游戏账号」同步后，Amazon 游戏会出现在本机或同步档案。").font(.caption).foregroundStyle(.secondary)
+                Text("在电脑端 Heroic 登录并同步游戏库后，游戏会出现在档案中。记录器可尝试识别已安装游戏并自动记录后续游玩。").font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Xbox / PSN",value:"暂不支持直接登录")
             }
             if !message.isEmpty { Text(message) }

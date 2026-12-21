@@ -27,3 +27,41 @@ class HeroicTests(unittest.TestCase):
             root=Path(folder);(root/'store_cache').mkdir()
             (root/'store_cache/gog_library.json').write_text('broken')
             self.assertEqual(catalog([root]),[])
+
+    def test_installed_game_mapping_and_local_only_paths(self):
+        from heroic_library import installed
+        from tracker import mapping,match_processes
+        with tempfile.TemporaryDirectory() as directory:
+            base=Path(directory);root=base/'profile';game=base/'games'/'Amazon'
+            for folder in (root/'store_cache',root/'nile_config/nile',root/'legendaryConfig/legendary',game):
+                folder.mkdir(parents=True,exist_ok=True)
+            (game/'game.exe').touch()
+            (root/'nile_config/nile/library.json').write_text(json.dumps([{'id':'amazon-1','product':{'title':'Amazon Game'},'token':'secret'}]))
+            (root/'nile_config/nile/installed.json').write_text(json.dumps([{'id':'amazon-1','path':str(game)},{'id':'unknown','path':str(game)},{'id':'amazon-1','path':'/'}]))
+            rows=list(installed([root]))
+            self.assertEqual(len(rows),1)
+            self.assertEqual(rows[0]['appId'],'amazon-1')
+            self.assertEqual(match_processes(mapping(rows),[str(game/'game.exe')]),{'Amazon Games:amazon-1'})
+            self.assertFalse(match_processes(mapping(rows),[str(game/'crashreporter.exe')]))
+            self.assertNotIn(str(game),json.dumps(catalog([root])))
+
+    def test_epic_gog_installed_identity_and_paths(self):
+        from heroic_library import installed
+        from tracker import mapping,match_processes,merge_discovered
+        with tempfile.TemporaryDirectory() as directory:
+            base=Path(directory);root=base/'profile';epic=base/'games'/'Epic';gog=base/'games'/'GOG'
+            for folder in (root/'store_cache',root/'legendaryConfig/legendary',root/'gog_store',epic,gog):
+                folder.mkdir(parents=True,exist_ok=True)
+            (epic/'epic.exe').touch();(gog/'gog.exe').touch()
+            (root/'store_cache/legendary_library.json').write_text(json.dumps({'games':[{'app_name':'epic-runner','catalog_item_id':'epic-catalog','title':'Epic Game'}]}))
+            (root/'store_cache/gog_library.json').write_text(json.dumps({'games':[{'app_name':'123','title':'GOG Game'}]}))
+            (root/'legendaryConfig/legendary/installed.json').write_text(json.dumps({'epic-runner':{'app_name':'epic-runner','install_path':str(epic),'executable':'epic.exe'}}))
+            (root/'gog_store/installed.json').write_text(json.dumps({'installed':[{'appName':'123','install_path':str(gog)}]}))
+            rows=list(installed([root]))
+            self.assertEqual({g['appId'] for g in rows},{'epic-catalog','123'})
+            self.assertEqual(match_processes(mapping(rows),[str(epic/'epic.exe'),str(gog/'gog.exe')]),{'Epic:epic-catalog','GOG:123'})
+            previous=[dict(title='GOG Game',platform='GOG',appId='123',enabled=False)]
+            self.assertNotIn('GOG:123',mapping(merge_discovered(previous,rows)))
+            doc={'installed':[{'appName':'123','install_path':str(gog),'executable':'../Epic/epic.exe'}]}
+            (root/'gog_store/installed.json').write_text(json.dumps(doc))
+            self.assertNotIn('GOG', [g['platform'] for g in installed([root])])

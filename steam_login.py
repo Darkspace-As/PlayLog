@@ -2,7 +2,7 @@
 import os,re,secrets,time,threading
 from urllib.parse import urlencode,urlsplit,parse_qsl
 from urllib.request import urlopen
-from library_sync import steam_games,steam_profile,records
+from library_sync import steam_games,steam_profile,steam_recent,records
 
 OP='https://steamcommunity.com/openid/login'
 NS='http://specs.openid.net/auth/2.0'
@@ -85,7 +85,18 @@ def read_account(uid):
     if key:
         try:
             candidate=records(steam_games(uid,key),uid)
-            if candidate and all(x['platform']=='Steam' and x['account']==uid for x in candidate):batch=candidate
+            if candidate and all(x['platform']=='Steam' and x['account']==uid for x in candidate):
+                batch=candidate
+                if any(x.get('appId') and x.get('steamRecentMinutes') is None for x in batch):
+                    try:
+                        recent=steam_recent(uid,key)
+                        for row in batch:
+                            app=row.get('appId')
+                            # Owned library is the authoritative set; never add unknown games.
+                            if row.get('steamRecentMinutes') is None and app in recent:
+                                row['steamRecentMinutes']=recent[app]
+                    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                        pass
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
             pass
         try:

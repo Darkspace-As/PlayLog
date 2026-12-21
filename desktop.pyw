@@ -281,8 +281,7 @@ def start():
         try:tracker_store.destination(url.get())
         except ValueError:return status.set('请检查服务器地址。')
     games[:]=merge_discovered(games,discover())
-    ready=[g for g in games if g.get('enabled',True) and ((g.get('exe') and Path(g['exe']).is_file()) or (g.get('platform')=='Steam' and g.get('folder') and Path(g['folder']).is_dir()))]
-    if not ready:return status.set('未找到已安装游戏。可以在高级设置选择特殊游戏程序。')
+    # Keep listening even before a supported game is installed; rescan automatically.
     archive=None
     if not local:
         try:
@@ -305,7 +304,7 @@ def start():
 def poll():
     global proc
     if proc and proc.poll() is not None:
-        status.set('记录器已停止' if proc.returncode==0 else '启动失败，请检查配置和 psutil 依赖')
+        status.set('记录器已停止' if proc.returncode==0 else '已有记录器运行，请先停止原记录器。' if proc.returncode==2 else '启动失败，请检查配置和 psutil 依赖')
         proc=None
     if proc and proc.poll() is None:
         try:
