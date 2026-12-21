@@ -199,6 +199,31 @@ async function run(){
     await widget('reset').click()
     await widget('save').click()
     assert.equal(await page.locator('.sessionRow').count(),3)
+    if(layout==='arena'){
+     await widget('edit').click()
+     for(const id of ['next','memories','month','market','continue'])await widget('add','builtin.'+id).click()
+     await widget('save').click()
+     await noOverflow(width+' extra widgets')
+     await page.locator('#quickPanel summary').click()
+     await page.locator('[data-recap="template"]').first().click()
+     await page.locator('[data-recap="again"]').first().click()
+     assert.equal(await page.locator('dialog [name="note"]').inputValue(),'')
+     await page.locator('#cancel').click()
+     await widget('edit').click();await widget('reset').click();await widget('save').click()
+     await page.locator('[data-tab="7"]').click()
+     await page.locator('#yearExport summary').click()
+     const image=page.locator('#yearPreview svg')
+     assert(!/山脊远行|星海旅途|静夜回声|浏览器测试/.test(await image.textContent()))
+     await noOverflow(width+' annual preview')
+     for(const kind of ['svg','png']){
+      const wait=page.waitForEvent('download')
+      await page.locator('[data-recap="'+kind+'"]').click()
+      const downloaded=await wait
+      assert(downloaded.suggestedFilename().endsWith('.'+kind))
+      assert.equal(await downloaded.failure(),null)
+     }
+     await page.locator('main [data-tab="0"]').click()
+    }
     if(layout==='studio'&&width>=1000)assert.equal(await page.locator('nav').evaluate(n=>getComputedStyle(n).flexDirection),'column')
     await nav(1)
     assert.equal(await page.locator('.tiles').count(),['journal','cinema'].includes(layout)?1:0)

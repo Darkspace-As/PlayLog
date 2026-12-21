@@ -58,7 +58,16 @@ async function sync(){
    const r=await archiveFetch('/events',{method:'POST',headers:{...headers,...proofHeaders(state.proof)},body:JSON.stringify(x)},signal)
    if(!current())return
    if(await failedGuard(r))return
-   if(r.status===409||r.status===400){commitState({...state,conflicts:{...state.conflicts,[x.id]:r.status}});continue}
+   if(r.status===409||r.status===400){
+    if(r.status===409&&typeof conflictViews!=='undefined'&&typeof r.json==='function'){
+     let remote
+     try{remote=await r.json()}catch{}
+     if(!current())return
+     if(checkedServerEvent(remote)&&remote.id===x.id)conflictViews.set(x.id,{scope:activeArchive,row:x,remote})
+    }
+    if(state.queue[x.id]!==x)continue
+    dirty=true
+    commitState({...state,conflicts:{...state.conflicts,[x.id]:r.status}});continue}
    if(!r.ok)throw r
    const y=await r.json()
    if(!current())return

@@ -446,7 +446,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     WeeklySummary(rows:visible,message:message)
                         .listRowBackground(Rectangle().fill(layout.heroSurface(palette)))
                     if let toolScope {
-                        ToolShelf(scope:toolScope,rows:visible,home:true).id(toolScope)
+                        ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
                     }
                     if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
                         RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
@@ -458,6 +458,19 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     NavigationLink {
                         PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
                     } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
+                    if let toolScope {
+                        NavigationLink {
+                            PlayRecaps(rows:rows.filter { $0.deleted != true },record:{createEntry($0)}).id(toolScope)
+                        } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
+                        if let last = visible.first(where: { $0.countsAsPlay }) {
+                            Button("继续上一次 · "+last.title) {
+                                var seed = last
+                                let aliases = Set(rows.filter { $0.deleted != true && PersonalIdentity($0) == PersonalIdentity(last) }.compactMap(\.account))
+                                if aliases.count > 1 { seed.account = nil }
+                                createEntry(seed)
+                            }
+                        }
+                    }
                     NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
                     if visible.isEmpty {
                         ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
@@ -520,7 +533,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
                         if let toolScope {
                             NavigationLink {
-                                ToolShelf(scope:toolScope,rows:visible,home:false).id(toolScope)
+                                ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:false).id(toolScope)
                             } label: { Label("小程序",systemImage:"square.grid.2x2") }
                         } else { Text("小程序已暂停，请先确认档案连接。") }
                         NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }

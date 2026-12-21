@@ -300,3 +300,9 @@ button[data-mini="open"]{font-size:1.1rem;font-weight:700}
 button[data-tool]{max-width:100%;min-height:44px;white-space:normal}
 [data-tool="install"],[data-tool="grant"]{background:var(--accent);color:var(--paper)}
 [data-tool="open"]{display:block;font-size:1.1rem;font-weight:700}
+#yearPreview svg{display:block;width:100%;max-width:460px;height:auto;margin:16px auto}
+#yearExport input[type=checkbox]{width:auto}
+#yearExport label{display:flex;gap:10px;align-items:center}
+#runs,#nextGames,.homeCard p{overflow-wrap:anywhere}
+#runs small,.homeCard p small{display:block;margin-top:5px}
+button[data-recap]{min-height:44px;max-width:100%;white-space:normal;margin:3px}

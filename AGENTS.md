@@ -1,6 +1,6 @@
 # PlayLog 开发协作说明 / Agent guide
 
-> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。Web 已接入文件与公开 GitHub 链接导入。M6 已加入共用样例和 iOS 原生源码，Swift 编译、真实网络、浏览器与真机验收待完成。原发布门槛保留。
+> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。M7 已接入待玩、回忆、月报、年卡及快捷补录等功能。M6、M7 验收见 [验证记录](M7_ACCEPTANCE.md)。浏览器、iOS 编译与真机、真实公网及玩家任务仍待验证。
 
 > 长期调研与规划见下方。先看 [未来规划](FUTURE_PLAN.md) 和 [开源依据](OPEN_SOURCE_RESEARCH.md)，区分提案和已实施能力。
 

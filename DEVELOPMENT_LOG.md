@@ -205,3 +205,11 @@
 - Web 壳 v29 与 server.py CSP 同步更新。支持公开 GitHub 文件页和 Raw 直链，保留文件导入。无凭据，拒绝重定向，12 秒超时，流式上限 8192 字节，旧请求取消及代次保护。两种来源共用预览与更新授权。
 - M6 新增共享清单、链接与跨日样例，Swift Foundation 契约入口，SwiftUI 管理页与首页固定、文件和链接导入。复用原有自然日合并算法，iOS 工程清单已更新，产品版本未改。
 - python verify_source.py --integration --performance 通过 114 Python、28 Node、纽约 DST、语法、回环 HTTP 与万场模拟。七天汇总中位数 8.86 ms，仅 CPU 样例。链接响应由模拟提供，未实测公网下载。--swift-contract 缺 swift CLI，--browser 缺 Chromium 实体，iOS 尚未编译及真机验收。README、手册、任务及接手文档已同步。
+
+## 2026-12-22 · M6 验收准备和 M7 功能收尾
+
+- 核对 PR #1 开放，分支 fix/web-storage-durability 基线 2ca7cd8，main ea6b48c。按组件计划推进待玩、回忆、价格、年度卡与补录等扩展。优先复用既有游戏身份和统计口径。
+- Web 壳 v30 新增 recaps.js。五个可选卡片、固定补录模板、多账号与重叠保护、周目和目标、待玩与收藏推荐、那年今天、月度回顾、地区价格与发售、匿名年度卡 PNG/SVG 与内置布局包。409 校验服务器响应后本页对照，保留原队列。只新增 library.backlog 一项授权。新增 dashboard.json。
+- iOS 新增 Recaps.swift，接入待玩、回顾、周目、倒计时、年度卡与待玩清单授权。工程文件清单验证通过，未实际编译或装机。
+- 万场十卡编辑脚本重绘 P95 最初 297.4 ms，改为同档案、同日、同状态下复用草稿统计，复测 8.8 ms，最终完整回归 14.3 ms。非实机延迟。
+- python verify_source.py --integration --performance --recorder 通过 114 Python、29 Node、DST、语法、Linux 实际进程和 HTTP（含双方 409 内容）。四个示例清单及 JavaScriptCoreGTK 模拟视图通过。--browser 缺 Chromium 实体，Swift CLI、Xcode、实际联网与玩家任务仍待验收。详见 M7_ACCEPTANCE.md。0.4 未升版，未合并 main 或发布。

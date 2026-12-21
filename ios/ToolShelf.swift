@@ -45,9 +45,10 @@ private final class ManifestTransport: NSObject, URLSessionTaskDelegate {
 private struct ToolNumbers: View {
     let app: ToolManifest
     let minutes, active: Int
+    let backlog: Int?
     var body: some View {
         ForEach(app.cards, id: \.metric) { card in
-            LabeledContent(card.label, value: card.metric == "week.minutes" ? "\(minutes) 分钟" : "\(active) 天")
+            LabeledContent(card.label, value: card.metric == "library.backlog" ? (backlog.map { String($0)+" 款" } ?? "暂无数据") : card.metric == "week.minutes" ? "\(minutes) 分钟" : "\(active) 天")
                 .monospacedDigit()
         }
     }
@@ -56,6 +57,8 @@ private struct ToolNumbers: View {
 @MainActor struct ToolShelf: View {
     let rows: [Session]
     let home: Bool
+    @EnvironmentObject private var personal: PlayerJournalModel
+    @EnvironmentObject private var groups: GameGroupsModel
     @AppStorage private var bytes: Data
     @State private var calendarDay = Date()
     @State private var link = ""
@@ -128,7 +131,7 @@ private struct ToolNumbers: View {
             Section("安装预览 · 示例数据") {
                 Text(item.source).font(.caption)
                 Text("\(item.app.name) · \(item.app.id) · v\(item.app.version)")
-                ToolNumbers(app: item.app, minutes: 285, active: 4)
+                ToolNumbers(app: item.app, minutes: 285, active: 4, backlog: 12)
                 if let old = db.entries.first(where: { $0.id == item.app.id }) {
                     Text("原版 v\(old.app.version) · \(old.app.permissionText)")
                     if !Set(item.app.permissions).isSubset(of: old.app.permissions) {
@@ -159,12 +162,15 @@ private struct ToolNumbers: View {
 
     @ViewBuilder private func tools(_ db: ToolRegistry, now: Date) -> some View {
         let entries = db.entries.filter { !home || ($0.pinned && $0.ready) }
-        let days = entries.contains(where: { $0.ready }) ? daily(rows, count: 7, ending: now) : []
+        let grants = Set(entries.filter { $0.ready }.flatMap { $0.grant })
+        let backlog: Int? = grants.contains("library.backlog") && personal.hasProfileSnapshot
+            ? NextPlay.picks(rows,profiles:personal.profiles,identity:GameIdentity(rows,links:groups.snapshot.groups)).filter { $0.waiting }.count : nil
+        let days = grants.contains(where: { $0.hasPrefix("week.") }) ? daily(rows, count: 7, ending: now) : []
         ForEach(entries) { row in
             Section(row.app.name) {
                 if row.ready {
                     ToolNumbers(app: row.app, minutes: days.reduce(0) { $0 + $1.seconds } / 60,
-                                active: days.filter { $0.seconds > 0 }.count)
+                                active: days.filter { $0.seconds > 0 }.count, backlog: row.grant.contains("library.backlog") ? backlog : nil)
                 }
                 if !home {
                     Text("\(row.id) · v\(row.app.version)").font(.caption)

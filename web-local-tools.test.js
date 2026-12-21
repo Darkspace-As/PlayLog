@@ -32,7 +32,7 @@ async function test(){
  act('sample');assert.equal(run('example.id'),'mygames.weekend')
  assert.deepEqual(JSON.parse(run('JSON.stringify(example)')),JSON.parse(read('miniapps/examples/footprint.json')))
  for(const bad of ['{',' '.repeat(8193),{...sample,id:'builtin.fake'},{...sample,script:'bad'},
-  {...sample,cards:[{label:'bad',metric:'unknown'}]},JSON.parse(read('miniapps/examples/backlog.json'))]){
+  {...sample,cards:[{label:'bad',metric:'unknown'}]}]){
   await preview(bad);assert.match(alerts.pop(),/无法预览/);assert.equal(store[key],undefined)
  }
  process.env.TZ='America/New_York'

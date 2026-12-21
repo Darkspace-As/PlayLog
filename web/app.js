@@ -1,8 +1,8 @@
 const $=s=>document.querySelector(s),main=$('main'),editor=$('#editor'),modal=$('dialog')
-if((document.currentScript&&(typeof PlayLogLab!=='object'||typeof localToolsPage!=='function'||typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v29'||!document.currentScript.src.endsWith('/app.js?shell=v29')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
+if((document.currentScript&&(typeof handleRecap!=='function'||typeof PlayLogLab!=='object'||typeof localToolsPage!=='function'||typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v30'||!document.currentScript.src.endsWith('/app.js?shell=v30')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
 const tabs=['今天','游戏库','足迹','我的','游玩统计','发现']
 let homeDraft=null,homeDrag=null
-let activeArchive=''
+let activeArchive='',editingScope=''
 let state=blankArchive(),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=typeof layoutShelfGrid==='function'?layoutShelfGrid():localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,historyMismatch=false,legacyUnverified=false,steamActivityError=false
 const save=()=>commitState(state)
 function selectArchive(id){
@@ -16,7 +16,7 @@ function selectArchive(id){
  if(!same&&localStorage[key]!==targetRaw){pauseWriter();throw new ArchiveConcurrencyError()}
  if(id)localStorage.playlogActiveArchive=id
  else delete localStorage.playlogActiveArchive
- if(!same){homeDraft=null;if(typeof clearToolView==='function')clearToolView()}
+ if(!same){homeDraft=null;if(typeof resetRecaps==='function')resetRecaps();if(typeof clearToolView==='function')clearToolView()}
  connectionEpoch++;clearSteamAttempt();activeArchive=id;if(!same){state=next;writerRawKey=key;writerRaw=targetRaw}
  groupSelected.clear();groupQuery='';detail='';day='';query='';shelfMessage='';bundleMessage='';progressFilter='';collectionFilter='';personalChoice='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
  if(typeof resetFootprint==='function')resetFootprint()
@@ -215,7 +215,7 @@ function mergeSelected(){
 }
 function filterGroups(){document.querySelectorAll('[data-group-search]').forEach(b=>b.hidden=!b.dataset.groupSearch.toLowerCase().includes(groupQuery.toLowerCase()))}
 function edit(x){
- editing=x
+ editing=x;editingScope=activeArchive
  for(let k of ['title','device','platform','account','note','cover','achievement','status','start','end'])
   editor.elements[k].value=['start','end'].includes(k)?local(x[k]):x[k]||(k==='status'?'在玩':'')
  $('#remove').hidden=!state.data[x.id];modal.showModal()
@@ -232,6 +232,7 @@ document.onclick=e=>{
   if(b.id==='resetCorruptArchive')recoverCorruptArchive()
   return
  }
+ if(b.dataset.recap){handleRecap(b.dataset.recap,b.dataset.ref);return}
  if(b.dataset.tool){handleTool(b.dataset.tool,b.dataset.toolId);return}
  if(b.dataset.mini){handleMini(b.dataset.mini);return}
  if(b.dataset.widget){editHome(b.dataset.widget,b.dataset.card);return}
@@ -292,7 +293,7 @@ document.onclick=e=>{
  if(b.id==='footprintToday'){anchor=new Date();draw();return}
  if(b.dataset.period){period=period==='year'?'month':'year';draw()}
  if(b.dataset.move){anchor=new Date(anchor.getFullYear(),anchor.getMonth()+Number(b.dataset.move)*(period==='year'?12:1),1);draw()}
- if(b.dataset.date){day=b.dataset.date;draw();scrollTo(0,0)}
+ if(b.dataset.date){if(tab===0){tab=2;resetFootprint();anchor=new Date(b.dataset.date+'T00:00:00')}day=b.dataset.date;draw();scrollTo(0,0)}
  if(b.id==='backStats'){day='';draw()}
  if(id)edit(state.data[id])
  const pending=b.dataset.copyPending||b.dataset.discardPending
@@ -326,13 +327,18 @@ document.onclick=e=>{
  }}
 }
 document.oninput=e=>{if(e.target.id==='footprintQuery')footprintDraft=e.target.value;if(e.target.id==='groupQuery'){groupQuery=e.target.value;filterGroups()}if(e.target.id==='q'){query=e.target.value;filter()}}
-document.onchange=e=>{if(e.target.id==='toolFile'){previewTool(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='footprintPlatform'){footprintPlatform=e.target.value;draw();return}if(e.target.id==='importPersonal'){transferBundle(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='progressFilter'){progressFilter=e.target.value;draw()}if(e.target.id==='collectionFilter'){collectionFilter=e.target.value;draw()}if(e.target.id==='personalChoice'){const form=$('#personalForm');if(!allowPersonalLeave()){if(form)e.target.value=form.dataset.key;return}personalChoice=e.target.value;draw();const section=$('#personalDetails');if(section)section.open=true}if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'&&e.target.value){day=e.target.value;anchor=new Date(day+'T00:00:00');draw()}}
+document.onchange=e=>{
+ if(e.target.id==='shareTitle'){$('#yearPreview').innerHTML=currentImage();return}
+ if(e.target.id==='layoutFile'){loadLayout(e.target.files?.[0]);e.target.value='';return}
+ if(e.target.id==='toolFile'){previewTool(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='footprintPlatform'){footprintPlatform=e.target.value;draw();return}if(e.target.id==='importPersonal'){transferBundle(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='progressFilter'){progressFilter=e.target.value;draw()}if(e.target.id==='collectionFilter'){collectionFilter=e.target.value;draw()}if(e.target.id==='personalChoice'){const form=$('#personalForm');if(!allowPersonalLeave()){if(form)e.target.value=form.dataset.key;return}personalChoice=e.target.value;draw();const section=$('#personalDetails');if(section)section.open=true}if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'&&e.target.value){day=e.target.value;anchor=new Date(day+'T00:00:00');draw()}}
 editor.onsubmit=e=>{
  e.preventDefault()
+ if(editingScope!==activeArchive)return alert('当前档案已变更，请重新打开记录。')
  let x={...editing,...Object.fromEntries(new FormData(editor))}
  for(let k of ['start','end'])x[k]=Date.parse(x[k])/1000
  if(x.title!==editing.title||x.platform!==editing.platform)delete x.appId
  if(!validSessionDraft(x))return alert('检查名称、平台、设备及起止时间')
+ if(Object.values(state.data).some(r=>r.id!==x.id&&playable(r)&&r.start<x.end&&r.end>x.start)&&!confirm('与已有场次重叠。汇总时重叠只计一次，仍要保存吗？'))return
  change(x)
 }
 function validSessionDraft(x){return ['title','platform','device'].every(k=>bounded(x[k],2000,true))&&['account','note','status','cover','achievement'].every(k=>bounded(x[k]??'',2000))&&Number.isSafeInteger(x.start)&&Number.isSafeInteger(x.end)&&x.start>=0&&x.end>=x.start&&x.end<=now()+300}

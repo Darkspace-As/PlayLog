@@ -404,6 +404,11 @@ private struct GameProfile: View {
                     let identities=Dictionary((game.versions+game.sessions).map{(PersonalIdentity($0),$0)},uniquingKeysWith:{first,_ in first})
                     ForEach(identities.values.sorted{$0.platform == $1.platform ? $0.id<$1.id : $0.platform<$1.platform},id:\.id) {row in
                         let profile=personal.profile(PersonalIdentity(row))
+                        if base == nil || (archive != nil && proof != nil) {
+                            NavigationLink("周目与目标 · "+row.platform) {
+                                RunJournal(scope:archive ?? "local",row:row)
+                            }
+                        }
                         NavigationLink {
                             PersonalProfileEditor(row:row,profile:profile)
                         } label: {

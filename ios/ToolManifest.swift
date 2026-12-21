@@ -5,7 +5,7 @@ enum ToolFailure: String, LocalizedError {
     case unavailable = "无法读取公开文件，请检查链接或改用文件导入。"
     case tooLarge = "清单最多 8192 字节。"
     case invalid = "请检查 API 1 清单、字段、版本和 ID。"
-    case unsupported = "仅支持七天总分钟数和活跃天数。"
+    case unsupported = "仅支持七天总分钟数、活跃天数与待玩数量。"
     case oldVersion = "已安装相同或更新版本。"
     case changed = "设置已更改，请重新预览。"
     var errorDescription: String? { rawValue }
@@ -20,7 +20,7 @@ struct ToolManifest: Codable, Identifiable, Equatable {
     let cards: [Card]
     var permissions: [String] { cards.map(\.metric).sorted() }
     var permissionText: String {
-        permissions.map { $0 == "week.minutes" ? "七天总分钟数" : "七天活跃天数" }.joined(separator: "、")
+        permissions.map { $0 == "library.backlog" ? "待玩数量" : $0 == "week.minutes" ? "七天总分钟数" : "七天活跃天数" }.joined(separator: "、")
     }
     static func parse(_ data: Data) throws -> Self {
         guard data.count <= 8192 else { throw ToolFailure.tooLarge }
@@ -49,7 +49,7 @@ struct ToolManifest: Codable, Identifiable, Equatable {
               id.range(of: #"\A[a-z][a-z0-9-]{0,23}\.[a-z][a-z0-9-]{0,23}\z"#, options: .regularExpression) != nil,
               (1...3).contains(cards.count), Set(permissions).count == cards.count,
               cards.allSatisfy({ label($0.label) }) else { throw ToolFailure.invalid }
-        guard Set(permissions).isSubset(of: ["week.minutes","week.activeDays"]) else { throw ToolFailure.unsupported }
+        guard Set(permissions).isSubset(of: ["week.minutes","week.activeDays","library.backlog"]) else { throw ToolFailure.unsupported }
     }
 
     static func githubURL(_ input: String) throws -> URL {

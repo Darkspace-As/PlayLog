@@ -64,7 +64,7 @@ function footprintPanel(list,context=list,day=''){
  const g=footprintAll?filtered:filtered.filter(x=>sessionTouches(x,a,b))
  const platforms=[...new Set(list.map(x=>x.platform).filter(Boolean))].sort()
  if(footprintPlatform&&!platforms.includes(footprintPlatform))platforms.push(footprintPlatform)
- return '<h1>足迹</h1><form id="footprintSearchForm" class="footprintSearch"><input id="footprintQuery" type="search" maxlength="120" aria-label="搜索游戏、设备或平台" placeholder="搜索游戏、设备或平台" value="'+esc(footprintDraft)+'"><button type="submit">搜索</button></form><div class="footprintTools"><select id="footprintPlatform" aria-label="足迹平台"><option value="">全部平台</option>'+platforms.map(p=>'<option value="'+esc(p)+'" '+(footprintPlatform===p?'selected':'')+'>'+esc(p)+'</option>').join('')+'</select>'+clear+'</div>'+
+ return '<h1>足迹</h1>'+(typeof memoryPanel==='function'?memoryPanel(filtered):'')+'<form id="footprintSearchForm" class="footprintSearch"><input id="footprintQuery" type="search" maxlength="120" aria-label="搜索游戏、设备或平台" placeholder="搜索游戏、设备或平台" value="'+esc(footprintDraft)+'"><button type="submit">搜索</button></form><div class="footprintTools"><select id="footprintPlatform" aria-label="足迹平台"><option value="">全部平台</option>'+platforms.map(p=>'<option value="'+esc(p)+'" '+(footprintPlatform===p?'selected':'')+'>'+esc(p)+'</option>').join('')+'</select>'+clear+'</div>'+
  analytics(filtered,context)+'<div class="sectionHeading"><h2>游玩记录</h2><small role="status">'+g.length+' 场</small></div><div class="footprintScope"><button data-footprint-scope="period" aria-pressed="'+!footprintAll+'">当前'+(period==='year'?'年份':'月份')+'</button><button data-footprint-scope="all" aria-pressed="'+footprintAll+'">全部记录</button></div>'+(!footprintAll?'<small>与上方日历期间一致；列表保留完整场次。</small>':'<small>跨全部日期；上方日历仍仅统计当前期间。</small>')+results(g)
 }
 function report(rows,year,month,identityRows=rows){
@@ -91,7 +91,7 @@ function analytics(list,context=list){
   const level=seconds?Math.min(4,Math.ceil(seconds/3600)):0
   return '<button data-date="'+date+'" aria-label="'+date+' '+fmt(seconds)+'" title="'+date+' '+fmt(seconds)+'" '+(date===now?'aria-current="date" ':'')+'class="level'+level+'">'+(m===null?'':day.getDate())+'</button>'
  }).join('')
- return '<section class="period"><button data-move="-1" aria-label="上一期">‹</button><b>'+label+'</b><button data-move="1" aria-label="下一期">›</button><button data-period="toggle">'+(m===null?'按月':'按年')+'</button><button id="footprintToday">回到今天</button></section>'+
+ return (m!==null&&typeof monthPanel==='function'?monthPanel(list,anchor,r):'')+'<section class="period"><button data-move="-1" aria-label="上一期">‹</button><b>'+label+'</b><button data-move="1" aria-label="下一期">›</button><button data-period="toggle">'+(m===null?'按月':'按年')+'</button><button id="footprintToday">回到今天</button></section>'+
  '<h2>'+fmt(r.seconds)+' · '+r.active+' 天活跃</h2><div class="heat '+(m===null?'year':'month')+'">'+
  (m===null?'':'一二三四五六日'.split('').map(v=>'<small class="weekday">'+v+'</small>').join(''))+'<i></i>'.repeat(m===null?0:(r.days[0].day.getDay()+6)%7)+cells+'</div><small>颜色越深，记录越久 · 重叠只计一次 · 点按查看当日足迹</small>'+
  (r.ranking.length?'<h2>游戏排行</h2>'+r.ranking.map(x=>'<button class="row" data-game="'+esc(x.id)+'"><div>'+esc(x.title)+'<small>'+esc(x.platform)+'</small>'+'</div><em>'+fmt(x.seconds)+'</em></button>').join(''):'')

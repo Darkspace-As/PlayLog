@@ -66,7 +66,7 @@ private struct UsageBar: Identifiable {
     var label: String { id.formatted(.dateTime.month(.twoDigits).day(.twoDigits)) }
 }
 
-private func shortTime(_ seconds: Int) -> String {
+func shortTime(_ seconds: Int) -> String {
     if seconds > 0 && seconds < 60 { return "不足 1 分" }
     return "\(seconds/3600) 小时 \(seconds%3600/60) 分"
 }
@@ -236,6 +236,7 @@ struct AnnualPlayReport: View {
                     }
                 }.frame(height:110,alignment:.bottom)
             } footer: {Text("只统计实际记录，重叠时间只计一次。未记录的历史不从平台累计时长倒推。")}
+            AnnualCard(year:year,active:active,games:groups.count,months:months).id(year)
             Section("年度游戏排行") {
                 ForEach(Array(ranking.prefix(15).map { $0.key }),id:\.self) {key in
                     let items=groups[key] ?? []

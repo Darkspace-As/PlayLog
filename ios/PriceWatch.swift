@@ -266,7 +266,7 @@ struct PriceWatchPanel: View {
                 }
             }
             if let row,!compact {
-                if row.comingSoon == true { Label("即将发行 · "+(row.release ?? "日期待定"),systemImage:"calendar").font(.caption).foregroundStyle(accent) }
+                if row.comingSoon == true { Label("即将发行 · "+releaseCountdown(row.release),systemImage:"calendar").font(.caption).foregroundStyle(accent) }
                 HStack {
                     VStack(alignment:.leading,spacing:4) {
                         Text(row.price?.label ?? "—").font(.title3.bold())
@@ -355,7 +355,7 @@ struct PriceWatchShelf: View {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(row.name).font(.subheadline.bold()).lineLimit(2)
                                     Text((SteamStore.regions[row.region] ?? row.region)+(row.failed != 0 ? " · 报价未更新" : "")).font(.caption).foregroundStyle(.secondary)
-                                    if row.comingSoon == true { Text("即将发行 · "+(row.release ?? "日期待定")).font(.caption).foregroundStyle(.secondary) }
+                                    if row.comingSoon == true { Text("即将发行 · "+releaseCountdown(row.release)).font(.caption).foregroundStyle(.secondary) }
                                     Text(row.price?.label ?? "价格未提供").font(.subheadline.bold()).foregroundStyle(.teal)
                                 }
                                 Spacer()

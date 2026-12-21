@@ -16,7 +16,7 @@
 | `pages.js` | 今天、游戏库、游戏详情、版本管理和共享场次行 | 渲染基于当前状态，不自行写入档案 |
 | `app.js` | 应用入口、当前档案状态、导航、表单、记录器状态、跨模块协调 | 仍有共享全局状态，未引入大型框架或 ESM；未来迁移逐步注入依赖 |
 
-经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → manifest-api → local-tools → miniapps → profile → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。当前壳 v29。HTML 标记与静态 URL 的精确 `?shell=v29` 代次、manifest 图标、应用入口守卫及 SW 清单统一。SW 先确认网络根页代次再预缓存完整资源，正常 waiting/activate；激活后缓存优先，不逐文件更新，缓存缺失可尝试网络但不得写回旧代次。API、授权头、其他查询及外域不进入缓存。无查询静态路径兼容旧客户端。所有静态资源改动必须在同一提交更新 web_shell.py、index.html、manifest、app.js、sw.js 的代次与测试；部署应停服务后整体替换，不混部署中间文件。v23 及更旧 worker 无法追溯改变其策略，必须关闭旧页联网升级，真实混合部署仍待验收。
+经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → manifest-api → local-tools → miniapps → profile → recaps → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。当前壳 v30。HTML 标记与静态 URL 的精确 `?shell=v30` 代次、manifest 图标、应用入口守卫及 SW 清单统一。SW 先确认网络根页代次再预缓存完整资源，正常 waiting/activate；激活后缓存优先，不逐文件更新，缓存缺失可尝试网络但不得写回旧代次。API、授权头、其他查询及外域不进入缓存。无查询静态路径兼容旧客户端。所有静态资源改动必须在同一提交更新 web_shell.py、index.html、manifest、app.js、sw.js 的代次与测试；部署应停服务后整体替换，不混部署中间文件。v23 及更旧 worker 无法追溯改变其策略，必须关闭旧页联网升级，真实混合部署仍待验收。
 
 ## 服务端 / 桌面 / iOS
 
@@ -82,3 +82,11 @@ playlogInstalled:<archiveId 或 local> 保存 schema 1 及 entries，每项为 a
 Web 仅在用户点击时将公开文件页规范化为 raw.githubusercontent.com 的 HTTPS 地址。浏览器直接下载，不代理到 PlayLog 服务，不发送凭据或引用页，禁用重定向和缓存。服务端 CSP 的 connect-src 允许本站和该 Raw 域。12 秒超时，逐块检查 8192 字节上限。切页、切档或再次选择时取消旧请求并检查代次。来源仅用于预览，后续更新要再次导入。
 
 iOS 的 ToolManifest 与 ToolRegistry 校验 API 1 及授权，ToolShelf 通过文件选择器或独立临时 URLSession 读取。按本机或已确认 archiveId 存入独立 AppStorage，安装、授权、固定不跨端同步。档案异常隐藏入口和卡片。PlayDays 从 Insights 抽出自然日合并逻辑，统计和小程序复用。miniapps/contract.json 同时供 Web 与 Foundation 测试使用。iOS 目前为待验收源码。
+
+### M7 记录、回顾与分享
+
+web/recaps.js 借用现有 gameIdentity 与个人档案判断待玩。按作品分组后，任一版本的进度为未玩或收藏夹含完整标签「待玩」即计一款。普通收藏且未通关或放弃仅作备选。library.backlog 单独授权，返回非负整数或缺失。没有新增服务器表或后台请求。
+
+Web 快捷模板只保存当前浏览器与档案下的记录 ID。playlogRuns 按档案、平台和商品或手动名称保存每轮的起止时间、目标与提示。iOS 周目和小程序同样只存本机。以上设置不随业务同步、个人备份或布局包迁移。同步 409 只在当前页面保留经校验的服务器快照，原队列仍由 commitState 管理。回顾按本地自然日裁剪，交叉时段只计一次。发行倒计时只解析明确的年月日。
+
+布局导出只允许十个内置 ID、顺序、显隐和尺寸，导入在草稿预览后保存，保留小程序位置项并排在导入项之后。草稿每次普通 draw 都重建视图，只有同档案、同一 state 引用、日期和连接代次时才复用编辑快照。授权和实时状态每次单独判断。年报卡在本机生成，不请求封面或上传素材。

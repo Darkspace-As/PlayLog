@@ -6,7 +6,7 @@ const base=new URL(process.env.PLAYLOG_TEST_URL)
 assert(base.protocol==='http:'&&base.hostname==='127.0.0.1'&&base.pathname==='/')
 const config=JSON.parse(fs.readFileSync(process.env.PLAYLOG_FIXTURE_CONFIG,'utf8'))
 const allowed=new Set(['/archive/info','/events','/game-groups','/steam/activity','/personal/profiles','/personal/shelves','/presence'])
-const sources=['icons','identity','stats','discover','core','sync','personal','profile','pages','app'].map(f=>fs.readFileSync(__dirname+'/web/'+f+'.js','utf8'))
+const sources=['icons','identity','stats','discover','core','sync','personal','profile','recaps','pages','app'].map(f=>fs.readFileSync(__dirname+'/web/'+f+'.js','utf8'))
 function client(storage={}){
  const main={innerHTML:''},nav={innerHTML:'',hidden:false},editor={},syncLabel={}
  const calls=[],control={offline:false,loseReceipt:false}
@@ -59,12 +59,14 @@ async function first(){
  a.control.offline=b.control.offline=false
  await a.sync();assert(!a.pending('r5-web'))
  await b.sync();assert(b.pending('r5-web'));assert.equal(b.run('state.conflicts["r5-web"]'),409)
+ const comparison=b.run('comparePending("r5-web",409)')
+ assert.match(comparison,/Fixture A edit/);assert.match(comparison,/Fixture B edit/)
  assert.equal(b.row('r5-web').title,'Fixture B edit')
  assert.equal(a.row('r5-web').title,'Fixture A edit')
  a.control.offline=true;a.queue(row('r5-web-pending','Fixture pending restore'));await a.sync()
  fs.writeFileSync(config.storage,JSON.stringify(a.storage),{mode:0o600,flag:'wx'})
  assert(a.pending('r5-web-pending'))
- console.log('PASS: independent owner/device clients, actual HTTP, offline queue, lost receipt retry, 409 conflict retention')
+ console.log('PASS: independent owner/device clients, actual HTTP, offline queue, lost receipt retry, 409 comparison and conflict retention')
 }
 async function restored(){
  const storage=JSON.parse(fs.readFileSync(config.storage,'utf8')),oldKey='playlogRemote:'+config.archive,raw=storage[oldKey]

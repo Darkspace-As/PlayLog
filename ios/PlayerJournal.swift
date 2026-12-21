@@ -97,6 +97,9 @@ struct CachedAchievement: Decodable, Identifiable {
     private var secret = ""
     private var archive: String?
     private var proof: Archive.Proof?
+    var hasProfileSnapshot: Bool {
+        base == nil || UserDefaults.standard.data(forKey:"playlog.personal.v2."+scope) != nil
+    }
     private var scope = "local"
     private var generation = UUID()
     private var configured = false

@@ -75,7 +75,9 @@ def main():
     else:print('SKIP: real process smoke (opt in with --recorder)')
     if opts.integration:check([sys.executable,'r5_integration.py'],timeout=150)
     else:print('SKIP: loopback HTTP recovery rehearsal (opt in with --integration)')
-    if opts.performance:check(['node','web-stats-benchmark.js'],env={**os.environ,'TZ':'UTC'})
+    if opts.performance:
+        check(['node','web-stats-benchmark.js'],env={**os.environ,'TZ':'UTC'})
+        check(['node','web-recaps.test.js','--performance'],env={**os.environ,'TZ':'UTC'})
     else:print('SKIP: synthetic CPU benchmark (--performance)')
     if opts.swift_contract:
         swift=shutil.which('swift')

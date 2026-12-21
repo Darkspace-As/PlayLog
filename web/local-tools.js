@@ -1,5 +1,5 @@
 // API 1 files are data. No author code, remote resources or archive writes.
-const toolLabels=new Map([['week.minutes','七天总分钟数'],['week.activeDays','七天活跃天数']])
+const toolLabels=new Map([['week.minutes','七天总分钟数'],['week.activeDays','七天活跃天数'],['library.backlog','待玩游戏数量']])
 let toolPreview=null,toolSelection='',toolView=null,toolRead=0
 const suspendedTools=new Set()
 function clearToolView(){
@@ -16,7 +16,7 @@ function toolPermissions(app){return toolScopes(app).map(k=>toolLabels.get(k)).j
 function validateTool(raw){
  const app=PlayLogLab.parse(raw)
  if(app.id.startsWith('builtin.'))throw Error('builtin 为内置工具保留，请更换 ID。')
- if(app.cards.some(c=>!toolLabels.has(c.metric)))throw Error('当前 Web 暂不支持待玩计数，请在工作台预览。')
+ if(app.cards.some(c=>!toolLabels.has(c.metric)))throw Error('当前版本不支持此指标。')
  return app
 }
 function readTools(){
@@ -55,13 +55,15 @@ function toolValues(app,values){
  return '<div class="miniStats">'+PlayLogLab.view(app,values).map(c=>
   '<div><small>'+esc(c.label)+'</small><strong>'+esc(c.text)+'</strong></div>').join('')+'</div>'
 }
-function toolPanel(row,summary,home){
+function toolPanel(row,summary,home,backlog){
  if(!toolReady(row))return ''
  try{
-  const all=miniMetrics(summary)
+  const metrics=toolScopes(row.app)
+  const all=metrics.some(k=>k.startsWith('week.'))?miniMetrics(summary):{}
+  if(metrics.includes('library.backlog'))all['library.backlog']=(backlog||backlogCount)()
   const values=Object.fromEntries(toolScopes(row.app).map(k=>[k,all[k]]))
   return '<div class="prefBlock miniWeek">'+(home?toolButton('open',row.app.name+' ›',row.app.id):'')+
-   toolValues(row.app,values)+'<small>本地 · '+row.app.id+' · 近七天</small></div>'
+   toolValues(row.app,values)+'<small>本地 · '+row.app.id+' · '+toolPermissions(row.app)+'</small></div>'
  }catch{return '<p role="status">本地小程序暂不可用。</p>'}
 }
 function starterTool(){
@@ -85,7 +87,7 @@ function toolPreviewPanel(preview){
   before+'<p>申请读取 '+toolPermissions(app)+'</p>'+
   (extra.length?'<p role="alert">新增 '+extra.map(k=>toolLabels.get(k)).join('、')+'，更新后需重新授权。</p>':
    old?'<p>只保留已有授权范围内的权限。</p>':'<p>安装后默认关闭，启用后需另行授权。</p>')+
-  '<h3>示例预览</h3>'+toolValues(app,{'week.minutes':285,'week.activeDays':4})+
+  '<h3>示例预览</h3>'+toolValues(app,{'week.minutes':285,'week.activeDays':4,'library.backlog':12})+
   '<div class="homeActions">'+toolButton('install',old?'确认更新':'确认安装')+toolButton('cancel','取消')+'</div></div>'
 }
 function localToolsPage(list,layout){

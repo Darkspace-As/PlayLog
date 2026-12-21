@@ -11,7 +11,7 @@
     ["https://name@github.com/example/tools/blob/main/week.json", null],
     ["http://raw.githubusercontent.com/example/tools/main/week.json", null]
   ],
-  "samples": {"footprint.json":true,"week.json":true,"backlog.json":false},
+  "samples": {"footprint.json":true,"week.json":true,"backlog.json":true,"dashboard.json":true},
   "invalid": [
     {"api":1,"id":"builtin.test","name":"A","version":1,"cards":[{"metric":"week.minutes","label":"M"}]},
     {"api":1,"id":"demo.test","name":"A","version":1,"cards":[{"metric":"unknown","label":"M"}]},

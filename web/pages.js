@@ -35,11 +35,34 @@ function todayPage(list,games){
   metrics:()=>list.length?metrics(summary()):'',
   recorder,
   week:()=>list.length?week(summary()):'',
-  recent:size=>list.length?'<div class="sectionHeading"><h2>最近游玩</h2><button data-tab="2">查看足迹 ›</button></div>'+rows(list.slice(0,size==='compact'?3:6)):'',
+  recent:size=>list.length?'<div class="sectionHeading"><h2>最近游玩</h2><button data-tab="2">查看足迹 ›</button></div>'+rows(list.slice(0,size==='compact'?3:6))+(typeof quickPanel==='function'?quickPanel(list):''):'',
+  continue:()=>continuePanel(list),
+  next:()=>nextPanel(games,true),
+  memories:()=>memoryPanel(list),
+  month:()=>monthPanel(list,today),
+  market:()=>marketPanel(),
   myWeek:()=>miniPanel(summary),
   reports:links
  }
- return heading+homeWidgets(cards,welcome,summary)
+ // Reuse one read-only snapshot for changes to this draft only. A normal draw
+ // always rebuilds it, including on sync, storage changes and revocation.
+ let waiting
+ const backlog=()=>waiting===undefined?(waiting=backlogCount()):waiting
+ const render=()=>heading+homeWidgets(cards,welcome,summary,backlog)
+ if(homeDraft&&homeDraft.key===homeKey()){
+  const source=state,epoch=connectionEpoch
+  for(const id of ['next','month','memories']){
+   const build=cards[id]
+   let cached
+   cards[id]=()=>cached??=build()
+  }
+  homeDraft.repaint=()=>{
+   if(source!==state||epoch!==connectionEpoch||today.toDateString()!==new Date().toDateString()||
+      archiveMismatch||historyMismatch||homeDraft.key!==homeKey())return draw()
+   main.innerHTML=render()
+  }
+ }
+ return render()
 
 }
 function detailRecordSeed(members){
@@ -65,7 +88,7 @@ function gameDetailPage(members,identity,activity){
  return '<button class="detailBack" data-tab="1">‹ 游戏库</button><div class="gameDetailIntro">'+art(cover)+'<div><h1>'+esc(identity.title(members))+'</h1><p>'+esc(platforms.join(' / '))+'</p></div></div>'+
  '<div class="gameDetailMetrics"><div><small>PlayLog 实际记录</small><strong>'+(sessions.length?fmt(total(sessions)):'暂无记录')+'</strong><small>'+sessions.length+' 场 · 重叠只计一次</small></div><div><small>平台累计'+(known.length>1?'（最长）':'')+'</small><strong>'+(minutes===null?'未提供':fmt(minutes*60))+'</strong><small>不与实际记录相加</small></div></div>'+
  '<div class="actionRow detailActions"><button class="primary" id="detailAdd">添加游玩记录</button><button data-group-page>版本管理 ›</button></div>'+
- profilePanel(members)+
+ profilePanel(members)+(typeof replayPanel==='function'?replayPanel(members):'')+
  '<div class="sectionHeading"><h2>平台账号数据</h2></div>'+(steamActivityError?'<p>平台活动暂时无法刷新，显示已保留的快照或未提供。</p>':'')+
  (versions.length?versions.map(row=>platformSnapshot(row,activity)).join(''):'<p>暂无已导入的平台账号数据。</p>')+achievements+metadataPanel(members)+(storeLinks?'<div class="actionRow detailActions">'+storeLinks+'</div>':'')+
  '<div class="sectionHeading"><h2>游玩记录</h2><small>'+sessions.length+' 场</small></div>'+(sessions.length?rows(sessions):'<div class="pageEmpty prefBlock"><p>还没有实际游玩记录。可通过上方按钮添加。</p></div>')
@@ -82,6 +105,7 @@ function libraryPage(archive,games,identity,activity){
    const searchText=(g)=>[identity.title(g),...g.map(r=>r.title+' '+r.platform)].join(' ')
    const matched=filtered.filter(([,g])=>shelfSearchMatches(searchText(g))).length
    return '<div class="pageHeading"><h1>游戏库</h1><button id="toggleShelf" aria-label="切换到'+(shelfGrid?'列表':'封面墙')+'">'+(shelfGrid?'列表':'封面墙')+'</button></div>'+
+    (typeof nextPanel==='function'?nextPanel(games):'')+
     '<div class="librarySearch"><input type="search" aria-label="搜索游戏或平台" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><button id="clearShelfSearch"'+(query?'':' hidden')+' aria-label="清除搜索">清除</button></div>'+
     '<div class="shelfTools shelfFilterGrid"><select id="shelfPlatform" aria-label="平台"><option value="">全部平台</option>'+platforms.map(p=>'<option value="'+esc(p)+'" '+(p===shelfPlatform?'selected':'')+'>'+esc(p)+'</option>').join('')+'</select><select id="shelfOrder" aria-label="排序">'+choices.map(([key,label])=>'<option value="'+key+'" '+(key===shelfOrder?'selected':'')+'>'+label+'</option>').join('')+'</select></div>'+personalOptions()+
     '<div class="libraryActions"><small id="shelfResultCount" role="status" aria-live="polite">'+matched+' / '+games.size+' 款</small><button data-shelf-page>收藏夹</button><button data-group-page>版本管理</button></div>'+
@@ -119,6 +143,7 @@ const homeCatalog=new Map([
 ])
 function availableHome(rows=typeof readTools==='function'?readTools().entries:[]){
  const catalog=new Map(homeCatalog)
+ if(typeof recapCards!=='undefined')for(const [id,name] of recapCards)catalog.set(id,name)
  if(typeof readMini==='function'&&readMini().ready)catalog.set(weekTool.id,weekTool.name)
  for(const row of rows)if(toolReady(row))catalog.set(toolSlot(row.app.id),row.app.name)
  return catalog
@@ -159,7 +184,7 @@ function homeControls(d,tools){
  const list=d.items.map(({id,visible,size},i)=>{
   const action=(op,label,off)=>btn(op,label,id,off)
   const localRow=tools.find(row=>toolSlot(row.app.id)===id)
-  const name=localRow?esc(localRow.app.name)+(toolReady(localRow)?'':'（已暂停）'):homeCatalog.get(id)||(typeof weekTool!=='undefined'&&id===weekTool.id?weekTool.name+(readMini().ready?'':'（已暂停）'):'暂不支持 · '+esc(id))
+  const name=localRow?esc(localRow.app.name)+(toolReady(localRow)?'':'（已暂停）'):homeCatalog.get(id)||(typeof recapCards!=='undefined'&&recapCards.get(id))||(typeof weekTool!=='undefined'&&id===weekTool.id?weekTool.name+(readMini().ready?'':'（已暂停）'):'暂不支持 · '+esc(id))
   return '<div class="homeSlot" data-slot="'+id+'" role="group" aria-label="'+name+'">'+
    '<strong draggable="true" data-grip="'+id+'">⠿ '+name+'</strong> · '+(visible?'显示中':'已隐藏')+' · '+(size==='wide'?'宽卡':'小卡')+
    '<div class="homeActions">'+action('up','上移',!i)+action('down','下移',i===d.items.length-1)+action('top','置顶',!i)+
@@ -168,9 +193,9 @@ function homeControls(d,tools){
  const add=Array.from(availableHome(tools),([id,name])=>d.items.some(x=>x.id===id)?'':btn('add','＋ '+esc(name),id)).join('')
  return '<div class="prefBlock homeEdit"><h2>编辑首页</h2><p>拖动标题或用按钮排序。小卡在宽屏可并排，仅保存在此浏览器的当前档案。</p>'+
   '<div class="homeActions">'+btn('save','保存')+btn('cancel','取消')+btn('reset','恢复默认')+(d.undo?btn('undo','撤销移除'):'')+'</div>'+
-  '<div role="status">'+esc(d.notice||'')+'</div>'+list+'<h3>组件库</h3><div class="homeActions">'+(add||'已全部添加')+'</div></div><h2>首页预览</h2>'
+  '<div role="status">'+esc(d.notice||'')+'</div>'+list+'<h3>组件库</h3><div class="homeActions">'+(add||'已全部添加')+'</div>'+(typeof layoutTransfer==='function'?layoutTransfer():'')+'</div><h2>首页预览</h2>'
 }
-function homeWidgets(cards,welcome,summary){
+function homeWidgets(cards,welcome,summary,backlog){
  if(homeDraft&&homeDraft.key!==homeKey())homeDraft=null
  const d=homeDraft||readHome()
  const tools=typeof readTools==='function'?readTools().entries:[]
@@ -183,7 +208,7 @@ function homeWidgets(cards,welcome,summary){
  let content='',hasContent=false
  for(const item of d.items){
   if(!item.visible||!catalog.has(item.id))continue
-  const html=item.id.startsWith('local.')?toolPanel(tools.find(r=>toolSlot(r.app.id)===item.id),summary,true):cards[item.id.slice(8)](item.size)
+  const html=item.id.startsWith('local.')?toolPanel(tools.find(r=>toolSlot(r.app.id)===item.id),summary,true,backlog):cards[item.id.slice(8)](item.size)
   if(html&&(item.id!=='builtin.recorder'||localStorage.key))hasContent=true
   if(html)content+='<div class="homeCard '+item.size+'">'+html+'</div>'
  }
@@ -227,7 +252,8 @@ function editHome(op,id='',target){
   const to={up:i-1,down:i+1,top:0,move:items.findIndex(x=>x.id===target)}[op]
   if(Number.isInteger(to)&&to>=0&&to<items.length)items.splice(to,0,...items.splice(i,1))
  }
- draw()
+ if(homeDraft?.repaint)homeDraft.repaint()
+ else draw()
  const button=homeDraft?$('[data-widget="'+op+'"][data-card="'+id+'"]:not(:disabled)')||$('[data-widget="save"]'):$('[data-widget="edit"]')
  button?.focus?.()
 }

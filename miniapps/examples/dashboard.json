@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "id": "mygames.dashboard",
+  "name": "这一周与下一场",
+  "version": 1,
+  "cards": [
+    {"label": "近七天游玩", "metric": "week.minutes"},
+    {"label": "活跃日", "metric": "week.activeDays"},
+    {"label": "接下来玩", "metric": "library.backlog"}
+  ]
+}
