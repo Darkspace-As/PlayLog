@@ -3,6 +3,7 @@ const toolLabels=new Map([['week.minutes','七天总分钟数'],['week.activeDay
 let toolPreview=null,toolSelection='',toolView=null,toolRead=0
 const suspendedTools=new Set()
 function clearToolView(){
+ cancelToolRequest()
  toolRead++
  toolPreview=null
  toolSelection=''
@@ -70,15 +71,17 @@ function starterTool(){
  ]}
 }
 function toolImportPanel(){
- return '<div class="prefBlock toolImport"><h2>从本机安装</h2><p>选择 API 1 JSON 文件，最多 8192 字节。预览使用示例数据，文件不会上传。</p>'+
+ return '<div class="prefBlock toolImport"><h2>导入小程序</h2><p>选择 API 1 JSON 文件，最多 8192 字节。预览使用示例数据，文件不会上传。</p>'+
+  '<label>公开 GitHub 文件链接<input id="toolURL" type="url" placeholder="https://github.com/…/blob/main/tool.json" autocomplete="off" spellcheck="false"></label>'+
+  toolButton('github','从链接预览')+'<p>仅在点击后直接访问 GitHub。私有仓库请下载 JSON 后选择文件，勿粘贴令牌。</p>'+
   '<label>选择清单<input id="toolFile" type="file" accept=".json,application/json"></label>'+toolButton('sample','下载示例 JSON')+'</div>'
 }
 function toolPreviewPanel(preview){
- const {app,old,file}=preview
+ const {app,old,file,github}=preview
  const before=old?'<p>当前版本 '+esc(old.name)+' v'+old.version+' · '+toolPermissions(old)+'</p>':''
  const extra=old?toolScopes(app).filter(k=>!toolScopes(old).includes(k)):[]
  return '<div class="prefBlock toolImport"><h2>'+esc(app.name)+' · v'+app.version+'</h2>'+
-  '<small>本机文件 '+esc(file)+' · '+app.id+'</small><p>相同 ID 不能证明是同一作者，请核对来源。</p>'+
+  '<small>'+(github?'GitHub · ':'本机文件 ')+esc(file)+' · '+app.id+'</small><p>相同 ID 不能证明是同一作者，请核对来源。</p>'+
   before+'<p>申请读取 '+toolPermissions(app)+'</p>'+
   (extra.length?'<p role="alert">新增 '+extra.map(k=>toolLabels.get(k)).join('、')+'，更新后需重新授权。</p>':
    old?'<p>只保留已有授权范围内的权限。</p>':'<p>安装后默认关闭，启用后需另行授权。</p>')+
@@ -111,8 +114,69 @@ function localToolsPage(list,layout){
   (toolReady(row)&&!layout.error?toolButton('pin',!pin?'固定到首页':pin.visible?'查看首页卡片':'在首页显示'):'')+
   toolButton('remove','卸载')+'</div></div>'+toolPanel(row,()=>todaySummary(list),false)+toolImportPanel()
 }
+// Accept public repository file URLs only. Never reuse archiveFetch or its headers.
+function githubManifestURL(input){
+ const bad=()=>{throw Error('请粘贴公开 GitHub 的 JSON 文件页或 Raw 链接，不含令牌或其他参数。')}
+ const value=input.trim()
+ if(!/^https:\/\/(github\.com|raw\.githubusercontent\.com)\//i.test(value)||/[\\\x00-\x1f#]/.test(value))bad()
+ const url=new URL(value)
+ if(url.search&&!['?raw=1','?raw=true'].includes(url.search))bad()
+ const parts=url.pathname.slice(1).split('/').map(decodeURIComponent)
+ if(parts.some(p=>!p||p==='.'||p==='..'||/[\/\\\x00-\x1f\x7f]/.test(p)))bad()
+ if(url.hostname==='github.com'){
+  if(!['blob','raw'].includes(parts[2]))bad()
+  parts.splice(2,1)
+ }
+ if(parts.length<4||!parts.slice(0,2).every(p=>/^[a-zA-Z0-9_.-]+$/.test(p))||!parts.at(-1).toLowerCase().endsWith('.json'))bad()
+ return 'https://raw.githubusercontent.com/'+parts.map(encodeURIComponent).join('/')
+}
+async function fetchToolBytes(url,signal){
+ const response=await fetch(url,{signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'})
+ if(!response.ok||response.redirected||!response.body)throw Error('无法读取公开文件，请检查仓库、分支和文件路径。')
+ const reader=response.body.getReader(),bytes=new Uint8Array(8192)
+ let count=0
+ try{
+  while(true){
+   const {done,value}=await reader.read()
+   if(done)return bytes.subarray(0,count)
+   if(count+value.length>bytes.length)throw Error('清单上限为 8192 字节。')
+   bytes.set(value,count);count+=value.length
+  }
+ }finally{reader.cancel().catch(()=>{})}
+}
+let toolRequest=null
+function cancelToolRequest(){
+ toolRequest?.abort()
+ toolRequest=null
+}
+function previewGitHub(){
+ const input=$('#toolURL')
+ if(!input)return
+ try{
+  const url=githubManifestURL(input.value)
+  return previewTool({name:decodeURI(url),github:true,arrayBuffer:async()=>{
+   const controller=new AbortController()
+   toolRequest=controller
+   const timer=setTimeout(()=>controller.abort(),12000)
+   const button=$('[data-tool="github"]')
+   input.readOnly=true
+   if(button){button.disabled=true;button.textContent='正在读取…'}
+   try{return await fetchToolBytes(url,controller.signal)}
+   catch(e){
+    if(e.name==='AbortError'||e.name==='TypeError')throw Error('网络不可用或读取超时。请重试，或改用本地文件。')
+    throw e
+   }finally{
+    input.readOnly=false
+    clearTimeout(timer)
+    if(button){button.disabled=false;button.textContent='从链接预览'}
+    if(toolRequest===controller)toolRequest=null
+   }
+  }})
+ }catch(e){alert(e.message)}
+}
 async function previewTool(file){
  if(!file||tab!==3||profilePane!=='tools'||!canWriteArchive())return
+ cancelToolRequest()
  const db=readTools(),epoch=++toolRead
  const current=()=>epoch===toolRead&&tab===3&&profilePane==='tools'&&db.key===toolKey()
  try{
@@ -124,7 +188,7 @@ async function previewTool(file){
   const app=validateTool(raw)
   const old=db.entries.find(x=>x.app.id===app.id)?.app
   if(old&&app.version<=old.version)throw Error(app.version===old.version?'此版本已安装。':'不支持降级，请提高版本号。')
-  toolPreview={app,old,db,file:file.name}
+  toolPreview={app,old,db,file:file.name,github:file.github}
   draw();$('[data-tool="install"]')?.focus()
  }catch(e){if(current())alert('无法预览。'+e.message)}
 }
@@ -136,6 +200,7 @@ function handleTool(op,id){
   clearToolView();toolSelection=id;tab=3;profilePane='tools';draw();scrollTo(0,0);return
  }
  if(tab!==3||profilePane!=='tools'||!toolView)return
+ if(op==='github')return previewGitHub()
  if(op==='sample'){download(JSON.stringify(starterTool(),null,2),'mygames.weekend.json');return}
  if(op==='cancel'||op==='list'){clearToolView();draw();return}
  const db=readTools()

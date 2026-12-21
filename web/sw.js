@@ -1,10 +1,10 @@
 // Offline application shell only. Never cache API responses or private records.
 // Install a complete generation; never refresh individual cached files in place.
-const CACHE='playlog-shell-v28';
-const FILES=['/','/style.css?shell=v28','/theme.js?shell=v28','/app.js?shell=v28','/core.js?shell=v28','/sync.js?shell=v28','/manifest-api.js?shell=v28','/local-tools.js?shell=v28','/miniapps.js?shell=v28','/profile.js?shell=v28','/personal.js?shell=v28','/pages.js?shell=v28','/stats.js?shell=v28','/icons.js?shell=v28','/identity.js?shell=v28','/discover.js?shell=v28','/manifest.webmanifest?shell=v28','/app-icon.svg?shell=v28'];
+const CACHE='playlog-shell-v29';
+const FILES=['/','/style.css?shell=v29','/theme.js?shell=v29','/app.js?shell=v29','/core.js?shell=v29','/sync.js?shell=v29','/manifest-api.js?shell=v29','/local-tools.js?shell=v29','/miniapps.js?shell=v29','/profile.js?shell=v29','/personal.js?shell=v29','/pages.js?shell=v29','/stats.js?shell=v29','/icons.js?shell=v29','/identity.js?shell=v29','/discover.js?shell=v29','/manifest.webmanifest?shell=v29','/app-icon.svg?shell=v29'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const root=await fetch('/',{cache:'reload',redirect:'error'});
- if(!root.ok||root.redirected||!(await root.clone().text()).includes('data-shell="v28"'))throw Error('PlayLog shell generation mismatch');
+ if(!root.ok||root.redirected||!(await root.clone().text()).includes('data-shell="v29"'))throw Error('PlayLog shell generation mismatch');
  const cache=await caches.open(CACHE);
  await cache.addAll(FILES.slice(1).map(path=>new Request(new URL(path,self.location.origin),{cache:'reload',redirect:'error'})));
  await cache.put('/',root);

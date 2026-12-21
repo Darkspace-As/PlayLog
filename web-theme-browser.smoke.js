@@ -150,6 +150,14 @@ async function run(){
    await nav(3)
    const mini=op=>page.locator('[data-mini="'+op+'"]').click()
    await page.locator('[data-profile-pane="tools"]').click()
+   // An intercepted public fixture. No request goes to GitHub.
+   await page.route('https://raw.githubusercontent.com/example/tools/main/week.json',route=>
+    route.fulfill({status:200,headers:{'Access-Control-Allow-Origin':'*'},contentType:'text/plain',body:fs.readFileSync('miniapps/examples/week.json','utf8')}))
+   await page.locator('#toolURL').fill('https://github.com/example/tools/blob/main/week.json')
+   await page.locator('[data-tool="github"]').click()
+   await page.locator('[data-tool="install"]').waitFor()
+   await noOverflow(width+' GitHub preview')
+   await page.locator('[data-tool="cancel"]').click()
    await page.locator('[data-profile-pane="myWeek"]').click()
    await mini('enable')
    assert.equal(await page.locator('.miniStats').count(),0)

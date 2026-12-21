@@ -4,7 +4,7 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    sources: [Session.swift, ArtworkCache.swift, PlayerJournal.swift, RecorderStatus.swift, Appearance.swift, MarketData.swift, PendingWrites.swift, Devices.swift, GameIdentity.swift, GameGroups.swift, PriceWatch.swift, NavigationGlyph.swift, SteamAchievements.swift, SteamStore.swift, Discover.swift, PlayLog.swift, Editor.swift, Archive.swift, Insights.swift, Library.swift, Accounts.swift, {path: AccountRead.js, buildPhase: resources}]
+    sources: [Session.swift, PlayDays.swift, ToolManifest.swift, ToolShelf.swift, ArtworkCache.swift, PlayerJournal.swift, RecorderStatus.swift, Appearance.swift, MarketData.swift, PendingWrites.swift, Devices.swift, GameIdentity.swift, GameGroups.swift, PriceWatch.swift, NavigationGlyph.swift, SteamAchievements.swift, SteamStore.swift, Discover.swift, PlayLog.swift, Editor.swift, Archive.swift, Insights.swift, Library.swift, Accounts.swift, {path: AccountRead.js, buildPhase: resources}]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.playlog
       GENERATE_INFOPLIST_FILE: YES

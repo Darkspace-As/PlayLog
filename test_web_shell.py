@@ -13,6 +13,8 @@ class ShellTest(unittest.TestCase):
             base=f'http://127.0.0.1:{http.server_port}'
             def read(path):
                 with urllib.request.urlopen(base+path) as response:
+                    if path=='/':
+                        self.assertIn("connect-src 'self' https://raw.githubusercontent.com;",response.headers['Content-Security-Policy'])
                     self.assertEqual(response.headers['Cache-Control'],'no-store')
                     return response.headers['Content-Type'],response.read().decode()
             mime,data=read('/manifest.webmanifest')
@@ -30,7 +32,7 @@ class ShellTest(unittest.TestCase):
             self.assertIn('data-shell="'+web_shell.SHELL_VERSION+'"',html)
             for path in web_shell.VERSIONED:
                 self.assertEqual(read(path),read(path.split('?')[0]))
-            self.assertIsNone(web_shell.asset('/app.js?shell=v27'))
+            self.assertIsNone(web_shell.asset('/app.js?shell=v28'))
             self.assertEqual(json.loads(data)['icons'][0]['src'],'/app-icon.svg?shell='+web_shell.SHELL_VERSION)
             self.assertTrue(all(path in cached for path in re.findall(r'<script src="([^"]+)"',html)))
             self.assertIsNone(web_shell.asset('/../server.py'))

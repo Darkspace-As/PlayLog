@@ -337,7 +337,7 @@ class API(BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(data)))
         self.send_header("Cache-Control","no-store")
         self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy","default-src 'self'; img-src https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy","default-src 'self'; connect-src 'self' https://raw.githubusercontent.com; img-src https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         for name,value in (headers or {}).items(): self.send_header(name,value)
         self.end_headers()
         self.wfile.write(data)

@@ -198,3 +198,10 @@
 - 同 ID 更新检查版本与指标差异，扩权清除原授权。固定、隐藏、撤销授权与卸载按浏览器和档案隔离。卸载第二次写入失败时尝试恢复未被他人修改的布局，两键不能保证崩溃原子性。
 - node miniapps/check.js miniapps/examples/*.json 三份通过。python verify_source.py --integration 通过 114 Python、28 Node、纽约 DST、语法和回环 HTTP。新增 web-local-tools.test.js 覆盖真实脚本顺序下的 VM 冷重开、错误清单、更新、卸载回滚和迟到文件。--browser 找不到 /usr/lib/chromium/chromium，退出 127，真实文件选择与 PWA 离线重开待实测。
 - 更新 README、开发手册、架构、验收、计划与 AI 接手说明。下一步 M6 跨端契约与实机验证。未改变产品版本、合并 main 或发布。
+
+## 2026-12-22 · GitHub 链接与 M6 跨端接入
+
+- 已核对 PR #1 开放，fix/web-storage-durability 基线 f40ef4a，main ea6b48c。保留文件选择，增加公开 GitHub 清单链接导入，并推进 Swift 清单、七天统计、原生页面和验证。
+- Web 壳 v29 与 server.py CSP 同步更新。支持公开 GitHub 文件页和 Raw 直链，保留文件导入。无凭据，拒绝重定向，12 秒超时，流式上限 8192 字节，旧请求取消及代次保护。两种来源共用预览与更新授权。
+- M6 新增共享清单、链接与跨日样例，Swift Foundation 契约入口，SwiftUI 管理页与首页固定、文件和链接导入。复用原有自然日合并算法，iOS 工程清单已更新，产品版本未改。
+- python verify_source.py --integration --performance 通过 114 Python、28 Node、纽约 DST、语法、回环 HTTP 与万场模拟。七天汇总中位数 8.86 ms，仅 CPU 样例。链接响应由模拟提供，未实测公网下载。--swift-contract 缺 swift CLI，--browser 缺 Chromium 实体，iOS 尚未编译及真机验收。README、手册、任务及接手文档已同步。

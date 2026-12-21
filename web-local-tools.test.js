@@ -8,7 +8,7 @@ const scripts=[...read('web/index.html').matchAll(/src="\/(.+?\.js)\?shell=/g)].
 function start(){
  const main={},nav={},sync={}
  const context=vm.createContext({
-  TextEncoder,TextDecoder,console,localStorage:store,sessionStorage:{},navigator:{},scrollTo(){},setInterval(){},
+  URL,AbortController,setTimeout,clearTimeout,TextEncoder,TextDecoder,console,localStorage:store,sessionStorage:{},navigator:{},scrollTo(){},setInterval(){},
   document:{querySelector:s=>({main,nav,'#sync':sync,'#editor':{}}[s]||null),querySelectorAll:()=>[],addEventListener(){},
    documentElement:{dataset:{},style:{setProperty(){}}}},
   window:{addEventListener(k,f){this[k]=f}},alert:m=>alerts.push(m),confirm:()=>true
@@ -35,6 +35,52 @@ async function test(){
   {...sample,cards:[{label:'bad',metric:'unknown'}]},JSON.parse(read('miniapps/examples/backlog.json'))]){
   await preview(bad);assert.match(alerts.pop(),/无法预览/);assert.equal(store[key],undefined)
  }
+ process.env.TZ='America/New_York'
+ const fixtures=JSON.parse(read('miniapps/contract.json'))
+ for(const [url,expected] of fixtures.links){
+  if(expected)assert.equal(context.githubManifestURL(url),expected)
+  else assert.throws(()=>context.githubManifestURL(url))
+ }
+ for(const [name,valid] of Object.entries(fixtures.samples)){
+  const load=()=>context.validateTool(read('miniapps/examples/'+name))
+  if(valid)assert(load());else assert.throws(load)
+ }
+ for(const bad of fixtures.invalid)assert.throws(()=>context.validateTool(raw(bad)))
+ for(const week of fixtures.weeks){
+  const rows=week.spans.map(([a,b])=>({start:Date.parse(a)/1000,end:Date.parse(b)/1000}))
+  const values=context.miniMetrics(()=>context.todaySummary(rows,new Date(week.anchor)))
+  assert.equal(values['week.minutes'],week.minutes)
+  assert.equal(values['week.activeDays'],week.days)
+ }
+ const payload=new Uint8Array(8192)
+ payload.fill(32);payload.set(Buffer.from(raw(sample)))
+ context.fetch=async()=>new Response(payload)
+ assert.equal((await context.fetchToolBytes(fixtures.links[0][1])).byteLength,8192)
+ context.fetch=async()=>new Response(new ReadableStream({start(c){c.enqueue(payload);c.enqueue(new Uint8Array([1]));c.close()}}))
+ await assert.rejects(context.fetchToolBytes(fixtures.links[0][1]),/8192/)
+ const input={value:fixtures.links[0][0]},query=context.document.querySelector
+ context.document.querySelector=s=>s==='#toolURL'?input:query(s)
+ let calls=0
+ context.fetch=async(url,options)=>{
+  calls++
+  assert.equal(url,fixtures.links[0][1])
+  assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error')
+  assert.equal(options.referrerPolicy,'no-referrer');assert.equal(options.headers,undefined)
+  return new Response(raw(sample))
+ }
+ await context.previewGitHub();match(/GitHub · https:/);match(/确认安装/);assert.equal(store[key],undefined)
+ act('cancel');input.value=fixtures.links[4][0];await context.previewGitHub()
+ assert.match(alerts.pop(),/公开 GitHub/);assert.equal(calls,1)
+ input.value=fixtures.links[0][0]
+ for(const response of [new Response('missing',{status:404}),new Response('x'.repeat(8193)),new Response('not json')]){
+  context.fetch=async()=>response
+  await context.previewGitHub();assert.match(alerts.pop(),/无法预览/);assert.equal(store[key],undefined)
+ }
+ let complete
+ context.fetch=()=>new Promise(resolve=>{complete=resolve})
+ const late=context.previewGitHub()
+ await preview({...sample,name:'wins'})
+ complete(new Response(raw(sample)));await late;match(/wins/);act('cancel')
  const first={...sample,name:'Test " &',cards:sample.cards.slice(0,1)}
  await preview(first);match(/285 分钟/);missing(/<x>|4 天/)
  act('cancel');assert.equal(store[key],undefined)
@@ -83,6 +129,6 @@ async function test(){
  run("activeArchive='';draw()");match(/another.week/)
  store[key]='{';context.window.storage({key});match(/已暂停本地工具/);assert.equal(store[key],'{')
  assert.deepEqual(alerts,[])
- console.log('Local JSON: preview, rejection, scoped install, cold reopen, grants, upgrade, rollback, uninstall and late reads')
+ console.log('Local JSON + GitHub: links, bounded stream, DST, preview, rejection, scoped install, cold reopen, grants, upgrade, rollback, uninstall and late reads')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

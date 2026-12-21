@@ -16,7 +16,7 @@
 | `pages.js` | 今天、游戏库、游戏详情、版本管理和共享场次行 | 渲染基于当前状态，不自行写入档案 |
 | `app.js` | 应用入口、当前档案状态、导航、表单、记录器状态、跨模块协调 | 仍有共享全局状态，未引入大型框架或 ESM；未来迁移逐步注入依赖 |
 
-经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → manifest-api → local-tools → miniapps → profile → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。当前壳 v28。HTML 标记与静态 URL 的精确 `?shell=v28` 代次、manifest 图标、应用入口守卫及 SW 清单统一。SW 先确认网络根页代次再预缓存完整资源，正常 waiting/activate；激活后缓存优先，不逐文件更新，缓存缺失可尝试网络但不得写回旧代次。API、授权头、其他查询及外域不进入缓存。无查询静态路径兼容旧客户端。所有静态资源改动必须在同一提交更新 web_shell.py、index.html、manifest、app.js、sw.js 的代次与测试；部署应停服务后整体替换，不混部署中间文件。v23 及更旧 worker 无法追溯改变其策略，必须关闭旧页联网升级，真实混合部署仍待验收。
+经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → manifest-api → local-tools → miniapps → profile → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。当前壳 v29。HTML 标记与静态 URL 的精确 `?shell=v29` 代次、manifest 图标、应用入口守卫及 SW 清单统一。SW 先确认网络根页代次再预缓存完整资源，正常 waiting/activate；激活后缓存优先，不逐文件更新，缓存缺失可尝试网络但不得写回旧代次。API、授权头、其他查询及外域不进入缓存。无查询静态路径兼容旧客户端。所有静态资源改动必须在同一提交更新 web_shell.py、index.html、manifest、app.js、sw.js 的代次与测试；部署应停服务后整体替换，不混部署中间文件。v23 及更旧 worker 无法追溯改变其策略，必须关闭旧页联网升级，真实混合部署仍待验收。
 
 ## 服务端 / 桌面 / iOS
 
@@ -76,3 +76,9 @@ web/miniapps.js 在 profile、pages、app 前加载。builtin.myWeek 是宿主�
 工作台 miniapps/core.js 与 Web 静态资源 web/manifest-api.js 逐字节一致，由 web-local-tools.test.js 约束。部署只需原有 web 目录，工作台不挂到生产服务。web/local-tools.js 限定真实指标，声明按名称排序后组成授权范围。新增指标即清空原授权，缩减范围只保留原已授权子集。渲染前按授权挑选数字，标题与标签转义。预览不读真实统计，异步文件完成时核对读取代次、档案和原始设置。
 
 playlogInstalled:<archiveId 或 local> 保存 schema 1 及 entries，每项为 app、enabled、grant。首次安装与更新各执行一次设置写入，注册表损坏或不兼容时暂停全部本地工具并保留原值。首页用 local.<清单 ID> 与内置 ID 分开。卸载先清理对应位置再删除注册项，第二次写入失败时只在布局未被别人改动的情况下尝试恢复原字节。两个 localStorage 键之间没有原子事务，进程中断可能留下未固定的工具。回退旧壳时保留设置键和未知布局项，勿清空站点数据。
+
+### M6 双入口与 iOS
+
+Web 仅在用户点击时将公开文件页规范化为 raw.githubusercontent.com 的 HTTPS 地址。浏览器直接下载，不代理到 PlayLog 服务，不发送凭据或引用页，禁用重定向和缓存。服务端 CSP 的 connect-src 允许本站和该 Raw 域。12 秒超时，逐块检查 8192 字节上限。切页、切档或再次选择时取消旧请求并检查代次。来源仅用于预览，后续更新要再次导入。
+
+iOS 的 ToolManifest 与 ToolRegistry 校验 API 1 及授权，ToolShelf 通过文件选择器或独立临时 URLSession 读取。按本机或已确认 archiveId 存入独立 AppStorage，安装、授权、固定不跨端同步。档案异常隐藏入口和卡片。PlayDays 从 Insights 抽出自然日合并逻辑，统计和小程序复用。miniapps/contract.json 同时供 Web 与 Foundation 测试使用。iOS 目前为待验收源码。

@@ -48,6 +48,12 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var showArchiveSwitch = false
 
     private var scope: String { Archive.scope(host,archiveId ?? "") }
+    private var toolScope: String? {
+        guard !archiveChanged, !historyChanged else { return nil }
+        if !connected { return "local" }
+        guard let id = archiveId, Archive.valid(id), historyProof != nil else { return nil }
+        return id
+    }
     private func checkPendingArchives() {
         legacyPending = (try? PendingJournal.read(host).count) ?? 0
         otherPending = (try? PendingJournal.otherCount(host:host,scope:scope)) ?? 0
@@ -439,6 +445,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)) }
                     WeeklySummary(rows:visible,message:message)
                         .listRowBackground(Rectangle().fill(layout.heroSurface(palette)))
+                    if let toolScope {
+                        ToolShelf(scope:toolScope,rows:visible,home:true).id(toolScope)
+                    }
                     if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
                         RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
                                             confirmed:Set(confirmedRows.map(\.id)))
@@ -509,6 +518,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     }
                     Section {
                         NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
+                        if let toolScope {
+                            NavigationLink {
+                                ToolShelf(scope:toolScope,rows:visible,home:false).id(toolScope)
+                            } label: { Label("小程序",systemImage:"square.grid.2x2") }
+                        } else { Text("小程序已暂停，请先确认档案连接。") }
                         NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
                         NavigationLink {
                             Form {

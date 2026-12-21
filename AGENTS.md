@@ -1,6 +1,6 @@
 # PlayLog 开发协作说明 / Agent guide
 
-> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。Web 已接入 M1–M5，含首页编辑、内置工具与本地 JSON 安装。M0 工作台独立。下一步 M6 跨端契约与浏览器验收，原发布门槛保留。
+> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。Web 已接入文件与公开 GitHub 链接导入。M6 已加入共用样例和 iOS 原生源码，Swift 编译、真实网络、浏览器与真机验收待完成。原发布门槛保留。
 
 > 长期调研与规划见下方。先看 [未来规划](FUTURE_PLAN.md) 和 [开源依据](OPEN_SOURCE_RESEARCH.md)，区分提案和已实施能力。
 
