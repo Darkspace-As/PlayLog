@@ -14,6 +14,21 @@ function responseProof(response,cursor){
  if(!validProof(proof)||proof.cursor!==cursor)throw Error('未确认历史校验')
  return proof
 }
+// One deadline covers a whole sync pass (including response bodies). Other API
+// actions get their own deadline. AbortController supports older Safari engines.
+const archiveTimeoutMS=30000
+function deadlineSignal(ms=archiveTimeoutMS){
+ if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')return AbortSignal.timeout(ms)
+ if(typeof AbortController!=='undefined'&&typeof setTimeout==='function'){
+  const controller=new AbortController()
+  setTimeout(()=>controller.abort(),ms)
+  return controller.signal
+ }
+}
+function archiveFetch(path,options={},signal=deadlineSignal()){
+ if(signal?.aborted)return Promise.reject(Error('请求超时，请重试'))
+ return fetch(path,signal?{...options,signal}:options)
+}
 const blankArchive=()=>({data:{},queue:{},cursor:0})
 function protectedHeaders(key,extra={}){
  if(!activeArchive||archiveMismatch||!validProof(state.proof))throw Error('请先完成档案同步')
@@ -120,7 +135,7 @@ async function savePersonalForm(form){
  personalSaving=true
  try{
   if(credential){
-   const r=await fetch('/personal/profiles',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify(value)})
+   const r=await archiveFetch('/personal/profiles',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify(value)})
    if(!current())return
    if(await failedGuard(r))throw Error('档案同步暂停，草稿保留。')
    if(r.status!==200&&r.status!==409)throw Error('未确认保存，草稿保留。')
@@ -153,7 +168,7 @@ async function loadMetadata(panel){
  if(!host||!localStorage.key)return
  const [platform,kind,appId]=JSON.parse(key),scope=activeArchive,secret=localStorage.key
  try{
-  const r=await fetch('/personal/metadata?'+new URLSearchParams({platform,appId}),{headers:protectedHeaders(secret)})
+  const r=await archiveFetch('/personal/metadata?'+new URLSearchParams({platform,appId}),{headers:protectedHeaders(secret)})
   if(scope!==activeArchive||secret!==localStorage.key)return
   if(await failedGuard(r))return
   if(r.status===404){host.innerHTML=metadataMarkup(null);return}
@@ -192,7 +207,7 @@ async function loadMilestones(){
  if(!host||!localStorage.key)return
  const scope=activeArchive,secret=localStorage.key
  try{
-  const r=await fetch('/personal/achievements',{headers:protectedHeaders(secret)})
+  const r=await archiveFetch('/personal/achievements',{headers:protectedHeaders(secret)})
   if(scope!==activeArchive||secret!==localStorage.key)return
   if(await failedGuard(r))return
   if(!r.ok)throw Error()
@@ -251,7 +266,7 @@ async function saveShelves(items){
  personalSaving=true
  try{
   if(key){
-   const r=await fetch('/personal/shelves',{method:'POST',headers:protectedHeaders(key,{'Content-Type':'application/json'}),body:JSON.stringify({revision:old.revision,items})})
+   const r=await archiveFetch('/personal/shelves',{method:'POST',headers:protectedHeaders(key,{'Content-Type':'application/json'}),body:JSON.stringify({revision:old.revision,items})})
    if(!current()||await failedGuard(r))throw Error('档案连接已变更')
    if(r.status!==200&&r.status!==409)throw Error('无法保存列表')
    const value=await r.json();if(!current())return false
@@ -277,7 +292,7 @@ async function transferBundle(file){
   if(!confirm('合并 '+b.profiles.length+' 个个人档案和 '+b.shelves.length+' 个智能列表？已有条目保留。'))return
   let result
   if(key){
-   const r=await fetch('/personal/import',{method:'POST',headers:protectedHeaders(key,{'Content-Type':'application/json'}),body:JSON.stringify(b)})
+   const r=await archiveFetch('/personal/import',{method:'POST',headers:protectedHeaders(key,{'Content-Type':'application/json'}),body:JSON.stringify(b)})
    if(!current()||await failedGuard(r)||!r.ok)throw Error('无法确认导入结果，原档案保留')
    result=await r.json();if(!current())return
    personalRevision++
@@ -294,7 +309,7 @@ async function exportPersonal(){
  try{
   let bundle=personalBundle()
   if(key){
-   const r=await fetch('/personal/bundle',{headers:protectedHeaders(key)})
+   const r=await archiveFetch('/personal/bundle',{headers:protectedHeaders(key)})
    if(!current()||await failedGuard(r)||!r.ok)throw Error('无法读取服务端备份，请稍后重试')
    bundle=await r.json()
   }
@@ -310,8 +325,8 @@ function selectArchive(id){
  groupSelected.clear();groupQuery='';detail='';day='';query='';shelfMessage='';bundleMessage='';progressFilter='';collectionFilter='';personalChoice='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
  if(typeof ensureShopScope==='function')ensureShopScope()
 }
-async function readArchiveIdentity(credential){
- const response=await fetch('/archive/info',{headers:{Authorization:'Bearer '+credential}})
+async function readArchiveIdentity(credential,signal=deadlineSignal()){
+ const response=await archiveFetch('/archive/info',{headers:{Authorization:'Bearer '+credential}},signal)
  if(!response.ok)throw response
  const result=await response.json()
  if(!/^[a-f0-9]{32}$/.test(result.id||''))throw Error('无法确认服务器档案')
@@ -329,7 +344,7 @@ async function copyLocalArchive(){
   if(credential!==localStorage.key||id!==activeArchive)return
   const fields=['id','title','platform','device','start','end','rev','account','note','status','cover','achievement','appId','kind','minutes']
   const clean=rows.map(row=>Object.fromEntries(fields.filter(k=>row[k]!=null).map(k=>[k,row[k]])))
-  const result=await fetch('/archive/import',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify({archiveId:id,rows:clean,...(hasPersonal(personal)?{personal}:{})})})
+  const result=await archiveFetch('/archive/import',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify({archiveId:id,rows:clean,...(hasPersonal(personal)?{personal}:{})})})
   if(await failedGuard(result))throw Error('档案保护')
   if(!result.ok)throw Error('合并失败')
   const receipt=await result.json()
@@ -384,7 +399,7 @@ async function refreshRecorder(){
  if(recorderKey!==credential){recorderSnapshot=null;recorderFailed=false;recorderKey=credential}
  recorderLoading=true
  try{
-  const response=await fetch('/presence',{headers:protectedHeaders(credential),...(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(8000)}:{})})
+  const response=await archiveFetch('/presence',{headers:protectedHeaders(credential)},deadlineSignal(8000))
   if(credential!==localStorage.key||archive!==activeArchive)return
   if(await failedGuard(response))return
   if(!response.ok)throw Error('unavailable')
@@ -415,10 +430,11 @@ function change(x){
 async function sync(){
  if(busy||groupSaving||archiveImporting||!localStorage.key)return
  busy=true
+ const signal=deadlineSignal()
  const credential=localStorage.key,headers={Authorization:'Bearer '+credential,'Content-Type':'application/json'}
  const current=()=>credential===localStorage.key
  try{
-  const verified=await readArchiveIdentity(credential)
+  const verified=await readArchiveIdentity(credential,signal)
   if(!current())return
   if(activeArchive&&activeArchive!==verified){pauseHistory(false);return}
   if(!activeArchive){selectArchive(verified);draw()}
@@ -430,7 +446,7 @@ async function sync(){
   let cursor=upgrading?0:state.cursor,proof=upgrading?zeroProof():state.proof
   let data=upgrading||cursor===0?{}:{...state.data},dirty=upgrading||cursor===0
   while(true){
-   const r=await fetch('/events?after='+cursor,{headers:{...headers,'X-PlayLog-Archive':verified,...proofHeaders(proof)}})
+   const r=await archiveFetch('/events?after='+cursor,{headers:{...headers,'X-PlayLog-Archive':verified,...proofHeaders(proof)}},signal)
    if(!current())return
    if(await failedGuard(r))return
    if(!r.ok)throw r
@@ -457,7 +473,7 @@ async function sync(){
   Object.assign(headers,protectedHeaders(credential,{'Content-Type':'application/json'}))
   for(const x of Object.values(state.queue)){
    if(state.conflicts?.[x.id])continue
-   const r=await fetch('/events',{method:'POST',headers:{...headers,...proofHeaders(state.proof)},body:JSON.stringify(x)})
+   const r=await archiveFetch('/events',{method:'POST',headers:{...headers,...proofHeaders(state.proof)},body:JSON.stringify(x)},signal)
    if(!current())return
    if(await failedGuard(r))return
    if(r.status===409||r.status===400){commitState({...state,conflicts:{...state.conflicts,[x.id]:r.status}});continue}
@@ -475,7 +491,7 @@ async function sync(){
   Object.assign(headers,proofHeaders(state.proof))
   // A group snapshot has independent optimistic revision; preserve cached groups on failure.
   try{
-   const response=await fetch('/game-groups',{headers})
+   const response=await archiveFetch('/game-groups',{headers},signal)
    if(await failedGuard(response))return
    if(response.ok&&current()){
     const value=await response.json()
@@ -483,9 +499,9 @@ async function sync(){
      commitState({...state,groups:value});groupSelected.clear();dirty=true
     }
    }
-  }catch(e){if(e instanceof ArchiveStorageError)throw e}
+  }catch(e){if(e instanceof ArchiveStorageError||signal?.aborted)throw e}
   try{
-   const response=await fetch('/steam/activity',{headers})
+   const response=await archiveFetch('/steam/activity',{headers},signal)
    if(await failedGuard(response))return
    if(!response.ok)throw response
    const value=await response.json()
@@ -495,33 +511,33 @@ async function sync(){
      commitState({...state,steamActivity:value});steamActivityError=false;dirty=true
     }
    }
-  }catch(e){if(e instanceof ArchiveStorageError)throw e;if(current()&&!steamActivityError){steamActivityError=true;dirty=true}}
+  }catch(e){if(e instanceof ArchiveStorageError||signal?.aborted)throw e;if(current()&&!steamActivityError){steamActivityError=true;dirty=true}}
   let personalRefreshOK=true
   try{
    const revision=personalRevision
-   const response=await fetch('/personal/profiles',{headers})
+   const response=await archiveFetch('/personal/profiles',{headers},signal)
    if(await failedGuard(response))return
    if(response.ok&&current()){
     const value=await response.json()
     if(!Array.isArray(value))personalRefreshOK=false
     if(current()&&!personalSaving&&personalRevision===revision&&Array.isArray(value)&&JSON.stringify(value)!==JSON.stringify(state.personalProfiles)){commitState({...state,personalProfiles:value});dirty=true}
    }else personalRefreshOK=false
-  }catch(e){if(e instanceof ArchiveStorageError)throw e;personalRefreshOK=false}
+  }catch(e){if(e instanceof ArchiveStorageError||signal?.aborted)throw e;personalRefreshOK=false}
   try{
    const revision=personalRevision
-   const response=await fetch('/personal/shelves',{headers})
+   const response=await archiveFetch('/personal/shelves',{headers},signal)
    if(await failedGuard(response))return
    if(response.ok&&current()){
     const value=await response.json()
     if(!Number.isSafeInteger(value.revision)||!Array.isArray(value.items))personalRefreshOK=false
     if(current()&&!personalSaving&&personalRevision===revision&&Number.isSafeInteger(value.revision)&&Array.isArray(value.items)&&JSON.stringify(value)!==JSON.stringify(state.personalShelves)){commitState({...state,personalShelves:value});dirty=true}
    }else personalRefreshOK=false
-  }catch(e){if(e instanceof ArchiveStorageError)throw e;personalRefreshOK=false}
+  }catch(e){if(e instanceof ArchiveStorageError||signal?.aborted)throw e;personalRefreshOK=false}
   if(!current())return
   $('#sync').textContent=Object.keys(state.conflicts||{}).length?'有冲突 · 我的':Object.keys(state.queue).length?'待上传':personalRefreshOK?'已同步':'记录已同步 · 档案待刷新'
   if(dirty&&detail!=='@shelves'&&!$('#personalDetails')?.open&&tab!==5&&!(tab===3&&profilePane)&&!$('main :focus')&&!$('#deviceToken'))draw()
   else if(dirty&&tab===5&&typeof shopState!=='undefined'&&shopState.pane==='我的数据'&&shopState.id&&!shopState.busy&&!$('main :focus'))paintShop()
- }catch(e){$('#sync').textContent=e instanceof ArchiveStorageError?'本机存储失败 · 待重试':e.status===401?'密钥无效':e.status?'同步失败':'离线'}
+ }catch(e){$('#sync').textContent=e instanceof ArchiveStorageError?'本机存储失败 · 待重试':signal?.aborted?'同步超时 · 待重试':e.status===401?'密钥无效':e.status?'同步失败':'离线'}
  finally{busy=false}
 }
 function art(x){
@@ -643,7 +659,7 @@ async function saveGameGroups(groups){
  try{
   if(credential){
    if(!old||!activeArchive||await readArchiveIdentity(credential)!==activeArchive)throw Error('请先确认当前服务器档案')
-   const response=await fetch('/game-groups',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify(next)})
+   const response=await archiveFetch('/game-groups',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify(next)})
    if(credential!==localStorage.key)return
    if(await failedGuard(response))return
    if(response.status===409){commitState({...state,groups:await response.json()});throw Error('其他设备已修改版本，请重新选择')}
@@ -777,7 +793,7 @@ document.addEventListener('error',e=>{
 async function steamAPI(path,method='GET'){
  const key=localStorage.key,scope=activeArchive
  if(!key)throw Error('请先连接个人服务器')
- const response=await fetch('/steam/'+path,{method,headers:protectedHeaders(key)})
+ const response=await archiveFetch('/steam/'+path,{method,headers:protectedHeaders(key)})
  if(localStorage.key!==key||activeArchive!==scope||archiveMismatch)throw Error('连接已变更')
  if(!response.ok){const error=Error(response.status===503?'服务器尚未配置 Steam 登录':'操作失败，请检查连接或游戏隐私设置');error.status=response.status;throw error}
  return response.json()
@@ -786,7 +802,7 @@ async function showLibrarySources(){
  const host=$('#librarySources'),key=localStorage.key
  if(!host||!key)return
  try{
-  const response=await fetch('/library/sources',{headers:protectedHeaders(key)})
+  const response=await archiveFetch('/library/sources',{headers:protectedHeaders(key)})
   if(!response.ok)throw Error()
   const sources=await response.json()
   if(key!==localStorage.key||host!==$('#librarySources'))return
@@ -859,7 +875,7 @@ async function showAchievements(){
  host.textContent='正在读取成就…'
  const relevant=()=>host.isConnected&&select.value===value&&secret===localStorage.key
  try{
-  const response=await fetch('/steam/'+parts[0]+'/achievements/'+parts[1],{headers:protectedHeaders(secret)})
+  const response=await archiveFetch('/steam/'+parts[0]+'/achievements/'+parts[1],{headers:protectedHeaders(secret)})
   if(!response.ok)throw Error('成就暂不可读取')
   const data=await response.json()
   if(!relevant())return
@@ -881,7 +897,7 @@ async function showAchievements(){
 
 async function deviceAPI(path,body){
  const secret=localStorage.key
- const response=await fetch('/devices'+path,{headers:protectedHeaders(secret,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
+ const response=await archiveFetch('/devices'+path,{headers:protectedHeaders(secret,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
  if(!response.ok||secret!==localStorage.key)throw Error(response.status===403?'仅档案所有者可以管理设备授权':'暂时无法管理设备授权')
  return response.json()
 }

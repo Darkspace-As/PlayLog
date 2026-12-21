@@ -15,7 +15,7 @@ function shopURL(path,params={}){return path+'?'+new URLSearchParams(params)}
 async function shopAPI(path,body){
  const key=localStorage.key,scope=ensureShopScope()
  if(!key)throw Error('请先连接个人服务器')
- const r=await fetch(path,{headers:protectedHeaders(key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
+ const r=await (typeof archiveFetch==='function'?archiveFetch:fetch)(path,{headers:protectedHeaders(key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
  if(scope!==currentShopScope())throw Error('连接已变更')
  if(r.status===412&&typeof pauseHistory==='function'){
   const failure=await r.json().catch(()=>({}))
