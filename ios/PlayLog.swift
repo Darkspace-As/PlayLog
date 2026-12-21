@@ -6,6 +6,7 @@ struct Session: Codable, Identifiable {
     var deleted: Bool?
     var note, account, achievement, cover, status: String?
     var kind: String?
+    var appId: String?
     var minutes: Int?
     var date: Date { Date(timeIntervalSince1970: Double(start)) }
 }
@@ -136,6 +137,7 @@ struct Home: View {
                         .disabled(busy && !connected)
                 }.refreshable { await refresh() }
             }.tabItem { Label("今天",systemImage:"sun.max") }
+            Discover().tabItem { Label("发现",systemImage:"safari") }
             NavigationStack {
                 GameShelf(entries:rows.filter { $0.deleted != true },record:{ createEntry($0) }) { editing = $0 }
             }.tabItem { Label("游戏库",systemImage:"square.grid.2x2") }

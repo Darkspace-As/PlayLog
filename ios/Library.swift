@@ -204,6 +204,9 @@ private struct GameProfile: View {
                     ForEach(["概览","成就","足迹"],id:\.self) { Text($0).tag($0) }
                 }.pickerStyle(.segmented)
                 if tab == "概览" {
+                    if let version = game.versions.first(where:{ $0.platform == "Steam" && $0.appId != nil }), let id = Int(version.appId ?? ""),id > 0 {
+                        NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.id)) } label: { Label("Steam 商店与玩家评测",systemImage:"text.bubble") }
+                    }
                     if let row = game.sessions.first {
                         LabeledContent("上次游玩",value:Date(timeIntervalSince1970:Double(row.end)).formatted())
                         WeeklySummary(rows:game.sessions,message:"近七天").padding(.horizontal)
