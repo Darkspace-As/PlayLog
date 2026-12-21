@@ -1,5 +1,7 @@
 # PlayLog · 游迹
 
+> [未来产品与技术规划](FUTURE_PLAN.md) · [开源项目调研](OPEN_SOURCE_RESEARCH.md) · [0.4 验收与交接](FINAL_HANDOFF.md)。规划功能尚未实施。
+
 个人游戏时间档案，开发中。当前实现以此页为准，[原始计划](PLAN.md) 描述长期目标，[开发日志与执行计划](DEVELOPMENT_LOG.md) 记录每轮实际进展。未构建、未发行。
 
 ## 首次使用

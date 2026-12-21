@@ -1,5 +1,7 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
+> **后续提案 v3** 见 [未来规划](FUTURE_PLAN.md)。以下 v2 保留历史基线与 C01–C06 编号，最新源码验收见 [交接](FINAL_HANDOFF.md)。
+
 制定日期：2026-12-21（北京时间）  
 当前基线：main `ea6b48c`；本轮开始时 [PR #1](https://github.com/Darkspace-As/PlayLog/pull/1) 审阅分支 `b89499e`。  
 状态：**用户已批准继续剩余既有 R0–R4 源码工作；实际进度见 [AI_HANDOFF.md](AI_HANDOFF.md) 与 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)**。本计划是 [ROADMAP.md](ROADMAP.md) 的下一阶段执行细化，不替换现有发布门槛。既定功能的质量改进可推进；新增大功能、修改版本号、构建、签名、发布需要确认。

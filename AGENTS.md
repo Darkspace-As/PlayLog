@@ -1,5 +1,7 @@
 # PlayLog 开发协作说明 / Agent guide
 
+> 用户最新任务为长期调研与规划。先看 [未来规划](FUTURE_PLAN.md) 和 [开源依据](OPEN_SOURCE_RESEARCH.md)，区分提案和已实施能力。
+
 本仓库是 PlayLog（游迹）个人游戏档案。接手时先确认真实 Git HEAD、当前分支及 PR，而不是假设 main 已含最新工作。
 
 ## 首先阅读
