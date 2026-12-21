@@ -40,3 +40,38 @@ function analytics(list){
  '<i></i>'.repeat((r.days[0].day.getDay()+6)%7)+cells+'</div><small>颜色越深，游玩越久 · 点击日期查看足迹</small>'+
  (r.ranking.length?'<h2>游戏排行</h2>'+r.ranking.map(x=>'<button class="row" data-game="'+esc(x.title)+'"><div>'+esc(x.title)+'</div><em>'+fmt(x.seconds)+'</em></button>').join(''):'')
 }
+
+let windowDays=7,selectedBar=-1,sourceFilter='',reportGame=''
+function rolling(rows,count,index=-1,source='',anchor=new Date()){
+ const width=count===7?1:count/6
+ const end=new Date(anchor)
+ end.setHours(0,0,0,0)
+ end.setDate(end.getDate()+1)
+ const stamp=i=>new Date(end.getFullYear(),end.getMonth(),end.getDate()-count+i)/1000
+ const active=rows.filter(x=>!x.deleted&&x.kind!=='library'&&(!source||x.platform===source))
+ const bars=Array.from({length:count/width},(_,i)=>{
+  const a=stamp(i*width),b=stamp((i+1)*width)
+  return {a,b,seconds:total(active,a,b)}
+ })
+ const a=index<0?stamp(0):bars[index].a,b=index<0?stamp(count):bars[index].b
+ const sessions=active.map(x=>({...x,start:Math.max(a,x.start),end:Math.min(b,x.end)})).filter(x=>x.end>x.start)
+ const groups=new Map()
+ for(const x of sessions){
+  if(!groups.has(x.title))groups.set(x.title,[])
+  groups.get(x.title).push(x)
+ }
+ const ranking=[...groups].map(([title,items])=>({title,items,seconds:total(items)})).sort((l,r)=>r.seconds-l.seconds)
+ let days=0
+ for(let i=0;i<count;i++)if(total(sessions,stamp(i),stamp(i+1)))days++
+ return {a,b,bars,days,ranking,seconds:total(sessions),sessions}
+}
+function reportPanel(list){
+ const r=rolling(list,windowDays,selectedBar,sourceFilter)
+ const date=t=>local(t).slice(5,10).replace('-','/')
+ const top=Math.max(1,...r.bars.map(b=>b.seconds))
+ const game=r.ranking.find(g=>g.title===reportGame)
+ const heading='<button id="closeReport">‹ 今天</button><h1>游玩统计</h1>'
+ const interval=date(r.a)+' – '+date(r.b-1)
+ if(game)return '<button id="backReport">‹ 游玩统计</button><h1>'+esc(game.title)+'</h1><p>'+interval+' · '+fmt(game.seconds)+'</p>'+game.items.map(x=>'<div class="row"><div>'+esc(x.platform)+' · '+esc(x.device)+'<small>'+local(x.start).slice(5,16).replace("T"," ")+'</small></div>'+fmt(x.end-x.start)+'</div>').join('')
+ return heading+'<section>'+[7,30,90].map(n=>'<button data-span="'+n+'" class="'+(n===windowDays?'primary':'')+'">近'+n+'天</button>').join('')+'</section><select aria-label="平台" id="sourceFilter"><option value="">全部平台</option>'+[...new Set(list.map(x=>x.platform))].map(p=>'<option '+(sourceFilter===p?'selected':'')+' value="'+esc(p)+'">'+esc(p)+'</option>').join('')+'</select><div class="hero">'+interval+'<b>'+fmt(r.seconds)+'</b>'+r.days+' 天活跃 · '+r.ranking.length+' 款游戏 · '+r.sessions.length+' 场<div class="bars reportBars">'+r.bars.map((x,i)=>'<button data-bar="'+i+'" aria-pressed="'+(selectedBar===i)+'" aria-label="'+date(x.a)+'起 '+fmt(x.seconds)+'"><i style="height:'+(4+88*x.seconds/top)+'px"></i>'+date(x.a)+'</button>').join('')+'</div></div><p>每柱 '+(windowDays===7?1:windowDays/6)+' 天，点按筛选，再点取消。</p><h2>游戏排行</h2>'+(r.ranking.map(g=>'<button class="row" data-reportgame="'+esc(g.title)+'"><div>'+esc(g.title)+'</div><em>'+fmt(g.seconds)+' ›</em></button>').join('')||'<p>这段时间没有游玩记录</p>')
+}

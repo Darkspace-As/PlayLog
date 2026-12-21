@@ -53,11 +53,11 @@ function draw(){
  const games=[...new Set(archive.map(x=>x.title))]
  $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+i+'" class="'+(tab===i?'on':'')+'">'+t+'</button>').join('')
  let html='<h1>'+tabs[tab]+'</h1>'
- if(tab===0){
+ if(tab===4){html=reportPanel(list)}else if(tab===0){
   let d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-6)
   let weeks=Array.from({length:7},()=>{let a=+d/1000,label='日一二三四五六'[d.getDay()];d.setDate(d.getDate()+1);return [label,total(list,a,+d/1000)]})
   let peak=Math.max(1,...weeks.map(x=>x[1]))
-  html+='<div class="hero">近七天 · 今日 '+fmt(weeks[6][1])+'<b>'+fmt(weeks.reduce((s,x)=>s+x[1],0))+'</b><div class="bars">'+weeks.map(([l,v])=>'<span><i style="height:'+(3+65*v/peak)+'px"></i>'+l+'</span>').join('')+'</div></div><h2>最近游玩</h2>'+rows(list.slice(0,6))
+  html+='<div class="hero">近七天 · 今日 '+fmt(weeks[6][1])+'<b>'+fmt(weeks.reduce((s,x)=>s+x[1],0))+'</b><div class="bars">'+weeks.map(([l,v])=>'<span><i style="height:'+(3+65*v/peak)+'px"></i>'+l+'</span>').join('')+'</div></div><button class="row" id="openReport">游玩统计　›</button><h2>最近游玩</h2>'+rows(list.slice(0,6))
  }else if(tab===1){
   if(detail){
    let g=list.filter(x=>x.title===detail)
@@ -96,6 +96,11 @@ function download(body,name){
 }
 document.onclick=e=>{
  let b=e.target.closest('button');if(!b)return
+ if(b.id==='openReport'){tab=4;reportGame='';selectedBar=-1;sourceFilter='';draw();scrollTo(0,0)}
+ if(b.id==='closeReport'){tab=0;draw()}
+ if(b.dataset.span){windowDays=+b.dataset.span;selectedBar=-1;draw()}
+ if(b.dataset.bar!==undefined){selectedBar=selectedBar===+b.dataset.bar?-1:+b.dataset.bar;draw()}
+ if(b.dataset.reportgame||b.id==='backReport'){reportGame=b.dataset.reportgame||'';draw();scrollTo(0,0)}
  let {id,tab:i,game}=b.dataset
  if(i!==undefined){day='';tab=+i;detail='';draw();scrollTo(0,0)}
  if(game){tab=1;detail=game;draw();scrollTo(0,0)}
@@ -119,7 +124,7 @@ document.onclick=e=>{
  }}
 }
 document.oninput=e=>{if(e.target.id==='q'){query=e.target.value;filter()}}
-document.onchange=e=>{if(e.target.id==='day'){day=e.target.value;draw()}}
+document.onchange=e=>{if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'){day=e.target.value;draw()}}
 editor.onsubmit=e=>{
  e.preventDefault()
  let x={...editing,...Object.fromEntries(new FormData(editor))}

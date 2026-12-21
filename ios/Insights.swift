@@ -77,3 +77,126 @@ struct ActivityCalendar: View {
         }.padding(.vertical,8)
     }
 }
+
+private struct UsageBar: Identifiable {
+    let id: Date
+    let stop: Date
+    let seconds: Int
+    let active: Int
+    var label: String { id.formatted(.dateTime.month(.twoDigits).day(.twoDigits)) }
+}
+
+private func shortTime(_ seconds: Int) -> String {
+    if seconds > 0 && seconds < 60 { return "不足 1 分" }
+    return "\(seconds/3600) 小时 \(seconds%3600/60) 分"
+}
+
+struct PlayReport: View {
+    let rows: [Session]
+    @State private var range = 7
+    @State private var focus: Date?
+    @State private var platform = ""
+    @State private var anchor = Date.now
+
+    private func bars(_ filtered: [Session]) -> [UsageBar] {
+        let days = daily(filtered,count:range,ending:anchor)
+        let width = range == 7 ? 1 : range / 6
+        return stride(from:0,to:days.count,by:width).compactMap { i in
+            let group = days[i..<min(days.count,i+width)]
+            guard let first = group.first, let last = group.last,
+                  let stop = Calendar.current.date(byAdding:.day,value:1,to:last.id) else { return nil }
+            return UsageBar(id:first.id,stop:stop,seconds:group.reduce(0){$0+$1.seconds},
+                            active:group.filter{$0.seconds>0}.count)
+        }
+    }
+
+    private func clipped(_ filtered: [Session], _ chart: [UsageBar]) -> [Session] {
+        guard let first = chart.first, let last = chart.last else { return [] }
+        let start = Int(first.id.timeIntervalSince1970)
+        let stop = Int(last.stop.timeIntervalSince1970)
+        return filtered.compactMap { item in
+            var value = item
+            value.start = max(start,item.start)
+            value.end = min(stop,item.end)
+            return value.end > value.start ? value : nil
+        }
+    }
+
+    private func chartView(_ chart: [UsageBar]) -> some View {
+        let peak = CGFloat(max(1,chart.map(\.seconds).max() ?? 1))
+        return HStack(alignment:.bottom,spacing:5) {
+            ForEach(chart) { bar in
+                Button {
+                    focus = focus == bar.id ? nil : bar.id
+                } label: {
+                    VStack(spacing:7) {
+                        Spacer(minLength:0)
+                        RoundedRectangle(cornerRadius:7)
+                            .fill(focus == bar.id ? Color.mint : Color.indigo.opacity(focus == nil ? 0.86 : 0.32))
+                            .frame(height:4+92*CGFloat(bar.seconds)/peak)
+                        Text(bar.label).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
+                    }.frame(maxWidth:.infinity).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                 .accessibilityLabel(bar.label+"起，"+shortTime(bar.seconds))
+            }
+        }.frame(height:124)
+    }
+
+    var body: some View {
+        let filtered = rows.filter { platform.isEmpty || $0.platform == platform }
+        let chart = bars(filtered)
+        let subset = focus == nil ? chart : chart.filter { $0.id == focus }
+        let sessions = clipped(filtered,subset)
+        let groups = Dictionary(grouping:sessions,by:\.title)
+        let ranking = groups.keys.sorted { lhs,rhs in
+            let a = playedSeconds(groups[lhs] ?? [])
+            let b = playedSeconds(groups[rhs] ?? [])
+            return a == b ? lhs < rhs : a > b
+        }
+        List {
+            Section {
+                Picker("统计范围",selection:$range) {
+                    ForEach([7,30,90],id:\.self) { Text("近\($0)天").tag($0) }
+                }.pickerStyle(.segmented).onChange(of:range) { _,_ in focus = nil }
+                Picker("平台",selection:$platform) {
+                    Text("全部平台").tag("")
+                    ForEach(Set(rows.map(\.platform)).sorted(),id:\.self) { Text($0).tag($0) }
+                }
+            }
+            Section {
+                VStack(alignment:.leading,spacing:10) {
+                    if let first = subset.first, let last = subset.last {
+                        Text(first.label+" – "+last.stop.addingTimeInterval(-1).formatted(.dateTime.month(.twoDigits).day(.twoDigits)))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(shortTime(subset.reduce(0){$0+$1.seconds})).font(.largeTitle.bold()).minimumScaleFactor(0.65)
+                    Text("\(subset.reduce(0){$0+$1.active}) 天活跃 · \(groups.count) 款游戏 · \(sessions.count) 场")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    chartView(chart)
+                }.padding(.vertical,8)
+            } footer: {
+                Text("每柱 \(range == 7 ? 1 : range/6) 天。轻点查看，再点取消。重叠时段只计一次。")
+            }
+            Section("游戏排行") {
+                if ranking.isEmpty { Text("这段时间没有游玩记录").foregroundStyle(.secondary) }
+                ForEach(ranking,id:\.self) { title in
+                    let games = groups[title] ?? []
+                    NavigationLink {
+                        List {
+                            LabeledContent("区间时长",value:duration(games))
+                            ForEach(games) { item in
+                                VStack(alignment:.leading,spacing:5) {
+                                    Text(item.platform+" · "+item.device).bold()
+                                    Text(item.date.formatted()+" · "+duration([item])).font(.caption)
+                                    if let note = item.note,!note.isEmpty { Text(note).foregroundStyle(.secondary) }
+                                }
+                            }
+                        }.navigationTitle(title)
+                    } label: {
+                        LabeledContent(title,value:duration(games))
+                    }
+                }
+            }
+        }.navigationTitle("游玩统计").toolbar(.hidden,for:.tabBar)
+    }
+}

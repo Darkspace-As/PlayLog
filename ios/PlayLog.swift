@@ -10,13 +10,18 @@ struct Session: Codable, Identifiable {
     var date: Date { Date(timeIntervalSince1970: Double(start)) }
 }
 
-func duration(_ rows: [Session], since: Int = 0) -> String {
+func playedSeconds(_ rows: [Session], since: Int = 0) -> Int {
     var boundary = since
     var seconds = 0
     for row in rows.sorted(by: { $0.start < $1.start }) {
         seconds += max(0, row.end - max(row.start, boundary))
         boundary = max(row.end, boundary)
     }
+    return seconds
+}
+
+func duration(_ rows: [Session], since: Int = 0) -> String {
+    let seconds = playedSeconds(rows,since:since)
     return "\(seconds / 3600) 小时 \(seconds % 3600 / 60) 分"
 }
 
@@ -118,6 +123,9 @@ struct Home: View {
                 List {
                     WeeklySummary(rows:visible,message:message)
                         .listRowBackground(LinearGradient(colors:[Color(red:0.20,green:0.17,blue:0.56),.indigo,Color(red:0.41,green:0.33,blue:0.91)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                    NavigationLink {
+                        PlayReport(rows:visible)
+                    } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
                     if visible.isEmpty {
                         ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
                     }
