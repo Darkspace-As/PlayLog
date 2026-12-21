@@ -16,7 +16,8 @@ MAX_BODY = 4 * 1024 * 1024
 cache = OrderedDict()
 lock = threading.Lock()
 semaphore = threading.BoundedSemaphore(3)
-blocked_until = 0
+blocked_until = {}
+inflight = {}
 
 class Throttled(Exception): pass
 class Unavailable(Exception): pass
@@ -34,7 +35,6 @@ def region(value):
     return value
 
 def fetch(endpoint,query,ttl=300):
-    global blocked_until
     addresses={
         'featured':STORE+'/api/featuredcategories',
         'search':STORE+'/api/storesearch/',
@@ -49,29 +49,55 @@ def fetch(endpoint,query,ttl=300):
         if url in cache and cache[url][0]>stamp:
             cache.move_to_end(url)
             return cache[url][1]
-        if stamp<blocked_until: raise Throttled()
-    if not semaphore.acquire(timeout=1): raise Throttled()
+        if stamp<blocked_until.get(endpoint,0): raise Throttled()
+        flight=inflight.get(url)
+        if flight is None:
+            flight={'done':threading.Event(),'error':Unavailable}
+            inflight[url]=flight
+            leader=True
+        else:leader=False
+    if not leader:
+        # Multiple clients requesting the same URL share one upstream operation.
+        if not flight['done'].wait(17):raise Throttled()
+        if 'result' in flight:return flight['result']
+        raise flight['error']()
     try:
-        with opener.open(Request(url,headers={'User-Agent':'PlayLog/1.0','Accept':'application/json'}),timeout=15) as response:
-            raw=response.read(MAX_BODY+1)
-        if len(raw)>MAX_BODY: raise Unavailable()
-        result=json.loads(raw)
-        if not isinstance(result,dict): raise Unavailable()
-        result["_playlog_received"]=int(time.time())
-    except HTTPError as e:
-        if e.code==429:
-            with lock: blocked_until=time.monotonic()+60
-            raise Throttled() from None
-        raise Unavailable() from None
-    except (OSError,ValueError):
-        raise Unavailable() from None
+        if not semaphore.acquire(timeout=1):raise Throttled()
+        try:
+            # Another request may have triggered rate limiting while we waited.
+            with lock:
+                if time.monotonic()<blocked_until.get(endpoint,0):raise Throttled()
+            with opener.open(Request(url,headers={'User-Agent':'PlayLog/0.4','Accept':'application/json'}),timeout=15) as response:
+                raw=response.read(MAX_BODY+1)
+            if len(raw)>MAX_BODY: raise Unavailable()
+            result=json.loads(raw)
+            if not isinstance(result,dict): raise Unavailable()
+            result["_playlog_received"]=int(time.time())
+        except HTTPError as e:
+            if e.code==429:
+                retry=e.headers.get('Retry-After','') if e.headers else ''
+                delay=max(60,int(retry)) if len(retry)<=10 and retry.isascii() and retry.isdigit() else 60
+                with lock:
+                    blocked_until[endpoint]=max(blocked_until.get(endpoint,0),time.monotonic()+delay)
+                raise Throttled() from None
+            raise Unavailable() from None
+        except (OSError,ValueError):
+            raise Unavailable() from None
+        finally:
+            semaphore.release()
+        with lock:
+            cache[url]=(time.monotonic()+ttl,result)
+            cache.move_to_end(url)
+            while len(cache)>64: cache.popitem(last=False)
+            flight['result']=result
+        return result
+    except (Unavailable,Throttled) as exc:
+        flight['error']=type(exc)
+        raise
     finally:
-        semaphore.release()
-    with lock:
-        cache[url]=(time.monotonic()+ttl,result)
-        cache.move_to_end(url)
-        while len(cache)>64: cache.popitem(last=False)
-    return result
+        with lock:
+            inflight.pop(url,None)
+            flight['done'].set()
 
 def clean(value,limit=8000):
     if not isinstance(value,str): return ''
@@ -180,26 +206,38 @@ def players(ident):
 
 def reviews(ident,language,order,cursor,kind,days=0):
     if language not in ('all','schinese') or order not in ('0','1') or kind not in ('0','1','2') or len(cursor)>1024 or days not in (0,30): raise ValueError('review filter')
+    cursor=cursor or '*'
     query=dict(appid=appid(ident),languages=[language],display_language='schinese',filter=int(order),cursor=cursor,num_per_page=12,purchase_type=0,review_type=int(kind))
     if days:
         end=int(time.time())//3600*3600
         query.update(date_range_start=end-days*86400,date_range_end=end,num_per_page=1)
     response=fetch('reviews',dict(input_json=json.dumps(query,separators=(',',':'))),600)
     raw=response.get('response')
-    if not isinstance(raw,dict) or not isinstance(raw.get('reviews'),list): raise Unavailable()
+    if not isinstance(raw,dict): raise Unavailable()
     summary=raw.get('query_summary',{})
     if not isinstance(summary,dict): summary={}
+    reviews_raw=raw.get('reviews')
+    # A protobuf response can omit an empty repeated field. Accept only an
+    # explicitly empty result, never an arbitrary malformed success response.
+    if 'reviews' not in raw and (type(raw.get('total_matching')) is int and raw['total_matching']==0 or
+                                  type(summary.get('num_reviews')) is int and summary['num_reviews']==0):
+        reviews_raw=[]
+    if not isinstance(reviews_raw,list):raise Unavailable()
     count,positive=summary.get('total_reviews'),summary.get('total_positive')
     valid=kind=='0' and cursor in ('','*') and type(count) is int and count>=0 and type(positive) is int and 0<=positive<=count and (not days or raw.get('total_matching')==count)
     rows=[]
-    for row in raw['reviews'][:12]:
+    seen=set()
+    for row in reviews_raw[:12]:
         if not isinstance(row,dict) or not isinstance(row.get('review'),str) or 'recommendationid' not in row or type(row.get('voted_up')) is not bool: continue
+        ident=row['recommendationid']
+        if type(ident) not in (int,str) or not re.fullmatch('[1-9][0-9]{0,19}',str(ident)) or str(ident) in seen:continue
+        seen.add(str(ident))
         author=row.get('author') or {}
         def number(x): return x if type(x) is int and x>=0 else None
         rows.append(dict(id=str(row['recommendationid'])[:60],text=row['review'][:12000],positive=row.get('voted_up') is True,
                          created=number(row.get('timestamp_created')),helpful=number(row.get('votes_up')),minutes=number(author.get('playtime_at_review')) if isinstance(author,dict) else None))
     next_cursor=raw.get('cursor')
-    return dict(entries=rows,cursor=next_cursor if isinstance(next_cursor,str) and len(next_cursor)<=1024 else None,
+    return dict(entries=rows,cursor=next_cursor if rows and isinstance(next_cursor,str) and 0<len(next_cursor)<=1024 and next_cursor!=cursor else None,
                 checked=response.get('_playlog_received'),count=count if valid else None,positive=positive if valid else None,label=clean(summary.get('review_score_desc'),120) if valid else None)
 
 def news(ident):

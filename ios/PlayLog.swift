@@ -421,7 +421,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         .disabled(busy && !connected)
                 }.refreshable { await refresh(); await refreshPresence() }
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.today.label }
-            Discover(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.discover.label }
+            Discover(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key)
+                .id(ActivityScope(base:connected ? URL(string:host) : nil,key:key,archive:archiveChanged ? nil : archiveId))
+                .modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.discover.label }
             NavigationStack {
                 GameShelf(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key,record:{ createEntry($0) }) { editing = $0 }
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.library.label }

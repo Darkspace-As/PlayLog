@@ -36,6 +36,7 @@ struct Discover: View {
     var base: URL? = nil
     var key = ""
     @AppStorage("steamRegion") private var region = "cn"
+    private var gateway: SteamStore.Gateway? {base.map {SteamStore.Gateway(base:$0,key:key,archive:archive,proof:proof)}}
     private var owned: [Int] {
         entries.filter { $0.kind == "library" && $0.platform == "Steam" }.compactMap { Int($0.appId ?? "") }
     }
@@ -59,7 +60,7 @@ struct Discover: View {
         defer { if ticket == request { loading = false } }
         do {
             if delay && !term.isEmpty { try await Task.sleep(for:.milliseconds(450)) }
-            let fetched = try await SteamStore.browse(term,region:shop)
+            let fetched = try await SteamStore.browse(term,region:shop,gateway:gateway)
             guard ticket == request,term == query,shop == region,!Task.isCancelled else { return }
             groups = fetched
         } catch {
@@ -222,6 +223,7 @@ struct SteamDetail: View {
     @State private var recentRating: OpinionPage?
     @State private var ratingChecked:Date?
     @State private var ratingStale=false
+    @State private var recentStale=false
     @State private var readingRating=false
     @State private var activity: MarketActivity?
     @State private var personalActivity = [SteamAccountActivity]()
@@ -240,6 +242,7 @@ struct SteamDetail: View {
     @State private var updated: Date?
     @State private var expanded = Set<String>()
     @State private var ticket = UUID()
+    private var gateway: SteamStore.Gateway? {base.map {SteamStore.Gateway(base:$0,key:key,archive:archive,proof:proof)}}
     private var game:StoreItem { detail ?? seed }
     private var selection:String { language+"|"+String(order)+"|"+String(reviewType) }
     private var owned: [Session] {
@@ -281,13 +284,16 @@ struct SteamDetail: View {
         guard !readingRating else {return}
         readingRating=true;defer {readingRating=false}
         do {
-            let result=try await SteamStore.reviews(seed.id,"all",0,"*",limit:1)
+            let result=try await SteamStore.reviews(seed.id,"all",0,"*",limit:1,gateway:gateway)
             guard !Task.isCancelled else {return}
-            rating=result;ratingChecked=Date.now
-            let recent=try await SteamStore.reviews(seed.id,"all",1,"*",days:30,limit:1)
-            guard !Task.isCancelled else {return}
-            recentRating=recent;ratingStale=false
+            rating=result;ratingChecked=result.checked;ratingStale=false
         } catch {if !Task.isCancelled {ratingStale=true}}
+        guard !Task.isCancelled else {return}
+        do {
+            let recent=try await SteamStore.reviews(seed.id,"all",1,"*",days:30,limit:1,gateway:gateway)
+            guard !Task.isCancelled else {return}
+            recentRating=recent;recentStale=false
+        } catch {if !Task.isCancelled {recentStale=true}}
     }
 
     private func rate(_ page: OpinionPage?) -> String {
@@ -298,7 +304,7 @@ struct SteamDetail: View {
 
     @MainActor private func loadDetail() async {
         do {
-            let result = try await SteamStore.details(seed.id,region:region)
+            let result = try await SteamStore.details(seed.id,region:region,gateway:gateway)
             guard !Task.isCancelled else { return }
             detail = result
             failed = false
@@ -314,7 +320,7 @@ struct SteamDetail: View {
         issue = ""
         defer { if ticket == current { reading = false } }
         do {
-            let result = try await SteamStore.reviews(seed.id,language,order,cursor,reviewType:reviewType)
+            let result = try await SteamStore.reviews(seed.id,language,order,cursor,reviewType:reviewType,gateway:gateway)
             guard current == ticket,selection == filter,!Task.isCancelled else { return }
             var seen = Set(append ? page.entries.map(\.id) : [])
             let unique = result.entries.filter { seen.insert($0.id).inserted }
@@ -325,7 +331,7 @@ struct SteamDetail: View {
                 page = result
 
                 page.entries = unique
-                updated = Date.now
+                updated = result.checked
                 expanded.removeAll()
             }
             more = !unique.isEmpty && result.cursor != nil && result.cursor != cursor && result.cursor != ""
@@ -453,7 +459,10 @@ struct SteamDetail: View {
                 Spacer()
                 Button("刷新") { Task { await loadPlayers();await loadRecent() } }.font(.caption).disabled(readingPlayers || readingRating)
             }
-            Text(ratingChecked.map{(ratingStale ? "评测保留上次成功 · ":"评测读取于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "评测暂未获取").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment:.leading,spacing:2) {
+                Text(ratingChecked.map{(ratingStale ? "总体 · 上次成功 ":"总体 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "总体评测暂未获取")
+                Text(recentRating?.checked.map{(recentStale ? "近30天 · 上次成功 ":"近30天 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "近30天评测暂未获取")
+            }.font(.caption).foregroundStyle(.secondary)
             contentPanel {
                 HStack {
                     Text("游戏简介").font(.headline)

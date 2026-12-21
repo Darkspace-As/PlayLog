@@ -26,7 +26,7 @@ function commitState(next){
 function pauseHistory(history,legacy=false){
  archiveMismatch=true;historyMismatch=history;legacyUnverified=legacy;recorderSnapshot=null;recorderKey='';paintRecorder()
  $('#sync').textContent=legacy?'旧版修改待确认 · 同步暂停':history?'服务器历史已回退或不同 · 同步暂停':'服务器档案已变化 · 请重新连接'
- if(tab===3&&profilePane==='advanced')draw()
+ if(tab===3&&profilePane==='advanced')draw();if(tab===5&&typeof paintShop==='function')paintShop()
 }
 async function failedGuard(response){
  if(response.status!==412)return false
@@ -304,6 +304,7 @@ function selectArchive(id){
  if(id)localStorage.playlogActiveArchive=id
  else delete localStorage.playlogActiveArchive
  groupSelected.clear();groupQuery='';detail='';day='';query='';shelfMessage='';bundleMessage='';progressFilter='';collectionFilter='';personalChoice='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
+ if(typeof ensureShopScope==='function')ensureShopScope()
 }
 async function readArchiveIdentity(credential){
  const response=await fetch('/archive/info',{headers:{Authorization:'Bearer '+credential}})
@@ -698,8 +699,8 @@ document.onclick=e=>{
  let {id,tab:i,game}=b.dataset
  if(i!==undefined){if(tab===5)shopEpoch++;day='';tab=+i;detail='';profilePane='';if(tab===5){shopState.id=null;shopState.fromLibrary=null}draw();scrollTo(0,0)}
  if(b.dataset.profilePane){profilePane=b.dataset.profilePane==='home'?'':b.dataset.profilePane;draw();scrollTo(0,0)}
- if(b.hasAttribute('data-profile-watch')){tab=5;profilePane='';shopState.id=null;shopState.fromLibrary=null;shopState.mode='收藏';draw();scrollTo(0,0)}
- if(b.dataset.openStore){shopState.fromLibrary=detail;shopState.id=Number(b.dataset.openStore);tab=5;draw();openShop(b.dataset.openStore);return}
+ if(b.hasAttribute('data-profile-watch')){ensureShopScope();tab=5;profilePane='';shopState.id=null;shopState.fromLibrary=null;shopState.mode='收藏';draw();scrollTo(0,0)}
+ if(b.dataset.openStore){ensureShopScope();shopState.fromLibrary=detail;shopState.id=Number(b.dataset.openStore);tab=5;draw();openShop(b.dataset.openStore);return}
  if(game){tab=1;detail=game;personalChoice='';draw();scrollTo(0,0)}
  if(b.dataset.period){period=period==='year'?'month':'year';draw()}
  if(b.dataset.move){anchor=new Date(anchor.getFullYear(),anchor.getMonth()+Number(b.dataset.move)*(period==='year'?12:1),1);draw()}

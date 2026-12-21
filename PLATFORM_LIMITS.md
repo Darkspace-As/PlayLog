@@ -71,3 +71,10 @@ IGDB 可选服务端 Twitch 应用凭据，只进行明确平台商品 ID 与唯
 事务内复核已覆盖常规持久写入，并对 Steam 登录回执加原档案检查；旧客户端不提供校验头时仍有兼容边界。真实恢复应离线切换独立候选，不能在运行中覆盖 SQLite 文件。备份数量报告不证明外部账户授权、历史完整性或实际设备能正常运行。历史未知字段不会被自动擦除。
 
 真实 Steam OpenID、Epic/GOG 网页读取、Amazon 桥接、IGDB、Steam 商店上游限流和真机运行都仍须按照 RELEASE_CHECKLIST.md 验收。本轮未增加平台私有接口、不绕过账号权限，未编译、未发布。
+
+
+### 0.4 · 商店共享与限流边界
+
+连接个人服务器时 iOS 和 Web 共用 Steam 公共数据网关；未连接时 iOS 使用公开接口直连。匿名评测响应可能存在上游缓存；显示本次实际获取时间不是实时数据保证，近30天汇总缺乏可信匹配时留空。官方参考：[IUserReviewsService](https://partner.steamgames.com/doc/webAPI/IUserReviewsService)、[ISteamUserStats](https://partner.steamgames.com/doc/webapi/ISteamUserStats)。
+
+Epic/GOG 读取流程限定请求时间、响应接受大小及分页范围，封面只保存清理后的 GOG 静态图片地址，仍需玩家核对条目与账号。此轮未取得新的平台授权；未完成真实账户、公共 API 联网和原生编译验收。

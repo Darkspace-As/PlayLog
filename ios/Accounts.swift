@@ -30,6 +30,7 @@ struct LoginSheet: View {
     @State private var selected = Set<String>()
     @State private var alias = "主账号"
     @State private var busy = false
+    @State private var sending = false
     @State private var error = ""
     @State private var address = ""
     @State private var pageURL = ""
@@ -52,7 +53,11 @@ struct LoginSheet: View {
             let result = try await browser.callAsyncJavaScript(js,arguments:["platform":store],in:nil,contentWorld:.defaultClient)
             guard let string = result as? String else { throw SyncProblem.rejected }
             let list = try JSONDecoder().decode([Candidate].self,from:Data(string.utf8))
-            guard !list.isEmpty,list.count<=10000,browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else { throw SyncProblem.rejected }
+            guard list.count<=10000,browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else { throw SyncProblem.rejected }
+            if list.isEmpty {
+                if !automatic {error = "未找到可同步的游戏。游戏库可能为空，或当前登录尚未完成。"}
+                return
+            }
             items = list
             selected = Set(list.map(\.id))
             error = ""
@@ -63,8 +68,8 @@ struct LoginSheet: View {
 
     @MainActor func send() async {
         guard !busy,!selected.isEmpty,!alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return}
-        busy = true
-        defer { busy = false }
+        busy = true;sending = true
+        defer { busy = false;sending = false }
         let account = alias.trimmingCharacters(in:.whitespacesAndNewlines)
         let batch: [[String:Any]] = items.filter { selected.contains($0.id) }.map { game in
             let bytes = Data([store,account,game.appId].joined(separator:"\u{0}").utf8)
@@ -142,8 +147,8 @@ struct LoginSheet: View {
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
             }
             .navigationTitle(store+" 登录").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("关闭") { dismiss() } }
             .disabled(busy)
+            .toolbar { Button("关闭") { loadTicket=UUID();dismiss() }.disabled(sending) }
             .onReceive(browser.publisher(for:\.url)) {
                 address=$0?.host ?? ""
                 let next=$0?.absoluteString ?? ""
@@ -163,13 +168,15 @@ struct LoginSheet: View {
                     guard !Task.isCancelled,loadTicket==ticket,accountPage,items.isEmpty else {return}
                     if !busy {await read(automatic:true)}
                 }
+                if loadTicket==ticket,items.isEmpty,!busy,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
             }
             .onAppear {
                 alias = initialAlias
                 let path = store == "Epic" ? "https://accounts.epicgames.com/account/transactions/purchases" : "https://www.gog.com/account"
                 browser.load(URLRequest(url:URL(string:path)!))
             }
-        }.interactiveDismissDisabled(busy)
+        }.interactiveDismissDisabled(sending)
+         .onDisappear { loadTicket=UUID();browser.stopLoading() }
     }
 }
 

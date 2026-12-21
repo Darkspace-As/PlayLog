@@ -18,7 +18,7 @@ struct SteamObservation {
     let game: SteamGameActivity
     let synced, failed, automatic: Int
 }
-struct ActivityScope: Equatable {
+struct ActivityScope: Hashable {
     let base: URL?
     let key: String
     let archive: String?

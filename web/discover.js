@@ -1,19 +1,33 @@
 /* Steam store and regional price watch. Authenticated same-origin gateway only. */
 const shopRegions={cn:'中国大陆',hk:'中国香港',tw:'中国台湾',jp:'日本',us:'美国'}
-const shopState={region:shopRegions[localStorage.shopRegion]?localStorage.shopRegion:'cn',mode:'推荐',group:'热销',query:'',id:null,detail:null,groups:{},watch:null,watchReady:false,followBusy:false,watches:[],watchFilter:'',alerts:null,pane:'概览',fromLibrary:null,followed:[],news:null,newsError:'',subpage:'',language:'all',order:'0',kind:'0',reviews:null,rating:null,reviewError:"",players:null,recent:null,error:'',busy:false}
-let shopEpoch=0,shopTimer,shopPolling=false
+const initialShopState=()=>({region:shopRegions[localStorage.shopRegion]?localStorage.shopRegion:'cn',mode:'推荐',group:'热销',query:'',id:null,detail:null,groups:{},watch:null,watchReady:false,followBusy:false,watches:[],watchFilter:'',alerts:null,pane:'概览',fromLibrary:null,followed:[],news:null,newsError:'',subpage:'',language:'all',order:'0',kind:'0',reviews:null,rating:null,ratingStale:false,recentStale:false,ratingAttempt:0,reviewError:"",players:null,recent:null,error:'',busy:false})
+const shopState=initialShopState()
+let shopEpoch=0,shopPolling=null,shopScope=null
+function currentShopScope(){return JSON.stringify([localStorage.key||'',typeof activeArchive==='undefined'?'':activeArchive,typeof archiveMismatch==='undefined'?false:archiveMismatch])}
+function ensureShopScope(){
+ const scope=currentShopScope()
+ if(shopScope!==null&&shopScope!==scope){Object.assign(shopState,initialShopState());shopEpoch++;shopPolling=null}
+ shopScope=scope;return scope
+}
 const shopRoot=()=>document.querySelector('#discoverPage')
 function shopMoney(amount,currency){return amount==null||!currency?'—':new Intl.NumberFormat('zh-CN',{style:'currency',currency}).format(amount/100)}
 function shopURL(path,params={}){return path+'?'+new URLSearchParams(params)}
 async function shopAPI(path,body){
- const key=localStorage.key
+ const key=localStorage.key,scope=ensureShopScope()
  if(!key)throw Error('请先连接个人服务器')
  const r=await fetch(path,{headers:protectedHeaders(key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
- if(key!==localStorage.key)throw Error('连接已变更')
+ if(scope!==currentShopScope())throw Error('连接已变更')
+ if(r.status===412&&typeof pauseHistory==='function'){
+  const failure=await r.json().catch(()=>({}))
+  if(scope===currentShopScope())pauseHistory(failure.error==='history_changed')
+  throw Error('档案连接已变更，请先确认同步')
+ }
  if(!r.ok)throw Error(r.status===429?'Steam 请求较多，请稍后重试':r.status===401?'连接已失效，请重新连接':'暂时无法读取数据，请稍后重试')
- return r.json()
+ const data=await r.json()
+ if(scope!==currentShopScope())throw Error('连接已变更')
+ return data
 }
-function shopAlive(epoch){return epoch===shopEpoch&&shopRoot()!=null}
+function shopAlive(epoch){return epoch===shopEpoch&&shopScope===currentShopScope()&&shopRoot()!=null}
 function shopArt(g){return '<img class="storeArt" loading="lazy" alt="" src="'+esc(g.image||'')+'">'}
 function shopPrice(g){return '<span class="storePrice">'+esc(g.price||'价格未提供')+'</span>'+(g.discount>0?'<small class="discount">−'+g.discount+'%</small>':'')}
 function shopOwned(id){return Object.values(state.data).some(x=>!x.deleted&&x.kind==='library'&&x.platform==='Steam'&&String(x.appId)===String(id))}
@@ -33,7 +47,10 @@ function marketChart(a){
  const short=n=>n>=100000?(n/10000).toFixed(0)+'万':n>=1000?(n/1000).toFixed(1)+'k':String(n)
  return '<svg class="marketChart" viewBox="0 0 '+width+' 112" role="img" aria-label="最近七天 PlayLog 采集的 Steam 在线人数">'+[0,.5,1].map(t=>'<line class="gridline" x1="39" x2="300" y1="'+(9+80*t)+'" y2="'+(9+80*t)+'"/><text x="1" y="'+(13+80*t)+'">'+esc(short(Math.round(hi*(1-t))))+'</text>').join('')+'<path d="'+path+'" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>'+coords.map((p,i)=>'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="2.1" fill="currentColor"><title>'+esc(shopStamp(points[i].stamp)+' · '+shopCount(points[i].players))+'</title></circle>').join('')+'<text x="39" y="107">'+esc(shopDate(first))+'</text><text x="300" y="107" text-anchor="end">'+esc(shopDate(last))+'</text></svg><small>每小时已观测最高值；缺失时段不连线。仅 PlayLog 自开始采样的记录。</small>'
 }
-function reviewFresh(s){return '<small class="reviewFresh">评测 · '+(s.rating?.checked||s.recent?.checked?(s.ratingStale?'保留上次成功 · ':'更新于 ')+esc(shopStamp(s.rating?.checked||s.recent?.checked)):'尚未获取')+'</small>'}
+function reviewFresh(s){
+ const label=(r,stale)=>r?.checked?(stale?'上次成功 ':'更新于 ')+esc(shopStamp(r.checked)):'尚未获取'
+ return '<small class="reviewFresh">总体 · '+label(s.rating,s.ratingStale)+'<br>近30天 · '+label(s.recent,s.recentStale)+'</small>'
+}
 function marketOverview(s){
  return '<div class="shopMetrics">'+shopMetric(shopCount(s.players?.players),'当前在线（Steam）')+shopMetric(shopRate(s.rating),'Steam 总体好评率')+shopMetric(shopRate(s.recent),'近30天好评率')+shopMetric(shopCount(s.players?.peak24),'24小时采样峰值')+'</div>'+marketStatus(s.players)+reviewFresh(s)
 }
@@ -109,9 +126,11 @@ function shopDetail(){
 function shopUnread(a){return (a?.unread||0)+(a?.releaseUnread||0)}
 function paintShop(){
  const root=shopRoot();if(!root)return
+ ensureShopScope()
  const s=shopState
  document.querySelector('nav').hidden=Boolean(s.id)
  if(!localStorage.key){root.innerHTML='<h1>发现</h1><p>连接个人服务器后，即可浏览 Steam 商店及跨端收藏。</p><button class="primary" data-tab="3">前往我的</button>';return}
+ if(typeof archiveMismatch!=='undefined'&&archiveMismatch){root.innerHTML='<h1>发现</h1><p>档案连接已变更，请先确认同步。</p><button data-tab="3">前往我的</button>';return}
  if(s.id){root.innerHTML=shopDetail();return}
  let html='<div class="shopHeading"><h1>发现</h1><select aria-label="Steam 商店地区" data-shop-region>'+Object.entries(shopRegions).map(([r,label])=>'<option value="'+r+'" '+(s.region===r?'selected':'')+'>'+label+'</option>').join('')+'</select></div><div class="shopTabs">'+['推荐','榜单','收藏','提醒'].map(p=>'<button data-shop-mode="'+p+'" aria-pressed="'+(s.mode===p)+'">'+p+(p==='提醒'&&shopUnread(s.alerts)?' · '+shopUnread(s.alerts):'')+'</button>').join('')+'</div>'
  if(s.error)html+='<p role="alert">'+esc(s.error)+' <button data-shop-retry>重试</button></p>'
@@ -138,6 +157,7 @@ function paintShop(){
  root.innerHTML=html
 }
 async function loadShop(){
+ ensureShopScope()
  const s=shopState,e=++shopEpoch
  s.busy=true;s.error='';paintShop()
  try{
@@ -149,8 +169,9 @@ async function loadShop(){
  finally{if(shopAlive(e)){s.busy=false;paintShop()}}
 }
 async function openShop(id,region=shopState.region){
+ ensureShopScope()
  const s=shopState,e=++shopEpoch
- s.id=Number(id);s.region=region;s.pane='概览';s.subpage='';s.news=null;s.newsError='';s.detail=s.watch=s.reviews=s.rating=s.players=s.recent=null;s.reviewError='';s.ratingAttempt=Date.now()/1000;s.ratingStale=false;s.error='';s.busy=true;s.watchReady=false;s.followBusy=false;s.language='all';s.kind='0';s.order='0'
+ s.id=Number(id);s.region=region;s.pane='概览';s.subpage='';s.news=null;s.newsError='';s.detail=s.watch=s.reviews=s.rating=s.players=s.recent=null;s.reviewError='';s.ratingAttempt=Date.now()/1000;s.ratingStale=false;s.recentStale=false;s.error='';s.busy=true;s.watchReady=false;s.followBusy=false;s.language='all';s.kind='0';s.order='0'
  paintShop();scrollTo(0,0)
  const params={id:s.id,region:s.region}
  // Independent sources: review or player-count failures don't hide the shop game.
@@ -159,8 +180,8 @@ async function openShop(id,region=shopState.region){
   ['/store/activity','players',{id:s.id}],['/store/reviews','reviews',{id:s.id}],['/store/reviews','recent',{id:s.id,days:30,order:1}]
  ]
  const run=async([path,key,q])=>{
-  try{const value=await shopAPI(shopURL(path,q));if(shopAlive(e)){s[key]=value;if(key==='reviews')s.rating=value;if(key==='watch')s.watchReady=true;paintShop()}}
-  catch(err){if(shopAlive(e)){if(key==='reviews')s.reviewError=err.message;else if(key==='detail'||key==='watch')s.error=err.message;paintShop()}}
+  try{const value=await shopAPI(shopURL(path,q));if(shopAlive(e)){s[key]=value;if(key==='reviews'){s.rating=value;s.ratingStale=false}if(key==='recent')s.recentStale=false;if(key==='watch')s.watchReady=true;paintShop()}}
+  catch(err){if(shopAlive(e)){if(key==='reviews'){s.reviewError=err.message;s.ratingStale=true}else if(key==='recent')s.recentStale=true;else if(key==='detail'||key==='watch')s.error=err.message;paintShop()}}
  }
  await Promise.allSettled(requests.slice(0,3).map(run))
  if(shopAlive(e))await Promise.allSettled(requests.slice(3).map(run))
@@ -173,14 +194,15 @@ async function shopReviews(append=false){
   const res=await shopAPI(shopURL('/store/reviews',{id:s.id,language:s.language,order:s.order,kind:s.kind,cursor:cursor||'*'}))
   if(!shopAlive(e))return
   if(append&&old){
-   const ids=new Set(old.entries.map(r=>r.id)),newRows=res.entries.filter(r=>!ids.has(r.id))
+   const ids=new Set(old.entries.map(r=>r.id)),newRows=res.entries.filter(r=>{if(ids.has(r.id))return false;ids.add(r.id);return true})
    s.reviews={...old,entries:[...old.entries,...newRows],cursor:newRows.length&&res.cursor!==cursor?res.cursor:null}
-  }else {s.reviews=res;if(s.language==='all'&&s.kind==='0'&&(!s.rating?.checked||res.checked>=s.rating.checked))s.rating=res}
+  }else {s.reviews=res;if(s.language==='all'&&s.kind==='0'&&res.count!=null&&(!s.rating?.checked||res.checked>=s.rating.checked)){s.rating=res;s.ratingStale=false}}
  }catch(err){if(shopAlive(e)){s.error=err.message;s.reviewError=err.message}}
  finally{if(shopAlive(e)){s.busy=false;paintShop()}}
 }
 function mountDiscover(){
  if(!shopRoot())return
+ ensureShopScope()
  if(!localStorage.key){paintShop();return}
  if(shopState.id)paintShop();else loadShop()
 }
@@ -230,9 +252,10 @@ async function loadNews(){
  finally{if(shopAlive(e)&&s.subpage==='游戏公告')paintShop()}
 }
 async function refreshMarket(force=false){
+ ensureShopScope()
  const s=shopState,id=s.id,e=shopEpoch
  if(!id||!shopRoot()||document.hidden||shopPolling||s.busy||s.subpage)return
- shopPolling=true
+ const poll={};shopPolling=poll
  const host=shopRoot().querySelector('[data-market-live]')
  if(host?.querySelector('[data-shop-refresh]'))host.querySelector('[data-shop-refresh]').disabled=true
  try{
@@ -240,16 +263,14 @@ async function refreshMarket(force=false){
   catch(err){if(shopAlive(e)&&s.id===id)s.players={...s.players,stale:true}}
   if(shopAlive(e)&&s.id===id&&(force||!s.ratingAttempt||Date.now()/1000-s.ratingAttempt>=600)){
    s.ratingAttempt=Date.now()/1000
-   let stale=false
    for(const [key,query] of [['rating',{id}],['recent',{id,days:30,order:1}]]){
-    try{const value=await shopAPI(shopURL('/store/reviews',query));if(shopAlive(e)&&s.id===id)s[key]=value}
-    catch{stale=true}
+    try{const value=await shopAPI(shopURL('/store/reviews',query));if(shopAlive(e)&&s.id===id){s[key]=value;s[key+'Stale']=false}}
+    catch{if(shopAlive(e)&&s.id===id)s[key+'Stale']=true}
    }
-   if(shopAlive(e)&&s.id===id)s.ratingStale=stale
   }
  }
  finally{
-  shopPolling=false
+  if(shopPolling===poll)shopPolling=null
   if(shopAlive(e)&&s.id===id&&!s.subpage){
    const current=shopRoot().querySelector('[data-market-live]')
    if(current)current.innerHTML=s.pane==='数据'?marketData(s):marketOverview(s)

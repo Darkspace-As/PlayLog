@@ -1,21 +1,38 @@
 // Executed only in an explicitly opened login sheet, on an approved account page.
 if (location.protocol !== 'https:' || !(location.pathname==='/account'||location.pathname.startsWith('/account/'))) throw Error('origin')
 const games = new Map()
+const deadline=Date.now()+90000
+const MAX_BYTES=4*1024*1024
 const add = (title,id,image) => {
- if (typeof title !== 'string' || !title.trim() || !['string','number'].includes(typeof id) || !/^[A-Za-z0-9_.:-]{1,200}$/.test(String(id))) throw Error('item identity')
+ if (typeof title !== 'string' || !title.trim() || title.trim().length>300 || !['string','number'].includes(typeof id) || !/^[A-Za-z0-9_.:-]{1,200}$/.test(String(id))) throw Error('item identity')
  const appId=String(id)
  let cover=''
  if(image && platform==='GOG'){
-  try{const url=new URL(image,location.href);if(url.protocol==='https:' && url.hostname.endsWith('.gog-statics.com')&&!url.username&&!url.password) cover=url.href}catch{}
+  try{const url=new URL(image,location.href);if(url.protocol==='https:' && url.hostname.endsWith('.gog-statics.com')&&!url.username&&!url.password) {url.search='';url.hash='';if(url.href.length<=2000)cover=url.href}}catch{}
  }
  const old=games.get(appId)
  if(old&&old.title!==title.trim())throw Error('conflicting identity')
  games.set(appId,{title:title.trim(),appId,cover:cover||old?.cover||''})
+ if(games.size>10000)throw Error('limit')
 }
 async function read(path){
- const response=await fetch(path,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store'})
- if(!response.ok)throw Error('login')
- return response.json()
+ const remaining=deadline-Date.now()
+ if(remaining<=0)throw Error('timeout')
+ const controller=new AbortController()
+ const timer=setTimeout(()=>controller.abort(),Math.min(12000,remaining))
+ try{
+  const response=await fetch(path,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal})
+  if(!response.ok)throw Error('login')
+  const length=response.headers?.get('content-length')
+  if(length&&Number(length)>MAX_BYTES)throw Error('limit')
+  // Read-only account responses; never send upstream cookies or the raw JSON to PlayLog.
+  if(typeof response.text==='function'){
+   const body=await response.text()
+   if(body.length>MAX_BYTES||new TextEncoder().encode(body).length>MAX_BYTES)throw Error('limit')
+   return JSON.parse(body)
+  }
+  return await response.json()
+ }finally{clearTimeout(timer)}
 }
 if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
  let total=null
@@ -25,6 +42,7 @@ if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
   const pages=Number(data.totalPages)
   if(!Array.isArray(data.products)||!Number.isInteger(pages)||pages<1||pages>200||(total!==null&&total!==pages))throw Error('format')
   total=pages
+  if(page<total&&!data.products.length)throw Error('incomplete page')
   const signature=JSON.stringify(data.products.map(g=>String(g.id)).sort())
   if(seenPages.has(signature))throw Error('repeated page')
   seenPages.add(signature)
@@ -40,12 +58,14 @@ if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
   const data=await read('/account/v2/payment/ajaxGetOrderHistory?'+query)
   if(!Array.isArray(data.orders))throw Error('format')
   for(const order of data.orders){
-   if(/cancel|refund|fail|pending/i.test(String(order.orderStatus||order.status)))continue
-   for(const item of order.items||[])add(item.description||item.title,item.catalogItemId||item.offerId)
+   if(!order||typeof order!=='object')throw Error('format')
+   if(/cancel|refund|fail|pending|chargeback|revers/i.test(String(order.orderStatus||order.status)))continue
+   if(!Array.isArray(order.items))throw Error('format')
+   for(const item of order.items)add(item.description||item.title,item.catalogItemId||item.offerId)
   }
   token=data.nextPageToken
   if(token==null||token==='')break
-  if(typeof token!=='string'||token.length>4096)throw Error('pagination')
+  if(typeof token!=='string'||token.length>4096||!data.orders.length)throw Error('pagination')
   if(seen.has(token)||page===199)throw Error('pagination')
   seen.add(token)
  }

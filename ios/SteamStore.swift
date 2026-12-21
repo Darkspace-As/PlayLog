@@ -40,11 +40,79 @@ struct OpinionPage {
     var count: Int?
     var positive: Int?
     var label: String?
+    var checked: Date?
 }
 
 enum SteamStore {
     typealias Object = [String:Any]
     enum Failure: Error, Equatable { case invalid, throttled }
+
+    // Connected iOS clients share the authenticated server cache with Web.
+    // Direct Steam requests are reserved for local-only mode.
+    struct Gateway {
+        let base: URL
+        let key: String
+        let archive: String?
+        let proof: Archive.Proof?
+
+        func read(_ path: String,_ query: [String:String]) async throws -> Object {
+            guard base.scheme == "https",!key.isEmpty else { throw Failure.invalid }
+            let url = base.appending(path:path).appending(queryItems:query.sorted{$0.key<$1.key}.map {
+                URLQueryItem(name:$0.key,value:$0.value)
+            })
+            var request = URLRequest(url:url,timeoutInterval:25)
+            request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+            try Archive.protectVerified(&request,archive,proof)
+            let (body,response) = try await URLSession.shared.data(for:request)
+            if (response as? HTTPURLResponse)?.statusCode == 429 { throw Failure.throttled }
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  body.count <= 8*1024*1024,
+                  let object = try JSONSerialization.jsonObject(with:body) as? Object else { throw Failure.invalid }
+            return object
+        }
+    }
+
+    // Normalized public shop schema produced by store_catalog.py.
+    static func gatewayItem(_ obj:Object) -> StoreItem? {
+        guard let id = obj["id"] as? Int,id > 0,id <= 4294967295,
+              let name = obj["name"] as? String,!name.isEmpty else { return nil }
+        var game=StoreItem(id:id,name:name)
+        game.image=obj["image"] as? String
+        game.price=obj["price"] as? String
+        game.amount=obj["amount"] as? Int
+        game.currency=obj["currency"] as? String
+        game.original=obj["original"] as? String
+        game.discount=obj["discount"] as? Int ?? 0
+        game.description=obj["description"] as? String ?? ""
+        game.fullDescription=obj["full_description"] as? String ?? ""
+        game.genres=obj["genres"] as? [String] ?? []
+        game.capabilities=obj["capabilities"] as? [String] ?? []
+        game.comingSoon=obj["coming_soon"] as? Bool
+        game.shots=obj["shots"] as? [String] ?? []
+        game.requirements=(obj["requirements"] as? [[String]] ?? []).compactMap { $0.count == 2 ? ($0[0],$0[1]) : nil }
+        game.languages=obj["languages"] as? String ?? ""
+        game.features=obj["features"] as? [String] ?? []
+        game.systems=obj["systems"] as? [String] ?? []
+        game.dlc=obj["dlc"] as? [Int] ?? []
+        game.achievementTotal=obj["achievement_total"] as? Int
+        game.metacritic=obj["metacritic"] as? Int
+        if let stamp=obj["checked"] as? Int,stamp > 0 { game.checked=Date(timeIntervalSince1970:Double(stamp)) }
+        game.metadata=[("发行日期",obj["release"] as? String ?? ""),("开发商",obj["developers"] as? String ?? ""),
+                       ("发行商",obj["publishers"] as? String ?? ""),("类型",game.genres.joined(separator:" · "))].filter{ !$0.1.isEmpty }
+        return game
+    }
+
+    static func gatewayOpinions(_ obj:Object) throws -> OpinionPage {
+        guard let rows=obj["entries"] as? [Object] else { throw Failure.invalid }
+        let entries=rows.compactMap { row -> SteamOpinion? in
+            guard let id=row["id"] as? String,let text=row["text"] as? String,let positive=row["positive"] as? Bool else {return nil}
+            return SteamOpinion(id:id,text:text,positive:positive,created:row["created"] as? Int,
+                                helpful:row["helpful"] as? Int,minutes:row["minutes"] as? Int)
+        }
+        let stamp=(obj["checked"] as? Int).flatMap { $0 > 0 ? Date(timeIntervalSince1970:Double($0)):nil }
+        return OpinionPage(entries:entries,cursor:obj["cursor"] as? String,count:obj["count"] as? Int,
+                           positive:obj["positive"] as? Int,label:obj["label"] as? String,checked:stamp)
+    }
 
     static func fetch(_ path: String,_ query: [String:String]) async throws -> Object {
         guard var parts = URLComponents(string:path) else { throw Failure.invalid }
@@ -134,7 +202,16 @@ enum SteamStore {
     static func parameters(_ region:String) -> [String:String] {
         ["cc":regions[region] == nil ? "cn" : region,"l":"schinese"]
     }
-    static func browse(_ query:String,region:String = "cn") async throws -> [String:[StoreItem]] {
+    static func browse(_ query:String,region:String = "cn",gateway:Gateway? = nil) async throws -> [String:[StoreItem]] {
+        if let gateway {
+            let result=try await gateway.read("store/browse",["region":region,"q":query])
+            var groups=[String:[StoreItem]]()
+            for (name,value) in result {
+                guard let rows=value as? [Object] else {throw Failure.invalid}
+                groups[name]=rows.compactMap(gatewayItem)
+            }
+            return groups
+        }
         if !query.isEmpty {
             var params = parameters(region)
             params["term"] = query
@@ -153,7 +230,12 @@ enum SteamStore {
         return groups
     }
 
-    static func details(_ id:Int,region:String = "cn") async throws -> StoreItem {
+    static func details(_ id:Int,region:String = "cn",gateway:Gateway? = nil) async throws -> StoreItem {
+        if let gateway {
+            let result=try await gateway.read("store/details",["id":String(id),"region":region])
+            guard let game=gatewayItem(result),game.id==id else {throw Failure.invalid}
+            return game
+        }
         var params = parameters(region)
         params["appids"] = String(id)
         let result = try await fetch("https://store.steampowered.com/api/appdetails",params)
@@ -169,7 +251,12 @@ enum SteamStore {
         return count
     }
 
-    static func reviews(_ id:Int,_ language:String,_ order:Int,_ cursor:String,reviewType:Int = 0,days:Int? = nil,limit:Int = 12) async throws -> OpinionPage {
+    static func reviews(_ id:Int,_ language:String,_ order:Int,_ cursor:String,reviewType:Int = 0,days:Int? = nil,limit:Int = 12,gateway:Gateway? = nil) async throws -> OpinionPage {
+        if let gateway {
+            let result=try await gateway.read("store/reviews",["id":String(id),"language":language,"order":String(order),
+                "cursor":cursor,"kind":String(reviewType),"days":String(days ?? 0)])
+            return try gatewayOpinions(result)
+        }
         var input:Object = ["appid":id,"languages":[language],"display_language":"schinese",
                             "filter":order,"cursor":cursor,"num_per_page":limit,"purchase_type":0,"review_type":reviewType]
         if let days {
@@ -181,7 +268,10 @@ enum SteamStore {
         let root = try await fetch("https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/",["input_json":json])
         guard let data = root["response"] as? Object else { throw Failure.invalid }
         let summary = data["query_summary"] as? Object ?? [:]
-        guard let rawReviews = data["reviews"] as? [Object] else { throw Failure.invalid }
+        let rawReviews:[Object]
+        if let rows=data["reviews"] as? [Object] {rawReviews=rows}
+        else if data["reviews"] == nil && ((data["total_matching"] as? Int)==0 || (summary["num_reviews"] as? Int)==0) {rawReviews=[]}
+        else {throw Failure.invalid}
         let entries = rawReviews.compactMap { row -> SteamOpinion? in
             guard let key = row["recommendationid"],let text = row["review"] as? String,let positive = row["voted_up"] as? Bool else { return nil }
             return SteamOpinion(id:String(describing:key),text:text,positive:positive,
@@ -195,7 +285,8 @@ enum SteamStore {
         let comparable = reviewType == 0 && (cursor == "*" || cursor.isEmpty) &&
             (days == nil || (matching != nil && matching == total)) &&
             (total.map { $0 >= 0 } ?? false) && (positive.map { $0 >= 0 && $0 <= (total ?? -1) } ?? false)
-        return OpinionPage(entries:entries,cursor:data["cursor"] as? String,count:comparable ? total : nil,
-                           positive:comparable ? positive : nil,label:comparable ? summary["review_score_desc"] as? String : nil)
+        let next=data["cursor"] as? String
+        return OpinionPage(entries:entries,cursor:entries.isEmpty || next == cursor ? nil : next,count:comparable ? total : nil,
+                           positive:comparable ? positive : nil,label:comparable ? summary["review_score_desc"] as? String : nil,checked:.now)
     }
 }

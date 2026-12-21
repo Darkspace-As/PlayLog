@@ -11,10 +11,17 @@ async function run(){
  await assert.rejects(read('GOG',location,async()=>({ok:true,json:()=>({products:[{title:'Same',id:1}],totalPages:2})})),/repeated page/)
  await assert.rejects(read('GOG',location,async()=>({ok:true,json:()=>({products:[],totalPages:201})})),/format/)
  await assert.rejects(read('GOG',{...location,pathname:'/accountfake'},()=>assert.fail()),/origin/)
+ await assert.rejects(read('GOG',location,async()=>({ok:true,json:()=>({products:[],totalPages:2})})),/incomplete page/)
+ const cover=JSON.parse(await read('GOG',location,async()=>({ok:true,json:()=>({products:[{id:1,title:'Game',image:'https://images.gog-statics.com/art.jpg?secret=private#abc'}],totalPages:1})})))
+ assert.equal(cover[0].cover,'https://images.gog-statics.com/art.jpg')
+ await assert.rejects(read('GOG',location,async()=>({ok:true,headers:{get:()=>String(5*1024*1024)},json:()=>assert.fail()})),/limit/)
  location.hostname='accounts.epicgames.com'
  const items=JSON.parse(await read('Epic',location,async()=>({ok:true,json:()=>({orders:[{status:'REFUNDED',items:[{description:'Removed'}]},{items:[{description:'Game',offerId:1}]}]})})))
  assert.deepEqual(items,[{title:'Game',appId:'1',cover:''}])
  await assert.rejects(read('Epic',location,async()=>({ok:true,json:()=>({orders:[{items:[{description:'No stable ID'}]}]})})),/identity/)
  await assert.rejects(read('Epic',location,async()=>({ok:true,json:()=>({orders:[],nextPageToken:42})})),/pagination/)
+ await assert.rejects(read('Epic',location,async()=>({ok:true,json:()=>({orders:[{status:'COMPLETE'}]})})),/format/)
+ const safe=JSON.parse(await read('Epic',location,async()=>({ok:true,json:()=>({orders:[{status:'CHARGEBACK',items:[{description:'Removed'}]},{items:[{description:'Game',offerId:2}]}]})})))
+ assert.equal(safe.length,1)
 }
 run().catch(e=>{console.error(e);process.exitCode=1})
