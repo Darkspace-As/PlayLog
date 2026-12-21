@@ -20,6 +20,8 @@ with sqlite3.connect(DB) as db:
         uid TEXT PRIMARY KEY, generation TEXT, synced INTEGER, attempted INTEGER,
         games INTEGER, failed INTEGER, automatic INTEGER DEFAULT 1)""")
     db.execute("CREATE INDEX IF NOT EXISTS history ON events(id,seq)")
+    db.execute("CREATE TABLE IF NOT EXISTS archive_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+    db.execute("INSERT OR IGNORE INTO archive_meta VALUES('id',?)",(secrets.token_hex(16),))
     db.execute("""CREATE TABLE IF NOT EXISTS library_sources(
         platform TEXT, account TEXT, source TEXT, synced INTEGER, games INTEGER,
         PRIMARY KEY(platform,account,source))""")
@@ -113,6 +115,50 @@ def library_sources():
         c.row_factory=sqlite3.Row
         return [dict(r) for r in c.execute(
             'select platform,account,source,synced,games from library_sources order by platform,account,synced desc,source')]
+
+def archive_id(c):
+    return c.execute("select value from archive_meta where key='id'").fetchone()[0]
+
+# A local archive is an additive copy, not a newer revision of server data.
+# Keep server edits and tombstones, and make retries safe after a lost response.
+def import_archive(payload):
+    from library_sync import records
+    raw=payload['rows']
+    target=payload['archiveId']
+    if not isinstance(raw,list) or not 0<len(raw)<=10000: raise ValueError()
+    if not isinstance(target,str) or not re.fullmatch('[a-f0-9]{32}',target):raise ValueError()
+    fields=('id','title','platform','device','start','end','account','note','status','cover','achievement','appId','kind','minutes')
+    def normalized(item):
+        return {k:v for k,v in item.items() if k not in ('rev','deleted') and v not in (None,'')}
+    batch={}
+    for source in raw:
+        if not isinstance(source,dict) or source.get('deleted',False) is not False:raise ValueError()
+        item={key:source[key] for key in fields if key in source and source[key] is not None}
+        item['rev']=0
+        validate(item)
+        kind=item.get('kind')
+        if kind=='library':
+            if not item['id'].startswith('lib-') or item['start'] or item['end']:raise ValueError()
+            account=item.get('account','')
+            item['id']=records([item],account)[0]['id']
+            if 'minutes' in item and (type(item['minutes'])!=int or not 0<=item['minutes']<=100000000):raise ValueError()
+        elif kind is not None or item['id'].startswith('lib-') or 'minutes' in item:raise ValueError()
+        if item.get('cover','') and not item['cover'].startswith('https://'):raise ValueError()
+        if item['id'] in batch and normalized(batch[item['id']])!=normalized(item):raise ValueError()
+        batch[item['id']]=item
+    counts=dict(added=0,existing=0,retained=0,total=len(batch))
+    with sqlite3.connect(DB,timeout=15) as c:
+        c.execute('begin immediate')
+        if archive_id(c)!=target:return 409,{}
+        for uid,item in batch.items():
+            prior=c.execute('select body from events where id=? order by seq desc limit 1',(uid,)).fetchone()
+            if prior:
+                old=json.loads(prior[0])
+                counts['existing' if not old.get('deleted') and normalized(old)==normalized(item) else 'retained']+=1
+            else:
+                c.execute('insert into events(id,body) values(?,?)',(uid,json.dumps(item)))
+                counts['added']+=1
+    return 200,counts
 
 refresh_lock = threading.Lock()
 
@@ -286,6 +332,10 @@ class API(BaseHTTPRequestHandler):
             name,mime=files[self.path]
             return self.reply(200,(Path(__file__).parent/'web'/name).read_bytes(),mime)
         if not self.authorized(): return self.reply(401,{})
+        expected=self.headers.get('X-PlayLog-Archive')
+        if expected is not None:
+            with sqlite3.connect(DB) as c:
+                if archive_id(c)!=expected:return self.reply(412,{})
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
         if self.path.startswith('/store/') or self.path.startswith('/watch/'):
             try:
@@ -316,6 +366,8 @@ class API(BaseHTTPRequestHandler):
         if self.path=='/game-groups': return self.reply(200,game_groups.get(DB))
         if self.path=='/steam/accounts': return self.reply(200,accounts())
         if self.path=='/library/sources': return self.reply(200,library_sources())
+        if self.path=='/archive/info':
+            with sqlite3.connect(DB) as c:return self.reply(200,dict(id=archive_id(c)))
         achievement=re.fullmatch(r'/steam/([0-9]{17})/achievements/([1-9][0-9]{0,9})',self.path)
         if achievement and int(achievement[2])<=4294967295:
             status,result=achievement_snapshot(*achievement.groups())
@@ -328,6 +380,10 @@ class API(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized(): return self.reply(401,{})
+        expected=self.headers.get('X-PlayLog-Archive')
+        if expected is not None:
+            with sqlite3.connect(DB) as c:
+                if archive_id(c)!=expected:return self.reply(412,{})
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
         if self.path=='/presence':
             try:
@@ -375,6 +431,14 @@ class API(BaseHTTPRequestHandler):
                 url=steam_login.begin(check,principal)
                 return self.reply(200,dict(url=url,attempt=steam_login.token_from_url(url)))
             except ValueError: return self.reply(503,dict(error='Steam configuration required'))
+        if self.path=='/archive/import':
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=8000000:raise ValueError()
+                status,result=import_archive(json.loads(self.rfile.read(n)))
+                return self.reply(status,result)
+            except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):
+                return self.reply(400,{})
         if self.path=='/library/snapshot':
             try:
                 n=int(self.headers['Content-Length'])

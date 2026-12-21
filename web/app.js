@@ -4,9 +4,75 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const local=t=>{let d=new Date(t*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19)}
 const now=()=>Math.floor(Date.now()/1000)
 const fmt=s=>Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'
-let state=JSON.parse(localStorage.playlog||'{"data":{},"queue":{},"cursor":0}'),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list'
+const blankArchive=()=>({data:{},queue:{},cursor:0})
+const archiveKey=id=>id?'playlogRemote:'+id:'playlogLocal'
+const readArchive=id=>{
+ const value=JSON.parse(localStorage[archiveKey(id)]||JSON.stringify(blankArchive()))
+ if(!id){value.queue={};value.conflicts={};value.cursor=0}
+ return value
+}
+// Old versions used one shared file for independent and server data. Never guess
+// which server owns a prior queue. Keep a recoverable copy of ambiguous archives.
+if(!localStorage.playlogScoped){
+ if(localStorage.playlog){
+  const old=JSON.parse(localStorage.playlog)
+  const independent=!localStorage.key&&!old.cursor&&!Object.values(old.data||{}).some(x=>x.rev>0)
+  if(independent&&!localStorage.playlogLocal)localStorage.playlogLocal=localStorage.playlog
+  else localStorage.playlogRecovery=localStorage.playlog
+ }
+ localStorage.playlogScoped='1'
+}
+let activeArchive=localStorage.key&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
+let state=readArchive(activeArchive),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false
 if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
-const save=()=>localStorage.playlog=JSON.stringify(state)
+const save=()=>localStorage[archiveKey(activeArchive)]=JSON.stringify(state)
+function selectArchive(id){
+ save();activeArchive=id;state=readArchive(id)
+ if(id)localStorage.playlogActiveArchive=id
+ else delete localStorage.playlogActiveArchive
+ groupSelected.clear();groupQuery='';detail='';day='';archiveNote='';archiveMismatch=false
+}
+async function readArchiveIdentity(credential){
+ const response=await fetch('/archive/info',{headers:{Authorization:'Bearer '+credential}})
+ if(!response.ok)throw response
+ const result=await response.json()
+ if(!/^[a-f0-9]{32}$/.test(result.id||''))throw Error('无法确认服务器档案')
+ return result.id
+}
+const localArchiveRows=()=>Object.values(readArchive('').data).filter(x=>!x.deleted)
+async function copyLocalArchive(){
+ if(busy||groupSaving||archiveImporting||!activeArchive||!localStorage.key)return
+ const credential=localStorage.key,id=activeArchive,rows=localArchiveRows()
+ if(!rows.length)return
+ if(!confirm('将 '+rows.length+' 条本机游戏与游玩记录合并到当前服务器？现有服务器版本和本机原件均保留。'))return
+ archiveImporting=true
+ try{
+  if(await readArchiveIdentity(credential)!==id)throw Error('服务器档案已变化')
+  if(credential!==localStorage.key||id!==activeArchive)return
+  const fields=['id','title','platform','device','start','end','rev','account','note','status','cover','achievement','appId','kind','minutes']
+  const clean=rows.map(row=>Object.fromEntries(fields.filter(k=>row[k]!=null).map(k=>[k,row[k]])))
+  const result=await fetch('/archive/import',{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},body:JSON.stringify({archiveId:id,rows:clean})})
+  if(!result.ok)throw Error('合并失败')
+  const receipt=await result.json()
+  if(credential!==localStorage.key||id!==activeArchive)return
+  archiveNote='新增 '+receipt.added+' 条 · 已存在 '+receipt.existing+' 条 · 保留服务器版本 '+receipt.retained+' 条'
+ }catch{archiveNote='暂未确认合并结果，原档案保留，可重试。'}
+ finally{archiveImporting=false}
+ draw();await sync()
+}
+async function connectArchive(credential){
+ if(busy||groupSaving||archiveImporting||!credential)return
+ busy=true
+ try{
+  const id=await readArchiveIdentity(credential)
+  selectArchive(id);localStorage.key=credential
+  recorderSnapshot=null;recorderKey=''
+  $('#sync').textContent='已连接';draw()
+ }catch{alert('无法确认服务器连接，请检查密钥和服务端版本。');return}
+ finally{busy=false}
+ if(localArchiveRows().length)await copyLocalArchive()
+ await sync()
+}
 let recorderSnapshot=null,recorderReceived=0,recorderFailed=false,recorderLoading=false,recorderKey=''
 function recorderState(device,stamp=Date.now()){
  if(device.state==='stopped')return 'stopped'
@@ -33,7 +99,7 @@ function paintRecorder(){
 }
 async function refreshRecorder(){
  const credential=localStorage.key
- if(!credential){recorderSnapshot=null;recorderFailed=false;recorderKey='';paintRecorder();return}
+ if(!credential||archiveMismatch){recorderSnapshot=null;recorderFailed=false;recorderKey='';paintRecorder();return}
  if(recorderLoading)return
  if(recorderKey!==credential){recorderSnapshot=null;recorderFailed=false;recorderKey=credential}
  recorderLoading=true
@@ -47,21 +113,33 @@ async function refreshRecorder(){
  finally{recorderLoading=false;paintRecorder()}
 }
 function change(x){
- state.data[x.id]=state.queue[x.id]=x
+ if(activeArchive){state.data[x.id]=state.queue[x.id]=x}
+ else if(x.deleted){delete state.data[x.id];delete state.queue[x.id]}
+ else {state.data[x.id]=x;delete state.queue[x.id]}
  if(state.conflicts)delete state.conflicts[x.id]
  save();modal.close();draw();sync()
 }
 async function sync(){
- if(busy||groupSaving||!localStorage.key)return
+ if(busy||groupSaving||archiveImporting||!localStorage.key)return
  busy=true
  const credential=localStorage.key,headers={Authorization:'Bearer '+credential,'Content-Type':'application/json'}
  const current=()=>credential===localStorage.key
  try{
+  const verified=await readArchiveIdentity(credential)
+  if(!current())return
+  if(activeArchive&&activeArchive!==verified){
+   archiveMismatch=true;recorderSnapshot=null;recorderKey='';paintRecorder()
+   $('#sync').textContent='服务器档案已变化 · 请重新连接'
+   return
+  }
+  if(!activeArchive){selectArchive(verified);draw()}
+  archiveMismatch=false;headers['X-PlayLog-Archive']=verified
   for(let x of Object.values(state.queue)){
    if(state.conflicts?.[x.id])continue
    let r=await fetch('/events',{method:'POST',headers,body:JSON.stringify(x)})
    if(!current())return
    if(r.status===409||r.status===400){state.conflicts??={};state.conflicts[x.id]=r.status;save();continue}
+   if(r.status===412){archiveMismatch=true;$('#sync').textContent='服务器档案已变化 · 请重新连接';return}
    if(!r.ok)throw r
    let y=await r.json()
    if(!current())return
@@ -72,6 +150,7 @@ async function sync(){
   let dirty=false
   while(true){
    let r=await fetch('/events?after='+state.cursor,{headers})
+   if(r.status===412){archiveMismatch=true;$('#sync').textContent='服务器档案已变化 · 请重新连接';return}
    if(!r.ok)throw r
    let list=await r.json()
    if(!current())return
@@ -107,7 +186,9 @@ function profilePage(games,list){
  const back='<button class="backLink" data-profile-pane="home">‹ 我的</button>'
  if(profilePane==='appearance')return back+'<h1>外观与主题</h1>'+appearancePanel()
  if(profilePane==='accounts')return back+'<h1>游戏账号</h1>'+(localStorage.key?'<div id="steamLinks"></div><button class="primary" data-steam="start">登录 Steam</button>':'<p>连接个人服务器后可登录 Steam。</p><button data-profile-pane="advanced">连接个人服务器 ›</button>')+'<div class="prefBlock"><h2>其他平台</h2><div id="librarySources"></div><p>Epic、GOG 通过 iPhone 登录页面读取或通过桌面 Heroic 游戏库同步，Amazon Games 通过桌面游戏库同步。网页版当前只开放 Steam 直接登录。</p></div>'
- if(profilePane==='advanced')return back+'<h1>高级设置</h1><div class="prefBlock"><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>待上传 '+Object.keys(state.queue).length+' 条。断开后保留本机档案。</p></div>'+
+ if(profilePane==='advanced')return back+'<h1>高级设置</h1><div class="prefBlock"><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接</button> <button id="stop">切回本机</button><p>待上传 '+Object.keys(state.queue).length+' 条。切回本机时保留云端缓存和待上传记录。</p></div>'+
+ (activeArchive&&localArchiveRows().length?'<div class="prefBlock"><h2>本机档案</h2><p>'+localArchiveRows().length+' 条本机条目</p><button id="copyLocal">合并本机档案</button>'+(archiveNote?'<p>'+esc(archiveNote)+'</p>':'')+'</div>':'')+
+ (localStorage.playlogRecovery?'<div class="prefBlock"><h2>旧版档案备份</h2><p>旧版同步归属无法确认，已保留原始缓存与待同步数据。</p><button id="recoverArchive">导出旧版档案</button></div>':'')+
  (localStorage.key?'<div class="prefBlock"><h2>设备授权</h2><div id="deviceAccess"></div><button id="loadDevices">管理设备授权</button></div>':'')+
  (Object.keys(state.conflicts||{}).length?'<div class="prefBlock"><h2>待处理同步记录</h2>'+Object.entries(state.conflicts).map(([id,code])=>'<div class="row"><div>'+esc(state.queue[id]?.title||'记录')+'<small>'+ (code===409?'其他设备已修改':'记录格式需要修正')+'</small></div>'+(code===409&&!state.queue[id]?.deleted?'<button data-copy-pending="'+esc(id)+'">另存副本</button>':'')+'<button data-discard-pending="'+esc(id)+'">放弃修改</button></div>').join('')+'</div>':'')+'<div class="prefBlock"><h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button></div>'
  return '<h1>我的</h1><div class="hero profileHero"><small>个人游戏档案</small><b>'+fmt(total(list))+'</b><div class="profileCounts"><span><strong>'+games.size+'</strong><small>游戏</small></span><span><strong>'+list.length+'</strong><small>游玩记录</small></span><span><strong>'+new Set(list.map(x=>x.platform)).size+'</strong><small>记录平台</small></span></div></div><div class="prefBlock menuGroup"><button data-profile-pane="accounts">游戏账号 <small>'+ (localStorage.key?'管理与同步':'未连接服务器')+' ›</small></button><button data-profile-watch>收藏与降价提醒 <small>›</small></button><button data-profile-pane="appearance">外观与主题 <small>›</small></button><button data-profile-pane="advanced">高级设置 <small>›</small></button></div><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
@@ -183,14 +264,14 @@ function versionGroupPage(archive){
  '<h2>合并游戏版本</h2><input type="search" id="groupQuery" placeholder="搜索游戏" value="'+esc(groupQuery)+'"><div class="prefBlock">'+candidates.map(([id,rows])=>'<button class="row groupChoice" data-group-choice="'+esc(id)+'" data-group-search="'+esc([identity.title(rows),...rows.map(r=>r.title+' '+r.platform)].join(' '))+'" aria-pressed="'+groupSelected.has(id)+'">'+art(rows.find(r=>r.cover)||rows[0])+'<div>'+esc(identity.title(rows))+'<small>'+esc([...new Set(rows.map(r=>r.platform))].join(' · '))+'</small></div><strong>'+(groupSelected.has(id)?'✓':'○')+'</strong></button>').join('')+'</div><button class="primary" id="mergeVersions" '+(groupSelected.size<2||groupSaving?'disabled':'')+'>合并所选版本 ('+groupSelected.size+')</button><p>仅支持带平台商品 ID 的版本；不同账号的累计时长仍独立显示。</p>'
 }
 async function saveGameGroups(groups){
- if(groupSaving||busy)return
+ if(groupSaving||busy||archiveImporting)return
  const credential=localStorage.key,old=credential?state.groups:state.localGroups
  const next={revision:old?.revision||0,groups}
  groupSaving=true
  try{
   if(credential){
-   if(!old)throw Error('请先完成一次同步')
-   const response=await fetch('/game-groups',{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},body:JSON.stringify(next)})
+   if(!old||!activeArchive||await readArchiveIdentity(credential)!==activeArchive)throw Error('请先确认当前服务器档案')
+   const response=await fetch('/game-groups',{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json','X-PlayLog-Archive':activeArchive},body:JSON.stringify(next)})
    if(credential!==localStorage.key)return
    if(response.status===409){state.groups=await response.json();save();throw Error('其他设备已修改版本，请重新选择')}
    if(!response.ok)throw Error('暂时无法保存，请检查网络')
@@ -261,8 +342,10 @@ document.onclick=e=>{
  case 'add': {const items=gameIdentity(data,currentGameGroups()).groups(data).get(detail)||[],g=items.find(x=>x.kind==='library')||items[0];edit({id:crypto.randomUUID(),rev:0,title:g?.title||'',device:'本机',platform:g?.platform||'本地',account:g?.account||'',appId:g?.appId||'',cover:g?.cover||'',start:now()-1800,end:now()});break}
  case 'cancel': modal.close();break
  case 'remove': if(confirm('确认删除该记录？'))change({...editing,deleted:true});break
- case 'connect': if(busy)return alert('正在同步，请稍后再连接');if($('#key').value){localStorage.key=$('#key').value;$('#key').value='';draw();sync()}break
- case 'stop':if(busy)return alert('正在同步，请稍后断开');delete localStorage.key;recorderSnapshot=null;recorderKey='';$('#sync').textContent='本机';draw();break
+ case 'connect':if(busy||archiveImporting||groupSaving)return alert('正在同步，请稍后连接');if($('#key').value){const k=$('#key').value;$('#key').value='';connectArchive(k)}break
+ case 'stop':if(busy||archiveImporting||groupSaving)return alert('正在同步，请稍后切换');selectArchive('');delete localStorage.key;recorderSnapshot=null;recorderKey='';$('#sync').textContent='本机';draw();break
+ case 'copyLocal':copyLocalArchive();break
+ case 'recoverArchive':download(localStorage.playlogRecovery,'PlayLog-旧版档案.json');break
  
  case 'json':download(JSON.stringify(data,null,2),'PlayLog.json');break
  case 'csv':{

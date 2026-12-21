@@ -102,9 +102,57 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var rows = [Session]()
     @State private var message = "本机档案"
     @State private var busy = false
+    @State private var localArchiveCount = 0
+    @State private var showLocalMerge = false
+    @State private var mergingLocal = false
+    @State private var localMergeNote = ""
+
+    private struct ArchiveInfo: Decodable { let id: String }
+    private struct ArchiveCopy: Encodable { let archiveId: String; let rows: [Session] }
+    private struct ArchiveReceipt: Decodable { let added, existing, retained, total: Int }
+
+    private func localArchiveRows() throws -> [Session] {
+        try LocalJournal.read().filter { $0.deleted != true }
+    }
+
+    private func checkLocalArchive() {
+        do { localArchiveCount = try localArchiveRows().count }
+        catch { localMergeNote = "本机档案暂时无法读取，原文件未改动。" }
+    }
+
+    @MainActor private func mergeLocalArchive() async {
+        guard connected,!mergingLocal,let base = URL(string:host) else { return }
+        guard !busy else { localMergeNote = "正在同步，请稍后再合并本机档案。";return }
+        let target = host,credential = key
+        mergingLocal = true
+        defer { mergingLocal = false }
+        do {
+            let snapshot = try localArchiveRows()
+            guard !snapshot.isEmpty else { localMergeNote = "没有需要合并的本机记录。";return }
+            var info = URLRequest(url:base.appending(path:"archive/info"),timeoutInterval:20)
+            info.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+            let (identity,response) = try await URLSession.shared.data(for:info)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,connected,host == target,key == credential else { throw SyncProblem.rejected }
+            let remote = try JSONDecoder().decode(ArchiveInfo.self,from:identity)
+            var request = URLRequest(url:base.appending(path:"archive/import"),timeoutInterval:60)
+            request.httpMethod = "POST"
+            request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.httpBody = try JSONEncoder().encode(ArchiveCopy(archiveId:remote.id,rows:snapshot))
+            let (data,result) = try await URLSession.shared.data(for:request)
+            guard (result as? HTTPURLResponse)?.statusCode == 200,connected,host == target,key == credential else { throw SyncProblem.rejected }
+            let receipt = try JSONDecoder().decode(ArchiveReceipt.self,from:data)
+            localMergeNote = "新增 \(receipt.added) 条，已存在 \(receipt.existing) 条，保留服务器版本 \(receipt.retained) 条。本机原件保留。"
+            mergingLocal = false
+            await refresh()
+        } catch {
+            localMergeNote = "未确认合并结果，请稍后重试。原档案不会被清空。"
+        }
+    }
+
     func loadLocal() {
         versionGroups.configure(nil,key:"")
-        do { rows = try LocalJournal.read(); message = "本机档案" }
+        do { rows = try LocalJournal.read(); localArchiveCount = rows.count; message = "本机档案" }
         catch { rows = []; message = "本机档案暂时无法读取，请稍后重试" }
     }
     @State private var connected = false
@@ -133,10 +181,15 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
 
     @MainActor func refresh() async {
-        guard !busy, let base = URL(string:host),base.scheme == "https",
+        guard !busy,!mergingLocal, let base = URL(string:host),base.scheme == "https",
               base.host != nil,!key.isEmpty else { return }
         busy = true
-        defer { busy = false }
+        let isNewConnection = !connected
+        var offerLocalCopy = false
+        defer {
+            busy = false
+            if offerLocalCopy { showLocalMerge = true }
+        }
         let target = host
         let credential = key
         do {
@@ -167,6 +220,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             serverCursor = cursor
             pendingRows = queue
             connected = true
+            if isNewConnection {
+                checkLocalArchive()
+                offerLocalCopy = localArchiveCount > 0
+            }
             versionGroups.configure(base,key:credential)
             mergeRows()
             await versionGroups.refresh()
@@ -290,6 +347,21 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                             PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
                         } label: { Label("收藏与降价提醒",systemImage:"bookmark") }
                         LabeledContent("当前档案",value:connected ? "多端同步" : "本机")
+                        if connected && localArchiveCount > 0 {
+                            Button {
+                                showLocalMerge = true
+                            } label: {
+                                HStack {
+                                    Label("合并本机档案",systemImage:"icloud.and.arrow.up")
+                                    Spacer()
+                                    if mergingLocal { ProgressView() }
+                                    else { Text("\(localArchiveCount) 条").font(.subheadline).foregroundStyle(.secondary) }
+                                }
+                            }.disabled(busy || mergingLocal)
+                        }
+                        if connected && !localMergeNote.isEmpty {
+                            Text(localMergeNote).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Section {
                         NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
@@ -300,7 +372,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                                     SecureField("同步密钥",text:$key)
                                     Toggle("记住连接并缓存档案",isOn:$remember)
                                 } header: { Text("多端同步") } footer: {
-                                    Text("连接后显示服务器档案。离线修改保存在对应服务器的队列；断开不删除待同步记录。本机独立档案不会自动上传。")
+                                    Text("连接后显示服务器档案。离线修改保存在对应服务器的队列；断开不删除待同步记录。本机独立档案可在连接后一次确认合并，原件保留。")
                                 }.disabled(connected || busy)
                                 Text(message)
                                 if connected && !pendingRows.isEmpty {
@@ -310,11 +382,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                                     NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
                                 }
                                 Button(connected ? "刷新" : "连接") { Task { await refresh() } }
-                                    .disabled(busy || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
+                                    .disabled(busy || mergingLocal || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
                                 if connected {
                                     Button("切回本机",role:.destructive) {
-                                        Archive.clear(); connected=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;loadLocal()
-                                    }.disabled(busy)
+                                        Archive.clear(); connected=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;localMergeNote="";loadLocal()
+                                    }.disabled(busy || mergingLocal)
                                 }
                             }.navigationTitle("高级设置").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
                         } label: { Label("高级设置",systemImage:"gearshape") }
@@ -339,6 +411,12 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }.navigationTitle("我的")
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.profile.label }
         }.environmentObject(versionGroups).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
+        .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
+            Button("合并档案") { Task { await mergeLocalArchive() } }
+            Button("暂不合并",role:.cancel) {}
+        } message: {
+            Text("将 \(localArchiveCount) 条本机游戏和游玩记录添加到当前同步档案。服务器已有或已删除的记录不覆盖，本机原件保留。")
+        }
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
             EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
         }
@@ -359,6 +437,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 do { pendingRows = try PendingJournal.read(host) }
                 catch { message = "暂时无法读取待同步记录，未覆盖原文件" }
                 connected = true
+                checkLocalArchive()
                 versionGroups.configure(URL(string:host),key:key)
                 mergeRows()
                 await refresh()

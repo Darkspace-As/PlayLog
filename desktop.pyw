@@ -169,12 +169,40 @@ def history():
                     when=datetime.datetime.fromtimestamp(row['start']).strftime('%Y-%m-%d %H:%M')
                     view.insert('end',f"{when}    {row['title']}   {row['platform']}   {(row['end']-row['start'])//60} 分钟")
     if not view.size():view.insert('end','游戏结束后，记录会出现在这里。')
+def merge_local():
+    try:
+        target=tracker_store.destination(url.get())
+        credential=key.get()
+        if not credential:raise ValueError()
+        rows=tracker_store.local_archive()
+    except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
+        return messagebox.showinfo('合并本机档案','请确认已设置同步连接且本机档案可读取。原文件不受影响。')
+    if not rows:return messagebox.showinfo('合并本机档案','暂无已保存的本机记录。')
+    if not messagebox.askyesno('合并本机档案',f'将 {len(rows)} 条本机游戏与游玩记录添加到 {urlsplit(target).hostname} 的同步档案？服务器已有的记录不会被覆盖，本机原件保留。'):return
+    local_merge_button.config(state='disabled')
+    results=queue.Queue()
+    def worker():
+        try:
+            receipt=tracker_store.merge_local_archive(target,credential,rows)
+            results.put(('合并完成',f"新增 {receipt['added']} 条，已存在 {receipt['existing']} 条，保留服务器版本 {receipt['retained']} 条。"))
+        except Exception:
+            results.put(('未确认合并','请检查连接后重试；原始档案保留，不会重复覆盖。'))
+    def check():
+        if results.empty():root.after(150,check);return
+        local_merge_button.config(state='normal')
+        heading,detail=results.get()
+        messagebox.showinfo(heading,detail)
+    threading.Thread(target=worker,daemon=True).start()
+    check()
+
 tools=ttk.Frame(frame)
 tools.pack(fill='x')
 ttk.Button(tools,text='高级设置',command=settings.deiconify).pack(side='right')
 ttk.Button(tools,text='本机足迹',command=history).pack(side='right')
 ttk.Button(tools,text='游戏账号',command=platform_accounts).pack(side='left')
 ttk.Button(tools,text='本机游戏库',command=local_library).pack(side='left')
+local_merge_button=ttk.Button(tools,text='合并本机档案',command=merge_local)
+local_merge_button.pack(side='left')
 gamesbox=tk.Listbox(frame,height=7,exportselection=False)
 gamesbox.pack(fill='both',expand=True,pady=6)
 editbox=ttk.Frame(frame)

@@ -57,6 +57,33 @@ def import_legacy(url):
         raise
     return target
 
+ARCHIVE_FIELDS=('id','title','platform','device','start','end','rev','account','note','status','cover','achievement','appId','kind','minutes')
+
+def local_archive():
+    """Read closed local records only; never read active process paths or auth files."""
+    items=[]
+    path=database()
+    if path.is_file():
+        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+            if db.execute("select 1 from sqlite_master where name='queue'").fetchone():
+                items.extend(json.loads(body) for body, in db.execute('select body from queue order by rowid'))
+    path=Path('local-library.json')
+    if path.is_file():
+        raw=json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(raw,list):raise ValueError('invalid local library')
+        items.extend(raw)
+    return [{k:item[k] for k in ARCHIVE_FIELDS if k in item}
+            for item in items if not item.get('deleted',False)]
+
+def merge_local_archive(url,key,rows,opener=safe_open):
+    target=destination(url)
+    request=Request(target+'/archive/info',headers={'Authorization':'Bearer '+key})
+    with opener(request,timeout=15) as response:
+        archive=json.load(response)['id']
+    # Whitelist again in case callers supplied other local fields.
+    clean=[{k:item[k] for k in ARCHIVE_FIELDS if k in item} for item in rows]
+    return post(target,key,'/archive/import',dict(archiveId=archive,rows=clean),opener,60)
+
 def checkpoint(db,device,now,stopped=False):
     instance=db.execute("SELECT value FROM tracker_meta WHERE key='instance'").fetchone()[0]
     sessions=[]
