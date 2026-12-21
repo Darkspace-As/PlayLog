@@ -112,3 +112,17 @@
 - Steam 成就请求增加请求代次、当前账号/商品以及档案/凭据检查，旧响应不能覆盖当前结果；历史保护失败显示明确暂停。CSS 使用现有 token 及移动栅格；无新静态资源，server.py 白名单和 index.html 加载顺序不变，sw.js 应用壳版本 v21。
 - 新增 web-game-detail.test.js：合并作品多商品/多账号、时长不叠加、未知/零区分、选择版本、补录、草稿与时间戳、错误/冲突/成功回执、持久化及乱序请求。全量本地回归：111 Python、20 Node（18 Web）、纽约 DST、Web JS 语法通过。扩展 web-theme-browser.smoke.js 的游戏详情与未保存草稿弹窗检查；再次启动 Chromium 失败（/usr/lib/chromium/chromium: not found），未真实渲染或验证 Steam/iOS。
 - 已更新 UI_SPEC、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一步发现页 -> 足迹/统计 -> 我的/设置，在有真实浏览器条件时优先实测前三批页面和多标签锁。不修改产品版本、main、真实账号、数据库，不构建或发行。
+
+
+### 2026-12-22 CST — R2 发现 / 足迹与统计启动
+
+- 用户批准把下一批两个模块一起开发。PR #1 起始 HEAD 为 fa1df43；87 个本地已取得的 Web、Python、测试及文档 blob SHA 与远端一致。
+- 本轮先改发现：区分搜索草稿与已提交查询、地区切换、旧响应、结果空态/错误/加载、追踪地区返回与提醒已读范围；再改足迹：组合搜索和平台过滤、自然日期间与全部记录、跨日场次及统计口径。保持原 API、档案格式和既有主题；追加回归后才提交。
+
+
+### 2026-12-22 01:12 CST — 发现及足迹两个模块源码完成
+
+- web/discover.js：搜索草稿和提交查询分开、输入保留及清除、计数、分类缺失与真实空结果分开、加载/失败重试、手动刷新；请求代次及同源档案校验，切换关键词与地区时清理旧结果。浏览/收藏详情区域分开，返回恢复浏览区；已读操作捕获提醒 ID 和代次，避免在后续新档案执行第二次写请求。报价来自 Steam 且可能缓存，不填未经提供的时间或价格。
+- web/stats.js + app.js：足迹默认当前月/年，可切全部记录，游戏/设备/平台组合筛选贯穿日历、游戏排行、列表和指定日；星期标记/今日/回到今天；日期与滚动区间明确。重叠只计一次，单日时长裁剪但列表保留完整场次；零时长记录保留可编辑，不计实际时长。年度报告指定日入口清除旧筛选，切档案复位足迹及报告状态。无档案格式、API、版本号或新资源变化，静态应用壳升级 v22。
+- 新增 web-discover-flow.test.js、web-footprint.test.js，扩展 stats.test.js 与 web-theme-browser.smoke.js。全量 111 Python、22 Node（20 Web）、纽约 DST 和 Web JS 语法通过；Chromium 启动器退出 127（/usr/lib/chromium/chromium: not found），真实页面、Steam、iOS 仍未验收。浏览器脚本新增三宽度六布局的足迹筛选、日期返回及未连接发现页。
+- 已同步 UI_SPEC v1.3、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一批我的/设置，之后 R3 小步拆分核心与页面边界；保留多标签锁、无锁非原子、私人草稿非持久化、实机验证门槛。准备提交现有 PR #1，不合并 main、不构建/发布。

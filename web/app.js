@@ -513,6 +513,7 @@ function selectArchive(id){
  else delete localStorage.playlogActiveArchive
  activeArchive=id;if(!same){state=next;writerRawKey=key;writerRaw=targetRaw}
  groupSelected.clear();groupQuery='';detail='';day='';query='';shelfMessage='';bundleMessage='';progressFilter='';collectionFilter='';personalChoice='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
+ if(typeof resetFootprint==='function')resetFootprint()
  if(typeof ensureShopScope==='function')ensureShopScope()
 }
 async function readArchiveIdentity(credential,signal=deadlineSignal()){
@@ -778,7 +779,7 @@ function todayPage(list,games){
  const metrics=dashboard?'<div class="dashboardMetrics"><div><small>今日时长</small><strong>'+fmt(summary.today)+'</strong></div><div><small>近七天活跃</small><strong>'+summary.active+' 天</strong></div><div><small>游戏库</small><strong>'+games.size+' 款</strong></div></div>':'<div class="todayLead"><small>今日已记录</small><strong>'+fmt(summary.today)+'</strong></div>'
  const week='<div class="hero weeklyHero"><small>近七天 · '+dateLabel(summary.days[0].day)+' – '+dateLabel(today)+'</small><b>'+fmt(summary.seconds)+'</b>'+
  (summary.active?'<div class="bars todayBars" role="list" aria-label="近七天每日游玩时长">'+summary.days.map(({day,seconds},i)=>'<span role="listitem" aria-label="'+dateLabel(day)+' '+fmt(seconds)+'" title="'+dateLabel(day)+' '+fmt(seconds)+'"><i aria-hidden="true" class="'+(seconds?'':'barZero')+'" style="height:'+(seconds?Math.max(3,65*seconds/peak):2)+'px"></i><span aria-hidden="true"'+(i===6?' class="todayBarLabel"':'')+'>'+ (i===6?'今':'日一二三四五六'[day.getDay()])+'</span></span>').join('')+'</div>':'<p class="weekEmpty">近七天没有游玩记录</p>')+'</div>'
- return heading+metrics+recorder+week+'<div class="sectionHeading"><h2>最近游玩</h2><button data-tab="2">全部足迹 ›</button></div>'+rows(list.slice(0,6))+links
+ return heading+metrics+recorder+week+'<div class="sectionHeading"><h2>最近游玩</h2><button data-tab="2">查看足迹 ›</button></div>'+rows(list.slice(0,6))+links
 }
 function detailRecordSeed(members){
  const chosen=chosenPersonalVersion(members)
@@ -852,21 +853,21 @@ function draw(){
    }).join('')+'</div>'
   }
  }else if(tab===2){
-  if(day){
-   let d=new Date(day+'T00:00:00'),a=d/1000
-   d.setDate(d.getDate()+1)
-   let b=d/1000,g=list.filter(x=>x.start<b&&x.end>a)
-   html+='<button id="backStats">‹ 统计</button><input type="date" id="day" value="'+day+'"><h2>当日 '+fmt(total(g,a,b))+'</h2><small>以下展示完整场次</small>'+rows(g)
-  }else html+=analytics(list,archive)+'<h2>全部记录</h2>'+rows(list)
+  html=footprintPanel(list,archive,day)
  }else{
   html=profilePage(games,list)
 
  }
+ const previousFocus=document.activeElement
+ const restoreSearch=previousFocus&&(previousFocus.id==='footprintQuery'&&tab===2&&!day||previousFocus.form?.id==='shopSearch'&&tab===5&&!shopState.id)
+ const selection=restoreSearch?[previousFocus.selectionStart,previousFocus.selectionEnd]:null
  main.innerHTML=html
  $('nav').hidden=tab===7||tab===6||tab===4||(tab===1&&Boolean(detail))||(tab===2&&Boolean(day))||(tab===3&&Boolean(profilePane))
  if(tab===5)mountDiscover()
+ if(selection){const next=$(tab===5?'#shopSearch input':'#footprintQuery');next?.focus();if(next&&selection[0]!=null)next.setSelectionRange?.(...selection)}
  if(tab===3){showAccounts();if(profilePane==='milestones')loadMilestones()}
  const metadata=$('#personalMetadata');if(metadata)metadata.addEventListener('toggle',()=>{if(metadata.open)loadMetadata(metadata)})
+ const footprintForm=$('#footprintSearchForm');if(footprintForm)footprintForm.addEventListener('submit',event=>{event.preventDefault();footprintQuery=footprintDraft=($('#footprintQuery')?.value||'').trim().slice(0,120);draw();$('#footprintQuery')?.focus()})
  const form=$('#personalForm');if(form){
   form.addEventListener('submit',event=>{event.preventDefault();savePersonalForm(form)})
   const edited=event=>{if(event.target.id!=='personalChoice')markPersonalDirty(form)}
@@ -975,7 +976,7 @@ document.onclick=e=>{
  if(b.hasAttribute('data-remove-challenge')){b.closest('[data-challenge]')?.remove();markPersonalDirty();return}
  if(b.id==='reloadPersonal'){draw();const section=$('#personalDetails');if(section)section.open=true;return}
  if(b.dataset.personalYear){personalYear=Math.max(1970,Math.min(new Date().getFullYear(),personalYear+Number(b.dataset.personalYear)));draw();return}
- if(b.dataset.annualDay){day=b.dataset.annualDay;tab=2;draw();return}
+ if(b.dataset.annualDay){footprintPlatform=footprintQuery=footprintDraft='';day=b.dataset.annualDay;anchor=new Date(day+'T00:00:00');tab=2;draw();return}
  if(b.id==='deviceStatus'){tab=6;draw();scrollTo(0,0);return}
  if(b.id==='openReport'){tab=4;reportGame='';selectedBar=-1;sourceFilter='';draw();scrollTo(0,0)}
  if(b.id==='closeReport'){tab=0;draw()}
@@ -990,11 +991,14 @@ document.onclick=e=>{
  if(b.id==='clearShelfFilters'){query='';shelfPlatform='';progressFilter='';collectionFilter='';draw();$('#q')?.focus();return}
  if(b.dataset.unmerge){if(confirm('解除合并后，各平台版本将独立显示。历史记录不变。'))saveGameGroups(currentGameGroups().filter(g=>g.id!==b.dataset.unmerge));return}
  let {id,tab:i,game}=b.dataset
- if(i!==undefined){if(tab===5)shopEpoch++;day='';tab=+i;detail='';profilePane='';if(tab===5){shopState.id=null;shopState.fromLibrary=null}draw();scrollTo(0,0)}
+ if(i!==undefined){if(tab===5){shopEpoch++;shopState.busy=false;shopState.loaded=false;}day='';tab=+i;detail='';profilePane='';if(tab===5){shopState.id=null;shopState.loaded=false;shopState.busy=false;if(shopState.returnRegion){shopState.region=shopState.returnRegion;shopState.returnRegion=null}shopState.fromLibrary=null}draw();scrollTo(0,0)}
  if(b.dataset.profilePane){profilePane=b.dataset.profilePane==='home'?'':b.dataset.profilePane;draw();scrollTo(0,0)}
- if(b.hasAttribute('data-profile-watch')){ensureShopScope();tab=5;profilePane='';shopState.id=null;shopState.fromLibrary=null;shopState.mode='收藏';draw();scrollTo(0,0)}
+ if(b.hasAttribute('data-profile-watch')){ensureShopScope();tab=5;profilePane='';shopState.id=null;if(shopState.returnRegion){shopState.region=shopState.returnRegion;shopState.returnRegion=null}shopState.fromLibrary=null;shopState.mode='收藏';shopState.loaded=false;shopState.busy=false;draw();scrollTo(0,0)}
  if(b.dataset.openStore){ensureShopScope();shopState.fromLibrary=detail;shopState.id=Number(b.dataset.openStore);tab=5;draw();openShop(b.dataset.openStore);return}
  if(game){tab=1;detail=game;personalChoice='';draw();scrollTo(0,0)}
+ if(b.id==='clearFootprint'){footprintPlatform=footprintQuery=footprintDraft='';draw();return}
+ if(b.dataset.footprintScope){footprintAll=b.dataset.footprintScope==='all';draw();return}
+ if(b.id==='footprintToday'){anchor=new Date();draw();return}
  if(b.dataset.period){period=period==='year'?'month':'year';draw()}
  if(b.dataset.move){anchor=new Date(anchor.getFullYear(),anchor.getMonth()+Number(b.dataset.move)*(period==='year'?12:1),1);draw()}
  if(b.dataset.date){day=b.dataset.date;draw();scrollTo(0,0)}
@@ -1029,8 +1033,8 @@ document.onclick=e=>{
  download('\uFEFF'+[keys.join(','),...data.map(x=>keys.map(k=>'"'+String(x[k]??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(','))].join('\r\n'),'PlayLog.csv')
  }}
 }
-document.oninput=e=>{if(e.target.id==='groupQuery'){groupQuery=e.target.value;filterGroups()}if(e.target.id==='q'){query=e.target.value;filter()}}
-document.onchange=e=>{if(e.target.id==='importPersonal'){transferBundle(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='progressFilter'){progressFilter=e.target.value;draw()}if(e.target.id==='collectionFilter'){collectionFilter=e.target.value;draw()}if(e.target.id==='personalChoice'){const form=$('#personalForm');if(!allowPersonalLeave()){if(form)e.target.value=form.dataset.key;return}personalChoice=e.target.value;draw();const section=$('#personalDetails');if(section)section.open=true}if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'){day=e.target.value;draw()}}
+document.oninput=e=>{if(e.target.id==='footprintQuery')footprintDraft=e.target.value;if(e.target.id==='groupQuery'){groupQuery=e.target.value;filterGroups()}if(e.target.id==='q'){query=e.target.value;filter()}}
+document.onchange=e=>{if(e.target.id==='footprintPlatform'){footprintPlatform=e.target.value;draw();return}if(e.target.id==='importPersonal'){transferBundle(e.target.files?.[0]);e.target.value='';return}if(e.target.id==='progressFilter'){progressFilter=e.target.value;draw()}if(e.target.id==='collectionFilter'){collectionFilter=e.target.value;draw()}if(e.target.id==='personalChoice'){const form=$('#personalForm');if(!allowPersonalLeave()){if(form)e.target.value=form.dataset.key;return}personalChoice=e.target.value;draw();const section=$('#personalDetails');if(section)section.open=true}if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'&&e.target.value){day=e.target.value;anchor=new Date(day+'T00:00:00');draw()}}
 editor.onsubmit=e=>{
  e.preventDefault()
  let x={...editing,...Object.fromEntries(new FormData(editor))}

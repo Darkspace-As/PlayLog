@@ -70,3 +70,8 @@ const dstHome=ctx.todaySummary([{start:dstStart/1000,end:dstEnd/1000}],new Date(
 assert.equal(dstHome.today,(dstEnd-dstStart)/1000)
 assert.equal(dstHome.active,1)
 assert.equal(ctx.todaySummary([{kind:'library',start:a,end:a+5400}],today).seconds,0)
+
+const touch=[{start:a-1800,end:a+1800},{start:a,end:a},{start:a-60,end:a},{start:a+86400,end:a+86400}]
+assert.equal(touch.filter(x=>ctx.sessionTouches(x,a,new Date(2024,2,2)/1000)).length,2)
+assert.equal(ctx.sessionTouches({start:dstStart/1000,end:dstEnd/1000},dstStart/1000,dstEnd/1000),true)
+assert.equal(ctx.sessionTouches({start:dstEnd/1000,end:dstEnd/1000},dstStart/1000,dstEnd/1000),false)

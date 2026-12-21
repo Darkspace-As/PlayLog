@@ -243,3 +243,20 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 #personalFields{border:0;margin:0;padding:0;min-width:0}.personalFieldGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.personalFieldGrid select{min-height:44px}
 .profileVersion{font-size:13px;overflow-wrap:anywhere}#personalForm .actionRow button{min-height:44px}#personalForm h3 small{font-weight:400;margin-left:6px}#personalMessage{margin-bottom:0;min-height:1.4em}
 @media(max-width:350px){.gameDetailIntro{gap:10px}.gameDetailIntro>.art{width:66px;height:88px}.gameDetailMetrics>div{padding:10px 8px}.personalFieldGrid{gap:6px}}
+
+/* Footprint and discover controls share the active appearance tokens. */
+.shopSearchMeta,.footprintTools,.footprintSearch,.footprintScope{display:flex;align-items:center;gap:8px}
+.shopSearchMeta{justify-content:space-between;margin:10px 0}
+.shopSearchMeta button{padding:6px 9px;font-size:13px;white-space:nowrap}
+#shopSearch input,.footprintSearch input{min-width:0;flex:1;margin:0}
+.footprintSearch button,.footprintTools button{white-space:nowrap}
+.footprintTools{margin:10px 0 18px}
+.footprintTools select{min-width:0;flex:1}
+.footprintScope{margin-bottom:10px;flex-wrap:wrap}
+.footprintScope button[aria-pressed=true]{background:var(--accent);color:var(--on-accent,#fff)}
+.heat .weekday{text-align:center;padding:3px 0}
+.heat button[aria-current=date]{outline:2px solid var(--accent);outline-offset:-2px}
+.period{flex-wrap:wrap;gap:6px}
+.period b{flex:1;min-width:max-content;text-align:center}
+#footprintToday{font-size:12px;padding:7px 9px}
+@media(max-width:360px){.shopBoards{flex-wrap:wrap}.shopBoards button{min-width:30%}.period button{padding:8px 10px}}
