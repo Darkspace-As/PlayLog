@@ -46,19 +46,36 @@ def validate(x):
     if not 0<=x['start']<=x['end']<=time.time()+300: raise ValueError()
     if type(x.get('deleted',False))!=bool: raise ValueError()
 
-def import_library(items):
+# Persist only the portable journal schema. Unknown client fields (including
+# accidental account tokens) must never become durable history.
+EVENT_FIELDS=frozenset(('id','title','platform','device','start','end','rev','account',
+                        'note','status','cover','achievement','appId','deleted'))
+LIBRARY_FIELDS=EVENT_FIELDS|{'kind','minutes'}
+
+class WriteRejected(Exception):
+    def __init__(self,status,error):
+        self.status,self.error=status,error
+
+def clean_event(raw,library=False):
+    if not isinstance(raw,dict):raise ValueError()
+    item={k:v for k,v in raw.items() if k in (LIBRARY_FIELDS if library else EVENT_FIELDS)}
+    validate(item)
+    if item.get('cover') and not item['cover'].startswith('https://'):raise ValueError()
+    return item
+
+def import_library(items,guard=None):
     if not isinstance(items,list) or len(items)>100: raise ValueError()
     changed=0
     with sqlite3.connect(DB,timeout=10) as c:
         c.execute('BEGIN IMMEDIATE')
+        if guard:guard(c)
         return write_games(c,items)
 
 def write_games(c,items):
     changed=0
     for raw in items:
         # Activity is written only from verified account refreshes, never generic imports.
-        item={k:v for k,v in raw.items() if k not in ('steamRecentMinutes','steamLastPlayed')}
-        validate(item)
+        item=clean_event(raw,library=True)
         if item.get('kind')!='library' or not item['id'].startswith('lib-') or item['start'] or item['end']: raise ValueError()
         if not isinstance(item.get('appId',''),str): raise ValueError()
         if 'minutes' in item and (type(item['minutes'])!=int or not 0<=item['minutes']<=100000000): raise ValueError()
@@ -79,7 +96,7 @@ def write_games(c,items):
         changed+=1
     return changed
 
-def library_snapshot(payload):
+def library_snapshot(payload,guard=None):
     """Commit a confirmed, non-empty metadata snapshot and its receipt together.
     Neither a browser read nor Heroic's cache proves account identity or ownership.
     The alias is user-selected; missing games do not remove previous records.
@@ -92,9 +109,7 @@ def library_snapshot(payload):
     if source not in ('web-login','heroic'): raise ValueError()
     if not isinstance(account,str) or not account.strip() or len(account)>120: raise ValueError()
     account=account.strip()
-    personal=payload.get('personal')
-    if personal is not None:player_journal.validate_bundle(personal)
-    if not isinstance(raw,list) or len(raw)>10000 or not raw and (personal is None or not (personal['profiles'] or personal['shelves'])): raise ValueError()
+    if not isinstance(raw,list) or not 0<len(raw)<=10000: raise ValueError()
     allowed={'Epic','GOG'} if source=='web-login' else {'Epic','GOG','Amazon Games'}
     clean=[]
     for g in raw:
@@ -113,6 +128,7 @@ def library_snapshot(payload):
     stamp=int(time.time())
     with sqlite3.connect(DB,timeout=15) as c:
         c.execute('BEGIN IMMEDIATE')
+        if guard:guard(c)
         changed=write_games(c,batch)
         for platform,count in counts.items():
             c.execute("""insert into library_sources values(?,?,?,?,?)
@@ -132,7 +148,7 @@ def archive_id(c):
 
 # A local archive is an additive copy, not a newer revision of server data.
 # Keep server edits and tombstones, and make retries safe after a lost response.
-def import_archive(payload,headers=None):
+def import_archive(payload,headers=None,guard=None):
     from library_sync import records
     raw=payload['rows']
     target=payload['archiveId']
@@ -162,6 +178,7 @@ def import_archive(payload,headers=None):
     counts=dict(added=0,existing=0,retained=0,total=len(batch))
     with sqlite3.connect(DB,timeout=15) as c:
         c.execute('begin immediate')
+        if guard:guard(c)
         if archive_id(c)!=target:return 409,{}
         if headers is not None and not archive_history.matches(c,headers):return 412,dict(error='history_changed')
         if personal is not None:counts['personal']=player_journal.import_bundle(c,personal)
@@ -242,7 +259,7 @@ def accounts():
                       p.name,p.avatar,p.checked as profileChecked
                from linked_steam a left join steam_profiles p on p.uid=a.uid order by a.uid""")]
 
-def refresh_steam(uid,scheduled=False):
+def refresh_steam(uid,scheduled=False,guard=None):
     with refresh_lock:
         with sqlite3.connect(DB,timeout=15) as c:
             old=c.execute('select generation,automatic,attempted from linked_steam where uid=?',(uid,)).fetchone()
@@ -252,6 +269,7 @@ def refresh_steam(uid,scheduled=False):
                 result=steam_login.read_account(uid)
                 batch=result['games']
                 c.execute('BEGIN IMMEDIATE')
+                if guard:guard(c)
                 current=c.execute('select generation,automatic from linked_steam where uid=?',(uid,)).fetchone()
                 if not current or current[0]!=old[0] or (scheduled and not current[1]): return 409
                 stamp=int(time.time())
@@ -264,8 +282,12 @@ def refresh_steam(uid,scheduled=False):
                 c.execute('update linked_steam set attempted=?,synced=?,failed=0,games=? where uid=?',
                           (stamp,stamp,len(batch),uid))
                 return 200
+            except WriteRejected:
+                raise
             except Exception:
                 c.rollback()
+                c.execute('BEGIN IMMEDIATE')
+                if guard:guard(c)
                 c.execute('update linked_steam set attempted=?,failed=1 where uid=? and generation=?',
                           (int(time.time()),uid,old[0]))
                 return 502
@@ -359,6 +381,17 @@ class API(BaseHTTPRequestHandler):
             self.reply(412,dict(error='history_changed'));return False
         return True
 
+    def write_guard(self,c):
+        # Must be invoked only after BEGIN IMMEDIATE, on the writer's connection.
+        if self.principal!='owner' and not c.execute(
+            'select 1 from devices where id=? and revoked=0',(self.principal,)).fetchone():
+            raise WriteRejected(403,'device_revoked')
+        expected=self.headers.get('X-PlayLog-Archive')
+        if expected is not None and archive_id(c)!=expected:
+            raise WriteRejected(412,'archive_changed')
+        if not archive_history.matches(c,self.headers):
+            raise WriteRejected(412,'history_changed')
+
     def device_routes(self):
         if self.path=='/devices/me':
             return self.reply(200,{'owner':self.principal=='owner','id':self.principal})
@@ -370,8 +403,8 @@ class API(BaseHTTPRequestHandler):
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=1024:raise ValueError()
                 x=json.loads(self.rfile.read(n))
-                if self.path=='/devices/issue':return self.reply(200,device_access.issue(DB,x['name']))
-                return self.reply(200 if device_access.revoke(DB,x['id']) else 404,{})
+                if self.path=='/devices/issue':return self.reply(200,device_access.issue(DB,x['name'],guard=self.write_guard))
+                return self.reply(200 if device_access.revoke(DB,x['id'],guard=self.write_guard) else 404,{})
             except (KeyError,ValueError,TypeError):return self.reply(400,{})
         return self.reply(404,{})
 
@@ -483,6 +516,10 @@ class API(BaseHTTPRequestHandler):
             self.reply(200,[dict(json.loads(b),rev=s) for s,b in rows],headers=archive_history.headers(checkpoint))
 
     def do_POST(self):
+        try:self.post_routes()
+        except WriteRejected as error:self.reply(error.status,dict(error=error.error))
+
+    def post_routes(self):
         if not self.authorized(): return self.reply(401,{})
         with sqlite3.connect(DB) as c:
             if not self.guard_archive(c):return
@@ -494,7 +531,7 @@ class API(BaseHTTPRequestHandler):
                 value=json.loads(self.rfile.read(n))
                 with sqlite3.connect(DB,timeout=15) as c:
                     c.execute('BEGIN IMMEDIATE')
-                    if not self.guard_archive(c):return
+                    self.write_guard(c)
                     if self.path.endswith('profiles'):status,result=player_journal.put(c,value)
                     elif self.path.endswith('shelves'):status,result=player_journal.replace_shelves(c,value)
                     else:status,result=200,player_journal.import_bundle(c,value)
@@ -504,7 +541,7 @@ class API(BaseHTTPRequestHandler):
             try:
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=262144: raise ValueError()
-                status=presence.update(DB,self.principal,json.loads(self.rfile.read(n)))
+                status=presence.update(DB,self.principal,json.loads(self.rfile.read(n)),guard=self.write_guard)
                 return self.reply(status,{})
             except (ValueError,TypeError,KeyError,UnicodeError):
                 return self.reply(400,{})
@@ -512,7 +549,7 @@ class API(BaseHTTPRequestHandler):
             try:
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=2000000: raise ValueError()
-                status,result=game_groups.replace(DB,json.loads(self.rfile.read(n)))
+                status,result=game_groups.replace(DB,json.loads(self.rfile.read(n)),guard=self.write_guard)
                 return self.reply(status,result)
             except (ValueError,TypeError,KeyError,UnicodeError):
                 return self.reply(400,{})
@@ -521,10 +558,10 @@ class API(BaseHTTPRequestHandler):
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=2048:raise ValueError()
                 x=json.loads(self.rfile.read(n))
-                if self.path=='/watch/add':return self.reply(200,watchlist.add(DB,x['id'],x['region']))
-                if self.path=='/watch/remove':watchlist.remove(DB,x['id'],x['region'])
-                elif self.path=='/watch/release-seen':watchlist.mark_release_seen(DB,x['through'])
-                else:watchlist.mark_seen(DB,x['through'])
+                if self.path=='/watch/add':return self.reply(200,watchlist.add(DB,x['id'],x['region'],guard=self.write_guard))
+                if self.path=='/watch/remove':watchlist.remove(DB,x['id'],x['region'],guard=self.write_guard)
+                elif self.path=='/watch/release-seen':watchlist.mark_release_seen(DB,x['through'],guard=self.write_guard)
+                else:watchlist.mark_seen(DB,x['through'],guard=self.write_guard)
                 return self.reply(200,{})
             except (ValueError,KeyError,TypeError):return self.reply(400,{})
             except store_catalog.Throttled:return self.reply(429,{})
@@ -532,8 +569,10 @@ class API(BaseHTTPRequestHandler):
         action=re.fullmatch(r'/steam/([0-9]{17})/(refresh|unlink|pause|resume)',self.path)
         if action:
             uid,verb=action.groups()
-            if verb=='refresh': return self.reply(refresh_steam(uid),{})
+            if verb=='refresh': return self.reply(refresh_steam(uid,guard=self.write_guard),{})
             with sqlite3.connect(DB,timeout=15) as c:
+                c.execute('BEGIN IMMEDIATE')
+                self.write_guard(c)
                 if verb=='unlink':
                     result=c.execute('delete from linked_steam where uid=?',(uid,))
                     c.execute('delete from achievement_cache where uid=?',(uid,))
@@ -545,7 +584,10 @@ class API(BaseHTTPRequestHandler):
         if self.path=='/steam/start':
             try:
                 principal=self.principal
-                with sqlite3.connect(DB) as c: pinned=archive_id(c)
+                with sqlite3.connect(DB,timeout=15) as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    self.write_guard(c)
+                    pinned=archive_id(c)
                 # HTTPMessage lookup is case-insensitive; preserve canonical keys.
                 proof={name:self.headers.get(name) for name in (archive_history.CURSOR,archive_history.TOKEN)}
                 def check():
@@ -559,7 +601,7 @@ class API(BaseHTTPRequestHandler):
             try:
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=8000000:raise ValueError()
-                status,result=import_archive(json.loads(self.rfile.read(n)),self.headers)
+                status,result=import_archive(json.loads(self.rfile.read(n)),self.headers,guard=self.write_guard)
                 return self.reply(status,result)
             except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):
                 return self.reply(400,{})
@@ -567,7 +609,7 @@ class API(BaseHTTPRequestHandler):
             try:
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=8000000: raise ValueError()
-                return self.reply(200,library_snapshot(json.loads(self.rfile.read(n))))
+                return self.reply(200,library_snapshot(json.loads(self.rfile.read(n)),guard=self.write_guard))
             except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):
                 return self.reply(400,{})
         if self.path not in ('/events','/library'): return self.reply(404,{})
@@ -575,14 +617,14 @@ class API(BaseHTTPRequestHandler):
             n=int(self.headers['Content-Length'])
             if not 0<n<=(2000000 if self.path=="/library" else 65536): raise ValueError()
             x=json.loads(self.rfile.read(n))
-            if self.path=='/library': return self.reply(200,dict(changed=import_library(x)))
+            if self.path=='/library': return self.reply(200,dict(changed=import_library(x,guard=self.write_guard)))
             if x.get('kind') is not None or x['id'].startswith('lib-'): raise ValueError()
-            validate(x)
+            x=clean_event(x)
         except (ValueError,TypeError,KeyError,AttributeError):
             return self.reply(400,{})
         with sqlite3.connect(DB,timeout=10) as c:
             c.execute('BEGIN IMMEDIATE')
-            if not self.guard_archive(c):return
+            self.write_guard(c)
             old=c.execute('SELECT seq,body FROM events WHERE id=? ORDER BY seq DESC LIMIT 1',(x['id'],)).fetchone()
             if old and json.loads(old[1])==x:
                 rev=old[0]

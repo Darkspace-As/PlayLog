@@ -324,6 +324,7 @@ struct Accounts: View {
     @State private var message = ""
     @State private var attempt = ""
     @State private var checkingLogin = false
+    @State private var loginDeadline: Date?
 
     private struct LoginOutcome: Decodable {
         let state: String
@@ -332,6 +333,9 @@ struct Accounts: View {
 
     @MainActor private func checkLogin() async {
         guard let base,!attempt.isEmpty,!checkingLogin,scene == .active else { return }
+        if let deadline = loginDeadline, Date() >= deadline {
+            attempt = ""; message = "等待登录超时。请刷新账号列表或重新登录。"; return
+        }
         let token = attempt
         checkingLogin = true
         defer { checkingLogin = false }
@@ -344,6 +348,9 @@ struct Accounts: View {
             guard attempt == token else { return }
             if (response as? HTTPURLResponse)?.statusCode == 404 {
                 attempt = ""; message = "登录链接已失效，请重新登录。";return
+            }
+            if let status = (response as? HTTPURLResponse)?.statusCode, [401,403,412].contains(status) {
+                attempt = ""; message = "当前连接已失效，请重新连接后登录。"; return
             }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
             let result = try JSONDecoder().decode(LoginOutcome.self,from:data)
@@ -372,6 +379,7 @@ struct Accounts: View {
             guard let link = URL(string:response["url"] ?? ""),link.scheme == "https",link.host == "steamcommunity.com" else { throw SyncProblem.rejected }
             attempt = response["attempt"] ?? ""
             guard !attempt.isEmpty else { throw SyncProblem.rejected }
+            loginDeadline = Date().addingTimeInterval(600)
             message = "请在 Steam 完成登录，返回后会自动同步。"
             openURL(link)
         } catch { message = "Steam 登录暂不可用，请稍后重试。" }

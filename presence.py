@@ -34,11 +34,12 @@ def validated(payload, now):
                             cover=cover if cover.startswith('https://') else ''))
     return instance,name.strip(),stamp,stopped,cleaned
 
-def update(path,principal,payload,now=None):
+def update(path,principal,payload,now=None,guard=None):
     now=int(time.time()) if now is None else now
     instance,name,stamp,stopped,sessions=validated(payload,now)
     with sqlite3.connect(path,timeout=10) as db:
         db.execute('BEGIN IMMEDIATE')
+        if guard:guard(db)
         if principal!='owner' and not db.execute('SELECT 1 FROM devices WHERE id=? AND revoked=0',(principal,)).fetchone():
             return 403
         db.execute('DELETE FROM recorder_presence WHERE received<?',(now-RETENTION,))

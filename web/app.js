@@ -754,11 +754,11 @@ document.addEventListener('error',e=>{
 },true)
 
 async function steamAPI(path,method='GET'){
- const key=localStorage.key
+ const key=localStorage.key,scope=activeArchive
  if(!key)throw Error('请先连接个人服务器')
  const response=await fetch('/steam/'+path,{method,headers:protectedHeaders(key)})
- if(localStorage.key!==key)throw Error('连接已变更')
- if(!response.ok)throw Error(response.status===503?'服务器尚未配置 Steam 登录':'操作失败，请检查连接或游戏隐私设置')
+ if(localStorage.key!==key||activeArchive!==scope||archiveMismatch)throw Error('连接已变更')
+ if(!response.ok){const error=Error(response.status===503?'服务器尚未配置 Steam 登录':'操作失败，请检查连接或游戏隐私设置');error.status=response.status;throw error}
  return response.json()
 }
 async function showLibrarySources(){
@@ -781,21 +781,30 @@ function steamAccountCard(a){
 }
 async function showAccounts(){
  showLibrarySources()
- const host=$('#steamLinks')
- if(!host||!localStorage.key)return
+ const host=$('#steamLinks'),key=localStorage.key,scope=activeArchive
+ if(!host||!key)return
  try{
   let loginNote=''
   if(sessionStorage.steamAttempt){
    try{
+    if(Number(sessionStorage.steamDeadline||0)>0&&Date.now()>=Number(sessionStorage.steamDeadline)){
+     delete sessionStorage.steamAttempt;delete sessionStorage.steamDeadline
+     loginNote='等待登录超时，请刷新账号列表或重新登录。'
+    }else{
     const outcome=await steamAPI('status?attempt='+encodeURIComponent(sessionStorage.steamAttempt))
-    if(outcome.state==='success'){loginNote=outcome.games==null?'Steam 已连接 · 游戏库暂不可读取，可直接同步':'Steam 已连接 · '+Number(outcome.games)+' 款游戏';delete sessionStorage.steamAttempt;sync()}
-    else if(['failed','expired'].includes(outcome.state)){loginNote='登录未完成，请重新登录。';delete sessionStorage.steamAttempt}
+    if(outcome.state==='success'){delete sessionStorage.steamDeadline;loginNote=outcome.games==null?'Steam 已连接 · 游戏库暂不可读取，可直接同步':'Steam 已连接 · '+Number(outcome.games)+' 款游戏';delete sessionStorage.steamAttempt;sync()}
+    else if(['failed','expired'].includes(outcome.state)){delete sessionStorage.steamDeadline;loginNote='登录未完成，请重新登录。';delete sessionStorage.steamAttempt}
     else loginNote='等待登录完成'
-   }catch{loginNote='登录状态暂不可读取，可重新登录。'}
+    }
+   }catch(e){
+    if([401,403,404,412].includes(e.status)){delete sessionStorage.steamAttempt;delete sessionStorage.steamDeadline;loginNote='登录链接或连接已失效，请重新登录。'}
+    else loginNote='登录状态暂不可读取，可重新登录。'
+   }
   }
   const links=await steamAPI('accounts')
+  if(key!==localStorage.key||scope!==activeArchive||host!==$('#steamLinks'))return
   host.innerHTML=(loginNote?'<p>'+esc(loginNote)+'</p>':'')+links.map(steamAccountCard).join('')
- }catch(e){host.textContent=e.message}
+ }catch(e){if(key===localStorage.key&&scope===activeArchive&&host===$('#steamLinks'))host.textContent=e.message}
 }
 document.addEventListener('click',async event=>{
  const button=event.target.closest('[data-steam]')
@@ -808,7 +817,7 @@ document.addEventListener('click',async event=>{
   if(path==='start'){
    const target=new URL(result.url)
    if(target.origin!=='https://steamcommunity.com')throw Error('登录地址无效')
-   if(result.attempt)sessionStorage.steamAttempt=result.attempt
+   if(result.attempt){sessionStorage.steamAttempt=result.attempt;sessionStorage.steamDeadline=String(Date.now()+600000)}
    location.assign(target.href)
    return
   }

@@ -27,7 +27,7 @@ def begin(check=None,principal=None):
             raise ValueError('too many login attempts')
         pending[token]=(time.monotonic()+600,callback,check)
         if principal is not None:
-            attempts[token]=dict(principal=principal,expires=time.monotonic()+600,state='pending')
+            attempts[token]=dict(principal=principal,expires=time.monotonic()+600,state='pending',check=check)
     fields=dict(ns=NS,mode='checkid_setup',return_to=callback,realm=base+'/',identity=SELECT,claimed_id=SELECT)
     return OP+'?'+urlencode({'openid.'+k:v for k,v in fields.items()})
 
@@ -40,7 +40,12 @@ def outcome(token,principal):
         item=attempts.get(token)
         if not item or item['principal']!=principal: return None
         if item['expires']<time.monotonic(): return dict(state='expired')
-        return {k:v for k,v in item.items() if k not in ('principal','expires')}
+        check=item.get('check')
+        result={k:v for k,v in item.items() if k not in ('principal','expires','check')}
+    # Do not hold the login lock while reading SQLite. A receipt belongs to
+    # the original verified archive, even after the callback has completed.
+    if check is not None and not check():return dict(state='expired')
+    return result
 
 def complete(token,state,**fields):
     with lock:

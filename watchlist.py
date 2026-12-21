@@ -62,15 +62,17 @@ def get(db,app,region):
     app,region=identifier(app,region)
     with connect(db) as c:return data(c,app,region,True)
 
-def add(db,app,region):
+def add(db,app,region,guard=None):
     app,region=identifier(app,region)
     current=get(db,app,region)
-    if current:return current
-    game=store_catalog.details(app,region)
+    game=None if current else store_catalog.details(app,region)
     with connect(db) as c:
         c.execute('begin immediate')
+        if guard:guard(c)
         item=data(c,app,region,True)
         if item:return item
+        # If an existing watch was removed concurrently, retry rather than fetching under the lock.
+        if game is None:raise ValueError('watch changed')
         if c.execute('select count(*) from watches').fetchone()[0]>=LIMIT:raise ValueError('watch limit')
         stamp=int(time.time())
         c.execute('insert into watches(appid,region,name,image,added,generation) values(?,?,?,?,?,?)',
@@ -78,10 +80,11 @@ def add(db,app,region):
         observe(c,app,region,game,stamp)
         return data(c,app,region,True)
 
-def remove(db,app,region):
+def remove(db,app,region,guard=None):
     app,region=identifier(app,region)
     with connect(db) as c:
         c.execute('begin immediate')
+        if guard:guard(c)
         c.execute('delete from watches where appid=? and region=?',(app,region))
         c.execute('delete from price_history where appid=? and region=?',(app,region))
         c.execute('delete from price_alerts where appid=? and region=?',(app,region))
@@ -141,11 +144,17 @@ def alerts(db):
         return {'unread':unread,'entries':[dict(r,seen=bool(r['seen'])) for r in rows],
                 'releaseUnread':release_unread,'releases':[dict(r,seen=bool(r['seen'])) for r in releases]}
 
-def mark_seen(db,through):
+def mark_seen(db,through,guard=None):
     if type(through) is not int or not 0<=through<2**63:raise ValueError('alert id')
-    with connect(db) as c:c.execute('update price_alerts set seen=1 where id<=?',(through,))
+    with connect(db) as c:
+        c.execute('BEGIN IMMEDIATE')
+        if guard:guard(c)
+        c.execute('update price_alerts set seen=1 where id<=?',(through,))
 
 
-def mark_release_seen(db,through):
+def mark_release_seen(db,through,guard=None):
     if type(through) is not int or not 0<=through<2**63:raise ValueError('alert id')
-    with connect(db) as c:c.execute('update release_alerts set seen=1 where id<=?',(through,))
+    with connect(db) as c:
+        c.execute('BEGIN IMMEDIATE')
+        if guard:guard(c)
+        c.execute('update release_alerts set seen=1 where id<=?',(through,))

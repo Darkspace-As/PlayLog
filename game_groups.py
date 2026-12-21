@@ -36,10 +36,11 @@ def validate(payload):
         result.append(dict(id=gid,title=title.strip(),members=clean))
     return result
 
-def replace(path,payload):
+def replace(path,payload,guard=None):
     groups=validate(payload)
     with sqlite3.connect(path,timeout=10) as db:
         db.execute("BEGIN IMMEDIATE")
+        if guard:guard(db)
         old=snapshot(db)
         if old['revision']!=payload['revision']:
             return 409,old
