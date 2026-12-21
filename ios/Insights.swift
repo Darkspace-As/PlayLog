@@ -93,6 +93,7 @@ private func shortTime(_ seconds: Int) -> String {
 
 struct PlayReport: View {
     let rows: [Session]
+    var identityRows: [Session] = []
     @State private var range = 7
     @State private var focus: Date?
     @State private var platform = ""
@@ -147,7 +148,7 @@ struct PlayReport: View {
         let chart = bars(filtered)
         let subset = focus == nil ? chart : chart.filter { $0.id == focus }
         let sessions = clipped(filtered,subset)
-        let groups = Dictionary(grouping:sessions,by:\.title)
+        let groups = GameIdentity(identityRows.isEmpty ? rows : identityRows).groups(sessions)
         let ranking = groups.keys.sorted { lhs,rhs in
             let a = playedSeconds(groups[lhs] ?? [])
             let b = playedSeconds(groups[rhs] ?? [])
@@ -179,8 +180,9 @@ struct PlayReport: View {
             }
             Section("游戏排行") {
                 if ranking.isEmpty { Text("这段时间没有游玩记录").foregroundStyle(.secondary) }
-                ForEach(ranking,id:\.self) { title in
-                    let games = groups[title] ?? []
+                ForEach(ranking,id:\.self) { identity in
+                    let games = groups[identity] ?? []
+                    let title = games.first?.title ?? ""
                     NavigationLink {
                         List {
                             LabeledContent("区间时长",value:duration(games))
@@ -193,7 +195,7 @@ struct PlayReport: View {
                             }
                         }.navigationTitle(title)
                     } label: {
-                        LabeledContent(title,value:duration(games))
+                        LabeledContent { Text(duration(games)) } label: { VStack(alignment:.leading) { Text(title); Text(games.first?.platform ?? "").font(.caption).foregroundStyle(.secondary) } }
                     }
                 }
             }

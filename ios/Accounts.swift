@@ -250,6 +250,11 @@ struct Accounts: View {
                 }
                 if base == nil { LabeledContent("Steam",value:"需开启多端同步") }
             }
+            Section("其他平台") {
+                LabeledContent("Amazon Games",value:"电脑端 Heroic 游戏库")
+                Text("在电脑记录器的「游戏账号」同步后，Amazon 游戏会出现在本机或同步档案。").font(.caption).foregroundStyle(.secondary)
+                LabeledContent("Xbox / PSN",value:"暂不支持直接登录")
+            }
             if !message.isEmpty { Text(message) }
             Section("同步说明") {
                 Text("Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。只保存勾选的条目。")

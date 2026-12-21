@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct Session: Codable, Identifiable {
+struct Session: Codable, Identifiable, Equatable {
     var id, title, platform, device: String
     var start, end, rev: Int
     var deleted: Bool?
@@ -35,22 +35,55 @@ struct Home: View {
     @State private var remember = true
     @State private var editing: Session?
 
+    @State private var confirmedRows = [Session]()
+    @State private var pendingRows = [Session]()
+    @State private var pendingProblems = [String:String]()
+    @State private var serverCursor = 0
+
+    private func mergeRows() {
+        var index = Dictionary(uniqueKeysWithValues:confirmedRows.map { ($0.id,$0) })
+        for row in pendingRows { index[row.id] = row }
+        rows = index.values.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start > $1.start }
+    }
+
     @MainActor func submit(_ value: Session) async throws {
         if !connected {
             rows = try LocalJournal.save([value])
             return
         }
-        guard let base = URL(string: host), base.scheme == "https" else { throw SyncProblem.rejected }
-        var request = URLRequest(url: base.appending(path:"events"))
-        request.httpMethod = "POST"
-        request.setValue("Bearer " + key, forHTTPHeaderField:"Authorization")
-        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        request.httpBody = try JSONEncoder().encode(value)
-        let (_,response) = try await URLSession.shared.data(for:request)
-        let status = (response as? HTTPURLResponse)?.statusCode
-        if status == 409 { throw SyncProblem.conflict }
-        guard status == 200 else { throw SyncProblem.rejected }
+        guard value.kind == nil,
+              [value.title,value.platform,value.device,value.note ?? "",value.account ?? "",value.cover ?? "",value.achievement ?? ""].allSatisfy({$0.count<=2000}) else { throw SyncProblem.rejected }
+        pendingRows = try PendingJournal.update(host) { queue in
+            if let index = queue.firstIndex(where:{$0.id == value.id}) { queue[index] = value }
+            else { queue.append(value) }
+        }
+        pendingProblems[value.id] = nil
+        mergeRows()
+        message = "\(pendingRows.count) 条已保存，等待同步"
         await refresh()
+    }
+
+    @MainActor private func resolvePending(_ row:Session,copy:Bool) async {
+        guard connected,!busy else { return }
+        do {
+            pendingRows = try PendingJournal.update(host) { queue in
+                queue.removeAll { $0.id == row.id }
+                if copy {
+                    var replacement = row
+                    replacement.id = UUID().uuidString;replacement.rev = 0;replacement.deleted = false
+                    queue.append(replacement)
+                }
+            }
+            pendingProblems[row.id] = nil
+            mergeRows()
+            await refresh()
+        } catch { message = "暂时无法保存同步队列，请重试" }
+    }
+
+    private var queueView: some View {
+        PendingWrites(rows:pendingRows,problems:pendingProblems,busy:busy,message:message,
+                      retry:{ await refresh() },resolve:{ row,copy in await resolvePending(row,copy:copy) },
+                      edit:{ editing = $0 })
     }
 
     func createEntry(_ game: Session? = nil) {
@@ -70,33 +103,87 @@ struct Home: View {
     @State private var connected = false
 
     @MainActor func refresh() async {
-        guard !busy, let base = URL(string: host), base.scheme == "https",
-              base.host != nil, !key.isEmpty else { return }
+        guard !busy, let base = URL(string:host),base.scheme == "https",
+              base.host != nil,!key.isEmpty else { return }
         busy = true
         defer { busy = false }
+        let target = host
+        let credential = key
         do {
-            var data = Dictionary(uniqueKeysWithValues: rows.map { ($0.id,$0) })
-            var cursor = connected ? rows.map(\.rev).max() ?? 0 : 0
-            if !connected { data.removeAll() }
+            // Verify the server before enabling its outbox. A new connection
+            // never reads local-only records into the server archive.
+            var data = Dictionary(uniqueKeysWithValues:(connected ? confirmedRows : []).map { ($0.id,$0) })
+            var cursor = connected ? serverCursor : 0
             repeat {
-                let url = base.appending(path: "events").appending(queryItems: [URLQueryItem(name:"after",value:String(cursor))])
-                var request = URLRequest(url: url)
-                request.setValue("Bearer " + key, forHTTPHeaderField:"Authorization")
-                let (body,response) = try await URLSession.shared.data(for:request)
+                let url = base.appending(path:"events").appending(queryItems:[URLQueryItem(name:"after",value:String(cursor))])
+                var req = URLRequest(url:url,timeoutInterval:20)
+                req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+                let (body,response) = try await URLSession.shared.data(for:req)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
                 let page = try JSONDecoder().decode([Session].self,from:body)
-                for row in page { data[row.id] = row; cursor = row.rev }
+                for row in page {
+                    guard row.rev > cursor else { throw SyncProblem.rejected }
+                    if (data[row.id]?.rev ?? -1) <= row.rev { data[row.id] = row }
+                    cursor = row.rev
+                }
                 if page.count < 500 { break }
             } while true
-            let updated = data.values.sorted { $0.start > $1.start }
+            let queue = try PendingJournal.read(target)
             if remember {
-                if !connected { try Archive.remember(host,key) }
-                try Archive.write(host,updated)
+                if !connected { try Archive.remember(target,credential) }
+                try Archive.write(target,Array(data.values),cursor:cursor)
             }
-            rows = updated
+            confirmedRows = Array(data.values)
+            serverCursor = cursor
+            pendingRows = queue
             connected = true
-            message = "已同步 · " + Date.now.formatted(date:.omitted,time:.shortened)
-        } catch { message = error.localizedDescription }
+            mergeRows()
+            // Independent records can still sync when another one conflicts.
+            for sent in queue {
+                if Task.isCancelled { break }
+                guard pendingRows.first(where:{$0.id == sent.id}) == sent else { continue }
+                if pendingProblems[sent.id] != nil { continue }
+                var req = URLRequest(url:base.appending(path:"events"),timeoutInterval:20)
+                req.httpMethod = "POST"
+                req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+                req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                req.httpBody = try JSONEncoder().encode(sent)
+                let (body,response) = try await URLSession.shared.data(for:req)
+                let status = (response as? HTTPURLResponse)?.statusCode
+                if status == 409 || status == 400 {
+                    pendingProblems[sent.id] = status == 409 ? "其他设备已修改" : "记录格式需要修正"
+                    if let remote = try? JSONDecoder().decode(Session.self,from:body),remote.id == sent.id {
+                        confirmedRows.removeAll { $0.id == remote.id }
+                        confirmedRows.append(remote)
+                    }
+                    continue
+                }
+                guard status == 200 else { throw SyncProblem.rejected }
+                let received = try JSONDecoder().decode(Session.self,from:body)
+                guard received.id == sent.id,received.rev > 0 else { throw SyncProblem.rejected }
+                // Save the confirmed version without advancing the GET cursor:
+                // another device may have written intervening revisions.
+                confirmedRows.removeAll { $0.id == received.id }
+                confirmedRows.append(received)
+                if remember { try Archive.write(target,confirmedRows,cursor:serverCursor) }
+                pendingRows = try PendingJournal.update(target) { queue in
+                    if let index = queue.firstIndex(where:{$0.id == sent.id}) {
+                        if queue[index] == sent { queue.remove(at:index) }
+                        else if queue[index].rev == sent.rev { queue[index].rev = received.rev }
+                    }
+                }
+                pendingProblems[sent.id] = nil
+                mergeRows()
+            }
+            mergeRows()
+            message = pendingRows.isEmpty ? "已同步 · "+Date.now.formatted(date:.omitted,time:.shortened) :
+                      "\(pendingRows.count) 条待同步"+(pendingProblems.isEmpty ? "" : " · 有冲突")
+        } catch {
+            if connected {
+                message = pendingRows.isEmpty ? "暂时离线 · 已保留档案" : "离线 · \(pendingRows.count) 条已保存在本机"
+                mergeRows()
+            } else { message = "连接失败，请检查服务器或连接码" }
+        }
     }
 
     var visible: [Session] { rows.filter { $0.deleted != true && $0.kind != "library" } }
@@ -124,8 +211,11 @@ struct Home: View {
                 List {
                     WeeklySummary(rows:visible,message:message)
                         .listRowBackground(LinearGradient(colors:[Color(red:0.07,green:0.15,blue:0.25),Color(red:0.09,green:0.27,blue:0.33),Color(red:0.08,green:0.37,blue:0.39)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                    if connected && !pendingRows.isEmpty {
+                        NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(.teal) }
+                    }
                     NavigationLink {
-                        PlayReport(rows:visible)
+                        PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
                     } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
                     if visible.isEmpty {
                         ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
@@ -160,6 +250,9 @@ struct Home: View {
                                 if connected { await refresh() } else { loadLocal() }
                             })
                         } label: { Label("游戏账号",systemImage:"person.2.fill") }
+                        NavigationLink {
+                            PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
+                        } label: { Label("收藏与降价提醒",systemImage:"bookmark") }
                         LabeledContent("当前档案",value:connected ? "多端同步" : "本机")
                     }
                     Section {
@@ -170,14 +263,20 @@ struct Home: View {
                                     SecureField("同步密钥",text:$key)
                                     Toggle("记住连接并缓存档案",isOn:$remember)
                                 } header: { Text("多端同步") } footer: {
-                                    Text("连接后显示服务器档案。本机记录单独保留，不自动上传。断开即可切回。")
+                                    Text("连接后显示服务器档案。离线修改保存在对应服务器的队列；断开不删除待同步记录。本机独立档案不会自动上传。")
                                 }.disabled(connected || busy)
                                 Text(message)
+                                if connected && !pendingRows.isEmpty {
+                                    NavigationLink { queueView } label: { Label("待同步记录",systemImage:"arrow.triangle.2.circlepath") }
+                                }
+                                if connected,let base = URL(string:host) {
+                                    NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
+                                }
                                 Button(connected ? "刷新" : "连接") { Task { await refresh() } }
                                     .disabled(busy || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
                                 if connected {
                                     Button("切回本机",role:.destructive) {
-                                        Archive.clear(); connected=false; key=""; loadLocal()
+                                        Archive.clear(); connected=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;loadLocal()
                                     }.disabled(busy)
                                 }
                             }.navigationTitle("高级设置")
@@ -194,15 +293,20 @@ struct Home: View {
                 }.navigationTitle("我的")
             }.tabItem { NavigationGlyph.profile.label }
         }.tint(.teal)
-        .sheet(item:$editing,onDismiss:{ Task { await refresh() } }) { item in
-            EntryEditor(entry:item,submit:submit)
+        .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
+            EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
         }
         .task {
             if let saved = Archive.credentials(host) {
                 remember = true
                 key = saved
-                rows = Archive.read(host)
+                let cache = Archive.read(host)
+                confirmedRows = cache.rows
+                serverCursor = cache.revision
+                do { pendingRows = try PendingJournal.read(host) }
+                catch { message = "暂时无法读取待同步记录，未覆盖原文件" }
                 connected = true
+                mergeRows()
                 await refresh()
             } else { loadLocal() }
             while !Task.isCancelled {

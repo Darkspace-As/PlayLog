@@ -33,7 +33,7 @@ if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
   if(!Array.isArray(data.orders))throw Error('format')
   for(const order of data.orders){
    if(/cancel|refund|fail|pending/i.test(String(order.orderStatus||order.status)))continue
-   for(const item of order.items||[])add(item.description||item.title,item.offerId||item.catalogItemId)
+   for(const item of order.items||[])add(item.description||item.title,item.catalogItemId||item.offerId)
   }
   token=data.nextPageToken
   if(!token)break

@@ -1,0 +1,336 @@
+import SwiftUI
+import Charts
+
+struct PricePoint: Codable, Identifiable {
+    let stamp: Int
+    let currency: String
+    let amount: Int
+    let label: String
+    var id: Int { stamp }
+    var date: Date { Date(timeIntervalSince1970:Double(stamp)) }
+}
+struct PriceLow: Codable { let amount: Int; let label: String }
+struct WatchedGame: Codable, Identifiable {
+    let appid: Int
+    let region: String
+    var name: String
+    var image: String
+    let added: Int
+    var checked: Int = 0
+    var failed: Int = 0
+    var price: PricePoint?
+    var lowest: PriceLow?
+    var history: [PricePoint]?
+    var id: String { "\(appid):\(region)" }
+}
+struct PriceAlert: Codable, Identifiable {
+    let id, appid: Int
+    let region, name: String
+    let stamp: Int
+    let currency: String
+    let old, new: Int
+    let label: String
+    var seen: Bool
+}
+struct AlertPage: Codable { var unread: Int; var entries: [PriceAlert] }
+
+private enum LocalPriceBook {
+    struct Book: Codable {
+        var games = [WatchedGame]()
+        var alerts = [PriceAlert]()
+        var next = 1
+    }
+    static let url = URL.applicationSupportDirectory.appending(path:"price-watch-local.json")
+    static func read() throws -> Book {
+        do { return try JSONDecoder().decode(Book.self,from:Data(contentsOf:url)) }
+        catch CocoaError.fileReadNoSuchFile { return Book() }
+    }
+    static func write(_ book:Book) throws {
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(book).write(to:url,options:[.atomic,.completeFileProtection])
+    }
+    // Only observe successful regional store detail reads; never treat a missing quote as zero.
+    static func observe(_ game: StoreItem, region: String, in book: inout Book) {
+        guard let index = book.games.firstIndex(where:{ $0.appid == game.id && $0.region == region }) else { return }
+        var row = book.games[index]
+        let stamp = Int(Date.now.timeIntervalSince1970)
+        let previous = row.price
+        row.checked = stamp
+        row.name = game.name
+        row.image = game.header
+        guard let amount = game.amount,let currency = game.currency, let label = game.price,amount >= 0 else {
+            row.failed = 1
+            book.games[index] = row
+            return
+        }
+        row.failed = 0
+        let point = PricePoint(stamp:max(stamp,(previous?.stamp ?? 0)+1),currency:currency,amount:amount,label:label)
+        var history = row.history ?? []
+        if previous?.currency != currency || previous?.amount != amount || (previous?.stamp ?? 0)/86400 != stamp/86400 {
+            history.append(point)
+            if let previous,previous.currency == currency,amount < previous.amount {
+                book.alerts.insert(PriceAlert(id:book.next,appid:row.appid,region:row.region,name:row.name,stamp:stamp,currency:currency,old:previous.amount,new:amount,label:label,seen:false),at:0)
+                book.next += 1
+                book.alerts = Array(book.alerts.prefix(100))
+            }
+        }
+        let knownLow = history.filter { $0.currency == currency }.min { $0.amount < $1.amount }
+        if let low = row.lowest,previous?.currency == currency,low.amount <= (knownLow?.amount ?? amount) {
+            row.lowest = low
+        } else if let low = knownLow { row.lowest = PriceLow(amount:low.amount,label:low.label) }
+        else { row.lowest = PriceLow(amount:amount,label:label) }
+        row.price = history.last ?? point
+        row.history = Array(history.suffix(1000))
+        book.games[index] = row
+    }
+}
+
+private struct PriceWatchClient {
+    let base: URL?
+    let key: String
+    @MainActor private func request<T: Decodable>(_ path:String,_ params:[URLQueryItem] = [],body:[String:Any]? = nil) async throws -> T {
+        guard let base,base.scheme == "https",!key.isEmpty else { throw SyncProblem.rejected }
+        let target = base.appending(path:path)
+        var req = URLRequest(url:params.isEmpty ? target : target.appending(queryItems:params),timeoutInterval:30)
+        req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        if let body {
+            req.httpMethod = "POST"
+            req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject:body)
+        }
+        let (data,response) = try await URLSession.shared.data(for:req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+        return try JSONDecoder().decode(T.self,from:data)
+    }
+    @MainActor func item(_ game:StoreItem,_ region:String,record:Bool) async throws -> WatchedGame? {
+        if base != nil {
+            return try await request("watch/item",[URLQueryItem(name:"id",value:String(game.id)),URLQueryItem(name:"region",value:region)])
+        }
+        var book = try LocalPriceBook.read()
+        if record && book.games.contains(where:{ $0.appid == game.id && $0.region == region }) {
+            LocalPriceBook.observe(game,region:region,in:&book)
+            try LocalPriceBook.write(book)
+        }
+        return book.games.first { $0.appid == game.id && $0.region == region }
+    }
+    @MainActor func add(_ game:StoreItem,_ region:String,confirmed:Bool) async throws -> WatchedGame {
+        if base != nil { return try await request("watch/add",body:["id":game.id,"region":region]) }
+        let detail:StoreItem
+        if confirmed { detail = game } else { detail = try await SteamStore.details(game.id,region:region) }
+        var book = try LocalPriceBook.read()
+        if let row = book.games.first(where:{ $0.appid == game.id && $0.region == region }) { return row }
+        guard book.games.count < 200 else { throw SyncProblem.rejected }
+        book.games.insert(WatchedGame(appid:detail.id,region:region,name:detail.name,image:detail.header,added:Int(Date.now.timeIntervalSince1970)),at:0)
+        LocalPriceBook.observe(detail,region:region,in:&book)
+        try LocalPriceBook.write(book)
+        return book.games[0]
+    }
+    @MainActor func remove(_ game:StoreItem,_ region:String) async throws {
+        if base != nil {
+            let _: [String:String] = try await request("watch/remove",body:["id":game.id,"region":region])
+        } else {
+            var book = try LocalPriceBook.read()
+            book.games.removeAll { $0.appid == game.id && $0.region == region }
+            book.alerts.removeAll { $0.appid == game.id && $0.region == region }
+            try LocalPriceBook.write(book)
+        }
+    }
+    @MainActor func list(refresh:Bool) async throws -> [WatchedGame] {
+        if base != nil { return try await request("watch/list") }
+        if refresh {
+            let now = Int(Date.now.timeIntervalSince1970)
+            let due = try LocalPriceBook.read().games.filter { $0.checked < now-4*3600 }.sorted { $0.checked < $1.checked }
+            for row in due.prefix(8) {
+                if Task.isCancelled { break }
+                do {
+                    let item = try await SteamStore.details(row.appid,region:row.region)
+                    var book = try LocalPriceBook.read()
+                    LocalPriceBook.observe(item,region:row.region,in:&book)
+                    try LocalPriceBook.write(book)
+                } catch { break }
+            }
+        }
+        return try LocalPriceBook.read().games
+    }
+    @MainActor func alerts() async throws -> AlertPage {
+        if base != nil { return try await request("watch/alerts") }
+        let rows = try LocalPriceBook.read().alerts
+        return AlertPage(unread:rows.filter {!$0.seen}.count,entries:rows)
+    }
+    @MainActor func seen(_ through:Int) async throws {
+        if base != nil {
+            let _: [String:String] = try await request("watch/seen",body:["through":through])
+        } else {
+            var book = try LocalPriceBook.read()
+            for i in book.alerts.indices where book.alerts[i].id <= through { book.alerts[i].seen = true }
+            try LocalPriceBook.write(book)
+        }
+    }
+}
+
+struct PriceWatchPanel: View {
+    let game: StoreItem
+    let region: String
+    let base: URL?
+    let key: String
+    let confirmed: Bool
+    @State private var row: WatchedGame?
+    @State private var busy = false
+    @State private var loaded = false
+    @State private var failure = ""
+    @State private var removing = false
+    private var client: PriceWatchClient { PriceWatchClient(base:base,key:key) }
+    @MainActor private func load() async {
+        guard !busy else { return }
+        loaded = false
+        failure = ""
+        do {
+            let value = try await client.item(game,region,record:confirmed)
+            guard !Task.isCancelled else { return }
+            row = value; loaded = true
+        } catch {
+            if !Task.isCancelled { failure = "暂时无法读取收藏状态" }
+        }
+    }
+    @MainActor private func change() async {
+        guard !busy,loaded else { return }
+        busy = true; failure = ""
+        defer { busy = false }
+        do {
+            if row != nil { try await client.remove(game,region); row = nil }
+            else { row = try await client.add(game,region,confirmed:confirmed) }
+        } catch { failure = "未能更新收藏，请稍后重试。" }
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Button {
+                if row != nil { removing = true }
+                else { Task { await change() } }
+            } label: {
+                Label(row == nil ? "收藏并追踪价格" : "已收藏 · 取消追踪",systemImage:row == nil ? "bookmark" : "bookmark.fill")
+                    .frame(maxWidth:.infinity)
+            }.buttonStyle(.bordered).disabled(!loaded || busy)
+            if busy || (!loaded && failure.isEmpty) { ProgressView().frame(maxWidth:.infinity) }
+            if !failure.isEmpty {
+                HStack {
+                    Text(failure).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("重试") { Task { await load() } }.font(.caption)
+                }
+            }
+            if let row {
+                HStack {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(row.price?.label ?? "—").font(.title3.bold())
+                        Text("最近采集价").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(row.lowest?.label ?? "—").font(.title3.bold()).foregroundStyle(.teal)
+                        Text("已记录最低价").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                let history = (row.history ?? []).filter { $0.currency == row.price?.currency }
+                if !history.isEmpty {
+                    Chart(history) { point in
+                        LineMark(x:.value("日期",point.date),y:.value("价格",Double(point.amount)/100))
+                            .foregroundStyle(Color.teal)
+                        PointMark(x:.value("日期",point.date),y:.value("价格",Double(point.amount)/100))
+                            .foregroundStyle(Color.teal).symbolSize(13)
+                    }.chartYAxis { AxisMarks(position:.leading) }.frame(height:120)
+                        .accessibilityLabel("已采集的价格趋势")
+                }
+                if row.checked > 0 { Text("读取于 "+Date(timeIntervalSince1970:Double(row.checked)).formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary) }
+                Text((row.failed != 0 ? "最新报价不可用，保留已记录数据。":"")+"仅统计 PlayLog 开始追踪后的报价，非全历史史低。").font(.caption).foregroundStyle(.secondary)
+            }
+        }.padding(.vertical,5)
+         .task(id:"\(base?.absoluteString ?? "local")-\(game.id)-\(region)-\(confirmed)-\(game.amount ?? -1)-\(game.currency ?? "")") { await load() }
+         .confirmationDialog("取消收藏并清除该地区的追踪记录？",isPresented:$removing,titleVisibility:.visible) {
+            Button("取消追踪",role:.destructive) { Task { await change() } }
+         }
+    }
+}
+
+struct PriceWatchShelf: View {
+    let base: URL?
+    let key: String
+    let entries: [Session]
+    @State private var mode = "收藏"
+    @State private var games = [WatchedGame]()
+    @State private var alerts = AlertPage(unread:0,entries:[])
+    @State private var loading = false
+    @State private var failure = ""
+    private var client: PriceWatchClient { PriceWatchClient(base:base,key:key) }
+    @MainActor private func load(refresh:Bool = false) async {
+        guard !loading else { return }
+        loading = true; failure = ""
+        defer { loading = false }
+        do {
+            games = try await client.list(refresh:refresh)
+            alerts = try await client.alerts()
+        } catch { if !Task.isCancelled { failure = "暂时无法更新收藏与提醒" } }
+    }
+    @MainActor private func markSeen() async {
+        do {
+            try await client.seen(alerts.entries.map(\.id).max() ?? 0)
+            alerts = try await client.alerts()
+        } catch { failure = "无法更新已读状态" }
+    }
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment:.leading,spacing:14) {
+                Picker("价格追踪",selection:$mode) {
+                    Text("收藏").tag("收藏")
+                    Text(alerts.unread > 0 ? "提醒 · \(alerts.unread)" : "提醒").tag("提醒")
+                }.pickerStyle(.segmented)
+                if loading { ProgressView().frame(maxWidth:.infinity) }
+                if !failure.isEmpty { Button(failure+" · 重试") { Task { await load() } } }
+                if mode == "收藏" {
+                    Text(base == nil ? "本机收藏 · 打开此页时检查到期报价" : "多端收藏 · 服务端约每4小时检查价格").font(.caption).foregroundStyle(.secondary)
+                    if games.isEmpty && !loading { ContentUnavailableView("还没有收藏",systemImage:"bookmark",description:Text("打开 Steam 游戏详情，收藏感兴趣的游戏。")) }
+                    ForEach(games) { row in
+                        NavigationLink {
+                            SteamDetail(seed:StoreItem(id:row.appid,name:row.name,image:row.image),entries:entries,base:base,key:key,shopRegion:row.region)
+                        } label: {
+                            HStack(spacing:12) {
+                                AsyncImage(url:URL(string:row.image)) { image in image.resizable().scaledToFill() }
+                                    placeholder: { Image(systemName:"gamecontroller").foregroundStyle(.secondary) }
+                                    .frame(width:116,height:55).background(Color.secondary.opacity(0.12)).clipShape(.rect(cornerRadius:8))
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(row.name).font(.subheadline.bold()).lineLimit(2)
+                                    Text((SteamStore.regions[row.region] ?? row.region)+(row.failed != 0 ? " · 报价未更新" : "")).font(.caption).foregroundStyle(.secondary)
+                                    Text(row.price?.label ?? "价格未提供").font(.subheadline.bold()).foregroundStyle(.teal)
+                                }
+                                Spacer()
+                                Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.buttonStyle(.plain)
+                        Divider()
+                    }
+                } else {
+                    if alerts.unread > 0 { Button("全部标为已读") { Task { await markSeen() } }.font(.subheadline) }
+                    if alerts.entries.isEmpty && !loading { ContentUnavailableView("暂无降价提醒",systemImage:"bell",description:Text("收藏的游戏出现同币种降价时，将在此提醒。")) }
+                    ForEach(alerts.entries) { alert in
+                        NavigationLink {
+                            SteamDetail(seed:StoreItem(id:alert.appid,name:alert.name),entries:entries,base:base,key:key,shopRegion:alert.region)
+                        } label: {
+                            VStack(alignment:.leading,spacing:6) {
+                                HStack {
+                                    Text(alert.name).bold()
+                                    Spacer()
+                                    if !alert.seen { Circle().fill(.teal).frame(width:8,height:8) }
+                                }
+                                Text(SteamStore.money(alert.old,alert.currency)+" → "+alert.label).foregroundStyle(.teal).font(.subheadline.bold())
+                                Text((SteamStore.regions[alert.region] ?? alert.region)+" · "+Date(timeIntervalSince1970:Double(alert.stamp)).formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                        }.buttonStyle(.plain)
+                        Divider()
+                    }
+                }
+            }.padding()
+        }.navigationTitle("收藏与降价提醒").navigationBarTitleDisplayMode(.inline)
+         .toolbar(.hidden,for:.tabBar)
+         .task { await load(refresh:true) }
+         .refreshable { await load(refresh:true) }
+    }
+}

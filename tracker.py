@@ -12,7 +12,7 @@ def discover():
         try:
             x=json.loads(f.read_text(encoding='utf-8-sig'))
             if x.get('LaunchExecutable'):
-                yield dict(title=x['DisplayName'],platform='Epic',exe=str(Path(x['InstallLocation'])/x['LaunchExecutable']))
+                yield dict(title=x['DisplayName'],platform='Epic',appId=str(x.get('CatalogItemId') or ''),exe=str(Path(x['InstallLocation'])/x['LaunchExecutable']))
         except (KeyError,OSError,ValueError): continue
     if sys.platform=='win32':
         import winreg
@@ -21,7 +21,7 @@ def discover():
                 for i in range(winreg.QueryInfoKey(root)[0]):
                     try:
                         with winreg.OpenKey(root,winreg.EnumKey(root,i)) as k:
-                            yield dict(title=winreg.QueryValueEx(k,'gameName')[0],platform='GOG',exe=winreg.QueryValueEx(k,'exe')[0])
+                            yield dict(title=winreg.QueryValueEx(k,'gameName')[0],platform='GOG',appId=winreg.EnumKey(root,i),exe=winreg.QueryValueEx(k,'exe')[0])
                     except OSError: continue
         except OSError: pass
 
@@ -36,6 +36,7 @@ def tick(db,games,running,now,device):
         row=db.execute('select body from active where path=?',(path,)).fetchone()
         g=games[path]
         x=json.loads(row[0]) if row else dict(id=str(uuid.uuid4()),rev=0,start=now,device=device,title=g['title'],platform=g['platform'],account=g.get('account',''))
+        if g.get('appId'): x['appId']=str(g['appId'])
         if g['platform']=='Steam' and g.get('appId'):
             from library_sync import steam_cover
             x['cover']=steam_cover(g['appId'])

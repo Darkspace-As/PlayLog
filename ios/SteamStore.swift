@@ -5,6 +5,8 @@ struct StoreItem: Identifiable {
     let name: String
     var image: String? = nil
     var price: String? = nil
+    var amount: Int? = nil
+    var currency: String? = nil
     var original: String? = nil
     var discount = 0
     var description = ""
@@ -81,6 +83,7 @@ enum SteamStore {
         let code = cost["currency"] as? String ?? "CNY"
         if (obj["is_free"] as? Bool) == true { game.price = "免费" }
         else if let value = (cost["final"] ?? cost["final_price"]) as? Int,value >= 0,(cost["currency"] as? String) != nil {
+            game.amount = value; game.currency = code
             game.price = (cost["final_formatted"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? money(value,code)
             game.discount = cost["discount_percent"] as? Int ?? 0
             if let initial = (cost["initial"] ?? cost["original_price"]) as? Int,initial > value {

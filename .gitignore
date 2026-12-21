@@ -7,3 +7,6 @@ candidates.json
 stop.flag
 games.tmp
 *.backup
+
+local-library.json
+local-library.tmp

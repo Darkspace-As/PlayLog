@@ -6,7 +6,7 @@ function total(rows,a=0,b=Infinity){
  }
  return sum
 }
-function report(rows,year,month){
+function report(rows,year,month,identityRows=rows){
  const start=new Date(year,month??0,1)
  const stop=month==null?new Date(year+1,0,1):new Date(year,month+1,1)
  const a=start/1000,b=stop/1000
@@ -17,18 +17,14 @@ function report(rows,year,month){
   d.setDate(d.getDate()+1)
   days.push({day,seconds:total(list,day/1000,d/1000)})
  }
- const groups=new Map()
- for(let x of list){
-  if(!groups.has(x.title))groups.set(x.title,[])
-  groups.get(x.title).push(x)
- }
- const ranking=Array.from(groups,([title,g])=>({title,seconds:total(g,a,b)})).sort((x,y)=>y.seconds-x.seconds)
+ const groups=gameIdentity(identityRows).groups(list)
+ const ranking=Array.from(groups,([id,g])=>({id,title:gameTitle(g),platform:g[0]?.platform||'',seconds:total(g,a,b)})).sort((x,y)=>y.seconds-x.seconds)
  return {days,ranking,seconds:total(list,a,b),active:days.filter(x=>x.seconds).length}
 }
 let period='month',anchor=new Date()
-function analytics(list){
+function analytics(list,context=list){
  const y=anchor.getFullYear(),m=period==='month'?anchor.getMonth():null
- const r=report(list,y,m)
+ const r=report(list,y,m,context)
  const label=y+' 年'+(m===null?'':' '+(m+1)+' 月')
  const cells=r.days.map(({day,seconds})=>{
   const date=local(day/1000).slice(0,10)
@@ -38,11 +34,11 @@ function analytics(list){
  return '<section class="period"><button data-move="-1" aria-label="上一期">‹</button><b>'+label+'</b><button data-move="1" aria-label="下一期">›</button><button data-period="toggle">'+(m===null?'按月':'按年')+'</button></section>'+
  '<h2>'+fmt(r.seconds)+' · '+r.active+' 天活跃</h2><div class="heat '+(m===null?'year':'month')+'">'+
  '<i></i>'.repeat((r.days[0].day.getDay()+6)%7)+cells+'</div><small>颜色越深，游玩越久 · 点击日期查看足迹</small>'+
- (r.ranking.length?'<h2>游戏排行</h2>'+r.ranking.map(x=>'<button class="row" data-game="'+esc(x.title)+'"><div>'+esc(x.title)+'</div><em>'+fmt(x.seconds)+'</em></button>').join(''):'')
+ (r.ranking.length?'<h2>游戏排行</h2>'+r.ranking.map(x=>'<button class="row" data-game="'+esc(x.id)+'"><div>'+esc(x.title)+'<small>'+esc(x.platform)+'</small>'+'</div><em>'+fmt(x.seconds)+'</em></button>').join(''):'')
 }
 
 let windowDays=7,selectedBar=-1,sourceFilter='',reportGame=''
-function rolling(rows,count,index=-1,source='',anchor=new Date()){
+function rolling(rows,count,index=-1,source='',anchor=new Date(),identityRows=rows){
  const width=count===7?1:count/6
  const end=new Date(anchor)
  end.setHours(0,0,0,0)
@@ -55,23 +51,19 @@ function rolling(rows,count,index=-1,source='',anchor=new Date()){
  })
  const a=index<0?stamp(0):bars[index].a,b=index<0?stamp(count):bars[index].b
  const sessions=active.map(x=>({...x,start:Math.max(a,x.start),end:Math.min(b,x.end)})).filter(x=>x.end>x.start)
- const groups=new Map()
- for(const x of sessions){
-  if(!groups.has(x.title))groups.set(x.title,[])
-  groups.get(x.title).push(x)
- }
- const ranking=[...groups].map(([title,items])=>({title,items,seconds:total(items)})).sort((l,r)=>r.seconds-l.seconds)
+ const groups=gameIdentity(identityRows).groups(sessions)
+ const ranking=[...groups].map(([id,items])=>({id,title:gameTitle(items),platform:items[0]?.platform||'',items,seconds:total(items)})).sort((l,r)=>r.seconds-l.seconds)
  let days=0
  for(let i=0;i<count;i++)if(total(sessions,stamp(i),stamp(i+1)))days++
  return {a,b,bars,days,ranking,seconds:total(sessions),sessions}
 }
-function reportPanel(list){
- const r=rolling(list,windowDays,selectedBar,sourceFilter)
+function reportPanel(list,context=list){
+ const r=rolling(list,windowDays,selectedBar,sourceFilter,new Date(),context)
  const date=t=>local(t).slice(5,10).replace('-','/')
  const top=Math.max(1,...r.bars.map(b=>b.seconds))
- const game=r.ranking.find(g=>g.title===reportGame)
+ const game=r.ranking.find(g=>g.id===reportGame)
  const heading='<button id="closeReport">‹ 今天</button><h1>游玩统计</h1>'
  const interval=date(r.a)+' – '+date(r.b-1)
  if(game)return '<button id="backReport">‹ 游玩统计</button><h1>'+esc(game.title)+'</h1><p>'+interval+' · '+fmt(game.seconds)+'</p>'+game.items.map(x=>'<div class="row"><div>'+esc(x.platform)+' · '+esc(x.device)+'<small>'+local(x.start).slice(5,16).replace("T"," ")+'</small></div>'+fmt(x.end-x.start)+'</div>').join('')
- return heading+'<section>'+[7,30,90].map(n=>'<button data-span="'+n+'" class="'+(n===windowDays?'primary':'')+'">近'+n+'天</button>').join('')+'</section><select aria-label="平台" id="sourceFilter"><option value="">全部平台</option>'+[...new Set(list.map(x=>x.platform))].map(p=>'<option '+(sourceFilter===p?'selected':'')+' value="'+esc(p)+'">'+esc(p)+'</option>').join('')+'</select><div class="hero">'+interval+'<b>'+fmt(r.seconds)+'</b>'+r.days+' 天活跃 · '+r.ranking.length+' 款游戏 · '+r.sessions.length+' 场<div class="bars reportBars">'+r.bars.map((x,i)=>'<button data-bar="'+i+'" aria-pressed="'+(selectedBar===i)+'" aria-label="'+date(x.a)+'起 '+fmt(x.seconds)+'"><i style="height:'+(4+88*x.seconds/top)+'px"></i>'+date(x.a)+'</button>').join('')+'</div></div><p>每柱 '+(windowDays===7?1:windowDays/6)+' 天，点按筛选，再点取消。</p><h2>游戏排行</h2>'+(r.ranking.map(g=>'<button class="row" data-reportgame="'+esc(g.title)+'"><div>'+esc(g.title)+'</div><em>'+fmt(g.seconds)+' ›</em></button>').join('')||'<p>这段时间没有游玩记录</p>')
+ return heading+'<section>'+[7,30,90].map(n=>'<button data-span="'+n+'" class="'+(n===windowDays?'primary':'')+'">近'+n+'天</button>').join('')+'</section><select aria-label="平台" id="sourceFilter"><option value="">全部平台</option>'+[...new Set(list.map(x=>x.platform))].map(p=>'<option '+(sourceFilter===p?'selected':'')+' value="'+esc(p)+'">'+esc(p)+'</option>').join('')+'</select><div class="hero">'+interval+'<b>'+fmt(r.seconds)+'</b>'+r.days+' 天活跃 · '+r.ranking.length+' 款游戏 · '+r.sessions.length+' 场<div class="bars reportBars">'+r.bars.map((x,i)=>'<button data-bar="'+i+'" aria-pressed="'+(selectedBar===i)+'" aria-label="'+date(x.a)+'起 '+fmt(x.seconds)+'"><i style="height:'+(4+88*x.seconds/top)+'px"></i>'+date(x.a)+'</button>').join('')+'</div></div><p>每柱 '+(windowDays===7?1:windowDays/6)+' 天，点按筛选，再点取消。</p><h2>游戏排行</h2>'+(r.ranking.map(g=>'<button class="row" data-reportgame="'+esc(g.id)+'"><div>'+esc(g.title)+'<small>'+esc(g.platform)+'</small>'+'</div><em>'+fmt(g.seconds)+' ›</em></button>').join('')||'<p>这段时间没有游玩记录</p>')
 }

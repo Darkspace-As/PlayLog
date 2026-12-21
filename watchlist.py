@@ -1,0 +1,125 @@
+"""Persistent regional price observations, favorites and in-app price alerts."""
+import sqlite3
+import time
+import secrets
+import store_catalog
+
+INTERVAL=4*3600
+LIMIT=200
+RETRY=15*60
+
+def init(c):
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS watches(
+      appid INTEGER, region TEXT, name TEXT, image TEXT, added INTEGER,
+      checked INTEGER DEFAULT 0, attempted INTEGER DEFAULT 0, failed INTEGER DEFAULT 0,
+      generation TEXT NOT NULL, PRIMARY KEY(appid,region));
+    CREATE TABLE IF NOT EXISTS price_history(
+      appid INTEGER, region TEXT, stamp INTEGER, currency TEXT, amount INTEGER, label TEXT,
+      PRIMARY KEY(appid,region,stamp));
+    CREATE TABLE IF NOT EXISTS price_alerts(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, appid INTEGER, region TEXT, name TEXT, stamp INTEGER, currency TEXT,
+      old INTEGER, new INTEGER, label TEXT, seen INTEGER DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS price_alert_seen ON price_alerts(seen,id);
+    """)
+
+def connect(db):
+    c=sqlite3.connect(db,timeout=10)
+    c.row_factory=sqlite3.Row
+    return c
+
+def identifier(appid,region):
+    return store_catalog.appid(appid),store_catalog.region(region)
+
+def data(c,app,region,history=False):
+    watch=c.execute('select * from watches where appid=? and region=?',(app,region)).fetchone()
+    if not watch:return None
+    latest=c.execute('select stamp,currency,amount,label from price_history where appid=? and region=? order by stamp desc limit 1',(app,region)).fetchone()
+    price=dict(latest) if latest else None
+    low=c.execute('select amount,label from price_history where appid=? and region=? and currency=? order by amount,stamp limit 1',(app,region,price['currency'])).fetchone() if price else None
+    out={k:watch[k] for k in ('appid','region','name','image','added','checked','failed')}
+    out.update(price=price,lowest=dict(low) if low else None)
+    if history:
+        # Last 365 days, at most 100 points. All-time observed low is separate.
+        rows=c.execute('select stamp,currency,amount,label from price_history where appid=? and region=? and stamp>=? and currency=? order by stamp desc limit 100',
+                       (app,region,int(time.time())-365*86400,price['currency'] if price else '')).fetchall()
+        out['history']=[dict(r) for r in reversed(rows)]
+    return out
+
+def list_items(db):
+    with connect(db) as c:
+        keys=c.execute('select appid,region from watches order by added desc,appid').fetchall()
+        return [data(c,*row) for row in keys]
+
+def get(db,app,region):
+    app,region=identifier(app,region)
+    with connect(db) as c:return data(c,app,region,True)
+
+def add(db,app,region):
+    app,region=identifier(app,region)
+    current=get(db,app,region)
+    if current:return current
+    game=store_catalog.details(app,region)
+    with connect(db) as c:
+        c.execute('begin immediate')
+        item=data(c,app,region,True)
+        if item:return item
+        if c.execute('select count(*) from watches').fetchone()[0]>=LIMIT:raise ValueError('watch limit')
+        stamp=int(time.time())
+        c.execute('insert into watches(appid,region,name,image,added,generation) values(?,?,?,?,?,?)',
+                  (app,region,game['name'],game['image'],stamp,secrets.token_hex(16)))
+        observe(c,app,region,game,stamp)
+        return data(c,app,region,True)
+
+def remove(db,app,region):
+    app,region=identifier(app,region)
+    with connect(db) as c:
+        c.execute('begin immediate')
+        c.execute('delete from watches where appid=? and region=?',(app,region))
+        c.execute('delete from price_history where appid=? and region=?',(app,region))
+        c.execute('delete from price_alerts where appid=? and region=?',(app,region))
+
+def observe(c,app,region,game,stamp):
+    amount,currency=game.get('amount'),game.get('currency')
+    c.execute('update watches set name=?,image=?,checked=?,attempted=?,failed=? where appid=? and region=?',
+              (game['name'],game['image'],stamp,stamp,int(amount is None or currency is None),app,region))
+    if type(amount) is not int or currency is None:return
+    previous=c.execute('select stamp,currency,amount from price_history where appid=? and region=? order by stamp desc limit 1',(app,region)).fetchone()
+    # Record changes and at least one observation per UTC day. Different currency
+    # observations never create a cross-currency price drop.
+    label=game.get('price') or f'{currency} {amount/100:.2f}'
+    if not previous or previous['currency']!=currency or previous['amount']!=amount or previous['stamp']//86400!=stamp//86400:
+        stamp=max(stamp,previous['stamp']+1) if previous else stamp
+        c.execute('insert into price_history values(?,?,?,?,?,?)',(app,region,stamp,currency,amount,label))
+        if previous and previous['currency']==currency and amount<previous['amount']:
+            c.execute('insert into price_alerts(appid,region,name,stamp,currency,old,new,label) values(?,?,?,?,?,?,?,?)',
+                      (app,region,game['name'],stamp,currency,previous['amount'],amount,label))
+
+def refresh_one(db):
+    stamp=int(time.time())
+    with connect(db) as c:
+        c.execute('begin immediate')
+        row=c.execute('select * from watches where checked<=? and attempted<=? order by attempted limit 1',(stamp-INTERVAL,stamp-RETRY)).fetchone()
+        if not row:return False
+        app,region,generation=row['appid'],row['region'],row['generation']
+        c.execute('update watches set attempted=? where appid=? and region=?',(stamp,app,region))
+    try: game=store_catalog.details(app,region)
+    except (store_catalog.Unavailable,store_catalog.Throttled):
+        with connect(db) as c:
+            c.execute('update watches set failed=1 where appid=? and region=? and generation=?',(app,region,generation))
+        return False
+    with connect(db) as c:
+        c.execute('begin immediate')
+        row=c.execute('select generation from watches where appid=? and region=?',(app,region)).fetchone()
+        if row and row[0]==generation:observe(c,app,region,game,int(time.time()))
+    return True
+
+def alerts(db):
+    with connect(db) as c:
+        unread=c.execute('select count(*) from price_alerts where seen=0').fetchone()[0]
+        rows=c.execute('select * from price_alerts order by id desc limit 100').fetchall()
+        return {'unread':unread,'entries':[dict(r,seen=bool(r['seen'])) for r in rows]}
+
+def mark_seen(db,through):
+    if type(through) is not int or not 0<=through<2**63:raise ValueError('alert id')
+    with connect(db) as c:c.execute('update price_alerts set seen=1 where id<=?',(through,))

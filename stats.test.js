@@ -1,5 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
 const ctx={}
+vm.runInNewContext(fs.readFileSync('web/identity.js','utf8'),ctx)
 vm.runInNewContext(fs.readFileSync('web/stats.js','utf8'),ctx)
 const a=new Date(2024,2,1)/1000
 const rows=[{title:'A',start:a-1800,end:a+1800},{title:'B',start:a,end:a+3600}]
@@ -24,3 +25,9 @@ for(const count of [7,30,90]){
 assert.equal(ctx.rolling(input,7,6,'',today).seconds,3600)
 assert.equal(ctx.rolling(input,7,5,'',today).seconds,1800)
 assert.equal(ctx.rolling([{...rows[0],deleted:true}],7,-1,'',today).seconds,0)
+
+const same=[{title:'Same',platform:'Steam',appId:'1',start:a,end:a+60},{title:'Same',platform:'Steam',appId:'2',start:a,end:a+60},{title:'Same',platform:'Steam',start:a,end:a+60},{title:'Same',platform:'GOG',appId:'1',start:a,end:a+60}]
+assert.equal(ctx.gameIdentity(same).groups(same).size,4)
+const unique=same.filter(x=>x.appId!=='2')
+assert.equal(ctx.gameIdentity(unique).groups(unique).size,2)
+assert.equal(ctx.report(same,2024,2).ranking.length,4)

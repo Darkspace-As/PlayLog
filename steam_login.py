@@ -10,7 +10,7 @@ SELECT=NS+'/identifier_select'
 pending={}
 lock=threading.Lock()
 
-def begin():
+def begin(check=None):
     base=os.getenv('PLAYLOG_ORIGIN','').rstrip('/')
     parsed=urlsplit(base)
     if not os.getenv('STEAM_WEB_KEY') or parsed.scheme!='https' or not parsed.hostname or parsed.path or parsed.query or parsed.fragment:
@@ -20,7 +20,7 @@ def begin():
     with lock:
         for k in list(pending):
             if pending[k][0]<time.monotonic(): del pending[k]
-        pending[token]=(time.monotonic()+600,callback)
+        pending[token]=(time.monotonic()+600,callback,check)
     fields=dict(ns=NS,mode='checkid_setup',return_to=callback,realm=base+'/',identity=SELECT,claimed_id=SELECT)
     return OP+'?'+urlencode({'openid.'+k:v for k,v in fields.items()})
 
@@ -29,8 +29,8 @@ def finish(query):
     p=dict(pairs)
     if len(p)!=len(pairs): raise ValueError()
     with lock:
-        expiry,callback=pending.pop(p['state'])
-    if expiry<time.monotonic() or p['openid.return_to']!=callback: raise ValueError()
+        expiry,callback,check=pending.pop(p['state'])
+    if (check is not None and not check()) or expiry<time.monotonic() or p['openid.return_to']!=callback: raise ValueError()
     if p['openid.mode']!='id_res' or p['openid.ns']!=NS or p['openid.op_endpoint']!=OP: raise ValueError()
     required={'op_endpoint','claimed_id','identity','return_to','response_nonce','assoc_handle'}
     if not required.issubset(p['openid.signed'].split(',')): raise ValueError()
@@ -40,4 +40,6 @@ def finish(query):
     fields['openid.mode']='check_authentication'
     with urlopen(OP,urlencode(fields).encode(),timeout=12) as res:
         if b'is_valid:true' not in res.read(8192).splitlines(): raise ValueError()
-    return records(steam_games(uid[1],os.environ['STEAM_WEB_KEY']),uid[1])
+    batch=records(steam_games(uid[1],os.environ['STEAM_WEB_KEY']),uid[1])
+    if check is not None and not check():raise ValueError('device revoked')
+    return batch

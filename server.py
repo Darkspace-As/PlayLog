@@ -1,14 +1,17 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
-import steam_login, steam_achievements, threading
+import steam_login, steam_achievements, store_catalog, watchlist, device_access, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
 
 DB = os.getenv("DB", "playlog.db")
 KEY = os.environ["PLAYLOG_KEY"]
 if len(KEY)<24 or not KEY.isascii():
     raise ValueError("Set a random ASCII PLAYLOG_KEY (24+ characters)")
 with sqlite3.connect(DB) as db:
+    watchlist.init(db)
+    device_access.init(db)
     db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, id TEXT, body TEXT)")
     db.execute("""CREATE TABLE IF NOT EXISTS linked_steam(
         uid TEXT PRIMARY KEY, generation TEXT, synced INTEGER, attempted INTEGER,
@@ -23,6 +26,7 @@ def validate(x):
     for k in ('title','platform','device','account','note','status','cover','achievement'):
         if not isinstance(x.get(k,''),str) or len(x.get(k,''))>2000: raise ValueError()
     if not all(x[k].strip() for k in ('title','platform','device')): raise ValueError()
+    if not isinstance(x.get('appId',''),str) or len(x.get('appId',''))>256: raise ValueError()
     if any(type(x[k])!=int for k in ('start','end','rev')): raise ValueError()
     if not 0<=x['start']<=x['end']<=time.time()+300: raise ValueError()
     if type(x.get('deleted',False))!=bool: raise ValueError()
@@ -138,6 +142,12 @@ def achievement_snapshot(uid,appid):
         return 200,dict(entries=result,updated=stamp,stale=False)
 
 
+def price_scheduler():
+    while True:
+        try: watchlist.refresh_one(DB)
+        except Exception: print('Price scheduler: temporarily unavailable',flush=True)
+        time.sleep(30)
+
 def scheduler():
     while True:
         try:
@@ -161,7 +171,29 @@ class API(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def authorized(self):
-        return secrets.compare_digest(self.headers.get('Authorization','').encode(),('Bearer '+KEY).encode())
+        self.principal=None
+        header=self.headers.get('Authorization','')
+        if secrets.compare_digest(header.encode(),('Bearer '+KEY).encode()):
+            self.principal='owner'
+        elif header.startswith('Bearer '):
+            self.principal=device_access.authenticate(DB,header[7:])
+        return self.principal is not None
+
+    def device_routes(self):
+        if self.path=='/devices/me':
+            return self.reply(200,{'owner':self.principal=='owner','id':self.principal})
+        if self.principal!='owner':return self.reply(403,{})
+        if self.command=='GET' and self.path=='/devices':
+            return self.reply(200,device_access.listing(DB))
+        if self.command=='POST' and self.path in ('/devices/issue','/devices/revoke'):
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=1024:raise ValueError()
+                x=json.loads(self.rfile.read(n))
+                if self.path=='/devices/issue':return self.reply(200,device_access.issue(DB,x['name']))
+                return self.reply(200 if device_access.revoke(DB,x['id']) else 404,{})
+            except (KeyError,ValueError,TypeError):return self.reply(400,{})
+        return self.reply(404,{})
 
     def log_request(self,code="-",size="-"):
         self.log_message("%s %s %s",self.command,self.path.split("?")[0],code)
@@ -175,11 +207,30 @@ class API(BaseHTTPRequestHandler):
                 return self.reply(400,'登录或读取失败，请返回游迹检查游戏隐私设置并重新登录。'.encode(),'text/plain; charset=utf-8')
             return self.reply(200,f'Steam 已读取 {len(batch)} 款游戏，更新 {count} 款。请返回游迹。'.encode(),'text/plain; charset=utf-8')
 
-        files={'/icons.js':('icons.js','text/javascript'),'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
+        files={'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/app-icon.svg':('app-icon.svg','image/svg+xml'),'/discover.js':('discover.js','text/javascript'),'/identity.js':('identity.js','text/javascript'),'/icons.js':('icons.js','text/javascript'),'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
         if self.path in files:
             name,mime=files[self.path]
             return self.reply(200,(Path(__file__).parent/'web'/name).read_bytes(),mime)
         if not self.authorized(): return self.reply(401,{})
+        if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
+        if self.path.startswith('/store/') or self.path.startswith('/watch/'):
+            try:
+                parsed=urlsplit(self.path)
+                values=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=12)
+                if any(len(v)!=1 for v in values.values()):raise ValueError()
+                q={k:v[0] for k,v in values.items()}
+                route=parsed.path
+                if route=='/store/browse':return self.reply(200,store_catalog.browse(q.get('region','cn'),q.get('q','')))
+                if route=='/store/details':return self.reply(200,store_catalog.details(q['id'],q.get('region','cn')))
+                if route=='/store/players':return self.reply(200,store_catalog.players(q['id']))
+                if route=='/store/reviews':return self.reply(200,store_catalog.reviews(q['id'],q.get('language','all'),q.get('order','0'),q.get('cursor','*'),q.get('kind','0'),int(q.get('days','0'))))
+                if route=='/watch/list':return self.reply(200,watchlist.list_items(DB))
+                if route=='/watch/item':return self.reply(200,watchlist.get(DB,q['id'],q['region']))
+                if route=='/watch/alerts':return self.reply(200,watchlist.alerts(DB))
+                return self.reply(404,{})
+            except (ValueError,KeyError,TypeError): return self.reply(400,{})
+            except store_catalog.Throttled:return self.reply(429,{})
+            except store_catalog.Unavailable:return self.reply(502,{})
         if self.path=='/steam/accounts': return self.reply(200,accounts())
         achievement=re.fullmatch(r'/steam/([0-9]{17})/achievements/([1-9][0-9]{0,9})',self.path)
         if achievement and int(achievement[2])<=4294967295:
@@ -193,6 +244,19 @@ class API(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized(): return self.reply(401,{})
+        if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
+        if self.path in ('/watch/add','/watch/remove','/watch/seen'):
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=2048:raise ValueError()
+                x=json.loads(self.rfile.read(n))
+                if self.path=='/watch/add':return self.reply(200,watchlist.add(DB,x['id'],x['region']))
+                if self.path=='/watch/remove':watchlist.remove(DB,x['id'],x['region'])
+                else:watchlist.mark_seen(DB,x['through'])
+                return self.reply(200,{})
+            except (ValueError,KeyError,TypeError):return self.reply(400,{})
+            except store_catalog.Throttled:return self.reply(429,{})
+            except store_catalog.Unavailable:return self.reply(502,{})
         action=re.fullmatch(r'/steam/([0-9]{17})/(refresh|unlink|pause|resume)',self.path)
         if action:
             uid,verb=action.groups()
@@ -205,7 +269,10 @@ class API(BaseHTTPRequestHandler):
                     result=c.execute('update linked_steam set automatic=? where uid=?',(int(verb=='resume'),uid))
             return self.reply(200 if result.rowcount else 404,{})
         if self.path=='/steam/start':
-            try: return self.reply(200,dict(url=steam_login.begin()))
+            try:
+                principal=self.principal
+                check=None if principal=='owner' else lambda:device_access.active(DB,principal)
+                return self.reply(200,dict(url=steam_login.begin(check)))
             except ValueError: return self.reply(503,dict(error='Steam configuration required'))
         if self.path not in ('/events','/library'): return self.reply(404,{})
         try:
@@ -230,4 +297,5 @@ class API(BaseHTTPRequestHandler):
 
 if __name__=='__main__':
     threading.Thread(target=scheduler,daemon=True).start()
+    threading.Thread(target=price_scheduler,daemon=True).start()
     ThreadingHTTPServer((os.getenv('HOST','127.0.0.1'),8787),API).serve_forever()

@@ -4,6 +4,7 @@ struct EntryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var entry: Session
     let submit: (Session) async throws -> Void
+    var canDelete = false
     @State private var saving = false
     @State private var deleting = false
     @State private var failure = ""
@@ -72,7 +73,7 @@ struct EntryEditor: View {
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
                 if conflict {
                     Button("另存副本") { save(copy:true) }.disabled(invalid)
-                } else if entry.rev > 0 {
+                } else if entry.rev > 0 || canDelete {
                     Button("删除这条记录",role:.destructive) { deleting = true }
                 }
             }
@@ -85,6 +86,8 @@ struct EntryEditor: View {
                 }
             }
             .disabled(saving)
+            .onChange(of:entry.title) { _,_ in entry.appId = nil }
+            .onChange(of:entry.platform) { _,_ in entry.appId = nil }
             .confirmationDialog("确认删除这条游玩记录？",isPresented:$deleting,titleVisibility:.visible) {
                 Button("删除",role:.destructive) { save(delete:true) }
             }

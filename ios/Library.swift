@@ -7,6 +7,7 @@ private func hours(_ seconds: Int) -> String {
 
 private struct ShelfGame: Identifiable {
     let id: String
+    let title: String
     let versions, sessions: [Session]
     let recent, total: Int
     let cover: URL?
@@ -15,8 +16,9 @@ private struct ShelfGame: Identifiable {
     var medals: [Session] {
         sessions.filter { !($0.achievement ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
     }
-    init(_ title: String,_ items: [Session],_ since: Int) {
-        id = title
+    init(_ identity: String,_ items: [Session],_ since: Int) {
+        id = identity
+        title = items.first(where:{ $0.kind == "library" })?.title ?? items.first?.title ?? ""
         versions = items.filter { $0.kind == "library" }
         let plays = items.filter { $0.kind != "library" }.sorted { $0.end > $1.end }
         sessions = plays
@@ -40,7 +42,7 @@ private struct Artwork: View {
                     ZStack {
                         LinearGradient(colors:[Color(hue:hue,saturation:0.54,brightness:0.66),Color(red:0.06,green:0.1,blue:0.16)],startPoint:.topLeading,endPoint:.bottomTrailing)
                         Image(systemName:"mountain.2.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.16))
-                        Text(String(game.id.prefix(2))).font(.headline.bold()).foregroundStyle(.white)
+                        Text(String(game.title.prefix(2))).font(.headline.bold()).foregroundStyle(.white)
                     }
                 }
             }.clipped()
@@ -70,12 +72,12 @@ struct GameShelf: View {
             (alias.isEmpty || $0.account == alias) &&
             (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
         }
-        let groups = Dictionary(grouping:filtered,by:\.title)
+        let groups = GameIdentity(entries).groups(filtered)
         return groups.map { ShelfGame($0.key,$0.value,Int(since.timeIntervalSince1970)) }.sorted { a,b in
             if order == "近两周",a.recent != b.recent { return a.recent > b.recent }
             if order == "总时长",a.total != b.total { return a.total > b.total }
             if order == "最近游玩",a.last != b.last { return a.last > b.last }
-            return a.id.localizedStandardCompare(b.id) == .orderedAscending
+            return a.title == b.title ? a.id < b.id : a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
     }
     var body: some View {
@@ -150,13 +152,13 @@ struct GameShelf: View {
                                             .frame(maxWidth:.infinity,alignment:.leading)
                                             .background(LinearGradient(colors:[.clear,.black.opacity(0.8)],startPoint:.top,endPoint:.bottom))
                                     }.clipShape(RoundedRectangle(cornerRadius:8))
-                                Text(game.id).font(.caption.bold()).lineLimit(1)
+                                Text(game.title).font(.caption.bold()).lineLimit(1)
                             }
                         } else {
                             HStack(spacing:12) {
                                 Artwork(game:game,portrait:false).frame(width:110).clipShape(RoundedRectangle(cornerRadius:7))
                                 VStack(alignment:.leading,spacing:5) {
-                                    Text(game.id).font(.subheadline.bold()).lineLimit(2)
+                                    Text(game.title).font(.subheadline.bold()).lineLimit(2)
                                     Text(game.platforms).font(.caption2).foregroundStyle(.secondary)
                                     HStack {
                                         Text(game.sessions.isEmpty ? "已入库" : hours(game.total)).bold()
@@ -193,7 +195,7 @@ private struct GameProfile: View {
             Artwork(game:game,portrait:false)
                 .overlay(alignment:.bottomLeading) {
                     VStack(alignment:.leading) {
-                        Text(game.id).font(.title2.bold())
+                        Text(game.title).font(.title2.bold())
                         Text(game.platforms).font(.caption)
                     }.foregroundStyle(.white).padding().frame(maxWidth:.infinity,alignment:.leading)
                      .background(LinearGradient(colors:[.clear,.black.opacity(0.9)],startPoint:.top,endPoint:.bottom))
@@ -209,7 +211,7 @@ private struct GameProfile: View {
                 }.pickerStyle(.segmented)
                 if tab == "概览" {
                     if let version = game.versions.first(where:{ $0.platform == "Steam" && $0.appId != nil }), let id = Int(version.appId ?? ""),id > 0 {
-                        NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.id),entries:game.versions+game.sessions,base:base,key:key) } label: { Label("Steam 商店与玩家评测",systemImage:"text.bubble") }
+                        NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.title),entries:game.versions+game.sessions,base:base,key:key) } label: { Label("Steam 商店与玩家评测",systemImage:"text.bubble") }
                     }
                     if let row = game.sessions.first {
                         LabeledContent("上次游玩",value:Date(timeIntervalSince1970:Double(row.end)).formatted())

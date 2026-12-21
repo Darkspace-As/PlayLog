@@ -145,6 +145,11 @@ struct Discover: View {
             }.navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
              .searchable(text:$search,prompt:"搜索 Steam 游戏")
              .toolbar {
+                ToolbarItem(placement:.topBarLeading) {
+                    NavigationLink {
+                        PriceWatchShelf(base:base,key:key,entries:entries)
+                    } label: { Image(systemName:"bookmark").accessibilityLabel("收藏与降价提醒") }
+                }
                 ToolbarItem(placement:.topBarTrailing) {
                     Menu {
                         Picker("商店地区",selection:$region) {
@@ -168,7 +173,9 @@ struct SteamDetail: View {
     var entries: [Session] = []
     var base: URL? = nil
     var key = ""
-    @AppStorage("steamRegion") private var region = "cn"
+    var shopRegion: String? = nil
+    @AppStorage("steamRegion") private var savedRegion = "cn"
+    private var region: String { shopRegion ?? savedRegion }
     @Environment(\.scenePhase) private var scene
     @State private var tab = "游戏"
     @State private var reviewType = 0
@@ -193,7 +200,8 @@ struct SteamDetail: View {
         entries.filter { $0.kind == "library" && $0.platform == "Steam" && Int($0.appId ?? "") == seed.id }
     }
     private var sessions: [Session] {
-        entries.filter { $0.kind != "library" && $0.platform == "Steam" && Int($0.appId ?? "") == seed.id }
+        let identity = GameIdentity(entries)
+        return entries.filter { $0.kind != "library" && $0.platform == "Steam" && Int(identity.appID($0) ?? "") == seed.id }
     }
 
     @MainActor private func loadPlayers() async {
@@ -346,6 +354,7 @@ struct SteamDetail: View {
                 Text("在线人数读取于 "+playerUpdated.formatted(date:.omitted,time:.shortened))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            PriceWatchPanel(game:game,region:region,base:base,key:key,confirmed:detail != nil)
             if !game.description.isEmpty {
                 Text("游戏简介").font(.headline)
                 Text(verbatim:game.description).font(.subheadline).lineSpacing(4)
@@ -371,6 +380,9 @@ struct SteamDetail: View {
                         }.font(.subheadline).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
                     }
                 }
+            }
+            Link(destination:URL(string:"https://store.steampowered.com/recommended/morelike/app/\(game.id)/")!) {
+                HStack { Text("在 Steam 浏览类似游戏"); Spacer(); Image(systemName:"arrow.up.right") }.font(.subheadline)
             }
             if !game.dlc.isEmpty {
                 Link(destination:URL(string:"https://store.steampowered.com/dlc/\(game.id)/")!) {

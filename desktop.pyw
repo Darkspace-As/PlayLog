@@ -1,6 +1,6 @@
 """PlayLog desktop configuration and recording window."""
 import sqlite3,datetime
-import os,sys,json,subprocess
+import os,sys,json,subprocess,threading,queue,shutil,webbrowser
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
@@ -37,6 +37,83 @@ device=field('设备名',os.getenv('PLAYLOG_DEVICE','我的电脑'),parent=optio
 ttk.Button(options,text='手动导入游戏库',command=lambda:subprocess.Popen([sys.executable,'library_sync.py'])).pack(pady=8)
 ttk.Button(options,text='完成',command=settings.withdraw).pack()
 ttk.Label(options,text='留空时仅记录到本机。连接设置仅本次有效。').pack()
+def platform_accounts():
+    from heroic_library import catalog
+    from library_sync import records,upload
+    win=tk.Toplevel(root);win.title('游戏账号 · Heroic')
+    win.geometry('500x440')
+    box=ttk.Frame(win,padding=18);box.pack(fill='both',expand=True)
+    ttk.Label(box,text='同步 Epic、GOG、Amazon Games 游戏库',font=('',13,'bold')).pack(anchor='w')
+    ttk.Label(box,wraplength=455,text='在 Heroic 完成官方账户登录并刷新游戏库后，PlayLog 可直接读取当前档案的游戏元数据，不读取登录凭据。').pack(anchor='w',pady=8)
+    alias=field('档案名称','Heroic 当前库',parent=box)
+    counts=ttk.Label(box,text='');counts.pack(anchor='w',pady=8)
+    items=[]
+    outcome=queue.Queue()
+    def open_heroic():
+        found=shutil.which('heroic') or shutil.which('heroic-games-launcher')
+        if sys.platform=='win32' and not found:
+            for parent in ('LOCALAPPDATA','ProgramFiles'):
+                if os.getenv(parent):
+                    candidate=Path(os.environ[parent])/('Programs/Heroic/Heroic.exe' if parent=='LOCALAPPDATA' else 'Heroic/Heroic.exe')
+                    if candidate.is_file():found=str(candidate);break
+        try:
+            if found:subprocess.Popen([found])
+            elif sys.platform=='darwin' and Path('/Applications/Heroic.app').is_dir():subprocess.Popen(['open','-a','Heroic'])
+            else:webbrowser.open('https://heroicgameslauncher.com/')
+        except OSError:webbrowser.open('https://heroicgameslauncher.com/')
+    def read():
+        items[:]=catalog()
+        if not items:counts.config(text='未找到游戏库。请先在 Heroic 登录账号并刷新。')
+        else:counts.config(text=' · '.join(f'{p} {sum(g["platform"]==p for g in items)} 款' for p in ('Epic','GOG','Amazon Games')))
+        sync_button.config(state='normal' if items else 'disabled')
+    def send():
+        if not items or not alias.get().strip():return
+        label=alias.get().strip();host=url.get().strip();secret=key.get()
+        try:batch=records(items,label)
+        except ValueError:counts.config(text='游戏库格式异常，请重新读取。');return
+        if host and secret:
+            if not messagebox.askyesno('同步游戏库',f'将 {len(batch)} 款游戏同步到个人服务器。确认这是同一个 Heroic 档案？',parent=win):return
+        elif host or secret:
+            counts.config(text='请先在高级设置完成连接，或清空连接使用本机存档。');return
+        sync_button.config(state='disabled');counts.config(text='正在保存…')
+        def worker():
+            try:
+                if host:
+                    changed=upload(batch,host,secret)
+                    outcome.put(f'已同步 {len(batch)} 款游戏，本次更新 {changed} 款。')
+                else:
+                    target=Path('local-library.json')
+                    existing=json.loads(target.read_text(encoding='utf-8')) if target.exists() else []
+                    index={g['id']:g for g in existing};index.update({g['id']:g for g in batch})
+                    temp=target.with_suffix('.tmp');temp.write_text(json.dumps(list(index.values()),ensure_ascii=False),encoding='utf-8');temp.replace(target)
+                    outcome.put(f'已保存 {len(batch)} 款游戏到本机库；未上传。')
+            except Exception:outcome.put('同步未确认，请检查服务器连接后重试；原数据保留。')
+        threading.Thread(target=worker,daemon=True).start()
+    def check():
+        if not win.winfo_exists():return
+        if not outcome.empty():
+            counts.config(text=outcome.get());sync_button.config(state='normal')
+        win.after(150,check)
+    ttk.Button(box,text='打开 Heroic / 获取 Heroic',command=open_heroic).pack(fill='x',pady=4)
+    ttk.Button(box,text='重新读取已登录游戏库',command=read).pack(fill='x',pady=4)
+    sync_button=ttk.Button(box,text='同步当前游戏库',command=send);sync_button.pack(fill='x',pady=4)
+    ttk.Label(box,wraplength=455,text='游戏缓存仅代表当前可读取列表，不等同正式账号授权。切换 Heroic 账号后请使用不同档案名；不导入平台历史时长或成就。').pack(anchor='w',pady=10)
+    read();check()
+
+def local_library():
+    win=tk.Toplevel(root);win.title('本机游戏库');win.geometry('620x420')
+    view=ttk.Treeview(win,columns=('name','platform','account'),show='headings')
+    for key,label,width in [('name','游戏',270),('platform','平台',125),('account','账号',150)]:
+        view.heading(key,text=label);view.column(key,width=width)
+    view.pack(fill='both',expand=True)
+    try:
+        target=Path('local-library.json')
+        for row in sorted(json.loads(target.read_text(encoding='utf-8')) if target.exists() else [],key=lambda x:(x['platform'],x['title'])):
+            view.insert('','end',values=(row['title'],row['platform'],row.get('account','')))
+        if not view.get_children():ttk.Label(win,text='尚未保存本机游戏库。可在「游戏账号」读取。').pack(pady=10)
+    except (OSError,ValueError,TypeError,KeyError):
+        ttk.Label(win,text='暂时无法读取本机游戏库，原文件未修改。').pack(pady=10)
+
 def history():
     win=tk.Toplevel(root)
     win.title('本机游玩记录')
@@ -54,6 +131,8 @@ tools=ttk.Frame(frame)
 tools.pack(fill='x')
 ttk.Button(tools,text='高级设置',command=settings.deiconify).pack(side='right')
 ttk.Button(tools,text='本机足迹',command=history).pack(side='right')
+ttk.Button(tools,text='游戏账号',command=platform_accounts).pack(side='left')
+ttk.Button(tools,text='本机游戏库',command=local_library).pack(side='left')
 gamesbox=tk.Listbox(frame,height=7,exportselection=False)
 gamesbox.pack(fill='both',expand=True,pady=6)
 editbox=ttk.Frame(frame)
@@ -75,7 +154,7 @@ def pick(event):
         for v,k in [(title,'title'),(platform,'platform'),(exe,'exe'),(account,'account')]: v.set(g.get(k,''))
 def scan():
     for g in discover():
-        if not any((x['title'],x['platform'])==(g['title'],g['platform']) for x in games): games.append(g)
+        if not any((x['platform'],x.get('appId') or x['title'])==(g['platform'],g.get('appId') or g['title']) for x in games): games.append(g)
     render()
     status.set('核对游戏列表后点击开始记录。未识别的游戏可手动选择程序。')
 def persist():
@@ -88,7 +167,10 @@ def save():
     if not title.get().strip() or not platform.get().strip() or not Path(exe.get()).is_file():
         return status.set('请填写名称、平台并选取有效的游戏程序。')
     item=dict(title=title.get().strip(),platform=platform.get().strip(),account=account.get(),exe=exe.get())
-    if gamesbox.curselection(): games[gamesbox.curselection()[0]].update(item)
+    if gamesbox.curselection():
+        old=games[gamesbox.curselection()[0]]
+        if old.get('title')!=item['title'] or old.get('platform')!=item['platform']:old.pop('appId',None)
+        old.update(item)
     else: games.append(item)
     persist()
     editbox.pack_forget()
