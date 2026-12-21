@@ -19,8 +19,12 @@ function protectedHeaders(key,extra={}){
  if(!activeArchive||archiveMismatch||!validProof(state.proof))throw Error('请先完成档案同步')
  return {Authorization:'Bearer '+key,'X-PlayLog-Archive':activeArchive,...proofHeaders(state.proof),...extra}
 }
+class ArchiveStorageError extends Error{
+ constructor(){super('本机存储写入失败。请检查浏览器剩余空间或存储权限后重试；不要清除 PlayLog 站点数据。')}
+}
 function commitState(next){
- localStorage[archiveKey(activeArchive)]=JSON.stringify(next)
+ try{localStorage[archiveKey(activeArchive)]=JSON.stringify(next)}
+ catch{throw new ArchiveStorageError()}
  state=next
 }
 function pauseHistory(history,legacy=false){
@@ -53,7 +57,7 @@ if(!localStorage.playlogScoped){
 let activeArchive=localStorage.key&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
 let state=readArchive(activeArchive),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=typeof layoutShelfGrid==='function'?layoutShelfGrid():localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,historyMismatch=false,legacyUnverified=false,steamActivityError=false
 if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
-const save=()=>localStorage[archiveKey(activeArchive)]=JSON.stringify(state)
+const save=()=>commitState(state)
 // 0.2 personal profiles: one per explicit platform/product, not per account or merged group.
 const personalStatuses=['未设置','未玩','在玩','通关','搁置','放弃']
 let progressFilter='',collectionFilter='',personalChoice='',personalSaving=false,personalRevision=0,personalYear=new Date().getFullYear()
@@ -111,7 +115,7 @@ async function savePersonalForm(form){
  try{value=personalDraft(form)}catch(e){message().textContent=e.message;return}
  const scope=activeArchive,credential=localStorage.key
  const current=()=>scope===activeArchive&&credential===localStorage.key
- const update=p=>{personalRevision++;state.personalProfiles=[...(state.personalProfiles||[]).filter(x=>personalKey(x.identity)!==personalKey(p.identity)),p];save()}
+ const update=p=>{commitState({...state,personalProfiles:[...(state.personalProfiles||[]).filter(x=>personalKey(x.identity)!==personalKey(p.identity)),p]});personalRevision++}
  if(profileFor(value.identity).revision!==value.revision){message().textContent='档案已更新，草稿保留。点击重新读取后编辑。';return}
  personalSaving=true
  try{
@@ -399,11 +403,14 @@ async function awaitLegacyRecovery(){
  await sync()
 }
 function change(x){
- if(activeArchive){state.data[x.id]=state.queue[x.id]=x}
- else if(x.deleted){delete state.data[x.id];delete state.queue[x.id]}
- else {state.data[x.id]=x;delete state.queue[x.id]}
- if(state.conflicts)delete state.conflicts[x.id]
- save();modal.close();draw();sync()
+ // Keep the editor and original archive intact until the storage write succeeds.
+ const next={...state,data:{...state.data},queue:{...state.queue}}
+ if(activeArchive){next.data[x.id]=next.queue[x.id]=x}
+ else if(x.deleted){delete next.data[x.id];delete next.queue[x.id]}
+ else {next.data[x.id]=x;delete next.queue[x.id]}
+ if(state.conflicts){next.conflicts={...state.conflicts};delete next.conflicts[x.id]}
+ try{commitState(next)}catch(e){alert(e.message);return false}
+ modal.close();draw();sync();return true
 }
 async function sync(){
  if(busy||groupSaving||archiveImporting||!localStorage.key)return
@@ -453,7 +460,7 @@ async function sync(){
    const r=await fetch('/events',{method:'POST',headers:{...headers,...proofHeaders(state.proof)},body:JSON.stringify(x)})
    if(!current())return
    if(await failedGuard(r))return
-   if(r.status===409||r.status===400){state.conflicts??={};state.conflicts[x.id]=r.status;save();continue}
+   if(r.status===409||r.status===400){commitState({...state,conflicts:{...state.conflicts,[x.id]:r.status}});continue}
    if(!r.ok)throw r
    const y=await r.json()
    if(!current())return
@@ -473,10 +480,10 @@ async function sync(){
    if(response.ok&&current()){
     const value=await response.json()
     if(current()&&(!state.groups||JSON.stringify(value)!==JSON.stringify(state.groups))){
-     state.groups=value;groupSelected.clear();save();dirty=true
+     commitState({...state,groups:value});groupSelected.clear();dirty=true
     }
    }
-  }catch{}
+  }catch(e){if(e instanceof ArchiveStorageError)throw e}
   try{
    const response=await fetch('/steam/activity',{headers})
    if(await failedGuard(response))return
@@ -485,10 +492,10 @@ async function sync(){
    if(!Array.isArray(value))throw Error()
    if(current()){
     if(steamActivityError||JSON.stringify(value)!==JSON.stringify(state.steamActivity)){
-     state.steamActivity=value;steamActivityError=false;save();dirty=true
+     commitState({...state,steamActivity:value});steamActivityError=false;dirty=true
     }
    }
-  }catch{if(current()&&!steamActivityError){steamActivityError=true;dirty=true}}
+  }catch(e){if(e instanceof ArchiveStorageError)throw e;if(current()&&!steamActivityError){steamActivityError=true;dirty=true}}
   let personalRefreshOK=true
   try{
    const revision=personalRevision
@@ -497,9 +504,9 @@ async function sync(){
    if(response.ok&&current()){
     const value=await response.json()
     if(!Array.isArray(value))personalRefreshOK=false
-    if(current()&&!personalSaving&&personalRevision===revision&&Array.isArray(value)&&JSON.stringify(value)!==JSON.stringify(state.personalProfiles)){state.personalProfiles=value;save();dirty=true}
+    if(current()&&!personalSaving&&personalRevision===revision&&Array.isArray(value)&&JSON.stringify(value)!==JSON.stringify(state.personalProfiles)){commitState({...state,personalProfiles:value});dirty=true}
    }else personalRefreshOK=false
-  }catch{personalRefreshOK=false}
+  }catch(e){if(e instanceof ArchiveStorageError)throw e;personalRefreshOK=false}
   try{
    const revision=personalRevision
    const response=await fetch('/personal/shelves',{headers})
@@ -507,14 +514,14 @@ async function sync(){
    if(response.ok&&current()){
     const value=await response.json()
     if(!Number.isSafeInteger(value.revision)||!Array.isArray(value.items))personalRefreshOK=false
-    if(current()&&!personalSaving&&personalRevision===revision&&Number.isSafeInteger(value.revision)&&Array.isArray(value.items)&&JSON.stringify(value)!==JSON.stringify(state.personalShelves)){state.personalShelves=value;save();dirty=true}
+    if(current()&&!personalSaving&&personalRevision===revision&&Number.isSafeInteger(value.revision)&&Array.isArray(value.items)&&JSON.stringify(value)!==JSON.stringify(state.personalShelves)){commitState({...state,personalShelves:value});dirty=true}
    }else personalRefreshOK=false
-  }catch{personalRefreshOK=false}
+  }catch(e){if(e instanceof ArchiveStorageError)throw e;personalRefreshOK=false}
   if(!current())return
   $('#sync').textContent=Object.keys(state.conflicts||{}).length?'有冲突 · 我的':Object.keys(state.queue).length?'待上传':personalRefreshOK?'已同步':'记录已同步 · 档案待刷新'
   if(dirty&&detail!=='@shelves'&&!$('#personalDetails')?.open&&tab!==5&&!(tab===3&&profilePane)&&!$('main :focus')&&!$('#deviceToken'))draw()
   else if(dirty&&tab===5&&typeof shopState!=='undefined'&&shopState.pane==='我的数据'&&shopState.id&&!shopState.busy&&!$('main :focus'))paintShop()
- }catch(e){$('#sync').textContent=e.status===401?'密钥无效':e.status?'同步失败':'离线'}
+ }catch(e){$('#sync').textContent=e instanceof ArchiveStorageError?'本机存储失败 · 待重试':e.status===401?'密钥无效':e.status?'同步失败':'离线'}
  finally{busy=false}
 }
 function art(x){
@@ -639,11 +646,11 @@ async function saveGameGroups(groups){
    const response=await fetch('/game-groups',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify(next)})
    if(credential!==localStorage.key)return
    if(await failedGuard(response))return
-   if(response.status===409){state.groups=await response.json();save();throw Error('其他设备已修改版本，请重新选择')}
+   if(response.status===409){commitState({...state,groups:await response.json()});throw Error('其他设备已修改版本，请重新选择')}
    if(!response.ok)throw Error('暂时无法保存，请检查网络')
-   state.groups=await response.json()
-  }else state.localGroups={...next,revision:next.revision+1}
-  save();groupSelected.clear()
+   commitState({...state,groups:await response.json()})
+  }else commitState({...state,localGroups:{...next,revision:next.revision+1}})
+  groupSelected.clear()
  }catch(e){groupSelected.clear();alert(e.message||'暂时无法保存')}
  finally{groupSaving=false;draw()}
 }
@@ -719,8 +726,11 @@ document.onclick=e=>{
  if(id)edit(state.data[id])
  const pending=b.dataset.copyPending||b.dataset.discardPending
  if(pending&&!busy&&state.queue[pending]&&confirm(b.dataset.copyPending?'保存为独立记录，保留服务器版本？':'放弃未提交的修改？')){
-  if(b.dataset.copyPending){const copy={...state.queue[pending],id:crypto.randomUUID(),rev:0,deleted:false};state.queue[copy.id]=state.data[copy.id]=copy}
-  delete state.queue[pending];delete state.data[pending];delete state.conflicts[pending];state.cursor=0;save();draw();sync();return
+  const next={...state,data:{...state.data},queue:{...state.queue},conflicts:{...state.conflicts},cursor:0}
+  if(b.dataset.copyPending){const copy={...next.queue[pending],id:crypto.randomUUID(),rev:0,deleted:false};next.queue[copy.id]=next.data[copy.id]=copy}
+  delete next.queue[pending];delete next.data[pending];delete next.conflicts[pending]
+  try{commitState(next)}catch(e){alert(e.message);return}
+  draw();sync();return
  }
  let data=Object.values(state.data).filter(x=>!x.deleted)
  switch(b.id){
