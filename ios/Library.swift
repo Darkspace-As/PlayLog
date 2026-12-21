@@ -104,6 +104,8 @@ private struct Artwork: View {
 }
 
 struct GameShelf: View {
+    @Environment(\.playlogLayout) private var layout
+    @Environment(\.playlogPalette) private var palette
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
     let entries: [Session]
@@ -146,7 +148,13 @@ struct GameShelf: View {
             if !Task.isCancelled,observationScope == target,observationRequest == generation { observationError = true }
         }
     }
-    @AppStorage("shelfGrid") private var grid = false
+    @AppStorage("shelfPresentation") private var presentation = "automatic"
+    private var grid:Bool {
+        if presentation == "grid" {return true}
+        if presentation == "list" {return false}
+        if let previous = UserDefaults.standard.object(forKey:"shelfGrid") as? Bool {return previous}
+        return layout.defaultGrid
+    }
     @Environment(\.dynamicTypeSize) private var type
     private var aliases: [String] {
         Set(entries.filter { platform == "全部" || $0.platform == platform }.compactMap(\.account).filter { !$0.isEmpty }).sorted()
@@ -193,15 +201,15 @@ struct GameShelf: View {
         let options = aliases
         let games = sortedGames(options.contains(account) ? account : "")
         let plays = games.flatMap(\.sessions)
-        let columns = grid ? (type.isAccessibilitySize ? 2 : 3) : 1
+        let columns = grid ? (type.isAccessibilitySize ? 1 : layout == .cinema ? 2 : 3) : 1
         ScrollView {
-            VStack(spacing:16) {
+            VStack(spacing:layout.gap) {
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack(spacing:20) {
                         ForEach(["全部"]+Set(entries.map(\.platform)+(platform=="全部" ? []:[platform])).sorted(),id:\.self) { name in
                             Button { platform = name; account = "" } label: {
                                 Text(name).font(.subheadline.bold())
-                                    .foregroundStyle(platform == name ? .white : .white.opacity(0.65))
+                                    .foregroundStyle(platform == name ? layout.heroInk : layout.heroSecondary)
                                     .padding(.bottom,9)
                                     .overlay(alignment:.bottom) {
                                         if platform == name { Capsule().fill(accent).frame(height:3) }
@@ -213,7 +221,7 @@ struct GameShelf: View {
                 HStack {
                     VStack(alignment:.leading,spacing:5) {
                         Text(platform == "全部" ? "全部平台" : platform).font(.title2.bold())
-                        Text(options.contains(account) ? account : "全部账号").font(.caption).foregroundStyle(.secondary)
+                        Text(options.contains(account) ? account : "全部账号").font(.caption).foregroundStyle(layout.heroSecondary)
                     }
                     Spacer()
                     if !options.isEmpty {
@@ -226,12 +234,12 @@ struct GameShelf: View {
                     }
                 }
                 HStack {
-                    metric(String(games.count),"游戏")
-                    metric(hours(playedSeconds(plays)),"记录时长")
-                    metric(String(plays.count),"游玩场次")
+                    metric(String(games.count),"游戏",secondary:layout.heroSecondary)
+                    metric(hours(playedSeconds(plays)),"记录时长",secondary:layout.heroSecondary)
+                    metric(String(plays.count),"游玩场次",secondary:layout.heroSecondary)
                 }
-            }.foregroundStyle(.white).padding(18)
-             .background(LinearGradient(colors:[Color(red:0.08,green:0.14,blue:0.23),accent.opacity(0.42)],startPoint:.leading,endPoint:.trailing),in:.rect(cornerRadius:18)).padding(.horizontal,12)
+            }.foregroundStyle(layout.heroInk).padding(layout.dashboard ? 13 : 18)
+             .background(layout.heroSurface(palette),in:.rect(cornerRadius:layout.radius)).padding(.horizontal,12)
             HStack {
                 Text("我的游戏").font(.headline)
                 Spacer()
@@ -240,7 +248,7 @@ struct GameShelf: View {
                         ForEach(["最近活动","平台时长","平台近两周","记录时长","记录近两周","名称"],id:\.self) { Text($0).tag($0) }
                     }
                 } label: { Label(order,systemImage:"arrow.up.arrow.down").font(.caption) }
-                Button { grid.toggle() } label: {
+                Button { presentation=grid ? "list" : "grid" } label: {
                     Image(systemName:grid ? "list.bullet" : "square.grid.2x2").frame(width:44,height:44)
                 }.accessibilityLabel(grid ? "切换列表" : "切换封面墙")
             }.padding(.horizontal,16)
@@ -262,25 +270,25 @@ struct GameShelf: View {
             if games.isEmpty {
                 ContentUnavailableView("暂无匹配游戏",systemImage:"gamecontroller",description:Text("试试切换平台、进度或收藏夹。"))
             }
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:columns),spacing:12) {
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:columns),spacing:layout.gap) {
                 ForEach(games) { game in
                     NavigationLink {
                         GameProfile(game:game,base:base,key:key,record:record,open:open)
                     } label: {
                         if grid {
                             VStack(alignment:.leading,spacing:5) {
-                                Artwork(game:game,portrait:true,fallback:metadataCover(game))
+                                Artwork(game:game,portrait:layout != .cinema,fallback:metadataCover(game))
                                     .overlay(alignment:.bottomLeading) {
                                         Text(game.preferredTime)
                                             .font(.caption.bold()).foregroundStyle(.white).padding(7)
                                             .frame(maxWidth:.infinity,alignment:.leading)
                                             .background(LinearGradient(colors:[.clear,.black.opacity(0.8)],startPoint:.top,endPoint:.bottom))
-                                    }.clipShape(RoundedRectangle(cornerRadius:8))
+                                    }.clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
                                 Text(game.title).font(.caption.bold()).lineLimit(1)
                             }
                         } else {
-                            HStack(spacing:12) {
-                                Artwork(game:game,portrait:false,fallback:metadataCover(game)).frame(width:110).clipShape(RoundedRectangle(cornerRadius:7))
+                            HStack(spacing:layout.gap) {
+                                Artwork(game:game,portrait:false,fallback:metadataCover(game)).frame(width:layout == .focus ? 70 : layout == .stream ? 86 : 110).clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
                                 VStack(alignment:.leading,spacing:5) {
                                     Text(game.title).font(.subheadline.bold()).lineLimit(2)
                                     Text(game.platforms).font(.caption2).foregroundStyle(.secondary)
@@ -298,7 +306,7 @@ struct GameShelf: View {
                     }.buttonStyle(.plain)
                 }
             }.padding(.horizontal,16).padding(.bottom)
-        }.navigationTitle("游戏库").navigationBarTitleDisplayMode(.inline)
+        }.background(layout.surface(palette)).navigationTitle("游戏库").navigationBarTitleDisplayMode(.inline)
          .task(id:scope) {
              let target = scope
              while !Task.isCancelled {
@@ -323,10 +331,10 @@ struct GameShelf: View {
     }
 }
 
-private func metric(_ number:String,_ label:String) -> some View {
+private func metric(_ number:String,_ label:String,secondary:Color = .secondary) -> some View {
     VStack(spacing:4) {
         Text(number).font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-        Text(label).font(.caption).foregroundStyle(.secondary)
+        Text(label).font(.caption).foregroundStyle(secondary)
     }.frame(maxWidth:.infinity)
 }
 
@@ -361,6 +369,8 @@ struct SteamPlatformActivityCard: View {
 }
 
 private struct GameProfile: View {
+    @Environment(\.playlogLayout) private var layout
+    @Environment(\.playlogPalette) private var palette
     @EnvironmentObject private var personal: PlayerJournalModel
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
@@ -409,7 +419,7 @@ private struct GameProfile: View {
                     if let row = game.sessions.first {
                         LabeledContent("最近本地记录",value:Date(timeIntervalSince1970:Double(row.end)).formatted())
                         WeeklySummary(rows:game.sessions,message:"近七天").padding(.horizontal)
-                            .background(Color(red:0.09,green:0.17,blue:0.25),in:.rect(cornerRadius:12))
+                            .background(layout.heroSurface(palette),in:.rect(cornerRadius:layout.radius))
                     }
                     if !game.versions.isEmpty {
                         Text("平台游玩数据").font(.headline)

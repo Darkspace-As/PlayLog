@@ -25,29 +25,31 @@ func daily(_ rows: [Session], count: Int, ending: Date = .now) -> [PlayDay] {
 }
 
 struct WeeklySummary: View {
+    @Environment(\.playlogLayout) private var layout
+    @Environment(\.playlogAccent) private var accent
     let rows: [Session]
     let message: String
     var body: some View {
         let days = daily(rows,count:7)
         let peak = max(1,days.map(\.seconds).max() ?? 1)
-        VStack(alignment:.leading,spacing:12) {
+        VStack(alignment:.leading,spacing:layout.dashboard ? 8 : 12) {
             HStack {
                 Text("今日游玩").font(.subheadline.bold())
                 Spacer()
                 Text(message).font(.caption).lineLimit(1)
             }
             Text(duration(rows,since:Int(Calendar.current.startOfDay(for:.now).timeIntervalSince1970)))
-                .font(.system(size:34,weight:.bold,design:.rounded)).minimumScaleFactor(0.65).lineLimit(1)
+                .font(.system(size:layout.dashboard ? 29 : 34,weight:.bold,design:layout == .focus ? .default : .rounded)).minimumScaleFactor(0.65).lineLimit(1)
             HStack(alignment:.bottom,spacing:10) {
                 ForEach(days) { day in
                     VStack(spacing:6) {
-                        Capsule().fill(Calendar.current.isDateInToday(day.id) ? Color.mint : Color.white.opacity(0.43))
+                        RoundedRectangle(cornerRadius:layout.dashboard ? 3 : 7).fill(layout.neutralHero ? accent.opacity(Calendar.current.isDateInToday(day.id) ? 1 : 0.35) : (Calendar.current.isDateInToday(day.id) ? Color.mint : Color.white.opacity(0.43)))
                             .frame(height:5+54*CGFloat(day.seconds)/CGFloat(peak))
                         Text(day.id,format:.dateTime.weekday(.narrow)).font(.caption)
                     }.accessibilityLabel("\(day.id.formatted(date:.abbreviated,time:.omitted))，\(day.seconds/60) 分钟")
                 }
             }
-        }.padding(.vertical,10).foregroundStyle(.white)
+        }.padding(.vertical,layout.dashboard ? 6 : 10).foregroundStyle(layout.heroInk)
     }
 }
 

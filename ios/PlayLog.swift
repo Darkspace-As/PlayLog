@@ -37,6 +37,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @AppStorage("appearanceMode") private var appearanceMode = PlayLogMode.system.rawValue
     @AppStorage("appearancePalette") private var appearancePalette = PlayLogPalette.sea.rawValue
     @AppStorage("appearanceGlass") private var appearanceGlass = true
+    @AppStorage("appearanceLayout") private var appearanceLayout = PlayLogLayout.arena.rawValue
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var layout:PlayLogLayout { PlayLogLayout(rawValue:appearanceLayout) ?? .arena }
     private var palette: PlayLogPalette { PlayLogPalette(rawValue:appearancePalette) ?? .sea }
     private var themeMode: PlayLogMode { PlayLogMode(rawValue:appearanceMode) ?? .system }
     @State private var selected = Date.now
@@ -378,19 +381,57 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
     var visible: [Session] { rows.filter { $0.deleted != true && $0.kind != "library" } }
     func history(_ items: [Session]) -> some View {
-        ForEach(items) { item in
+        let starts = Set(items.enumerated().filter { i,item in
+            i == 0 || !Calendar.current.isDate(item.date,inSameDayAs:items[i-1].date)
+        }.map { $0.element.id })
+        return ForEach(items) { item in
+            if layout == .stream && starts.contains(item.id) {
+                Text(item.date.formatted(date:.abbreviated,time:.omitted))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Button { editing = item } label: {
-                HStack {
-                    AsyncImage(url: item.cover.flatMap { $0.hasPrefix("https://") ? URL(string:$0) : nil }) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: { Image(systemName:"gamecontroller.fill").foregroundStyle(.white) }
-                    .frame(width:46,height:58).background(.indigo.gradient).clipShape(RoundedRectangle(cornerRadius:12))
-                    VStack(alignment:.leading) {
-                        Text(item.title).bold().foregroundStyle(.primary)
-                        Text(duration([item])).font(.subheadline.bold())
-                        Text(item.platform + " · " + item.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing:layout.gap) {
+                    PublicArtwork(url:item.cover.flatMap { $0.hasPrefix("https://") ? URL(string:$0) : nil }) {
+                        ZStack {
+                            palette.hero.first ?? Color.indigo
+                            Image(systemName:"gamecontroller").foregroundStyle(.white)
+                        }
+                    }.frame(width:layout.historyWidth,height:layout.historyHeight)
+                     .clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(item.title).font(.subheadline.bold()).foregroundStyle(.primary)
+                        Text(item.platform + " · " + item.date.formatted(date:.abbreviated,time:.shortened))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if layout == .stream,let note=item.note,!note.isEmpty {
+                            Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        }
+                        if textSize.isAccessibilitySize {
+                            Text(duration([item])).font(.caption.bold()).foregroundStyle(palette.accent)
+                        }
                     }
-                }
+                    Spacer(minLength:4)
+                    if !textSize.isAccessibilitySize {
+                        Text(duration([item])).font(.caption.bold()).monospacedDigit().foregroundStyle(palette.accent)
+                    }
+                }.padding(.vertical,layout.dashboard ? 2 : 5)
+            }.buttonStyle(.plain)
+        }
+    }
+    private var overviewMetrics:some View {
+        let week = daily(visible,count:7)
+        let active = week.filter { $0.seconds > 0 }.count
+        let gameCount = GameIdentity(rows.filter { $0.deleted != true },links:versionGroups.snapshot.groups)
+            .groups(rows.filter { $0.deleted != true }).count
+        let metrics = [("今天",duration(visible,since:Int(Calendar.current.startOfDay(for:.now).timeIntervalSince1970))),("近七天活跃","\(active) 天"),("游戏库","\(gameCount) 款")]
+        return LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:7),count:textSize.isAccessibilitySize ? 1 : 3),spacing:7) {
+            ForEach(Array(metrics.enumerated()),id:\.offset) { _,metric in
+                let (label,value)=metric
+                VStack(alignment:.leading,spacing:5) {
+                    Text(label).font(.caption).foregroundStyle(.secondary)
+                    Text(value).font(.subheadline.bold()).monospacedDigit().minimumScaleFactor(0.76).lineLimit(1)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                 .padding(10).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:layout.radius))
             }
         }
     }
@@ -399,8 +440,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         TabView {
             NavigationStack {
                 List {
+                    if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)) }
                     WeeklySummary(rows:visible,message:message)
-                        .listRowBackground(LinearGradient(colors:palette.hero,startPoint:.topLeading,endPoint:.bottomTrailing))
+                        .listRowBackground(Rectangle().fill(layout.heroSurface(palette)))
                     if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
                         RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
                                             confirmed:Set(confirmedRows.map(\.id)))
@@ -416,7 +458,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
                     }
                     Section("最近游玩") { history(Array(visible.prefix(8))) }
-                }.navigationTitle("今天")
+                }.modifier(PlayLogListChrome()).navigationTitle("今天")
                 .toolbar {
                     Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
                         .disabled(busy && !connected)
@@ -437,7 +479,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         if matches.isEmpty { Text("当天没有游玩").foregroundStyle(.secondary) }
                         history(matches)
                     }
-                }.navigationTitle("足迹")
+                }.modifier(PlayLogListChrome()).navigationTitle("足迹")
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.footprint.label }
             NavigationStack {
                 Form {
@@ -531,7 +573,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
                 }.navigationTitle("我的")
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.profile.label }
-        }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
+        }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}

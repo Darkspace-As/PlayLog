@@ -51,7 +51,7 @@ if(!localStorage.playlogScoped){
  localStorage.playlogScoped='1'
 }
 let activeArchive=localStorage.key&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
-let state=readArchive(activeArchive),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,historyMismatch=false,legacyUnverified=false,steamActivityError=false
+let state=readArchive(activeArchive),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=typeof layoutShelfGrid==='function'?layoutShelfGrid():localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,historyMismatch=false,legacyUnverified=false,steamActivityError=false
 if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
 const save=()=>localStorage[archiveKey(activeArchive)]=JSON.stringify(state)
 // 0.2 personal profiles: one per explicit platform/product, not per account or merged group.
@@ -524,7 +524,14 @@ function art(x){
  return /^https:\/\//.test(cover)?'<img class="art" alt="" src="'+esc(cover)+'"'+(fallback&&fallback!==cover?' data-cover-fallback="'+esc(fallback)+'"':'')+'>':'<span class="art" style="background:linear-gradient(145deg,hsl('+c+' 62% 65%),hsl('+(c+55)+' 57% 32%))">'+esc([...x.title][0])+'</span>'
 }
 function rows(list){
- return list.map(x=>'<button class="row" data-id="'+esc(x.id)+'">'+art(x)+'<div>'+esc(x.title)+'<small>'+esc(x.platform)+' · '+local(x.start).slice(5,16).replace('T',' ')+'</small><small>'+esc(x.achievement||x.note||x.device)+'</small></div><em>'+fmt(x.end-x.start)+'</em></button>').join('')||'<p>暂无记录，点右上角「＋ 记录」添加一次游玩。</p>'
+ const stream=typeof appearance==='function'&&appearance().layout==='stream'
+ let previous=''
+ return list.map(x=>{
+  const date=local(x.start).slice(0,10)
+  const heading=stream&&date!==previous?'<h3 class="streamDate">'+esc(date)+'</h3>':''
+  previous=date
+  return heading+'<button class="row sessionRow" data-id="'+esc(x.id)+'">'+art(x)+'<div>'+esc(x.title)+'<small>'+esc(x.platform)+' · '+local(x.start).slice(5,16).replace('T',' ')+'</small><small>'+esc(x.achievement||x.note||x.device)+'</small></div><em>'+fmt(x.end-x.start)+'</em></button>'
+ }).join('')||'<p>暂无记录，点右上角「＋ 记录」添加一次游玩。</p>'
 }
 function profilePage(games,list){
  const back='<button class="backLink" data-profile-pane="home">‹ 我的</button>'
@@ -552,7 +559,10 @@ function draw(){
   let d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-6)
   let weeks=Array.from({length:7},()=>{let a=+d/1000,label='日一二三四五六'[d.getDay()];d.setDate(d.getDate()+1);return [label,total(list,a,+d/1000)]})
   let peak=Math.max(1,...weeks.map(x=>x[1]))
-  html+='<div class="hero">近七天 · 今日 '+fmt(weeks[6][1])+'<b>'+fmt(weeks.reduce((s,x)=>s+x[1],0))+'</b><div class="bars">'+weeks.map(([l,v])=>'<span><i style="height:'+(3+65*v/peak)+'px"></i>'+l+'</span>').join('')+'</div></div><div id="liveRecorder">'+recorderMarkup()+'</div><button class="row" id="openReport">游玩统计　›</button><button class="row" data-tab="7">年度游戏报告　›</button><h2>最近游玩</h2>'+rows(list.slice(0,6))
+  const layout=typeof appearance==='function'?appearance().layout:'journal'
+  const dashboard=layout==='arena'||layout==='studio'
+  if(dashboard)html+='<div class="dashboardMetrics"><div><small>今天</small><strong>'+fmt(weeks[6][1])+'</strong></div><div><small>近七天活跃</small><strong>'+weeks.filter(x=>x[1]>0).length+' 天</strong></div><div><small>游戏库</small><strong>'+games.size+' 款</strong></div></div>'
+  html+='<div class="hero weeklyHero">近七天 · 今日 '+fmt(weeks[6][1])+'<b>'+fmt(weeks.reduce((s,x)=>s+x[1],0))+'</b><div class="bars">'+weeks.map(([l,v])=>'<span><i style="height:'+(3+65*v/peak)+'px"></i>'+l+'</span>').join('')+'</div></div><div id="liveRecorder">'+recorderMarkup()+'</div><button class="row" id="openReport">游玩统计　›</button><button class="row" data-tab="7">年度游戏报告　›</button><h2>最近游玩</h2>'+rows(list.slice(0,6))
  }else if(tab===1){
   if(detail==='@shelves'){html=savedShelvesPage()}else if(detail==='@groups'){
    html=versionGroupPage(archive)

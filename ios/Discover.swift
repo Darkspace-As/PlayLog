@@ -29,6 +29,9 @@ private struct PriceLine: View {
 }
 
 struct Discover: View {
+    @Environment(\.playlogLayout) private var visualStyle
+    @Environment(\.playlogPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
     @Environment(\.playlogAccent) private var accent
@@ -74,9 +77,10 @@ struct Discover: View {
     }
     private func tile(_ item: StoreItem,compact:Bool) -> some View {
         NavigationLink { SteamDetail(seed:item,entries:entries,base:base,key:key) } label: {
-            let layout = compact ? AnyLayout(HStackLayout(spacing:12)) : AnyLayout(VStackLayout(alignment:.leading,spacing:7))
+            let row = compact || visualStyle == .focus
+            let layout = row ? AnyLayout(HStackLayout(spacing:visualStyle.gap)) : AnyLayout(VStackLayout(alignment:.leading,spacing:7))
             layout {
-                StoreArt(address:item.header).frame(width:compact ? 124 : nil).clipShape(.rect(cornerRadius:8))
+                StoreArt(address:item.header).frame(width:row ? (visualStyle == .focus ? 99 : 124) : nil).clipShape(.rect(cornerRadius:visualStyle.radius/2))
                 VStack(alignment:.leading,spacing:5) {
                     Text(item.name).font(.subheadline.bold()).lineLimit(2)
                     PriceLine(game:item)
@@ -90,7 +94,7 @@ struct Discover: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment:.leading,spacing:16) {
+                LazyVStack(alignment:.leading,spacing:visualStyle.gap) {
                     if query.isEmpty {
                         Picker("发现",selection:$category) {
                             Text("推荐").tag("推荐")
@@ -161,7 +165,7 @@ struct Discover: View {
                                             Text(lead.name).font(.title3.bold()).lineLimit(2)
                                         }.foregroundStyle(.white).padding(14).frame(maxWidth:.infinity,alignment:.leading)
                                          .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
-                                    }.clipShape(.rect(cornerRadius:14))
+                                    }.clipShape(.rect(cornerRadius:visualStyle.radius))
                             }.buttonStyle(.plain)
                         }
                         ForEach(["特惠","新品","热销","即将推出"],id:\.self) { key in
@@ -171,14 +175,14 @@ struct Discover: View {
                                     Spacer()
                                     Button("更多 ›") { board = key;category = "榜单" }.font(.subheadline)
                                 }
-                                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],alignment:.leading,spacing:18) {
+                                LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:visualStyle.verticalDiscover || textSize.isAccessibilitySize ? 1 : 2),alignment:.leading,spacing:visualStyle.gap) {
                                     ForEach(Array(items.prefix(4).enumerated()),id:\.offset) { _,game in tile(game,compact:false) }
                                 }
                             }
                         }
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
-            }.navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
+            }.background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
              .searchable(text:$search,prompt:"搜索 Steam 游戏")
              .toolbar {
                 ToolbarItem(placement:.topBarLeading) {
@@ -206,6 +210,8 @@ struct Discover: View {
 }
 
 struct SteamDetail: View {
+    @Environment(\.playlogLayout) private var visualStyle
+    @Environment(\.playlogPalette) private var palette
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
     @Environment(\.playlogAccent) private var accent
@@ -415,7 +421,7 @@ struct SteamDetail: View {
             Text(value).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
             Text(title).font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(12)
-            .background(Color.secondary.opacity(0.075),in:.rect(cornerRadius:10))
+            .background(Color.secondary.opacity(0.075),in:.rect(cornerRadius:visualStyle.radius/2))
     }
 
     private func infoPage<T:View>(_ title:String,@ViewBuilder content:()->T) -> some View {
@@ -433,7 +439,7 @@ struct SteamDetail: View {
     }
     private func contentPanel<T:View>(@ViewBuilder content:()->T) -> some View {
         VStack(alignment:.leading,spacing:10,content:content).frame(maxWidth:.infinity,alignment:.leading)
-            .padding(14).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:16))
+            .padding(visualStyle.dashboard ? 11 : 14).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:visualStyle.radius))
     }
     private var externalLinks: some View {
         VStack(alignment:.leading,spacing:0) {
@@ -568,8 +574,8 @@ struct SteamDetail: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment:.leading,spacing:16) {
-                gallery.clipShape(.rect(cornerRadius:16)).padding(.horizontal,16)
+            LazyVStack(alignment:.leading,spacing:visualStyle.gap) {
+                gallery.clipShape(.rect(cornerRadius:visualStyle.radius)).padding(.horizontal,16)
                 VStack(alignment:.leading,spacing:12) {
                     HStack(alignment:.firstTextBaseline) {
                         Text(game.name).font(.title2.bold())
@@ -615,7 +621,7 @@ struct SteamDetail: View {
                     }.frame(maxWidth:.infinity)
                 }
             }.padding(.top,8).padding(.bottom,30)
-        }.background(Color(uiColor:.systemGroupedBackground)).navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline)
+        }.background(visualStyle.surface(palette)).navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline)
          .toolbar(.hidden,for:.tabBar)
          .toolbar { ShareLink(item:game.link) }
          .task { await loadDetail() }
