@@ -278,3 +278,12 @@ P0–P2 约 5–7 周。首轮必须测试同一游戏跨设备重叠、跨午�
 - [x] 111 项 Python、17 个 Node 脚本（15 个 Web）、纽约 DST、语法检查及 Linux 真实测试进程冒烟通过。
 - [ ] 浏览器真实渲染、PWA 真机安装与恢复流程仍受 Chromium 二进制缺失阻塞；真实账号、多设备与 iOS 验收继续保留。
 - [ ] 下一轮优先审计跨标签页并发写入与离线同步。开发日志与计划持续记录在 DEVELOPMENT_LOG.md；只在用户明确允许后 Build/Release。
+
+
+## 28. R0–R2 · 新开发计划与 AI 交接
+
+- [x] 用户批准 R0–R2，核对审阅分支，建立 AGENTS.md、AI_HANDOFF.md 与 NEXT_WORK_PLAN.md。
+- [x] Web 多页面排他锁、陈旧快照保护、storage 事件及 pagehide/BFCache 防护；18 Node 脚本、111 Python、DST 与语法检查通过。
+- [x] UI_SPEC.md 五页结构、原创主题、页面线框与状态验收；首批可访问性调整。
+- [ ] 真浏览器多标签页、缓存升级、无锁竞争与 Safari/PWA 验收；无锁后备不是原子保障。
+- [ ] 按规范分批改造今天、游戏库；此后评审模块化迁移。实际账号、真机、Build 与 Release 门槛保留。

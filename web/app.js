@@ -26,6 +26,7 @@ function deadlineSignal(ms=archiveTimeoutMS){
  }
 }
 function archiveFetch(path,options={},signal=deadlineSignal()){
+ assertArchiveWriter()
  if(signal?.aborted)return Promise.reject(Error('请求超时，请重试'))
  return fetch(path,signal?{...options,signal}:options)
 }
@@ -58,6 +59,7 @@ function parseArchive(raw,key){
 }
 const corruptBackupKey=key=>'playlogCorruptBackup:'+key
 function archiveFailureScreen(){
+ if(!canWriteArchive()){writerScreen();return}
  $('#sync').textContent='档案读取失败 · 同步暂停'
  const add=$('#add');if(add)add.disabled=true
  $('nav').hidden=true
@@ -71,6 +73,7 @@ function recoverCorruptArchive(){
  const key=archiveReadFailure.key,backup=corruptBackupKey(key)
  if(!confirm('仅重建无法读取的档案，并在浏览器中保留原始内容。未上传数据不会自动恢复。确认继续？'))return
  try{
+  assertArchiveWriter()
   const raw=localStorage[key]
   if(typeof raw!=='string')throw Error('原始文件无法读取，不执行重建。')
   if(localStorage[backup]!==undefined&&localStorage[backup]!==raw)throw Error('已有不同的恢复副本，不能覆盖。请先导出并妥善保留。')
@@ -92,19 +95,55 @@ function exportCorrupt(key){
  }catch{alert('暂时无法导出原始文件。请勿清除站点数据。')}
 }
 function protectedHeaders(key,extra={}){
+ assertArchiveWriter()
  if(archiveReadFailure||!activeArchive||archiveMismatch||!validProof(state.proof))throw Error('请先完成档案同步')
  return {Authorization:'Bearer '+key,'X-PlayLog-Archive':activeArchive,...proofHeaders(state.proof),...extra}
 }
 class ArchiveStorageError extends Error{
  constructor(){super('本机存储写入失败。请检查浏览器剩余空间或存储权限后重试；不要清除 PlayLog 站点数据。')}
 }
+// Same-origin tabs share the archive and connection pointer. Web Locks provide
+// one writable document; the raw snapshot check also detects older clients or
+// browsers without Locks. The fallback check/write is not an atomic lock.
+let writerMode='waiting',writerRelease=null,writerRawKey=null,writerRaw
+const canWriteArchive=()=>writerMode==='owned'||writerMode==='fallback'
+class ArchiveConcurrencyError extends ArchiveStorageError{
+ constructor(){super();this.message='另一页面正在使用或已修改档案。请保留未保存内容，关闭其他页面后重新读取。'}
+}
+function writerScreen(){
+ const waiting=writerMode==='waiting'
+ $('#sync').textContent=waiting?'正在确认档案':'多页面保护 · 已暂停'
+ const add=$('#add');if(add)add.disabled=true
+ $('nav').hidden=true
+ main.innerHTML='<h1>'+ (waiting?'正在确认档案':'此页面已暂停')+'</h1><div class="prefBlock"><p role="status">'+(waiting?'正在确认本页面能否安全使用档案。':'另一个页面可能正在使用或已修改档案。为避免覆盖记录，此页面已暂停档案写入和同步。请先关闭其他 PlayLog 页面；如有尚未保存的编辑，请先自行保留，再重新读取。')+'</p><button class="primary" id="reloadWriter">重新读取</button></div>'
+}
+function pauseWriter(render=true){
+ writerMode='paused'
+ if(writerRelease){const release=writerRelease;writerRelease=null;release()}
+ if(render)writerScreen()
+}
+function rememberArchiveRaw(){
+ writerRawKey=archiveKey(activeArchive);writerRaw=localStorage[writerRawKey]
+}
+function assertArchiveWriter(){
+ if(!canWriteArchive())throw new ArchiveConcurrencyError()
+ if(writerRawKey!==null&&writerRawKey===archiveKey(activeArchive)){
+  let raw
+  try{raw=localStorage[writerRawKey]}catch{throw new ArchiveStorageError()}
+  if(raw!==writerRaw){pauseWriter();throw new ArchiveConcurrencyError()}
+ }
+}
 function commitState(next){
+ assertArchiveWriter()
  if(archiveReadFailure)throw archiveReadFailure
- try{localStorage[archiveKey(activeArchive)]=JSON.stringify(next)}
+ const key=archiveKey(activeArchive)
+ let raw
+ try{raw=JSON.stringify(next);localStorage[key]=raw}
  catch{throw new ArchiveStorageError()}
- state=next
+ writerRawKey=key;writerRaw=raw;state=next
 }
 function pauseHistory(history,legacy=false){
+ if(!canWriteArchive())return
  archiveMismatch=true;historyMismatch=history;legacyUnverified=legacy;recorderSnapshot=null;recorderKey='';paintRecorder()
  $('#sync').textContent=legacy?'旧版修改待确认 · 同步暂停':history?'服务器历史已回退或不同 · 同步暂停':'服务器档案已变化 · 请重新连接'
  if(tab===3&&profilePane==='advanced')draw();if(tab===5&&typeof paintShop==='function')paintShop()
@@ -125,7 +164,8 @@ const readArchive=id=>{
 }
 // Old versions used one shared file for independent and server data. Never guess
 // which server owns a prior queue. Keep a recoverable copy of ambiguous archives.
-if(!localStorage.playlogScoped){
+function initializeArchive(){
+ if(!localStorage.playlogScoped){
  try{
   if(localStorage.playlog!==undefined){
    const old=parseArchive(localStorage.playlog,'playlog')
@@ -139,10 +179,12 @@ if(!localStorage.playlogScoped){
   localStorage.playlogScoped='1'
  }catch(e){archiveReadFailure=e instanceof ArchiveReadError?e:new ArchiveReadError('playlog')}
 }
-let activeArchive=localStorage.key&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
+ activeArchive=localStorage.key&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
+ try{rememberArchiveRaw();if(!archiveReadFailure)state=readArchive(activeArchive)}catch(e){archiveReadFailure=e instanceof ArchiveReadError?e:new ArchiveReadError(archiveKey(activeArchive))}
+ if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
+}
+let activeArchive=''
 let state=blankArchive(),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=typeof layoutShelfGrid==='function'?layoutShelfGrid():localStorage.shelfGrid!=='list',archiveImporting=false,archiveNote='',archiveMismatch=false,historyMismatch=false,legacyUnverified=false,steamActivityError=false
-if(!archiveReadFailure){try{state=readArchive(activeArchive)}catch(e){archiveReadFailure=e}}
-if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
 const save=()=>commitState(state)
 // 0.2 personal profiles: one per explicit platform/product, not per account or merged group.
 const personalStatuses=['未设置','未玩','在玩','通关','搁置','放弃']
@@ -393,12 +435,17 @@ async function exportPersonal(){
 }
 
 function selectArchive(id){
+ assertArchiveWriter()
  // Validate the destination before changing the current identity or saving.
- const same=id===activeArchive,next=readArchive(id)
+ const same=id===activeArchive,key=archiveKey(id)
+ let targetRaw
+ try{targetRaw=localStorage[key]}catch{throw new ArchiveReadError(key)}
+ const next=readArchive(id)
  save()
+ if(!same&&localStorage[key]!==targetRaw){pauseWriter();throw new ArchiveConcurrencyError()}
  if(id)localStorage.playlogActiveArchive=id
  else delete localStorage.playlogActiveArchive
- activeArchive=id;if(!same)state=next
+ activeArchive=id;if(!same){state=next;writerRawKey=key;writerRaw=targetRaw}
  groupSelected.clear();groupQuery='';detail='';day='';query='';shelfMessage='';bundleMessage='';progressFilter='';collectionFilter='';personalChoice='';archiveNote='';archiveMismatch=false;historyMismatch=false;legacyUnverified=false;steamActivityError=false
  if(typeof ensureShopScope==='function')ensureShopScope()
 }
@@ -434,7 +481,7 @@ async function copyLocalArchive(){
  draw();await sync()
 }
 async function connectArchive(credential){
- if(archiveReadFailure||busy||groupSaving||archiveImporting||!credential)return
+ if(!canWriteArchive()||archiveReadFailure||busy||groupSaving||archiveImporting||!credential)return
  busy=true
  try{
   const id=await readArchiveIdentity(credential)
@@ -473,7 +520,7 @@ function paintRecorder(){
 }
 async function refreshRecorder(){
  const credential=localStorage.key,archive=activeArchive
- if(!credential||archiveReadFailure||archiveMismatch){recorderSnapshot=null;recorderFailed=false;recorderKey='';paintRecorder();return}
+ if(!canWriteArchive()||!credential||archiveReadFailure||archiveMismatch){recorderSnapshot=null;recorderFailed=false;recorderKey='';paintRecorder();return}
  if(recorderLoading)return
  if(recorderKey!==credential){recorderSnapshot=null;recorderFailed=false;recorderKey=credential}
  recorderLoading=true
@@ -492,7 +539,7 @@ async function awaitLegacyRecovery(){
  if(busy||!legacyUnverified||!activeArchive||!confirm('保留当前档案与未提交修改的备份，然后重新读取服务器？旧修改不会自动上传。'))return
  const backup='playlogHistoryRecovery:'+activeArchive
  if(localStorage[backup])return alert('已有旧修改备份，请先导出并妥善保留，避免覆盖。')
- try{localStorage[backup]=JSON.stringify(state);commitState(blankArchive());archiveMismatch=false;historyMismatch=false;legacyUnverified=false;draw()}
+ try{assertArchiveWriter();localStorage[backup]=JSON.stringify(state);commitState(blankArchive());archiveMismatch=false;historyMismatch=false;legacyUnverified=false;draw()}
  catch{alert('无法保存备份，原档案未删除。');return}
  await sync()
 }
@@ -507,11 +554,11 @@ function change(x){
  modal.close();draw();sync();return true
 }
 async function sync(){
- if(archiveReadFailure||busy||groupSaving||archiveImporting||!localStorage.key)return
+ if(!canWriteArchive()||archiveReadFailure||busy||groupSaving||archiveImporting||!localStorage.key)return
  busy=true
  const signal=deadlineSignal()
  const credential=localStorage.key,headers={Authorization:'Bearer '+credential,'Content-Type':'application/json'}
- const current=()=>!archiveReadFailure&&credential===localStorage.key
+ const current=()=>canWriteArchive()&&!archiveReadFailure&&credential===localStorage.key
  try{
   const verified=await readArchiveIdentity(credential,signal)
   if(!current())return
@@ -616,7 +663,7 @@ async function sync(){
   $('#sync').textContent=Object.keys(state.conflicts||{}).length?'有冲突 · 我的':Object.keys(state.queue).length?'待上传':personalRefreshOK?'已同步':'记录已同步 · 档案待刷新'
   if(dirty&&detail!=='@shelves'&&!$('#personalDetails')?.open&&tab!==5&&!(tab===3&&profilePane)&&!$('main :focus')&&!$('#deviceToken'))draw()
   else if(dirty&&tab===5&&typeof shopState!=='undefined'&&shopState.pane==='我的数据'&&shopState.id&&!shopState.busy&&!$('main :focus'))paintShop()
- }catch(e){if(e instanceof ArchiveReadError){reportArchiveReadFailure(e);return}$('#sync').textContent=e instanceof ArchiveStorageError?'本机存储失败 · 待重试':signal?.aborted?'同步超时 · 待重试':e.status===401?'密钥无效':e.status?'同步失败':'离线'}
+ }catch(e){if(!canWriteArchive())return;if(e instanceof ArchiveReadError){reportArchiveReadFailure(e);return}$('#sync').textContent=e instanceof ArchiveStorageError?'本机存储失败 · 待重试':signal?.aborted?'同步超时 · 待重试':e.status===401?'密钥无效':e.status?'同步失败':'离线'}
  finally{busy=false}
 }
 function art(x){
@@ -652,6 +699,7 @@ function profilePage(games,list){
  return '<h1>我的</h1><div class="hero profileHero"><small>个人游戏档案</small><b>'+fmt(total(list))+'</b><div class="profileCounts"><span><strong>'+games.size+'</strong><small>游戏</small></span><span><strong>'+list.length+'</strong><small>游玩记录</small></span><span><strong>'+new Set(list.map(x=>x.platform)).size+'</strong><small>记录平台</small></span></div></div><div class="prefBlock menuGroup"><button data-profile-pane="accounts">游戏账号 <small>'+ (localStorage.key?'管理与同步':'未连接服务器')+' ›</small></button><button data-profile-pane="milestones">成就与里程碑 <small>›</small></button><button data-profile-watch>收藏与降价提醒 <small>›</small></button><button data-profile-pane="appearance">外观与主题 <small>›</small></button><button data-profile-pane="backup">个人档案备份 <small>›</small></button><button data-profile-pane="advanced">高级设置 <small>›</small></button></div><h2>平台时长</h2>'+[...new Set(list.map(x=>x.platform))].map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join('')
 }
 function draw(){
+ if(!canWriteArchive()){writerScreen();return}
  if(archiveReadFailure){archiveFailureScreen();return}
  const add=$('#add');if(add)add.disabled=false
  const archive=Object.values(state.data).filter(x=>!x.deleted).sort((a,b)=>b.start-a.start)
@@ -694,7 +742,7 @@ function draw(){
     return diff||identity.title(a[1]).localeCompare(identity.title(b[1]),'zh-CN')
    })
    const choices=[['recent','最近活动'],['platform','平台时长'],['platformRecent','平台近两周'],['tracked','记录时长'],['title','名称']]
-   html+='<div class="shelfTools"><select id="shelfPlatform" aria-label="平台"><option value="">全部平台</option>'+platforms.map(p=>'<option value="'+esc(p)+'" '+(p===shelfPlatform?'selected':'')+'>'+esc(p)+'</option>').join('')+'</select><select id="shelfOrder" aria-label="排序">'+choices.map(([key,label])=>'<option value="'+key+'" '+(key===shelfOrder?'selected':'')+'>'+label+'</option>').join('')+'</select><button id="toggleShelf">'+(shelfGrid?'列表':'封面墙')+'</button><button data-shelf-page>收藏夹</button><button data-group-page>版本管理</button></div>'+personalOptions()+'<input type="search" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="'+(shelfGrid?'tiles':'shelfList')+'">'+filtered.map(([id,g])=>{
+   html+='<div class="shelfTools"><select id="shelfPlatform" aria-label="平台"><option value="">全部平台</option>'+platforms.map(p=>'<option value="'+esc(p)+'" '+(p===shelfPlatform?'selected':'')+'>'+esc(p)+'</option>').join('')+'</select><select id="shelfOrder" aria-label="排序">'+choices.map(([key,label])=>'<option value="'+key+'" '+(key===shelfOrder?'selected':'')+'>'+label+'</option>').join('')+'</select><button id="toggleShelf">'+(shelfGrid?'列表':'封面墙')+'</button><button data-shelf-page>收藏夹</button><button data-group-page>版本管理</button></div>'+personalOptions()+'<input type="search" aria-label="搜索游戏或平台" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="'+(shelfGrid?'tiles':'shelfList')+'">'+filtered.map(([id,g])=>{
     let t=identity.title(g),minutes=platformMinutes(g,activity),plays=g.filter(x=>x.kind!=='library')
     let meta=esc([...new Set(g.map(x=>x.platform))].join(' · '))+esc(profilesFor(g).some(p=>p.revision)?' · '+[...new Set(profilesFor(g).map(p=>p.status))].join(' / '):'')+' · '+(minutes!==null?(knownPlatformMinutes(g,activity).length>1?'平台最长 ':'平台 ')+fmt(minutes*60):plays.length?'记录 '+fmt(total(plays)):'已入库')
     const recent=steamRecentMinutes(g,activity),recentCount=g.filter(x=>steamObservation(x,activity)?.recentMinutes!=null).length
@@ -731,7 +779,7 @@ function versionGroupPage(archive){
  const active=currentGameGroups()
  return '<button data-tab="1">‹ 游戏库</button><h1>版本管理</h1><p>将同一款游戏的多个平台版本合并为一个档案，原始记录、账号及成就不会改变。</p>'+
  (active.length?'<div class="prefBlock"><h2>已合并</h2>'+active.map(g=>'<div class="row"><div>'+esc(g.title)+'<small>'+g.members.length+' 个版本 · '+esc([...new Set(g.members.map(m=>m.platform))].join(' / '))+'</small></div><button data-unmerge="'+esc(g.id)+'">解除合并</button></div>').join('')+'</div>':'')+
- '<h2>合并游戏版本</h2><input type="search" id="groupQuery" placeholder="搜索游戏" value="'+esc(groupQuery)+'"><div class="prefBlock">'+candidates.map(([id,rows])=>'<button class="row groupChoice" data-group-choice="'+esc(id)+'" data-group-search="'+esc([identity.title(rows),...rows.map(r=>r.title+' '+r.platform)].join(' '))+'" aria-pressed="'+groupSelected.has(id)+'">'+art(rows.find(r=>r.cover)||rows[0])+'<div>'+esc(identity.title(rows))+'<small>'+esc([...new Set(rows.map(r=>r.platform))].join(' · '))+'</small></div><strong>'+(groupSelected.has(id)?'✓':'○')+'</strong></button>').join('')+'</div><button class="primary" id="mergeVersions" '+(groupSelected.size<2||groupSaving?'disabled':'')+'>合并所选版本 ('+groupSelected.size+')</button><p>仅支持带平台商品 ID 的版本；不同账号的累计时长仍独立显示。</p>'
+ '<h2>合并游戏版本</h2><input type="search" id="groupQuery" aria-label="搜索游戏" placeholder="搜索游戏" value="'+esc(groupQuery)+'"><div class="prefBlock">'+candidates.map(([id,rows])=>'<button class="row groupChoice" data-group-choice="'+esc(id)+'" data-group-search="'+esc([identity.title(rows),...rows.map(r=>r.title+' '+r.platform)].join(' '))+'" aria-pressed="'+groupSelected.has(id)+'">'+art(rows.find(r=>r.cover)||rows[0])+'<div>'+esc(identity.title(rows))+'<small>'+esc([...new Set(rows.map(r=>r.platform))].join(' · '))+'</small></div><strong>'+(groupSelected.has(id)?'✓':'○')+'</strong></button>').join('')+'</div><button class="primary" id="mergeVersions" '+(groupSelected.size<2||groupSaving?'disabled':'')+'>合并所选版本 ('+groupSelected.size+')</button><p>仅支持带平台商品 ID 的版本；不同账号的累计时长仍独立显示。</p>'
 }
 async function saveGameGroups(groups){
  if(groupSaving||busy||archiveImporting)return
@@ -781,6 +829,7 @@ function download(body,name){
 }
 document.onclick=e=>{
  let b=e.target.closest('button');if(!b)return
+ if(!canWriteArchive()){if(b.id==='reloadWriter')location.reload();if(b.id==='cancel')modal.close();return}
  if(archiveReadFailure){
   if(b.id==='exportCorruptArchive')exportCorrupt(archiveReadFailure.key)
   if(b.id==='retryCorruptArchive')location.reload()
@@ -867,8 +916,39 @@ editor.onsubmit=e=>{
  if(!x.title.trim()||!x.platform.trim()||!x.device.trim()||x.end<x.start||x.end>now()+300)return alert('检查名称、平台、设备及起止时间')
  change(x)
 }
-if(sessionStorage.steamAttempt&&localStorage.key){tab=3;profilePane='accounts'}
-draw();sync();refreshRecorder();setInterval(sync,20000);setInterval(refreshRecorder,15000);setInterval(paintRecorder,5000);window.ononline=()=>{sync();refreshRecorder()}
+function initializeApplication(){
+ initializeArchive()
+ if(sessionStorage.steamAttempt&&localStorage.key){tab=3;profilePane='accounts'}
+ draw();sync();refreshRecorder()
+ setInterval(sync,20000);setInterval(refreshRecorder,15000);setInterval(paintRecorder,5000)
+ window.ononline=()=>{sync();refreshRecorder()}
+}
+function startPlayLog(){
+ if(typeof navigator.locks?.request!=='function'){
+  writerMode='fallback';initializeApplication();return
+ }
+ writerScreen()
+ try{
+  navigator.locks.request('playlog-archive-writer-v1',{mode:'exclusive',ifAvailable:true},lock=>{
+   if(writerMode!=='waiting')return
+   if(!lock){pauseWriter();return}
+   writerMode='owned'
+   return new Promise(resolve=>{
+    writerRelease=resolve
+    try{initializeApplication()}catch{pauseWriter()}
+   })
+  }).catch(()=>pauseWriter())
+ }catch{pauseWriter()}
+}
+window.addEventListener('storage',e=>{
+ if(!canWriteArchive()||(e.storageArea&&e.storageArea!==localStorage))return
+ const key=e.key
+ // Preferences use independent keys and must not interrupt archive editing.
+ if(key===null||key==='key'||key==='playlogActiveArchive'||key==='playlogScoped'||
+    (key===writerRawKey&&e.newValue!==writerRaw))pauseWriter()
+})
+// Never let a document resumed from the back/forward cache act on stale state.
+window.addEventListener('pagehide',()=>pauseWriter(false))
 
 document.addEventListener('error',e=>{
  if(e.target instanceof HTMLImageElement){
@@ -935,7 +1015,7 @@ async function showAccounts(){
 }
 document.addEventListener('click',async event=>{
  const button=event.target.closest('[data-steam]')
- if(!button)return
+ if(!button||!canWriteArchive())return
  const path=button.dataset.steam
  if(path.endsWith('/unlink')&&!confirm('停止同步此账号？已导入的游戏和记录将保留。'))return
  button.disabled=true
@@ -953,7 +1033,7 @@ document.addEventListener('click',async event=>{
  }catch(e){alert(e.message);await showAccounts()}
  finally{button.disabled=false}
 })
-window.addEventListener('pageshow',()=>{if(tab===3){showAccounts();sync()}})
+window.addEventListener('pageshow',e=>{if(e.persisted&&!canWriteArchive()){location.reload();return}if(canWriteArchive()&&tab===3){showAccounts();sync()}})
 
 async function showAchievements(){
  const panel=$('#gameAchievements'),select=$('#achievementAccount'),host=$('#achievementEntries')
@@ -1004,7 +1084,7 @@ async function showDevices(){
 }
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button')
- if(!b)return
+ if(!b||!canWriteArchive())return
  if(b.id==='loadDevices')showDevices()
  if(b.id==='issueDevice'){
   const name=$('#deviceName')?.value.trim()
@@ -1026,3 +1106,5 @@ document.addEventListener('click',async e=>{
 })
 
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{})
+
+startPlayLog()

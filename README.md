@@ -292,3 +292,10 @@ iOS 与网页在「今天 → 游玩统计」切换近 7、30、90 个自然日�
 - 本机或云端缓存 JSON 无法解析、核心结构无效时暂停档案写入和同步，提供原文导出及重新读取；确认后先保留原始副本才重建该档案。重建不自动还原无法读取的未同步记录。不同恢复副本不覆盖，原文可在「我的 → 高级设置」再次导出。切换档案前先校验目标结构；不要清除浏览器站点数据。
 - PWA 缓存更新失败或短时挂起不影响成功的联网响应；离线仅查当前应用壳版本，不缓存私有 API、带授权、跨来源或带查询参数的请求。
 - 验证：新增 `web-timeout.test.js`、`web-recovery.test.js` 和 `web-sw.test.js`，111 项 Python、17 个 Node 脚本、纽约 DST 与 Web JS 语法检查及 Linux 进程冒烟通过。真实浏览器启动受 Chromium 缺失阻塞，未验证实际渲染和 PWA 安装；iOS、真实账号与多设备仍待实测。详细记录见 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。
+
+
+### 开发交接与多页面保护
+
+- 在支持 Web Locks 的浏览器中，同源 PlayLog 只允许持锁页面载入和修改档案；其他页面停止正常操作，可关闭原页面后重新读取。不支持锁的浏览器仅尽力检测陈旧快照与 storage 事件，并非原子并发保障。升级时请关闭旧版 PlayLog 页面，未保存草稿先自行保留，不要清除站点数据。
+- 本轮回归：111 Python / 18 Node（16 Web）、DST、JS 语法；多页测试为独立 VM 夹具，真实 Chromium/Safari 尚未验收。
+- 接手项目请查看 [AGENTS.md](AGENTS.md)、[AI_HANDOFF.md](AI_HANDOFF.md)、[NEXT_WORK_PLAN.md](NEXT_WORK_PLAN.md)、[UI_SPEC.md](UI_SPEC.md) 及 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。当前为审阅分支源码候选，不是发布版。

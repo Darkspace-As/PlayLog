@@ -7,7 +7,8 @@
 1. [AI_HANDOFF.md](AI_HANDOFF.md)：当前任务状态、接手步骤、验证命令与注意事项。
 2. [NEXT_WORK_PLAN.md](NEXT_WORK_PLAN.md)：用户批准的多维开发路线及候选范围。
 3. [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)：按时间记录已实施工作、测试和阻塞。
-4. [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)、[ROADMAP.md](ROADMAP.md)、[PLAN.md](PLAN.md)。
+4. [UI_SPEC.md](UI_SPEC.md)：界面语义、原型布局、组件与状态规范。
+5. [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)、[ROADMAP.md](ROADMAP.md)、[PLAN.md](PLAN.md)。
 
 ## 开发约定
 

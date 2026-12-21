@@ -207,3 +207,6 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 .appearanceOptions .row{margin-bottom:0;padding-inline:0;justify-content:space-between}
 @media(max-width:350px){.layoutChoices{gap:6px}.layoutChoice{padding:6px}.layoutMini{height:100px}.dashboardMetrics>div{padding:9px 5px}}
 @media(prefers-reduced-transparency:reduce){:root[data-layout] header,:root[data-layout] nav,:root[data-layout] .shopTabs.detailTabs{background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}}
+
+/* Shared keyboard focus: preserve a visible indicator in every layout. */
+:where(button,input,select,textarea,a,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
