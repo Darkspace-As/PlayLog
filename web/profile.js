@@ -1,6 +1,7 @@
 /* Profile settings, account and device views; no archive writes on render. */
 function profilePage(games,list){
  const back='<button class="backLink" data-profile-pane="home">‹ 我的</button>'
+ if(profilePane==='tools'||profilePane==='myWeek')return miniPage(list)
  if(profilePane==='backup')return backupPage()
  if(profilePane==='milestones')return back+'<h1>成就与里程碑</h1><div id="milestoneContent">'+milestonePanel(Object.values(state.data).filter(x=>!x.deleted))+'</div>'
  if(profilePane==='appearance')return back+'<h1>外观与主题</h1>'+appearancePanel()
@@ -19,7 +20,7 @@ function profilePage(games,list){
  const entry=(pane,label,caption)=>'<button data-profile-pane="'+pane+'"><div><strong>'+label+'</strong><small>'+caption+'</small></div><span aria-hidden="true">›</span></button>'
  return '<h1>我的</h1><div class="hero profileHero"><small>PlayLog 实际记录</small><b>'+fmt(total(list))+'</b><div class="profileCounts"><span><strong>'+games.size+'</strong><small>游戏</small></span><span><strong>'+list.length+'</strong><small>游玩记录</small></span><span><strong>'+platforms.length+'</strong><small>记录平台</small></span></div></div>'+profileSyncCard()+
  '<h2>档案与设备</h2><div class="prefBlock menuGroup profileMenu">'+entry('sync','连接与同步','本机档案与服务器连接')+entry('accounts','游戏账号','Steam 授权与其他平台导入')+entry('devices','设备与授权','记录器状态、设备连接码')+'</div>'+
- '<h2>游戏与偏好</h2><div class="prefBlock menuGroup profileMenu">'+entry('milestones','成就与里程碑','平台成就、通关与挑战')+'<button data-profile-watch><div><strong>收藏与降价提醒</strong><small>Steam 地区价格与发行变化</small></div><span aria-hidden="true">›</span></button>'+entry('appearance','外观与主题','布局、配色与显示模式')+'</div>'+
+ '<h2>游戏与偏好</h2><div class="prefBlock menuGroup profileMenu">'+entry('milestones','成就与里程碑','平台成就、通关与挑战')+'<button data-profile-watch><div><strong>收藏与降价提醒</strong><small>Steam 地区价格与发行变化</small></div><span aria-hidden="true">›</span></button>'+entry('tools','小程序','我的七天、权限与首页固定')+entry('appearance','外观与主题','布局、配色与显示模式')+'</div>'+
  '<h2>数据与维护</h2><div class="prefBlock menuGroup profileMenu">'+entry('backup','备份与导出','场次、个人档案及智能列表')+entry('advanced','高级设置','冲突、恢复与本机档案合并')+'</div>'+
  (platforms.length?'<h2>实际记录 · 各平台</h2><small>不同平台可能重叠，不应将各项直接相加。</small>'+platforms.map(p=>'<div class="row"><div>'+esc(p)+'</div>'+fmt(total(list.filter(x=>x.platform===p)))+'</div>').join(''):'')
 

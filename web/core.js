@@ -173,6 +173,7 @@ function pauseHistory(history,legacy=false){
  if(!canWriteArchive())return
  archiveMismatch=true;historyMismatch=history;legacyUnverified=legacy;recorderSnapshot=null;recorderKey='';paintRecorder()
  $('#sync').textContent=legacy?'旧版修改待确认 · 同步暂停':history?'服务器历史已回退或不同 · 同步暂停':'服务器档案已变化 · 请重新连接'
+ if(typeof miniPage==='function'&&(tab===0||(tab===3&&['tools','myWeek'].includes(profilePane)))){draw();return}
  if(tab===3&&profilePane==='advanced')draw();else {paintProfileSync();pauseProfileViews()}if(tab===5&&typeof paintShop==='function')paintShop()
 }
 async function failedGuard(response){

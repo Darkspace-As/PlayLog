@@ -20,8 +20,8 @@ class ShellTest(unittest.TestCase):
             self.assertEqual(json.loads(data)['display'],'standalone')
             self.assertIn('manifest.webmanifest',read('/')[1])
             html=read('/')[1]
-            self.assertEqual(sorted(html.index('src="/'+name+'.js?shell='+web_shell.SHELL_VERSION+'"') for name in ('core','sync','personal','profile','pages','app')),[html.index('src="/'+name+'.js?shell='+web_shell.SHELL_VERSION+'"') for name in ('core','sync','personal','profile','pages','app')])
-            for path in ('/theme.js','/sw.js','/app-icon.svg','/discover.js','/identity.js','/app.js','/core.js','/sync.js','/profile.js','/personal.js','/pages.js','/style.css','/icons.js','/stats.js'):
+            self.assertEqual(sorted(html.index('src="/'+name+'.js?shell='+web_shell.SHELL_VERSION+'"') for name in ('core','sync','personal','miniapps','profile','pages','app')),[html.index('src="/'+name+'.js?shell='+web_shell.SHELL_VERSION+'"') for name in ('core','sync','personal','miniapps','profile','pages','app')])
+            for path in ('/theme.js','/sw.js','/app-icon.svg','/discover.js','/identity.js','/app.js','/core.js','/sync.js','/miniapps.js','/profile.js','/personal.js','/pages.js','/style.css','/icons.js','/stats.js'):
                 self.assertTrue(read(path)[1].strip())
             worker_script=read('/sw.js')[1]
             self.assertIn("r.headers.has('Authorization')",worker_script)
@@ -30,7 +30,7 @@ class ShellTest(unittest.TestCase):
             self.assertIn('data-shell="'+web_shell.SHELL_VERSION+'"',html)
             for path in web_shell.VERSIONED:
                 self.assertEqual(read(path),read(path.split('?')[0]))
-            self.assertIsNone(web_shell.asset('/app.js?shell=v25'))
+            self.assertIsNone(web_shell.asset('/app.js?shell=v26'))
             self.assertEqual(json.loads(data)['icons'][0]['src'],'/app-icon.svg?shell='+web_shell.SHELL_VERSION)
             self.assertTrue(all(path in cached for path in re.findall(r'<script src="([^"]+)"',html)))
             self.assertIsNone(web_shell.asset('/../server.py'))

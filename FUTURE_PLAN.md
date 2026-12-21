@@ -1,6 +1,6 @@
 # PlayLog 游迹 · 下一阶段产品与工程规划
 
-> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。Web「今天 → 编辑首页」已接入 M1–M3，待浏览器实测。M0 仍独立，下一步 M4「我的 → 小程序」与只读授权，原验收门槛保留。
+> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。Web 已接入 M1–M4，含首页编辑和「我的 → 小程序 → 我的七天」。M0 独立，M5 本地清单安装待开发。浏览器与原发布门槛保留。
 
 2026-12-22 北京时间 · 提案 v3 · 研究基线 [21c9f00](https://github.com/Darkspace-As/PlayLog/commit/21c9f001538c6741878b18198ba249c8f99e1701) · [开源证据及取舍](OPEN_SOURCE_RESEARCH.md) · [当前验收记录](FINAL_HANDOFF.md)
 

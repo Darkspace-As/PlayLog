@@ -16,7 +16,7 @@
 | `pages.js` | 今天、游戏库、游戏详情、版本管理和共享场次行 | 渲染基于当前状态，不自行写入档案 |
 | `app.js` | 应用入口、当前档案状态、导航、表单、记录器状态、跨模块协调 | 仍有共享全局状态，未引入大型框架或 ESM；未来迁移逐步注入依赖 |
 
-经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → profile → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。当前壳 v26。HTML 标记与静态 URL 的精确 `?shell=v26` 代次、manifest 图标、应用入口守卫及 SW 清单统一。SW 先确认网络根页代次再预缓存完整资源，正常 waiting/activate；激活后缓存优先，不逐文件更新，缓存缺失可尝试网络但不得写回旧代次。API、授权头、其他查询及外域不进入缓存。无查询静态路径兼容旧客户端。所有静态资源改动必须在同一提交更新 web_shell.py、index.html、manifest、app.js、sw.js 的代次与测试；部署应停服务后整体替换，不混部署中间文件。v23 及更旧 worker 无法追溯改变其策略，必须关闭旧页联网升级，真实混合部署仍待验收。
+经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → miniapps → profile → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。当前壳 v27。HTML 标记与静态 URL 的精确 `?shell=v27` 代次、manifest 图标、应用入口守卫及 SW 清单统一。SW 先确认网络根页代次再预缓存完整资源，正常 waiting/activate；激活后缓存优先，不逐文件更新，缓存缺失可尝试网络但不得写回旧代次。API、授权头、其他查询及外域不进入缓存。无查询静态路径兼容旧客户端。所有静态资源改动必须在同一提交更新 web_shell.py、index.html、manifest、app.js、sw.js 的代次与测试；部署应停服务后整体替换，不混部署中间文件。v23 及更旧 worker 无法追溯改变其策略，必须关闭旧页联网升级，真实混合部署仍待验收。
 
 ## 服务端 / 桌面 / iOS
 
@@ -64,3 +64,9 @@
 ### Web 首页偏好
 
 web/pages.js 的 homeCatalog 限定内置 ID，todayPage 只渲染可见项，按需复用同一份 todaySummary。web/app.js 处理按钮、拖动、切档与 storage 事件。playlogLayout:today:local 或 playlogLayout:today:<archiveId> 保存 schema 1，格式见 COMPONENT_PLAN.md。无旧配置时直接显示默认顺序，首次保存才写入。当前页沿用档案写入者限制，写前比较原始字节，无 Web Locks 时仍存在比较与写入之间的竞争窗口。恢复旧壳可忽略新键，勿清除站点数据。
+
+### M4 内置小程序
+
+web/miniapps.js 在 profile、pages、app 前加载。builtin.myWeek 是宿主内置工具。playlogTool:builtin.myWeek:<archiveId 或 local> 仅保存 schema 1、enabled 与 grant，grant 为 null 或 week.minutes+week.activeDays@1。遇到陌生权限、损坏配置、未确认连接或历史不一致时暂停。保存失败时当前页停止提供数据并提示重试，重新加载可能恢复原权限。
+
+宿主在详情或可见首页卡片渲染前检查启用与授权。miniMetrics 从 todaySummary 取合并后的总秒数与活跃天数，只将两个数字传给 renderMini。没有额外 API 或统计值落盘。首页共用本次绘制的快照，跨日、切档、撤权、其他页面调整授权和同步暂停时刷新。布局与权限分键保存，重置首页不会撤销授权。经典脚本共享环境，仅供可信内置代码，外部清单安装尚未接入。

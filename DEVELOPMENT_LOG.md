@@ -183,3 +183,10 @@
 - 实现 web/pages.js 五项内置组件和惰性渲染，web/app.js 接入草稿控制、拖放和跨页面提示。单独保存当前档案布局，遇到冲突停止覆盖，配额失败保留草稿，未知版本只读，损坏可导出后重置。壳 v25 → v26，产品版本不变。
 - node web-widgets.test.js 及 python verify_source.py --integration 通过。114 项 Python 测试、26 个 Node 脚本、纽约 DST、JS 语法与回环 HTTP 同步、恢复和记录器集成通过。更新 README、接手说明及 M4 分解。
 - --browser 启动失败，/usr/bin/chromium 找不到 /usr/lib/chromium/chromium，退出 127。三宽六布局脚本已扩展，视觉、触摸、真实 PWA 升级与多端仍待验收。未发行，未合并 main。
+
+## 2026-12-22 · M4 内置小程序
+
+- 核对 PR #1 开放，分支 fix/web-storage-durability 基线 a257848，main ea6b48c。开始接入「我的七天」管理、授权、详情与首页固定，外部清单仍留在工作台。
+- M4.1–M4.3 完成 Web 代码。新增 web/miniapps.js，启用与只读授权分开，固定位置复用首页布局，授权按档案本机保存。合并重叠区间，渲染器仅接收总分钟和活跃日。历史暂停立即刷新旧视图，保存失败当前页暂停读取。壳 v26 → v27。
+- 新增 web-miniapps.test.js 并扩展浏览器流程。python verify_source.py --integration 通过 114 Python、27 Node、纽约 DST、语法及回环 HTTP。--browser 启动时找不到 /usr/lib/chromium/chromium，退出 127。未完成真实浏览器、触屏和 iOS 验收。
+- README、作者手册、架构、计划、验收与交接已更新。下一步 M5 本地 JSON 预览、安装、升级授权和卸载。产品版本不变，未合并 main 或发行。

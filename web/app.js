@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s),main=$('main'),editor=$('#editor'),modal=$('dialog')
-if((document.currentScript&&(typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v26'||!document.currentScript.src.endsWith('/app.js?shell=v26')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
+if((document.currentScript&&(typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v27'||!document.currentScript.src.endsWith('/app.js?shell=v27')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
 const tabs=['今天','游戏库','足迹','我的','游玩统计','发现']
 let homeDraft=null,homeDrag=null
 let activeArchive=''
@@ -232,6 +232,7 @@ document.onclick=e=>{
   if(b.id==='resetCorruptArchive')recoverCorruptArchive()
   return
  }
+ if(b.dataset.mini){handleMini(b.dataset.mini);return}
  if(b.dataset.widget){editHome(b.dataset.widget,b.dataset.card);return}
  if(homeDraft&&b.dataset.tab!==undefined){
   if(!confirm('放弃未保存的首页布局？'))return
@@ -337,6 +338,15 @@ function initializeApplication(){
  initializeArchive()
  if(sessionStorage.steamAttempt&&localStorage.key){tab=3;profilePane='accounts'}
  draw();sync();refreshRecorder()
+ let shownDay=new Date().toDateString()
+ function checkCalendar(){
+  const date=new Date().toDateString()
+  if(date===shownDay||document.hidden)return
+  shownDay=date
+  if(canWriteArchive()&&!archiveReadFailure&&(tab===0||(tab===3&&profilePane==='myWeek')))draw()
+ }
+ document.addEventListener('visibilitychange',checkCalendar)
+ setInterval(checkCalendar,60000)
  setInterval(sync,20000);setInterval(refreshRecorder,15000);setInterval(paintRecorder,5000)
  window.ononline=()=>{sync();refreshRecorder()}
 }
@@ -380,6 +390,8 @@ document.addEventListener('drop',e=>{
 window.addEventListener('storage',e=>{
  if(!canWriteArchive()||(e.storageArea&&e.storageArea!==localStorage))return
  const key=e.key
+ if(typeof miniKey==='function'&&!archiveReadFailure&&
+    ((key===miniKey()&&tab===0)||((key===miniKey()||key===homeKey())&&tab===3&&['tools','myWeek'].includes(profilePane))))draw()
  if(typeof homeKey==='function'&&key===homeKey()&&tab===0&&!archiveReadFailure){
   if(homeDraft)homeDraft.notice='布局已在其他页面变更，请取消后重新编辑。'
   draw()
