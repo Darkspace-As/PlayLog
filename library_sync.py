@@ -49,6 +49,17 @@ def upload(items,base,key):
         with urlopen(req,timeout=30) as response: count+=json.load(response)['changed']
     return count
 
+def upload_snapshot(games,alias,source,base,key):
+    """Send one complete confirmed catalog; no partial batch success."""
+    base=base.rstrip('/')
+    u=urlsplit(base)
+    if not u.hostname or (u.scheme!='https' and not (u.scheme=='http' and u.hostname in ('localhost','127.0.0.1'))):
+        raise ValueError('请使用 HTTPS 或本机地址')
+    clean=[{k:g[k] for k in ('platform','title','appId','cover') if k in g} for g in games]
+    body=json.dumps(dict(source=source,account=alias,games=clean),ensure_ascii=False).encode()
+    req=Request(base+'/library/snapshot',body,{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+    with urlopen(req,timeout=60) as response:return json.load(response)
+
 def window():
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox

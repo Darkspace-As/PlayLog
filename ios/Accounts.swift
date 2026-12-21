@@ -15,6 +15,7 @@ struct StoreBrowser: UIViewRepresentable {
 
 struct LoginSheet: View {
     let store: String
+    let initialAlias: String
     let base: URL?
     let key: String
     @Environment(\.dismiss) private var dismiss
@@ -71,17 +72,18 @@ struct LoginSheet: View {
                 dismiss()
                 return
             }
-            for i in stride(from:0,to:batch.count,by:100) {
-                var req = URLRequest(url:base.appending(path:"library"))
-                req.httpMethod = "POST"
-                req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
-                req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-                req.httpBody = try JSONSerialization.data(withJSONObject:Array(batch[i..<min(batch.count,i+100)]))
-                let (_,response) = try await URLSession.shared.data(for:req)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            var req = URLRequest(url:base.appending(path:"library/snapshot"),timeoutInterval:60)
+            req.httpMethod = "POST"
+            req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+            req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            let games = items.filter { selected.contains($0.id) }.map {
+                ["title":$0.title,"appId":$0.appId,"cover":$0.cover,"platform":store]
             }
+            req.httpBody = try JSONSerialization.data(withJSONObject:["source":"web-login","account":account,"games":games])
+            let (_,response) = try await URLSession.shared.data(for:req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             dismiss()
-        } catch { self.error = base == nil ? "本机保存失败，请稍后重试。" : "同步未完成，已保存的游戏会保留。" }
+        } catch { self.error = base == nil ? "本机保存失败，请稍后重试。" : "未确认同步结果。可安全重试，原有游戏及记录不会被清空。" }
     }
 
     var body: some View {
@@ -98,7 +100,8 @@ struct LoginSheet: View {
                 } else {
                     List {
                         Section {
-                            DisclosureGroup("多账号选项") { TextField("账号别名",text:$alias) }
+                            TextField("档案名称",text:$alias)
+                            Text("切换平台账号时，请使用不同档案名称。").font(.caption).foregroundStyle(.secondary)
                             Button(selected.isEmpty ? "全选" : "取消全选") {
                                 selected = selected.isEmpty ? Set(items.map(\.id)) : []
                             }
@@ -130,6 +133,7 @@ struct LoginSheet: View {
                 }
             }
             .onAppear {
+                alias = initialAlias
                 let path = store == "Epic" ? "https://accounts.epicgames.com/account/transactions/purchases" : "https://www.gog.com/account"
                 browser.load(URLRequest(url:URL(string:path)!))
             }
@@ -143,8 +147,49 @@ struct SteamLink: Decodable, Identifiable {
     var id: String { uid }
 }
 
+struct ImportedLibrary: Decodable, Identifiable {
+    let platform, account, source: String
+    let synced, games: Int
+    var id: [String] { [platform,account,source] }
+}
+
 struct Accounts: View {
     @State private var links = [SteamLink]()
+    @State private var imported = [ImportedLibrary]()
+    @State private var importError = false
+    @State private var loginAlias = "主账号"
+
+    @MainActor func fetchImports() async {
+        guard let base else { imported = []; importError = false; return }
+        var request = URLRequest(url:base.appending(path:"library/sources"))
+        request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        do {
+            let (data,response) = try await URLSession.shared.data(for:request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            imported = try JSONDecoder().decode([ImportedLibrary].self,from:data)
+            importError = false
+        } catch { importError = true }
+    }
+
+    @ViewBuilder func importedRow(_ item: ImportedLibrary) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Text(item.platform).font(.headline)
+                Spacer()
+                if item.source == "web-login" {
+                    Button("重新登录") { loginAlias = item.account; store = item.platform; show = true }
+                        .font(.subheadline).buttonStyle(.borderless)
+                }
+            }
+            Text(item.account).font(.subheadline)
+            Text("\(item.games) 个条目 · "+(item.source == "heroic" ? "电脑游戏库" : "网页登录读取"))
+                .font(.caption).foregroundStyle(.secondary)
+            Text("上次导入 "+Date(timeIntervalSince1970:Double(item.synced)).formatted())
+                .font(.caption).foregroundStyle(.secondary)
+            Text(item.source == "heroic" ? "在电脑端更新 · 非持续授权" : "需重新登录更新 · 非持续授权")
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical,4)
+    }
     @State private var removal: SteamLink?
     @State private var syncing = Set<String>()
 
@@ -266,11 +311,17 @@ struct Accounts: View {
             if !links.isEmpty {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
             }
+            if !imported.isEmpty || importError {
+                Section("已导入的游戏库") {
+                    ForEach(imported) { item in importedRow(item) }
+                    if importError { Text("暂未确认最新导入状态，请下拉刷新。").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
             Section("选择平台") {
                 ForEach(base == nil ? ["Epic","GOG"] : ["Steam","Epic","GOG"],id:\.self) { name in
                     Button {
                         if name == "Steam" { Task { await steam() } }
-                        else { store = name; show = true }
+                        else { loginAlias = "主账号"; store = name; show = true }
                     } label: {
                         HStack(spacing:14) {
                             Text(String(name.prefix(1))).font(.title2.bold()).foregroundStyle(.white)
@@ -297,16 +348,16 @@ struct Accounts: View {
                 Text("Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。只保存勾选的条目。")
             }
         }.navigationTitle("游戏账号").toolbar(.hidden,for:.tabBar)
-        .task { await fetchLinks() }
-        .refreshable { await fetchLinks(); await reload() }
+        .task { await fetchLinks(); await fetchImports() }
+        .refreshable { await fetchLinks(); await fetchImports(); await reload() }
         .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in
             Button("解绑",role:.destructive) { Task { await manage(item,"unlink") } }
             Button("取消",role:.cancel) {}
         } message: { item in
             Text("停止同步 "+item.uid+"，保留所有已导入游戏和游玩记录。")
         }
-        .sheet(isPresented:$show,onDismiss:{ Task { await reload() } }) {
-            LoginSheet(store:store,base:base,key:key)
+        .sheet(isPresented:$show,onDismiss:{ Task { await reload(); await fetchImports() } }) {
+            LoginSheet(store:store,initialAlias:loginAlias,base:base,key:key)
         }
         .task(id:attempt) {
             while !attempt.isEmpty && !Task.isCancelled {

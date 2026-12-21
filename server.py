@@ -20,6 +20,9 @@ with sqlite3.connect(DB) as db:
         uid TEXT PRIMARY KEY, generation TEXT, synced INTEGER, attempted INTEGER,
         games INTEGER, failed INTEGER, automatic INTEGER DEFAULT 1)""")
     db.execute("CREATE INDEX IF NOT EXISTS history ON events(id,seq)")
+    db.execute("""CREATE TABLE IF NOT EXISTS library_sources(
+        platform TEXT, account TEXT, source TEXT, synced INTEGER, games INTEGER,
+        PRIMARY KEY(platform,account,source))""")
     db.execute("""CREATE TABLE IF NOT EXISTS achievement_cache(
         uid TEXT, appid TEXT, generation TEXT, stamp INTEGER, body TEXT,
         PRIMARY KEY(uid,appid))""")
@@ -56,11 +59,60 @@ def write_games(c,items):
             prior=json.loads(row[0])
             if prior.get('kind')!='library': raise ValueError()
             if prior.get('deleted'): continue
+            # A metadata-only source must not erase an existing cover or playtime.
+            if not item.get('cover') and prior.get('cover'):
+                item['cover']=prior['cover']
             item={**prior,**item}
             if item==prior: continue
         c.execute('insert into events(id,body) values(?,?)',(item['id'],json.dumps(item)))
         changed+=1
     return changed
+
+def library_snapshot(payload):
+    """Commit a confirmed, non-empty metadata snapshot and its receipt together.
+    Neither a browser read nor Heroic's cache proves account identity or ownership.
+    The alias is user-selected; missing games do not remove previous records.
+    """
+    from library_sync import records
+    if not isinstance(payload,dict): raise ValueError()
+    source=payload['source']
+    account=payload['account']
+    raw=payload['games']
+    if source not in ('web-login','heroic'): raise ValueError()
+    if not isinstance(account,str) or not account.strip() or len(account)>120: raise ValueError()
+    account=account.strip()
+    if not isinstance(raw,list) or not 0<len(raw)<=10000: raise ValueError()
+    allowed={'Epic','GOG'} if source=='web-login' else {'Epic','GOG','Amazon Games'}
+    clean=[]
+    for g in raw:
+        if not isinstance(g,dict): raise ValueError()
+        platform,title,app=g['platform'],g['title'],g['appId']
+        cover=g.get('cover','')
+        if platform not in allowed or not isinstance(title,str) or not title.strip() or len(title)>300: raise ValueError()
+        if not isinstance(app,str) or not app.strip() or len(app)>256: raise ValueError()
+        if not isinstance(cover,str) or len(cover)>2000 or (cover and not cover.startswith('https://')): raise ValueError()
+        # Only publish metadata; ignore tokens, paths, minutes and per-row account overrides.
+        clean.append(dict(platform=platform,title=title,appId=app,cover=cover))
+    batch=records(clean,account)
+    counts={}
+    for item in batch: counts[item['platform']]=counts.get(item['platform'],0)+1
+    if source=='web-login' and len(counts)!=1: raise ValueError()
+    stamp=int(time.time())
+    with sqlite3.connect(DB,timeout=15) as c:
+        c.execute('BEGIN IMMEDIATE')
+        changed=write_games(c,batch)
+        for platform,count in counts.items():
+            c.execute("""insert into library_sources values(?,?,?,?,?)
+                         on conflict(platform,account,source) do update set
+                         synced=excluded.synced,games=excluded.games""",
+                      (platform,account,source,stamp,count))
+    return dict(changed=changed,games=len(batch),synced=stamp)
+
+def library_sources():
+    with sqlite3.connect(DB) as c:
+        c.row_factory=sqlite3.Row
+        return [dict(r) for r in c.execute(
+            'select platform,account,source,synced,games from library_sources order by platform,account,synced desc,source')]
 
 refresh_lock = threading.Lock()
 
@@ -263,6 +315,7 @@ class API(BaseHTTPRequestHandler):
         if self.path=='/presence': return self.reply(200,presence.listing(DB))
         if self.path=='/game-groups': return self.reply(200,game_groups.get(DB))
         if self.path=='/steam/accounts': return self.reply(200,accounts())
+        if self.path=='/library/sources': return self.reply(200,library_sources())
         achievement=re.fullmatch(r'/steam/([0-9]{17})/achievements/([1-9][0-9]{0,9})',self.path)
         if achievement and int(achievement[2])<=4294967295:
             status,result=achievement_snapshot(*achievement.groups())
@@ -322,6 +375,13 @@ class API(BaseHTTPRequestHandler):
                 url=steam_login.begin(check,principal)
                 return self.reply(200,dict(url=url,attempt=steam_login.token_from_url(url)))
             except ValueError: return self.reply(503,dict(error='Steam configuration required'))
+        if self.path=='/library/snapshot':
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=8000000: raise ValueError()
+                return self.reply(200,library_snapshot(json.loads(self.rfile.read(n))))
+            except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):
+                return self.reply(400,{})
         if self.path not in ('/events','/library'): return self.reply(404,{})
         try:
             n=int(self.headers['Content-Length'])

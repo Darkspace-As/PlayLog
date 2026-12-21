@@ -81,7 +81,7 @@ ttk.Button(options,text='完成',command=settings.withdraw).pack()
 ttk.Label(options,text='留空时仅记录到本机。连接设置仅本次有效。').pack()
 def platform_accounts():
     from heroic_library import catalog
-    from library_sync import records,upload
+    from library_sync import records,upload_snapshot
     win=tk.Toplevel(root);win.title('游戏账号 · Heroic')
     win.geometry('500x440')
     box=ttk.Frame(win,padding=18);box.pack(fill='both',expand=True)
@@ -121,8 +121,8 @@ def platform_accounts():
         def worker():
             try:
                 if host:
-                    changed=upload(batch,host,secret)
-                    outcome.put(f'已同步 {len(batch)} 款游戏，本次更新 {changed} 款。')
+                    receipt=upload_snapshot(batch,label,'heroic',host,secret)
+                    outcome.put(f'已同步 {receipt["games"]} 款游戏，本次更新 {receipt["changed"]} 款。')
                 else:
                     target=Path('local-library.json')
                     existing=json.loads(target.read_text(encoding='utf-8')) if target.exists() else []

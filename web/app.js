@@ -106,7 +106,7 @@ function rows(list){
 function profilePage(games,list){
  const back='<button class="backLink" data-profile-pane="home">‹ 我的</button>'
  if(profilePane==='appearance')return back+'<h1>外观与主题</h1>'+appearancePanel()
- if(profilePane==='accounts')return back+'<h1>游戏账号</h1>'+(localStorage.key?'<div id="steamLinks"></div><button class="primary" data-steam="start">登录 Steam</button>':'<p>连接个人服务器后可登录 Steam。</p><button data-profile-pane="advanced">连接个人服务器 ›</button>')+'<div class="prefBlock"><h2>其他平台</h2><p>Epic、GOG 通过 iPhone 登录页面读取或通过桌面 Heroic 游戏库同步，Amazon Games 通过桌面游戏库同步。网页版当前只开放 Steam 直接登录。</p></div>'
+ if(profilePane==='accounts')return back+'<h1>游戏账号</h1>'+(localStorage.key?'<div id="steamLinks"></div><button class="primary" data-steam="start">登录 Steam</button>':'<p>连接个人服务器后可登录 Steam。</p><button data-profile-pane="advanced">连接个人服务器 ›</button>')+'<div class="prefBlock"><h2>其他平台</h2><div id="librarySources"></div><p>Epic、GOG 通过 iPhone 登录页面读取或通过桌面 Heroic 游戏库同步，Amazon Games 通过桌面游戏库同步。网页版当前只开放 Steam 直接登录。</p></div>'
  if(profilePane==='advanced')return back+'<h1>高级设置</h1><div class="prefBlock"><h2>个人服务器</h2><input id="key" type="password" placeholder="输入同步密钥"><button id="connect">连接并同步本机记录</button> <button id="stop">断开</button><p>待上传 '+Object.keys(state.queue).length+' 条。断开后保留本机档案。</p></div>'+
  (localStorage.key?'<div class="prefBlock"><h2>设备授权</h2><div id="deviceAccess"></div><button id="loadDevices">管理设备授权</button></div>':'')+
  (Object.keys(state.conflicts||{}).length?'<div class="prefBlock"><h2>待处理同步记录</h2>'+Object.entries(state.conflicts).map(([id,code])=>'<div class="row"><div>'+esc(state.queue[id]?.title||'记录')+'<small>'+ (code===409?'其他设备已修改':'记录格式需要修正')+'</small></div>'+(code===409&&!state.queue[id]?.deleted?'<button data-copy-pending="'+esc(id)+'">另存副本</button>':'')+'<button data-discard-pending="'+esc(id)+'">放弃修改</button></div>').join('')+'</div>':'')+'<div class="prefBlock"><h2>数据导出</h2><button id="json">JSON 档案</button> <button id="csv">CSV 表格</button></div>'
@@ -299,7 +299,19 @@ async function steamAPI(path,method='GET'){
  if(!response.ok)throw Error(response.status===503?'服务器尚未配置 Steam 登录':'操作失败，请检查连接或游戏隐私设置')
  return response.json()
 }
+async function showLibrarySources(){
+ const host=$('#librarySources'),key=localStorage.key
+ if(!host||!key)return
+ try{
+  const response=await fetch('/library/sources',{headers:{Authorization:'Bearer '+key}})
+  if(!response.ok)throw Error()
+  const sources=await response.json()
+  if(key!==localStorage.key||host!==$('#librarySources'))return
+  host.innerHTML=sources.map(a=>'<div class="steamAccount"><strong>'+esc(a.platform)+' · '+esc(a.account)+'</strong><p>'+Number(a.games)+' 个条目 · '+(a.source==='heroic'?'电脑游戏库':'网页登录读取')+'<br>上次导入 '+esc(local(a.synced).replace('T',' '))+'<br>非持续授权 · '+(a.source==='heroic'?'在电脑端更新':'在 iPhone 重新登录更新')+'</p></div>').join('')
+ }catch{if(key===localStorage.key&&host===$('#librarySources'))host.textContent='暂未确认最新导入状态，可刷新重试。'}
+}
 async function showAccounts(){
+ showLibrarySources()
  const host=$('#steamLinks')
  if(!host||!localStorage.key)return
  try{
