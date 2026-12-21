@@ -210,3 +210,21 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 
 /* Shared keyboard focus: preserve a visible indicator in every layout. */
 :where(button,input,select,textarea,a,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* R2: Today and library. Reuse theme tokens across six layouts. */
+.pageHeading,.sectionHeading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.pageHeading{margin:17px 0 14px}.pageHeading h1{margin:0}
+.pageHeading>small{white-space:nowrap;font-variant-numeric:tabular-nums}
+.pageHeading button,.sectionHeading button,.libraryActions button{min-height:44px;font-size:13px;background:transparent;color:var(--accent);padding:8px 10px}
+.sectionHeading{margin:20px 0 8px}.sectionHeading h2{margin:0}
+.todayLead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 12px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--shape,16px);background:var(--card)}
+.todayLead strong{font-size:clamp(20px,5vw,28px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.todayBars>span{min-width:0}.todayBars .barZero{opacity:.35}.todayBarLabel{font-weight:750}
+.weekEmpty{color:inherit;margin:0;font-size:13px}
+.homeLinks,.actionRow{display:flex;flex-wrap:wrap;gap:8px}.homeLinks{margin-top:20px}.homeLinks button{flex:1;min-width:120px;min-height:44px;background:var(--card);border:1px solid var(--line);font-size:14px}
+.pageEmpty{padding:24px 16px}.pageEmpty h2{margin:0 0 10px}.pageEmpty p{margin:0 0 16px}.pageEmpty button{min-height:44px}
+.librarySearch{display:flex;align-items:center;gap:8px;margin-bottom:10px}.librarySearch input{flex:1;min-width:0;margin:0;border:1px solid var(--line);min-height:44px}.librarySearch button{min-height:44px;font-size:13px}
+.shelfFilterGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.shelfFilterGrid select{width:100%;min-width:0;min-height:44px;max-width:100%}
+.libraryActions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:4px 0 12px}.libraryActions small{margin-right:auto;font-variant-numeric:tabular-nums}.libraryActions button{padding-inline:8px}
+#shelfNoResults[hidden],#clearShelfSearch[hidden],#shelfResults [hidden]{display:none!important}
+@media(max-width:350px){.pageHeading{gap:8px}.todayLead{padding:12px}.libraryActions button{padding-inline:5px}.pageEmpty{padding:18px 14px}}

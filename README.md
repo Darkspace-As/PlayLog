@@ -299,3 +299,10 @@ iOS 与网页在「今天 → 游玩统计」切换近 7、30、90 个自然日�
 - 在支持 Web Locks 的浏览器中，同源 PlayLog 只允许持锁页面载入和修改档案；其他页面停止正常操作，可关闭原页面后重新读取。不支持锁的浏览器仅尽力检测陈旧快照与 storage 事件，并非原子并发保障。升级时请关闭旧版 PlayLog 页面，未保存草稿先自行保留，不要清除站点数据。
 - 本轮回归：111 Python / 18 Node（16 Web）、DST、JS 语法；多页测试为独立 VM 夹具，真实 Chromium/Safari 尚未验收。
 - 接手项目请查看 [AGENTS.md](AGENTS.md)、[AI_HANDOFF.md](AI_HANDOFF.md)、[NEXT_WORK_PLAN.md](NEXT_WORK_PLAN.md)、[UI_SPEC.md](UI_SPEC.md) 及 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。当前为审阅分支源码候选，不是发布版。
+
+
+### 0.4 源码候选：今天与游戏库一级页面
+
+- 今天区分实际场次与仅导入游戏，日期/今日和七天统计、记录器、最近记录各有清晰位置；空态可直接添加记录，保留统计、年度报告。
+- 游戏库搜索前置、四种筛选与排序、可见结果计数、清除搜索/筛选、空库与无匹配分别提示。清除不修改档案或排序/布局偏好。
+- 当前源码回归 111 Python / 19 Node（17 Web）、DST、JS 语法通过。扩展浏览器冒烟脚本但 Chromium 启动仍缺二进制，视觉、多页面真浏览器、PWA/iOS 未验收。详见 [AI_HANDOFF.md](AI_HANDOFF.md)。

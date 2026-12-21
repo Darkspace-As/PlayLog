@@ -9,6 +9,15 @@ function total(rows,a=0,b=Infinity){
  }
  return sum
 }
+// Calendar days, not fixed 86400-second buckets (DST and midnight aware).
+function todaySummary(rows,anchor=new Date()){
+ const d=new Date(anchor);d.setHours(0,0,0,0);d.setDate(d.getDate()-6)
+ const days=Array.from({length:7},()=>{
+  const day=new Date(d),a=+d/1000;d.setDate(d.getDate()+1)
+  return {day,seconds:total(rows,a,+d/1000)}
+ })
+ return {days,today:days[6].seconds,seconds:days.reduce((sum,day)=>sum+day.seconds,0),active:days.filter(day=>day.seconds>0).length}
+}
 function report(rows,year,month,identityRows=rows){
  const start=new Date(year,month??0,1)
  const stop=month==null?new Date(year+1,0,1):new Date(year,month+1,1)

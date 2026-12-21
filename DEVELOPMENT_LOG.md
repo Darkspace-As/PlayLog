@@ -84,3 +84,18 @@
 - R2 新增 [UI_SPEC.md](UI_SPEC.md)，包括五页结构与一二级导航、今天/游戏库线框、设计 token、保留 6 布局 8 配色、状态与可访问性验收；首批 Web 同步 live region、导航和搜索可访问名称及键盘焦点样式。未重做五页、未执行真实视觉验收。
 - 本轮全量源码回归：111 Python、18 Node 脚本（16 Web）、纽约 DST、Web JS 语法通过；Node 多页面与 PWA 为 VM 测试。历史 Linux 进程冒烟已通过，本轮未重做。Chromium、iOS、账号、多设备未完成实测。
 - 下轮：见 AI_HANDOFF.md 中的具体顺序，先补 R1 真浏览器验证准备，再按 UI_SPEC 逐步实现今天/游戏库，之后小步抽核心边界。PR #1 继续审阅，未改变 main、未构建、未发行。
+
+
+### 2026-12-22 00:36 CST — R2 继续，基线确认
+
+- 用户要求继续。核对 PR #1 起始 HEAD 为 ae5f150；83 个本地已取得的 Web、Python、测试和文档文件 blob SHA 与远端一致。读取 AGENTS.md、AI_HANDOFF.md 与 UI_SPEC.md，按计划先做今天和游戏库的主界面。
+- 系统 Chromium 启动器存在，但 /usr/lib/chromium/chromium 及 Playwright 缓存浏览器不存在。继续源码和夹具工作，不以模拟结果当实际渲染。
+
+### 2026-12-22 00:38 CST — 今天 / 游戏库一级页面
+
+- web/stats.js 抽出 todaySummary：按本地自然日和区间并集统计今日、近七天及活跃日；stats.test.js 增加跨午夜、DST 和仅入库排除断言。
+- web/app.js 的 todayPage 整理标题及日期、独立今日/近七天指标、电脑记录器、最近游玩与全部足迹，保留统计/年度报告入口；区分无游玩记录、只有导入库、已有记录但近七天无游玩。空状态的新增按钮复用原编辑器，打开不写档案。记录器显示等待、无设备、失败等真实状态。
+- 游戏库搜索提前，平台/排序/进度/收藏夹布局收拢；实时可见数量、空库与无匹配提示、清除搜索/全部筛选。清除筛选不改排序或封面墙偏好、不会改档案；保持组、平台时长及记录时长原语义。CSS 显式处理 hidden，避免列表显示规则覆盖隐藏，补响应式按钮与主题 token。没有新静态资源，server.py 白名单和 index.html 加载顺序保持；sw.js 壳版本 v20，已有测试同步更新。
+- 新增 web-home-library.test.js 夹具覆盖上述分支、输入和搜索按钮、筛选复位、跳转、统计标签、HTML 转义和档案不变。全量本地：111 Python、19 Node（17 Web）、纽约 DST、Web JS 语法均通过。
+- 扩展 web-theme-browser.smoke.js：三宽度/六布局、真实可见搜索结果与清除筛选、空态录入及真实两页 Web Locks 接管；限制仅回环地址、隔离 context 并阻止外网请求、禁用 Service Worker。重试时浏览器启动阶段退出 127（/usr/lib/chromium/chromium: not found），未得到渲染、多页真实或焦点证据；离线 PWA、BFCache、混合版本仍待实测。
+- 更新 UI_SPEC、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一步真实浏览器条件、游戏详情、发现/足迹/我的分批精修，R3 小步模块化。没有改版本、主分支、数据库、真实账号；未执行 iOS Build/Release。
