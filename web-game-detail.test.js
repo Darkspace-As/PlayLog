@@ -8,7 +8,7 @@ const env={document:{querySelector:s=>({main,nav,'#editor':{},'#sync':syncLabel,
 vm.createContext(env)
 const run=code=>vm.runInContext(code,env)
 run("function playlogIcon(){return ''}")
-for(const script of ['identity','stats','app'])run(fs.readFileSync('web/'+script+'.js','utf8'))
+for(const script of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+script+'.js','utf8'))
 const old=new Date();old.setDate(old.getDate()-2);old.setHours(12,34,56,0)
 const completed=old.getTime()/1000
 run(`localStorage.key='fixture';activeArchive='a'.repeat(32);state.proof=zeroProof()

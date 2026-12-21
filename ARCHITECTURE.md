@@ -1,0 +1,58 @@
+# PlayLog 0.4 · 架构与数据契约
+
+2026-12-22（北京时间）。这是当前源码契约，不是未来功能承诺。用户数据、凭据、真实 SQLite 库不进入 Git。
+
+## Web 模块与加载顺序
+
+| 文件 | 当前职责 | 约束 |
+|---|---|---|
+| `theme.js / icons.js / style.css` | 设备本地外观、原创导航图标、响应式主题 | 6 布局、8 配色；不改档案 |
+| `identity.js / stats.js` | 商品及作品身份、自然日区间、报告与足迹筛选 | 实际场次的时间区间并集，平台累计独立 |
+| `discover.js` | Steam 商店、收藏、提醒、区域与请求代次 | 独立视图作用域；未知价格不等于免费 |
+| `core.js` | 共享格式化、有效性检查、历史证明及 API deadline、档案读写、迁移、恢复、多页面写入保护 | `commitState(next)` 先持久化再更新内存；新请求/响应分别核对档案与连接代次 |
+| `sync.js` | 事件分页、待传回执、独立缓存刷新 | 所有写入使用 core；确认响应中提交的字段、revision 与历史校验后才删队列 |
+| `personal.js` | 个人档案、挑战、年度报告、里程碑、智能列表、个人备份 | 个人档案以商品/规范化名称为粒度，不按合并作品或账号；导入只新增 |
+| `profile.js` | 我的、连接/同步、账号、设备、备份与维护页面；授权请求 | 设备码仅显示一次；同一档案及界面仍可见才展示响应 |
+| `pages.js` | 今天、游戏库、游戏详情、版本管理和共享场次行 | 渲染基于当前状态，不自行写入档案 |
+| `app.js` | 应用入口、当前档案状态、导航、表单、记录器状态、跨模块协调 | 仍有共享全局状态，未引入大型框架或 ESM；未来迁移逐步注入依赖 |
+
+经典静态脚本顺序由 `web/index.html` 定义：theme → icons → identity → stats → discover → core → sync → personal → profile → pages → app。模块通过经典脚本共享名称，**不是**可以随意独立运行的 npm 模块。应用入口缺关键依赖时停止初始化；页面默认禁用新增操作，提示联网重新读取，避免破坏档案。旧缓存与新资源混合的完整浏览器实测仍需完成。改动静态资源必须一起更新 `web_shell.py`、`web/index.html`、`web/sw.js` 和测试；当前壳缓存 v23。
+
+## 服务端 / 桌面 / iOS
+
+- `server.py`：HTTP 路由、授权、SQLite 事务与任务调度。独立服务：archive_history、device_access、presence、game_groups、player_journal、store_catalog、watchlist、market_monitor、steam_login、steam_achievements、game_metadata。
+- `journal_schema.py`：事件业务字段白名单、验证与桌面回执匹配，服务端与记录器共用；`web_shell.py`：精确匹配的公开静态文件白名单。Compose 部署和桌面完整目录升级均需这两个新模块。
+- `tracker.py`：游戏安装/进程识别、采样/场次；`tracker_store.py`：本地 SQLite 队列、档案绑定、校验与补传；`desktop.pyw`：桌面界面、配置和交互。停录后仍可补传，不转移档案归属。
+- iOS 已有独立 Appearance、Archive、PendingWrites 与各 Feature Swift 源码；本环境未完整检出 Swift 文件，不作未经 Xcode 验证的重构。三端按契约实现，不承诺已逐像素一致。
+
+## HTTP 关键接口
+
+| 接口 | 方法/用途 | 成功与失败约定 |
+|---|---|---|
+| `/archive/info` | GET 确认档案身份 | 32 位十六进制 ID；不能用服务器 URL/密钥猜测旧缓存归属 |
+| `/events?after=...` | GET 增量事件 | 顺序、正 revision；分页最多 500；响应附游标及校验点 |
+| `/events` | POST 手动/实际记录 | 提交业务字段与原 revision；200 回执含同一场次已确认 revision 和证明；409 冲突、400 格式错误保留待传 |
+| `/archive/import` | POST 本机档案增量合并 | 可重试；不覆盖现有服务器版本，用户先确认 |
+| `/library/snapshot` | POST Epic/GOG 网页读取、Heroic 桥接 | 非空、用户确认的元数据，缺失游戏不清除旧库；不等于持续账号授权 |
+| `/game-groups` | GET/POST 同作多版本合并 | 独立乐观 revision，不合并/重写原始场次或账号数据 |
+| `/personal/profiles`, `/personal/shelves` | GET/POST 个人档案与智能列表 | 独立 revision；冲突不覆盖；资料非平台累计 |
+| `/personal/bundle`, `/personal/import` | GET/POST 便携个人档案 | format=playlog-personal, version=1；按身份/列表名称与 ID 增量导入，回执 added + retained 等于输入数 |
+| `/steam/start`, `/steam/status?attempt=...`, `/steam/accounts` | POST 登录发起；GET 限时结果/账号列表 | 官方 Steam 页面，服务器核验回调、档案与授权；失败保留已导入记录 |
+| `/steam/activity`, `/steam/{uid}/achievements/{appid}` | GET 平台累计/近两周/最后游玩及成就 | 数据来自对应账号与商品，缺失为未知，不虚构 |
+| `/store/*`, `/watch/*` | GET 同源公开商店数据与追踪；POST 收藏/已读 | 地区价格、评测/在线人数独立；受缓存/限流/缺失影响；追踪历史仅 PlayLog 采样 |
+| `/presence`, `/devices/*` | 记录器状态 / 设备授权 | 在线状态有有效期，不能作为历史场次；仅所有者签发/撤销设备码，码仅一次返回、服务器只存哈希 |
+
+受保护请求使用 Authorization Bearer、X-PlayLog-Archive、X-PlayLog-Cursor、X-PlayLog-Checkpoint。401/403 不得清除数据；412 档案/历史不匹配应暂停相关写入，保留待传，确认连接或按恢复流程导出。超时包含响应体解析；Web 一轮同步共用 30 秒 deadline。网络已发出的请求无法保证撤销，丢失回执时可以刷新确认；不得报告没有确认的成功。
+
+## 共享事件与身份
+
+- 事件 ID 1–80 个字母数字及连字符；`title, platform, device` 必填非空字符串，其余字段是 account/note/status/cover/achievement/appId/deleted 等业务字段；start/end/rev 为整数，单位 Unix 秒、非负、start ≤ end、输入结束不超过服务端允许的未来 300 秒。
+- 场次是 [start,end)；零时长可编辑但不计实际时长。统计用本地自然日界线，跨午夜和 DST 按重叠截取、多设备或平台重叠算一次。各游戏/平台单独排名可能彼此重叠，不把各项求和当全局时长。
+- library 行是已保存的平台商品及账号信息，start/end=0；可有 minutes。未知时长缺失/空而非零；已知平台累计与实际记录不相加。同作不同账号的数据仍独立，商品身份以平台+appId 优先；缺 ID 时按规范化平台及标题归组，歧义不擅自归并。
+- 服务器/桌面业务白名单不含进程路径、token 或 Cookie。旧档案可能包含遗留字段，应保留原始恢复副本而非自动清除。Web 本机存储不是完整远端备份；个人 JSON 不含游玩场次，记录 JSON/CSV 不含完整历史、授权或价格采样。
+
+## 自动化与人工验收
+
+`python verify_source.py` 运行隔离 Python 测试、Node VM 夹具、纽约 DST、静态语法；`--recorder` 追加 Linux 隔离实进程冒烟；`--browser` 在随机回环端口提供静态夹具，运行 Playwright（需要 Chromium 与 Playwright 已安装，支持 CHROMIUM_PATH）。任何失败返回非零，未选真实冒烟明确 SKIP，不触及生产数据或真实账号。
+
+还需执行真实浏览器（含 SW 更新、PWA 离线、无锁竞争与双页）、Safari、真实账号、Windows/macOS 游戏、iOS 真机及双设备 HTTPS 同步、升级回滚和权限部署验收。无 Web Locks 的保守比较不是原子锁；强制刷新不保证个人草稿或一次性设备连接码恢复。见 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)。当前不自动合并/构建/发布。

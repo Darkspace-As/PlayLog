@@ -4,7 +4,7 @@ const env={document:{querySelector:s=>({'main':main,'nav':nav,'#discoverPage':ro
 vm.createContext(env)
 const run=src=>vm.runInContext(src,env)
 run("function playlogIcon(){return ''}")
-for(const file of ['identity','stats','app','discover'])run(fs.readFileSync('web/'+file+'.js','utf8'))
+for(const file of ['identity','stats','core','sync','personal','profile','pages','app','discover'])run(fs.readFileSync('web/'+file+'.js','utf8'))
 run(`const t=new Date(new Date().getFullYear(),0,1,12)/1000;
 state.data={a:{id:'a',title:'A <title>',platform:'Epic',appId:'id-1',start:t,end:t+3600,device:'PC',rev:0},b:{id:'b',title:'A <title>',platform:'Steam',appId:'1',start:t+1800,end:t+5400,device:'PC',rev:0}};
 state.personalProfiles=[{...profileFor(personalIdentity(state.data.a)),revision:'rev',status:'通关',favorite:true,rating:9,collections:['<tag>'],note:'<script>',completedAt:t,challenges:[{id:'c',title:'<challenge>',doneAt:t}]}]`)

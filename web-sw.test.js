@@ -10,7 +10,7 @@ const cache={
 }
 const env={URL,Response:{error:()=>error},self:{location:{origin:'https://playlog.test'},addEventListener:(name,handler)=>{handlers[name]=handler}},
  caches:{open:async key=>{opened.push(key);if(openFail)throw Error('storage unavailable');return cache},
-  keys:async()=>['playlog-shell-v14','unrelated','playlog-shell-v22'],delete:async key=>{deleted.push(key)},
+  keys:async()=>['playlog-shell-v14','unrelated','playlog-shell-v23'],delete:async key=>{deleted.push(key)},
   // Global matching could accidentally return a stale/foreign application's cache.
   match:async()=>{throw Error('unscoped cache lookup')}
  },
@@ -31,7 +31,7 @@ async function soon(promise){
 const lifecycle=name=>new Promise((resolve,reject)=>handlers[name]({waitUntil:p=>p.then(resolve,reject)}))
 ;(async()=>{
  await lifecycle('install')
- assert(installed.includes('/')&&installed.includes('/app.js')&&installed.includes('/style.css'))
+ assert(['/', '/app.js','/core.js','/sync.js','/profile.js','/personal.js','/pages.js','/style.css'].every(path=>installed.includes(path)))
  await lifecycle('activate')
  assert.deepEqual(deleted,['playlog-shell-v14'])
  for(const [path,extra] of [['/events?after=0',{}],['/archive/info',{}],['/app.js?x=1',{}],['/app.js',{method:'POST'}],['/app.js',{headers:{has:k=>k==='Authorization'}}],['https://foreign.test/app.js',{}]])assert.equal(request(path,extra),undefined)
@@ -39,7 +39,7 @@ const lifecycle=name=>new Promise((resolve,reject)=>handlers[name]({waitUntil:p=
  assert.equal(await request('/app.js'),response)
  await flush()
  assert.equal(cached.length,1)
- assert.equal(opened.at(-1),'playlog-shell-v22')
+ assert.equal(opened.at(-1),'playlog-shell-v23')
  let release;writeHold=new Promise(r=>release=r)
  assert.equal(await soon(request('/app.js')),response,'network response is not delayed by a pending cache write')
  assert.equal(cached.length,1)
@@ -59,7 +59,7 @@ const lifecycle=name=>new Promise((resolve,reject)=>handlers[name]({waitUntil:p=
  await flush();assert.equal(opened.length,before)
  response.ok=true;networkFail=true
  assert.equal(await request('/app.js'),offline,'offline fallback must use this worker version')
- assert.equal(opened.at(-1),'playlog-shell-v22')
+ assert.equal(opened.at(-1),'playlog-shell-v23')
  matchFail=true
  assert.equal(await request('/app.js'),error)
  matchFail=false;openFail=true

@@ -5,7 +5,7 @@ const env={document:{querySelector:s=>({'main':main,'nav':nav,'#editor':{},'#syn
 vm.createContext(env)
 const run=src=>vm.runInContext(src,env)
 run("function playlogIcon(){return ''}")
-for(const file of ['identity','stats','app','discover'])run(fs.readFileSync('web/'+file+'.js','utf8'))
+for(const file of ['identity','stats','core','sync','personal','profile','pages','app','discover'])run(fs.readFileSync('web/'+file+'.js','utf8'))
 run(`const epic={id:'1',title:'Demo',platform:'Epic',appId:'product1',start:0,end:0,kind:'library',device:'PC',rev:0};
 const steam={...epic,id:'2',platform:'Steam',appId:'123'};
 const p={...profileFor(personalIdentity(epic)),status:'通关',collections:['A'],note:'<private>'};

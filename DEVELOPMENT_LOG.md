@@ -126,3 +126,18 @@
 - web/stats.js + app.js：足迹默认当前月/年，可切全部记录，游戏/设备/平台组合筛选贯穿日历、游戏排行、列表和指定日；星期标记/今日/回到今天；日期与滚动区间明确。重叠只计一次，单日时长裁剪但列表保留完整场次；零时长记录保留可编辑，不计实际时长。年度报告指定日入口清除旧筛选，切档案复位足迹及报告状态。无档案格式、API、版本号或新资源变化，静态应用壳升级 v22。
 - 新增 web-discover-flow.test.js、web-footprint.test.js，扩展 stats.test.js 与 web-theme-browser.smoke.js。全量 111 Python、22 Node（20 Web）、纽约 DST 和 Web JS 语法通过；Chromium 启动器退出 127（/usr/lib/chromium/chromium: not found），真实页面、Steam、iOS 仍未验收。浏览器脚本新增三宽度六布局的足迹筛选、日期返回及未连接发现页。
 - 已同步 UI_SPEC v1.3、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一批我的/设置，之后 R3 小步拆分核心与页面边界；保留多标签锁、无锁非原子、私人草稿非持久化、实机验证门槛。准备提交现有 PR #1，不合并 main、不构建/发布。
+
+
+### 2026-12-22 CST — 剩余既有范围启动（R2/R3/R4）
+
+- 用户要求继续开发剩余内容；先完成我的/设置与权限边界、再渐进拆分 Web 核心与页面、补既有功能可靠性和验收契约。起始 PR #1 HEAD b89499e，main ea6b48c；89 个本地相关文件与远端一致。
+- 新增候选 C01–C06 具体选型、真实账号与设备、构建/发布/合并仍保留单独确认；本轮不重写三端或不经实测迁移数据。
+
+
+### 2026-12-22 01:25 CST — 剩余既有功能精修、模块化与回归
+
+- R2 我的/设置：档案与设备、游戏与偏好、数据与维护三组；独立连接页、本机/服务器/等待/暂停、待传和冲突计数局部刷新，密钥不回显，切回本机确认保留缓存。账号状态/空态/重试，设备角色、签发/撤销与一次性码，回执后检查档案、凭据代次和页面；连接码不持久化、切页确认。个人 JSON、记录 JSON/CSV、服务器完整备份明确区别；已有恢复副本、冲突项与安全合并仍在高级设置。
+- R3 Web：从原 1220 余行 app.js 抽出 core（API/期限/历史/存储/多页锁）、sync（事件同步）、personal（个人档案及年度报告等）、profile（设置/账号/授权）、pages（今天/库/详情），app.js 约 410 行/32KB；仍用共享全局的经典 JS，不引入框架。服务端拆 journal_schema.py 与 web_shell.py；桌面复用事件回执校验；Compose 挂载新模块。静态路径、HTML 顺序、SW v23 清单有相互一致性测试，加载缺模块停止启动而不迁移档案；旧新缓存混用仍未实测。
+- R4：同步在删除队列前校验回执 ID、业务字段及新增 revision；桌面 DELETE 限制原始 body，已替换的条目保留。Web 拒绝畸形历史/可选快照和非整数/负时间，个人导入数量回执须与输入一致；备份导出先校验。具体错误/冲突不覆盖原缓存；不改 API、数据库格式、产品版本。账号及设备、里程碑、记录器状态防迟到响应；服务器已经发出的请求不能保证取消，失败须刷新确认。
+- 新增 ARCHITECTURE.md（加载、模块、HTTP/事件契约、时间和身份口径）、verify_source.py（隔离 Python/Node/DST/语法，选配真实 Linux 和 Chromium）；扩充设置/收据/桌面收据、壳与浏览器脚本。实际 112 Python、24 Node（22 Web）、纽约 DST、语法均通过；Linux 独立实进程观测 5 秒并落盘一条完整场次、未包含进程路径。Chromium 启动失败 127（缺 /usr/lib/chromium/chromium），不能声称视觉/PWA/真实 Web Locks 或 Steam 真账户通过。
+- 已更新 AI_HANDOFF、NEXT_WORK_PLAN、UI_SPEC v1.4、README/PLAN/ROADMAP/RELEASE_CHECKLIST。R2 五栏源码完成；R3 第一轮结构拆分、R4 本轮核心收尾完成；iOS 深层改造和后端/桌面深层拆分按测试和环境逐步执行。R5 未完成：真实 Chromium/Safari、实机主题、真实账号、Win/macOS、iOS、跨设备、真实恢复/升级；R6 待授权。无锁后备仍非原子，刷新不保证个人草稿和一次性连接码恢复。不实施未经逐项选择的新候选，不 Build 或 Release，不合并 main。

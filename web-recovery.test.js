@@ -13,7 +13,7 @@ function fixture(initial){
  vm.createContext(env)
  const run=s=>vm.runInContext(s,env)
  run("function playlogIcon(){return ''}")
- for(const f of ['identity','stats','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
+ for(const f of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
  env.exportFixture=(raw,name)=>exports.push({raw,name});run('download=exportFixture')
  const click=(id,dataset={})=>env.document.onclick({target:{closest:()=>({id,dataset,hasAttribute:()=>false})}})
  return {data,env,main,nav,status,add,alerts,exports,run,click,block:value=>{writesBlocked=value},confirm:value=>{ask=value},reloads:()=>reloads,requests:()=>requests}

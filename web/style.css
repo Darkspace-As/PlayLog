@@ -260,3 +260,18 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 .period b{flex:1;min-width:max-content;text-align:center}
 #footprintToday{font-size:12px;padding:7px 9px}
 @media(max-width:360px){.shopBoards{flex-wrap:wrap}.shopBoards button{min-width:30%}.period button{padding:8px 10px}}
+
+/* Settings share the original theme and spacing tokens. */
+.profileMenu button>div{flex:1;min-width:0}
+.profileMenu button strong,.profileMenu button small{display:block;overflow-wrap:anywhere}
+.profileMenu button small{margin-top:4px;font-weight:400}
+.profileMenu button>span{color:var(--soft)}
+.profileSyncCard .sectionHeading{align-items:flex-start;flex-wrap:wrap;gap:4px}
+.profileSyncCard .sectionHeading h2{margin:0}
+.profileSyncCard .sectionHeading small{flex-basis:100%;overflow-wrap:anywhere}
+.profileSyncCounts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.profileSyncCounts span{background:var(--paper);padding:10px;border-radius:12px}
+.profileSyncCounts strong,.profileSyncCounts small{display:block}
+.profileSyncCounts strong{font-size:22px}
+#deviceAccess .row button{flex:none}
+#issuedDevice input{max-width:100%}

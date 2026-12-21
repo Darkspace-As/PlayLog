@@ -12,7 +12,7 @@ const env={
 vm.createContext(env)
 const run=s=>vm.runInContext(s,env)
 run("function playlogIcon(){return ''}")
-for(const f of ['identity','stats','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
+for(const f of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
 run(`localStorage.key='fixture';activeArchive='${A}';state={data:{pending:${JSON.stringify(row)}},queue:{pending:${JSON.stringify(row)}},cursor:0,proof:zeroProof()};save()`)
 const key='playlogRemote:'+A
 const hang=signal=>new Promise((_,reject)=>{if(signal.aborted)reject(Error('aborted'));else signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true})})

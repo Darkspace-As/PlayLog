@@ -1,6 +1,7 @@
 """Recorder-local state and bounded network operations. No process paths leave the PC."""
 import hashlib, json, re, sqlite3, time, uuid
 import archive_history
+from journal_schema import event_receipt_matches
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -253,7 +254,7 @@ def flush_one(db,url,key,opener=safe_open,archive=None,require_history=False,tim
         else:
             data=post(url,key,'/events',body,opener,timeout=timeout,archive=archive)
             ack=None
-        if data['id']!=ident:return 'retry'
+        if not event_receipt_matches(json.loads(body),data) or data['id']!=ident:return 'retry'
     except HTTPError as err:
         if err.code==412:return rejection(err)
         if err.code in (401,403):return 'unauthorized'
@@ -266,9 +267,9 @@ def flush_one(db,url,key,opener=safe_open,archive=None,require_history=False,tim
     try:
         with db:
             if ack:set_history(db,ack)
-            db.execute('DELETE FROM queue WHERE id=?',(ident,))
+            removed=db.execute('DELETE FROM queue WHERE id=? AND body=?',(ident,body)).rowcount
     except ValueError:return 'history_changed'
-    return 'sent'
+    return 'sent' if removed else 'retry'
 
 def queue_counts(db):
     remaining=db.execute('SELECT count(*) FROM queue').fetchone()[0]

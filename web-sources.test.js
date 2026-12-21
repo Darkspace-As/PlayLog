@@ -11,7 +11,7 @@ const env={
 vm.createContext(env)
 const run=source=>vm.runInContext(source,env)
 run("function playlogIcon(){return ''}")
-for(const file of ['identity','stats','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
+for(const file of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
 ;(async()=>{
  run("localStorage.key='fixture';activeArchive='a'.repeat(32);state.proof=zeroProof()")
  await run('showLibrarySources()')

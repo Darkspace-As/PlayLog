@@ -1,6 +1,6 @@
 // Offline application shell only. Never cache API responses or private records.
-const CACHE='playlog-shell-v22';
-const FILES=['/','/style.css','/theme.js','/app.js','/stats.js','/icons.js','/identity.js','/discover.js','/manifest.webmanifest','/app-icon.svg'];
+const CACHE='playlog-shell-v23';
+const FILES=['/','/style.css','/theme.js','/app.js','/core.js','/sync.js','/profile.js','/personal.js','/pages.js','/stats.js','/icons.js','/identity.js','/discover.js','/manifest.webmanifest','/app-icon.svg'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES))));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('playlog-shell-')&&k!==CACHE).map(k=>caches.delete(k))))));
 self.addEventListener('fetch',event=>{

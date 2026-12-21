@@ -1,6 +1,6 @@
 // Shared storage and a deterministic Web Locks stand-in. No real browser is used.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
-const scripts=['identity','stats','app'].map(f=>fs.readFileSync('web/'+f+'.js','utf8'))
+const scripts=['identity','stats','core','sync','personal','profile','pages','app'].map(f=>fs.readFileSync('web/'+f+'.js','utf8'))
 const row=(id,title)=>({id,title,platform:'Steam',device:'PC',start:1,end:2,rev:0})
 function page(storage,locks){
  const handlers={},alerts=[],main={},nav={},sync={},add={}

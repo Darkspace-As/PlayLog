@@ -14,7 +14,7 @@ const env={
 vm.createContext(env)
 const run=s=>vm.runInContext(s,env)
 run("function playlogIcon(){return ''}")
-for(const f of ['identity','stats','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
+for(const f of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
 env.countSync=()=>{syncs++}
 run('const realSync=sync;sync=countSync')
 const row={id:'a',title:'Original',platform:'Steam',device:'PC',start:1,end:2,rev:0}

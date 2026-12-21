@@ -290,4 +290,7 @@ P0–P2 约 5–7 周。首轮必须测试同一游戏跨设备重叠、跨午�
 - [x] 扩展真实浏览器冒烟脚本覆盖搜索可见性与 Web Locks 接管；Chromium 缺失，未验证实际页面。
 - [x] 游戏详情源码：来源分开、商品/账号区分、版本补录、快照、个人草稿和回执校验、成就旧响应保护；新增 web-game-detail.test.js，111 Python / 20 Node 及 DST、语法通过。
 - [x] 发现、足迹/统计源码：搜索草稿/地区隔离、加载失败空态、提醒范围；平台/游戏/设备与日历筛选、完整场次与区间时长；新增 web-discover-flow.test.js、web-footprint.test.js；111 Python / 22 Node 及 DST、语法通过。
-- [ ] 真浏览器验收已完成的页面；我的/设置精修；此后评审模块化迁移。真实账号、真机、Build 与 Release 门槛保留。
+- [x] 我的/设置源码：连接状态、设备授权、跨档案异步保护、账号刷新、备份/恢复区分、连接码离开确认。
+- [x] R3 第一轮：Web core/sync/personal/profile/pages 模块、后端静态白名单和共享事件校验；更新 Compose、加载顺序、PWA v23、[架构/契约](ARCHITECTURE.md)。
+- [x] R4 本轮核心收尾：Web/桌面验证收据再删队列、异常快照隔离、备份回执/时间输入；verify_source.py，112 Python / 24 Node、DST、语法、Linux 实进程通过。
+- [ ] R5：真实浏览器/PWA/混合缓存、账号与 Windows/macOS、iOS/双设备；R3 更深路由及 iOS 分层按实测结果小步处理。Build 与 Release 仍需授权。

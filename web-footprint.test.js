@@ -7,7 +7,7 @@ const env=vm.createContext({
 })
 const run=s=>vm.runInContext(s,env)
 run("function playlogIcon(){return ''}")
-for(const f of ['identity','stats','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
+for(const f of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
 const click=(id='',dataset={})=>env.document.onclick({target:{closest:()=>({id,dataset,hasAttribute:()=>false})}})
 const day=new Date(2024,2,1)/1000
 const entry=(id,title,platform,device,start,end,extra={})=>({id,title,platform,device,start,end,rev:0,...extra})

@@ -10,7 +10,7 @@ const context=vm.createContext({
 })
 const run=s=>vm.runInContext(s,context)
 run("function playlogIcon(){return ''}")
-for(const f of ['identity','stats','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
+for(const f of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+f+'.js','utf8'))
 const click=id=>context.document.onclick({target:{closest:()=>({id,dataset:{},hasAttribute:()=>false})}})
 assert.match(main.innerHTML,/开始记录你的游玩/)
 assert.match(main.innerHTML,/id="emptyAdd"/)
