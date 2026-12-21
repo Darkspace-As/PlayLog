@@ -208,7 +208,41 @@ struct Accounts: View {
     @State private var store = ""
     @State private var show = false
     @State private var message = ""
-    @State private var waiting = false
+    @State private var attempt = ""
+    @State private var checkingLogin = false
+
+    private struct LoginOutcome: Decodable {
+        let state: String
+        let games: Int?
+    }
+
+    @MainActor private func checkLogin() async {
+        guard let base,!attempt.isEmpty,!checkingLogin,scene == .active else { return }
+        let token = attempt
+        checkingLogin = true
+        defer { checkingLogin = false }
+        do {
+            let url = base.appending(path:"steam/status").appending(queryItems:[URLQueryItem(name:"attempt",value:token)])
+            var request = URLRequest(url:url,timeoutInterval:12)
+            request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+            let (data,response) = try await URLSession.shared.data(for:request)
+            guard attempt == token else { return }
+            if (response as? HTTPURLResponse)?.statusCode == 404 {
+                attempt = ""; message = "登录链接已失效，请重新登录。";return
+            }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            let result = try JSONDecoder().decode(LoginOutcome.self,from:data)
+            switch result.state {
+            case "success":
+                attempt = "";message = "Steam 已连接，正在同步 \(result.games ?? 0) 款游戏。"
+                await fetchLinks();await reload()
+            case "expired","failed":
+                attempt = "";message = "登录或游戏读取未完成，请检查 Steam 隐私设置后重试。"
+            case "processing": message = "已完成登录，正在读取游戏库…"
+            default: break
+            }
+        } catch { /* transient network failure: keep polling the same attempt */ }
+    }
 
     @MainActor func steam() async {
         guard let base else { return }
@@ -216,11 +250,13 @@ struct Accounts: View {
         req.httpMethod = "POST"
         req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         do {
-            let (data,_) = try await URLSession.shared.data(for:req)
+            let (data,http) = try await URLSession.shared.data(for:req)
+            guard (http as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             let response = try JSONDecoder().decode([String:String].self,from:data)
             guard let link = URL(string:response["url"] ?? ""),link.scheme == "https",link.host == "steamcommunity.com" else { throw SyncProblem.rejected }
-            waiting = true
-            message = "请在 Steam 完成登录，返回后刷新。"
+            attempt = response["attempt"] ?? ""
+            guard !attempt.isEmpty else { throw SyncProblem.rejected }
+            message = "请在 Steam 完成登录，返回后会自动同步。"
             openURL(link)
         } catch { message = "Steam 登录暂不可用，请稍后重试。" }
     }
@@ -256,6 +292,7 @@ struct Accounts: View {
                 LabeledContent("Xbox / PSN",value:"暂不支持直接登录")
             }
             if !message.isEmpty { Text(message) }
+            if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
             Section("同步说明") {
                 Text("Epic 和 GOG 在临时网页登录，关闭后不保留登录状态。只保存勾选的条目。")
             }
@@ -271,12 +308,14 @@ struct Accounts: View {
         .sheet(isPresented:$show,onDismiss:{ Task { await reload() } }) {
             LoginSheet(store:store,base:base,key:key)
         }
-        .onChange(of:scene) { _,phase in
-            if phase == .active && waiting {
-                waiting = false
-                message = "请以 Steam 返回页的同步结果为准。"
-                Task { await fetchLinks(); await reload() }
+        .task(id:attempt) {
+            while !attempt.isEmpty && !Task.isCancelled {
+                await checkLogin()
+                do { try await Task.sleep(for:.seconds(3)) } catch { break }
             }
+        }
+        .onChange(of:scene) { _,phase in
+            if phase == .active && !attempt.isEmpty { Task { await checkLogin() } }
         }
     }
 }

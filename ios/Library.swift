@@ -10,15 +10,17 @@ private struct ShelfGame: Identifiable {
     let title: String
     let versions, sessions: [Session]
     let recent, total: Int
+    var platformMinutes: Int? { versions.compactMap(\.minutes).max() }
+    var preferredTime: String { platformMinutes.map { (versions.compactMap(\.minutes).count > 1 ? "平台最长 " : "平台 ")+hours($0*60) } ?? (sessions.isEmpty ? "已入库" : "记录 "+hours(total)) }
     let cover: URL?
     let platforms: String
     var last: Int { sessions.first?.end ?? 0 }
     var medals: [Session] {
         sessions.filter { !($0.achievement ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
     }
-    init(_ identity: String,_ items: [Session],_ since: Int) {
+    init(_ identity: String,_ items: [Session],_ since: Int, title: String? = nil) {
         id = identity
-        title = items.first(where:{ $0.kind == "library" })?.title ?? items.first?.title ?? ""
+        self.title = title ?? items.first(where:{ $0.kind == "library" })?.title ?? items.first?.title ?? ""
         versions = items.filter { $0.kind == "library" }
         let plays = items.filter { $0.kind != "library" }.sorted { $0.end > $1.end }
         sessions = plays
@@ -55,6 +57,7 @@ struct GameShelf: View {
     let key: String
     let record: (Session) -> Void
     let open: (Session) -> Void
+    @EnvironmentObject private var versionGroups: GameGroupsModel
     @State private var search = ""
     @State private var account = ""
     @State private var platform = "全部"
@@ -69,13 +72,16 @@ struct GameShelf: View {
         let since = calendar.date(byAdding:.day,value:-13,to:calendar.startOfDay(for:.now)) ?? .now
         let filtered = entries.filter {
             (platform == "全部" || $0.platform == platform) &&
-            (alias.isEmpty || $0.account == alias) &&
-            (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
+            (alias.isEmpty || $0.account == alias)
         }
-        let groups = GameIdentity(entries).groups(filtered)
-        return groups.map { ShelfGame($0.key,$0.value,Int(since.timeIntervalSince1970)) }.sorted { a,b in
+        let identity = GameIdentity(entries,links:versionGroups.snapshot.groups)
+        let groups = identity.groups(filtered).filter { _,rows in
+            search.isEmpty || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { $0.title.localizedCaseInsensitiveContains(search) }
+        }
+        return groups.map { ShelfGame($0.key,$0.value,Int(since.timeIntervalSince1970),title:identity.title($0.value)) }.sorted { a,b in
             if order == "近两周",a.recent != b.recent { return a.recent > b.recent }
-            if order == "总时长",a.total != b.total { return a.total > b.total }
+            if order == "平台时长",a.platformMinutes != b.platformMinutes { return (a.platformMinutes ?? -1) > (b.platformMinutes ?? -1) }
+            if order == "记录时长",a.total != b.total { return a.total > b.total }
             if order == "最近游玩",a.last != b.last { return a.last > b.last }
             return a.title == b.title ? a.id < b.id : a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
@@ -128,7 +134,7 @@ struct GameShelf: View {
                 Spacer()
                 Menu {
                     Picker("排序",selection:$order) {
-                        ForEach(["最近游玩","总时长","近两周","名称"],id:\.self) { Text($0).tag($0) }
+                        ForEach(["最近游玩","平台时长","记录时长","近两周","名称"],id:\.self) { Text($0).tag($0) }
                     }
                 } label: { Label(order,systemImage:"arrow.up.arrow.down").font(.caption) }
                 Button { grid.toggle() } label: {
@@ -147,7 +153,7 @@ struct GameShelf: View {
                             VStack(alignment:.leading,spacing:5) {
                                 Artwork(game:game,portrait:true)
                                     .overlay(alignment:.bottomLeading) {
-                                        Text(game.sessions.isEmpty ? "已入库" : hours(game.total))
+                                        Text(game.preferredTime)
                                             .font(.caption.bold()).foregroundStyle(.white).padding(7)
                                             .frame(maxWidth:.infinity,alignment:.leading)
                                             .background(LinearGradient(colors:[.clear,.black.opacity(0.8)],startPoint:.top,endPoint:.bottom))
@@ -161,9 +167,9 @@ struct GameShelf: View {
                                     Text(game.title).font(.subheadline.bold()).lineLimit(2)
                                     Text(game.platforms).font(.caption2).foregroundStyle(.secondary)
                                     HStack {
-                                        Text(game.sessions.isEmpty ? "已入库" : hours(game.total)).bold()
+                                        Text(game.preferredTime).bold()
                                         Spacer()
-                                        if !game.sessions.isEmpty { Text("两周 "+hours(game.recent)).foregroundStyle(.secondary) }
+                                        if !game.sessions.isEmpty { Text(game.platformMinutes != nil ? "记录 "+hours(game.total) : "两周 "+hours(game.recent)).foregroundStyle(.secondary) }
                                     }.font(.caption).monospacedDigit()
                                 }
                             }
@@ -173,6 +179,7 @@ struct GameShelf: View {
             }.padding(.horizontal,16).padding(.bottom)
         }.navigationTitle("游戏库").navigationBarTitleDisplayMode(.inline)
          .searchable(text:$search,prompt:"搜索游戏")
+         .toolbar { NavigationLink { VersionGroupsView(entries:entries) } label: { Label("版本管理",systemImage:"square.stack") } }
     }
 }
 
@@ -202,6 +209,7 @@ private struct GameProfile: View {
                 }
             HStack {
                 metric(hours(game.total),"记录时长")
+                if let minutes = game.platformMinutes { metric(hours(minutes*60),"平台最长") }
                 metric(hours(game.recent),"近两周")
                 metric(String(game.sessions.count),"场次")
             }.padding(.vertical)

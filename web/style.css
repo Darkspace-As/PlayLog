@@ -59,3 +59,16 @@ h1{font-size:28px;letter-spacing:-.7px;margin:17px 0 14px}h2{font-size:18px;marg
 .shopPanel .row{border-top:1px solid var(--line);margin:0;border-radius:0;padding:13px 0;justify-content:space-between}
 .shopPanel .shopSection h2{margin:0}
 .galleryFallback{width:100%;aspect-ratio:1.78;display:grid;place-items:center;scroll-snap-align:start;flex:none;border-radius:16px;color:#fff}.galleryFallback svg{width:36px;height:36px}
+
+/* Secondary version management; keep the stock library free of controls. */
+.groupChoice{width:100%;text-align:left;cursor:pointer}
+.groupChoice[aria-pressed=true]{background:color-mix(in srgb,var(--accent,#138c8b) 12%,transparent)}
+.groupChoice strong{margin-left:auto;font-size:1.15rem}
+
+.shelfTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+.shelfTools select{width:auto;flex:1;min-width:95px;margin:0}
+.shelfTools button{font-size:13px;min-height:42px}
+.shelfList .row{width:100%;text-align:left;min-height:78px}
+.shelfList .art{width:108px;height:62px;flex:none}
+.shelfList .row div,.tiles button div{min-width:0}
+.tiles button strong,.shelfList strong{line-height:1.35;overflow-wrap:anywhere}

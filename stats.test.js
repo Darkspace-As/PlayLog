@@ -31,3 +31,19 @@ assert.equal(ctx.gameIdentity(same).groups(same).size,4)
 const unique=same.filter(x=>x.appId!=='2')
 assert.equal(ctx.gameIdentity(unique).groups(unique).size,2)
 assert.equal(ctx.report(same,2024,2).ranking.length,4)
+
+const mergeRows=[
+ {title:'Demo',platform:'Steam',appId:'11',kind:'library',minutes:100},
+ {title:'Game Demo',platform:'GOG',appId:'22',kind:'library',minutes:80},
+ {title:'Demo',platform:'Steam',start:a,end:a+120},
+ {title:'Game Demo',platform:'GOG',appId:'22',start:a+60,end:a+180},
+ {title:'Demo Redux',platform:'Steam',appId:'12',start:a,end:a+60}
+]
+const versions=[{id:'merged',title:'Demo',members:[{platform:'steam',appId:'11'},{platform:'gog',appId:'22'}]}]
+const merged=ctx.gameIdentity(mergeRows,versions)
+assert.equal(merged.groups(mergeRows).size,2)
+assert.equal(merged.groups(mergeRows).get('group:merged').length,4)
+assert.equal(merged.title(merged.groups(mergeRows).get('group:merged')),'Demo')
+assert.equal(ctx.platformMinutes(merged.groups(mergeRows).get('group:merged')),100)
+assert.equal(ctx.total(merged.groups(mergeRows).get('group:merged').filter(x=>!x.kind)),180)
+assert.equal(ctx.gameIdentity(mergeRows,[]).groups(mergeRows).size,3)

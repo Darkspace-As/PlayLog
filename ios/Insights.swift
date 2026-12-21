@@ -93,6 +93,7 @@ private func shortTime(_ seconds: Int) -> String {
 }
 
 struct PlayReport: View {
+    @EnvironmentObject private var versionGroups: GameGroupsModel
     let rows: [Session]
     var identityRows: [Session] = []
     @State private var range = 7
@@ -149,7 +150,8 @@ struct PlayReport: View {
         let chart = bars(filtered)
         let subset = focus == nil ? chart : chart.filter { $0.id == focus }
         let sessions = clipped(filtered,subset)
-        let groups = GameIdentity(identityRows.isEmpty ? rows : identityRows).groups(sessions)
+        let gameIdentity = GameIdentity(identityRows.isEmpty ? rows : identityRows,links:versionGroups.snapshot.groups)
+        let groups = gameIdentity.groups(sessions)
         let ranking = groups.keys.sorted { lhs,rhs in
             let a = playedSeconds(groups[lhs] ?? [])
             let b = playedSeconds(groups[rhs] ?? [])
@@ -183,7 +185,7 @@ struct PlayReport: View {
                 if ranking.isEmpty { Text("这段时间没有游玩记录").foregroundStyle(.secondary) }
                 ForEach(ranking,id:\.self) { identity in
                     let games = groups[identity] ?? []
-                    let title = games.first?.title ?? ""
+                    let title = gameIdentity.title(games)
                     NavigationLink {
                         List {
                             LabeledContent("区间时长",value:duration(games))
@@ -196,7 +198,7 @@ struct PlayReport: View {
                             }
                         }.navigationTitle(title)
                     } label: {
-                        LabeledContent { Text(duration(games)) } label: { VStack(alignment:.leading) { Text(title); Text(games.first?.platform ?? "").font(.caption).foregroundStyle(.secondary) } }
+                        LabeledContent { Text(duration(games)) } label: { VStack(alignment:.leading) { Text(title); Text(Set(games.map(\.platform)).sorted().joined(separator:" · ")).font(.caption).foregroundStyle(.secondary) } }
                     }
                 }
             }

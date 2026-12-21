@@ -1,5 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
-import steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, threading
+import game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +10,7 @@ KEY = os.environ["PLAYLOG_KEY"]
 if len(KEY)<24 or not KEY.isascii():
     raise ValueError("Set a random ASCII PLAYLOG_KEY (24+ characters)")
 with sqlite3.connect(DB) as db:
+    game_groups.init(db)
     watchlist.init(db)
     market_monitor.init(db)
     device_access.init(db)
@@ -205,14 +206,27 @@ class API(BaseHTTPRequestHandler):
     def log_request(self,code="-",size="-"):
         self.log_message("%s %s %s",self.command,self.path.split("?")[0],code)
 
+    def login_result(self,ok,games=0):
+        heading='Steam 连接成功' if ok else 'Steam 登录未完成'
+        description=f'已读取 {games} 款游戏，可以返回 PlayLog。' if ok else '请返回 PlayLog，检查游戏隐私设置后重试。原有档案已保留。'
+        body=f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{heading}</title><style>body{{font:16px system-ui;margin:10vh auto;padding:24px;max-width:420px;color:#17272e;background:#eef5f5}}a{{display:inline-block;background:#137779;color:white;padding:13px 20px;border-radius:13px;text-decoration:none}}</style><h1>{heading}</h1><p>{description}</p><a href="/">返回 PlayLog 网页</a><p>手机 App 用户可关闭此网页。</p></html>'
+        return self.reply(200 if ok else 400,body.encode(),'text/html; charset=utf-8')
+
     def do_GET(self):
         if self.path.startswith('/steam/return?'):
+            query=self.path.split('?',1)[1]
             try:
-                batch=steam_login.finish(self.path.split('?',1)[1])
+                batch=steam_login.finish(query)
+            except Exception:
+                return self.login_result(False)
+            token=parse_qs(query)['state'][0]
+            try:
                 count=link_steam(batch)
             except Exception:
-                return self.reply(400,'登录或读取失败，请返回游迹检查游戏隐私设置并重新登录。'.encode(),'text/plain; charset=utf-8')
-            return self.reply(200,f'Steam 已读取 {len(batch)} 款游戏，更新 {count} 款。请返回游迹。'.encode(),'text/plain; charset=utf-8')
+                steam_login.complete(token,'failed')
+                return self.login_result(False)
+            steam_login.complete(token,'success',games=len(batch),changed=count)
+            return self.login_result(True,len(batch))
 
         files={'/theme.js':('theme.js','text/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/app-icon.svg':('app-icon.svg','image/svg+xml'),'/discover.js':('discover.js','text/javascript'),'/identity.js':('identity.js','text/javascript'),'/icons.js':('icons.js','text/javascript'),'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
         if self.path in files:
@@ -241,6 +255,11 @@ class API(BaseHTTPRequestHandler):
             except (ValueError,KeyError,TypeError): return self.reply(400,{})
             except store_catalog.Throttled:return self.reply(429,{})
             except store_catalog.Unavailable:return self.reply(502,{})
+        status_match=re.fullmatch(r'/steam/status\?attempt=([a-zA-Z0-9_-]{20,80})',self.path)
+        if status_match:
+            result=steam_login.outcome(status_match[1],self.principal)
+            return self.reply(200,result) if result else self.reply(404,{})
+        if self.path=='/game-groups': return self.reply(200,game_groups.get(DB))
         if self.path=='/steam/accounts': return self.reply(200,accounts())
         achievement=re.fullmatch(r'/steam/([0-9]{17})/achievements/([1-9][0-9]{0,9})',self.path)
         if achievement and int(achievement[2])<=4294967295:
@@ -255,6 +274,14 @@ class API(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized(): return self.reply(401,{})
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
+        if self.path=='/game-groups':
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=2000000: raise ValueError()
+                status,result=game_groups.replace(DB,json.loads(self.rfile.read(n)))
+                return self.reply(status,result)
+            except (ValueError,TypeError,KeyError,UnicodeError):
+                return self.reply(400,{})
         if self.path in ('/watch/add','/watch/remove','/watch/seen'):
             try:
                 n=int(self.headers['Content-Length'])
@@ -282,7 +309,8 @@ class API(BaseHTTPRequestHandler):
             try:
                 principal=self.principal
                 check=None if principal=='owner' else lambda:device_access.active(DB,principal)
-                return self.reply(200,dict(url=steam_login.begin(check)))
+                url=steam_login.begin(check,principal)
+                return self.reply(200,dict(url=url,attempt=steam_login.token_from_url(url)))
             except ValueError: return self.reply(503,dict(error='Steam configuration required'))
         if self.path not in ('/events','/library'): return self.reply(404,{})
         try:

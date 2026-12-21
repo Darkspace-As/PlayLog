@@ -17,8 +17,8 @@ function report(rows,year,month,identityRows=rows){
   d.setDate(d.getDate()+1)
   days.push({day,seconds:total(list,day/1000,d/1000)})
  }
- const groups=gameIdentity(identityRows).groups(list)
- const ranking=Array.from(groups,([id,g])=>({id,title:gameTitle(g),platform:g[0]?.platform||'',seconds:total(g,a,b)})).sort((x,y)=>y.seconds-x.seconds)
+ const identity=gameIdentity(identityRows,currentGameGroups()),groups=identity.groups(list)
+ const ranking=Array.from(groups,([id,g])=>({id,title:identity.title(g),platform:[...new Set(g.map(x=>x.platform))].join(" · "),seconds:total(g,a,b)})).sort((x,y)=>y.seconds-x.seconds)
  return {days,ranking,seconds:total(list,a,b),active:days.filter(x=>x.seconds).length}
 }
 let period='month',anchor=new Date()
@@ -51,8 +51,8 @@ function rolling(rows,count,index=-1,source='',anchor=new Date(),identityRows=ro
  })
  const a=index<0?stamp(0):bars[index].a,b=index<0?stamp(count):bars[index].b
  const sessions=active.map(x=>({...x,start:Math.max(a,x.start),end:Math.min(b,x.end)})).filter(x=>x.end>x.start)
- const groups=gameIdentity(identityRows).groups(sessions)
- const ranking=[...groups].map(([id,items])=>({id,title:gameTitle(items),platform:items[0]?.platform||'',items,seconds:total(items)})).sort((l,r)=>r.seconds-l.seconds)
+ const identity=gameIdentity(identityRows,currentGameGroups()),groups=identity.groups(sessions)
+ const ranking=[...groups].map(([id,items])=>({id,title:identity.title(items),platform:[...new Set(items.map(x=>x.platform))].join(' · '),items,seconds:total(items)})).sort((l,r)=>r.seconds-l.seconds)
  let days=0
  for(let i=0;i<count;i++)if(total(sessions,stamp(i),stamp(i+1)))days++
  return {a,b,bars,days,ranking,seconds:total(sessions),sessions}

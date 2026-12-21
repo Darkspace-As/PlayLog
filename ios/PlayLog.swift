@@ -30,7 +30,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     var body: some Scene { WindowGroup { Home() } }
 }
 
-struct Home: View {
+@MainActor struct Home: View {
+    @StateObject private var versionGroups = GameGroupsModel()
     @AppStorage("appearanceMode") private var appearanceMode = PlayLogMode.system.rawValue
     @AppStorage("appearancePalette") private var appearancePalette = PlayLogPalette.sea.rawValue
     @AppStorage("appearanceGlass") private var appearanceGlass = true
@@ -102,6 +103,7 @@ struct Home: View {
     @State private var message = "本机档案"
     @State private var busy = false
     func loadLocal() {
+        versionGroups.configure(nil,key:"")
         do { rows = try LocalJournal.read(); message = "本机档案" }
         catch { rows = []; message = "本机档案暂时无法读取，请稍后重试" }
     }
@@ -142,7 +144,9 @@ struct Home: View {
             serverCursor = cursor
             pendingRows = queue
             connected = true
+            versionGroups.configure(base,key:credential)
             mergeRows()
+            await versionGroups.refresh()
             // Independent records can still sync when another one conflicts.
             for sent in queue {
                 if Task.isCancelled { break }
@@ -307,7 +311,7 @@ struct Home: View {
 
                 }.navigationTitle("我的")
             }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.profile.label }
-        }.tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
+        }.environmentObject(versionGroups).tint(palette.accent).environment(\.playlogAccent,palette.accent).preferredColorScheme(themeMode.scheme)
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
             EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
         }
@@ -321,6 +325,7 @@ struct Home: View {
                 do { pendingRows = try PendingJournal.read(host) }
                 catch { message = "暂时无法读取待同步记录，未覆盖原文件" }
                 connected = true
+                versionGroups.configure(URL(string:host),key:key)
                 mergeRows()
                 await refresh()
             } else { loadLocal() }

@@ -4,7 +4,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const local=t=>{let d=new Date(t*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19)}
 const now=()=>Math.floor(Date.now()/1000)
 const fmt=s=>Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'
-let state=JSON.parse(localStorage.playlog||'{"data":{},"queue":{},"cursor":0}'),tab=0,detail='',day='',query='',profilePane='',busy=false,editing
+let state=JSON.parse(localStorage.playlog||'{"data":{},"queue":{},"cursor":0}'),tab=0,detail='',day='',query='',profilePane='',busy=false,editing,shelfPlatform='',shelfOrder='recent',shelfGrid=localStorage.shelfGrid!=='list'
 if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
 const save=()=>localStorage.playlog=JSON.stringify(state)
 function change(x){
@@ -13,7 +13,7 @@ function change(x){
  save();modal.close();draw();sync()
 }
 async function sync(){
- if(busy||!localStorage.key)return
+ if(busy||groupSaving||!localStorage.key)return
  busy=true
  const credential=localStorage.key,headers={Authorization:'Bearer '+credential,'Content-Type':'application/json'}
  const current=()=>credential===localStorage.key
@@ -42,6 +42,16 @@ async function sync(){
    }
    save();if(list.length<500)break
   }
+  // A group snapshot has independent optimistic revision; preserve cached groups on failure.
+  try{
+   const response=await fetch('/game-groups',{headers})
+   if(response.ok&&current()){
+    const value=await response.json()
+    if(current()&&(!state.groups||JSON.stringify(value)!==JSON.stringify(state.groups))){
+     state.groups=value;groupSelected.clear();save();dirty=true
+    }
+   }
+  }catch{}
   $('#sync').textContent=Object.keys(state.conflicts||{}).length?'有冲突 · 我的':Object.keys(state.queue).length?'待上传':'已同步'
   if(dirty&&tab!==5&&!(tab===3&&profilePane)&&!$('main :focus')&&!$('#deviceToken'))draw()
  }catch(e){$('#sync').textContent=e.status===401?'密钥无效':e.status?'同步失败':'离线'}
@@ -66,7 +76,7 @@ function profilePage(games,list){
 function draw(){
  const archive=Object.values(state.data).filter(x=>!x.deleted).sort((a,b)=>b.start-a.start)
  const list=archive.filter(x=>x.kind!=="library")
- const identity=gameIdentity(archive),games=identity.groups(archive)
+ const identity=gameIdentity(archive,currentGameGroups()),games=identity.groups(archive)
  $('nav').innerHTML=[0,5,1,2,3].map(i=>'<button data-tab="'+i+'" aria-current="'+(tab===i?'page':'false')+'" class="'+(tab===i?'on':'')+'">'+playlogIcon(['today','library','footprint','profile','today','discover'][i])+'<span>'+tabs[i]+'</span></button>').join('')
  let html='<h1>'+tabs[tab]+'</h1>'
  if(tab===5){html='<div id="discoverPage"></div>'}else if(tab===4){html=reportPanel(list,archive)}else if(tab===0){
@@ -75,20 +85,33 @@ function draw(){
   let peak=Math.max(1,...weeks.map(x=>x[1]))
   html+='<div class="hero">近七天 · 今日 '+fmt(weeks[6][1])+'<b>'+fmt(weeks.reduce((s,x)=>s+x[1],0))+'</b><div class="bars">'+weeks.map(([l,v])=>'<span><i style="height:'+(3+65*v/peak)+'px"></i>'+l+'</span>').join('')+'</div></div><button class="row" id="openReport">游玩统计　›</button><h2>最近游玩</h2>'+rows(list.slice(0,6))
  }else if(tab===1){
-  if(detail){
+  if(detail==='@groups'){
+   html=versionGroupPage(archive)
+  }else if(detail){
    let members=games.get(detail)||[]
+   if(!members.length){detail='';draw();return}
    let g=members.filter(x=>x.kind!=="library")
    let versions=members.filter(x=>x.kind==="library")
    let eligible=versions.filter(x=>x.platform==='Steam'&&/^[0-9]{17}$/.test(x.account||'')&&/^[1-9][0-9]{0,9}$/.test(x.appId||''))
    let achievements=localStorage.key&&eligible.length?'<details id="gameAchievements"><summary>Steam 成就</summary><label>Steam 账号<select id="achievementAccount">'+eligible.map(x=>'<option value="'+esc(x.account+'/'+x.appId)+'">Steam · '+esc(x.account.slice(-6))+'</option>').join('')+'</select></label><div id="achievementEntries" aria-live="polite"></div></details>':''
    let snapshots=versions.map(x=>'<div class="row"><div>'+esc(x.platform)+' · '+esc(x.account)+'<small>平台累计 · 单独统计</small></div>'+ (x.minutes==null?'未提供':fmt(x.minutes*60))+'</div>').join('')
-   const id=members[0]&&members[0].platform==='Steam'?identity.appID(members[0]):''
+   const steam=members.find(x=>x.platform==='Steam'&&identity.appID(x));const id=steam?identity.appID(steam):''
    const storeLink=localStorage.key&&/^[1-9][0-9]{0,9}$/.test(id)?'<button data-open-store="'+id+'">Steam 游戏详情 ›</button>':''
-   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(gameTitle(members))+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(g.map(x=>x.platform))].join(' / '))+'</div>'+storeLink+snapshots+achievements+rows(g)
+   html='<button data-tab="1">‹ 游戏库</button><h1>'+esc(identity.title(members))+'</h1><div class="hero">PlayLog 记录<b>'+fmt(total(g))+'</b>'+g.length+' 条记录 · '+esc([...new Set(members.map(x=>x.platform))].join(' / '))+'</div>'+storeLink+'<button data-group-page>版本管理 ›</button>'+snapshots+achievements+rows(g)
   }else{
-   html+='<input type="search" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="tiles">'+[...games].map(([id,g])=>{
-    let t=gameTitle(g)
-    return '<button data-game="'+esc(id)+'" data-search="'+esc([t,...g.map(x=>x.platform)].join(' '))+'">'+art(g.find(x=>x.cover)||g[0])+esc(t)+'<small>'+esc(g[0].platform)+' · '+(g.some(x=>x.kind!=='library')?fmt(total(g)):'已入库')+'</small></button>'
+   const platforms=[...new Set(archive.map(x=>x.platform))].sort()
+   if(!platforms.includes(shelfPlatform))shelfPlatform=''
+   const filtered=[...identity.groups(archive.filter(x=>!shelfPlatform||x.platform===shelfPlatform))]
+   filtered.sort((a,b)=>{
+    let diff=shelfOrder==='platform'?(platformMinutes(b[1])??-1)-(platformMinutes(a[1])??-1):shelfOrder==='tracked'?total(b[1])-total(a[1]):shelfOrder==='recent'?Math.max(...b[1].map(x=>x.end))-Math.max(...a[1].map(x=>x.end)):0
+    return diff||identity.title(a[1]).localeCompare(identity.title(b[1]),'zh-CN')
+   })
+   const choices=[['recent','最近游玩'],['platform','平台时长'],['tracked','记录时长'],['title','名称']]
+   html+='<div class="shelfTools"><select id="shelfPlatform" aria-label="平台"><option value="">全部平台</option>'+platforms.map(p=>'<option value="'+esc(p)+'" '+(p===shelfPlatform?'selected':'')+'>'+esc(p)+'</option>').join('')+'</select><select id="shelfOrder" aria-label="排序">'+choices.map(([key,label])=>'<option value="'+key+'" '+(key===shelfOrder?'selected':'')+'>'+label+'</option>').join('')+'</select><button id="toggleShelf">'+(shelfGrid?'列表':'封面墙')+'</button><button data-group-page>版本管理</button></div><input type="search" placeholder="搜索游戏或平台" id="q" value="'+esc(query)+'"><div class="'+(shelfGrid?'tiles':'shelfList')+'">'+filtered.map(([id,g])=>{
+    let t=identity.title(g),minutes=platformMinutes(g),plays=g.filter(x=>x.kind!=='library')
+    let meta=esc([...new Set(g.map(x=>x.platform))].join(' · '))+' · '+(minutes!==null?(g.filter(x=>x.kind==='library'&&x.minutes!=null).length>1?'平台最长 ':'平台 ')+fmt(minutes*60):plays.length?'记录 '+fmt(total(plays)):'已入库')
+    const extra=minutes!==null&&plays.length?'<small>记录 '+fmt(total(plays))+'</small>':''
+    return '<button class="'+(shelfGrid?'':'row')+'" data-game="'+esc(id)+'" data-search="'+esc([t,...g.map(x=>x.title+' '+x.platform)].join(' '))+'">'+art(g.find(x=>x.cover)||g[0])+'<div><strong>'+esc(t)+'</strong><small>'+meta+'</small>'+extra+'</div></button>'
    }).join('')+'</div>'
   }
  }else if(tab===2){
@@ -107,9 +130,54 @@ function draw(){
  if(tab===5)mountDiscover()
  if(tab===3)showAccounts()
  if($('#q'))filter()
+ if($('#groupQuery'))filterGroups()
  const achievementPanel=$('#gameAchievements')
  if(achievementPanel)achievementPanel.addEventListener('toggle',()=>{if(achievementPanel.open&&!achievementPanel.dataset.loaded)showAchievements()})
 }
+let groupSelected=new Set(),groupQuery='',groupSaving=false,groupRevision=0
+function versionGroupPage(archive){
+ const identity=gameIdentity(archive,currentGameGroups()),items=identity.groups(archive)
+ const candidates=[...items].filter(([id,rows])=>rows.some(r=>identity.member(r))).sort((a,b)=>identity.title(a[1]).localeCompare(identity.title(b[1]),'zh-CN'))
+ const active=currentGameGroups()
+ return '<button data-tab="1">‹ 游戏库</button><h1>版本管理</h1><p>将同一款游戏的多个平台版本合并为一个档案，原始记录、账号及成就不会改变。</p>'+
+ (active.length?'<div class="prefBlock"><h2>已合并</h2>'+active.map(g=>'<div class="row"><div>'+esc(g.title)+'<small>'+g.members.length+' 个版本 · '+esc([...new Set(g.members.map(m=>m.platform))].join(' / '))+'</small></div><button data-unmerge="'+esc(g.id)+'">解除合并</button></div>').join('')+'</div>':'')+
+ '<h2>合并游戏版本</h2><input type="search" id="groupQuery" placeholder="搜索游戏" value="'+esc(groupQuery)+'"><div class="prefBlock">'+candidates.map(([id,rows])=>'<button class="row groupChoice" data-group-choice="'+esc(id)+'" data-group-search="'+esc([identity.title(rows),...rows.map(r=>r.title+' '+r.platform)].join(' '))+'" aria-pressed="'+groupSelected.has(id)+'">'+art(rows.find(r=>r.cover)||rows[0])+'<div>'+esc(identity.title(rows))+'<small>'+esc([...new Set(rows.map(r=>r.platform))].join(' · '))+'</small></div><strong>'+(groupSelected.has(id)?'✓':'○')+'</strong></button>').join('')+'</div><button class="primary" id="mergeVersions" '+(groupSelected.size<2||groupSaving?'disabled':'')+'>合并所选版本 ('+groupSelected.size+')</button><p>仅支持带平台商品 ID 的版本；不同账号的累计时长仍独立显示。</p>'
+}
+async function saveGameGroups(groups){
+ if(groupSaving||busy)return
+ const credential=localStorage.key,old=credential?state.groups:state.localGroups
+ const next={revision:old?.revision||0,groups}
+ groupSaving=true
+ try{
+  if(credential){
+   if(!old)throw Error('请先完成一次同步')
+   const response=await fetch('/game-groups',{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},body:JSON.stringify(next)})
+   if(credential!==localStorage.key)return
+   if(response.status===409){state.groups=await response.json();save();throw Error('其他设备已修改版本，请重新选择')}
+   if(!response.ok)throw Error('暂时无法保存，请检查网络')
+   state.groups=await response.json()
+  }else state.localGroups={...next,revision:next.revision+1}
+  save();groupSelected.clear()
+ }catch(e){groupSelected.clear();alert(e.message||'暂时无法保存')}
+ finally{groupSaving=false;draw()}
+}
+function mergeSelected(){
+ const archive=Object.values(state.data).filter(x=>!x.deleted),identity=gameIdentity(archive,currentGameGroups()),groups=identity.groups(archive)
+ const selected=[...groupSelected].filter(id=>groups.has(id))
+ if(selected.length<2)return
+ const current=(localStorage.key?state.groups:state.localGroups)?.revision||0
+ if(current!==groupRevision){groupSelected.clear();draw();return alert('版本已更新，请重新选择')}
+ const members=new Map(),removed=new Set()
+ for(const id of selected){
+  const existing=currentGameGroups().find(g=>'group:'+g.id===id)
+  if(existing){removed.add(existing.id);for(const m of existing.members)members.set(memberKey(m),m)}
+  for(const row of groups.get(id)){const m=identity.member(row);if(m)members.set(memberKey(m),m)}
+ }
+ if(members.size<2)return
+ if(!confirm('合并所选版本？原有数据不会删除。'))return
+ saveGameGroups([...currentGameGroups().filter(g=>!removed.has(g.id)),{id:crypto.randomUUID(),title:identity.title(groups.get(selected[0])),members:[...members.values()]}])
+}
+function filterGroups(){document.querySelectorAll('[data-group-search]').forEach(b=>b.hidden=!b.dataset.groupSearch.toLowerCase().includes(groupQuery.toLowerCase()))}
 function filter(){document.querySelectorAll('[data-search]').forEach(b=>b.hidden=!b.dataset.search.toLowerCase().includes(query.toLowerCase()))}
 function edit(x){
  editing=x
@@ -127,6 +195,11 @@ document.onclick=e=>{
  if(b.dataset.span){windowDays=+b.dataset.span;selectedBar=-1;draw()}
  if(b.dataset.bar!==undefined){selectedBar=selectedBar===+b.dataset.bar?-1:+b.dataset.bar;draw()}
  if(b.dataset.reportgame||b.id==='backReport'){reportGame=b.dataset.reportgame||'';draw();scrollTo(0,0)}
+ if(b.hasAttribute('data-group-page')){detail='@groups';tab=1;groupSelected.clear();groupQuery='';draw();scrollTo(0,0);return}
+ if(b.dataset.groupChoice){if(groupSaving)return;if(!groupSelected.size)groupRevision=(localStorage.key?state.groups:state.localGroups)?.revision||0;const k=b.dataset.groupChoice;if(groupSelected.has(k))groupSelected.delete(k);else groupSelected.add(k);draw();return}
+ if(b.id==='mergeVersions'){mergeSelected();return}
+ if(b.id==='toggleShelf'){shelfGrid=!shelfGrid;localStorage.shelfGrid=shelfGrid?'grid':'list';draw();return}
+ if(b.dataset.unmerge){if(confirm('解除合并后，各平台版本将独立显示。历史记录不变。'))saveGameGroups(currentGameGroups().filter(g=>g.id!==b.dataset.unmerge));return}
  let {id,tab:i,game}=b.dataset
  if(i!==undefined){if(tab===5)shopEpoch++;day='';tab=+i;detail='';profilePane='';if(tab===5){shopState.id=null;shopState.fromLibrary=null}draw();scrollTo(0,0)}
  if(b.dataset.profilePane){profilePane=b.dataset.profilePane==='home'?'':b.dataset.profilePane;draw();scrollTo(0,0)}
@@ -145,7 +218,7 @@ document.onclick=e=>{
  }
  let data=Object.values(state.data).filter(x=>!x.deleted)
  switch(b.id){
- case 'add': {const items=gameIdentity(data).groups(data).get(detail)||[],g=items.find(x=>x.kind==='library')||items[0];edit({id:crypto.randomUUID(),rev:0,title:g?.title||'',device:'本机',platform:g?.platform||'本地',account:g?.account||'',appId:g?.appId||'',cover:g?.cover||'',start:now()-1800,end:now()});break}
+ case 'add': {const items=gameIdentity(data,currentGameGroups()).groups(data).get(detail)||[],g=items.find(x=>x.kind==='library')||items[0];edit({id:crypto.randomUUID(),rev:0,title:g?.title||'',device:'本机',platform:g?.platform||'本地',account:g?.account||'',appId:g?.appId||'',cover:g?.cover||'',start:now()-1800,end:now()});break}
  case 'cancel': modal.close();break
  case 'remove': if(confirm('确认删除该记录？'))change({...editing,deleted:true});break
  case 'connect': if(busy)return alert('正在同步，请稍后再连接');if($('#key').value){localStorage.key=$('#key').value;$('#key').value='';draw();sync()}break
@@ -157,8 +230,8 @@ document.onclick=e=>{
  download('\uFEFF'+[keys.join(','),...data.map(x=>keys.map(k=>'"'+String(x[k]??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(','))].join('\r\n'),'PlayLog.csv')
  }}
 }
-document.oninput=e=>{if(e.target.id==='q'){query=e.target.value;filter()}}
-document.onchange=e=>{if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'){day=e.target.value;draw()}}
+document.oninput=e=>{if(e.target.id==='groupQuery'){groupQuery=e.target.value;filterGroups()}if(e.target.id==='q'){query=e.target.value;filter()}}
+document.onchange=e=>{if(e.target.id==='shelfPlatform'){shelfPlatform=e.target.value;draw()}if(e.target.id==='shelfOrder'){shelfOrder=e.target.value;draw()}if(e.target.id==='achievementAccount')showAchievements();if(e.target.id==='sourceFilter'){sourceFilter=e.target.value;draw()}if(e.target.id==='day'){day=e.target.value;draw()}}
 editor.onsubmit=e=>{
  e.preventDefault()
  let x={...editing,...Object.fromEntries(new FormData(editor))}
@@ -167,6 +240,7 @@ editor.onsubmit=e=>{
  if(!x.title.trim()||!x.platform.trim()||!x.device.trim()||x.end<x.start||x.end>now()+300)return alert('检查名称、平台、设备及起止时间')
  change(x)
 }
+if(sessionStorage.steamAttempt&&localStorage.key){tab=3;profilePane='accounts'}
 draw();sync();setInterval(sync,20000);window.ononline=sync
 
 document.addEventListener('error',e=>{
@@ -189,8 +263,17 @@ async function showAccounts(){
  const host=$('#steamLinks')
  if(!host||!localStorage.key)return
  try{
+  let loginNote=''
+  if(sessionStorage.steamAttempt){
+   try{
+    const outcome=await steamAPI('status?attempt='+encodeURIComponent(sessionStorage.steamAttempt))
+    if(outcome.state==='success'){loginNote='Steam 已连接 · '+Number(outcome.games)+' 款游戏';delete sessionStorage.steamAttempt;sync()}
+    else if(['failed','expired'].includes(outcome.state)){loginNote='登录未完成，请重新登录。';delete sessionStorage.steamAttempt}
+    else loginNote='等待登录完成'
+   }catch{loginNote='登录状态暂不可读取，可重新登录。'}
+  }
   const links=await steamAPI('accounts')
-  host.innerHTML=links.map(a=>'<div class="steamAccount"><strong>Steam · '+esc(a.uid)+'</strong><p>'+Number(a.games)+' 款游戏 · '+(a.automatic?'每 6 小时同步':'自动同步已暂停')+'<br>上次成功 '+local(a.synced).replace('T',' ')+(a.failed?'<br>最近同步失败，已保留原档案':'')+'</p>'+
+  host.innerHTML=(loginNote?'<p>'+esc(loginNote)+'</p>':'')+links.map(a=>'<div class="steamAccount"><strong>Steam · '+esc(a.uid)+'</strong><p>'+Number(a.games)+' 款游戏 · '+(a.automatic?'每 6 小时同步':'自动同步已暂停')+'<br>上次成功 '+local(a.synced).replace('T',' ')+(a.failed?'<br>最近同步失败，已保留原档案':'')+'</p>'+
    [['refresh','立即同步'],a.automatic?['pause','暂停']:['resume','恢复'],['unlink','解绑']].map(([verb,label])=>'<button data-steam="'+esc(a.uid)+'/'+verb+'">'+label+'</button>').join(' ')+'</div>').join('')
  }catch(e){host.textContent=e.message}
 }
@@ -205,6 +288,7 @@ document.addEventListener('click',async event=>{
   if(path==='start'){
    const target=new URL(result.url)
    if(target.origin!=='https://steamcommunity.com')throw Error('登录地址无效')
+   if(result.attempt)sessionStorage.steamAttempt=result.attempt
    location.assign(target.href)
    return
   }

@@ -8,9 +8,10 @@ OP='https://steamcommunity.com/openid/login'
 NS='http://specs.openid.net/auth/2.0'
 SELECT=NS+'/identifier_select'
 pending={}
+attempts={}
 lock=threading.Lock()
 
-def begin(check=None):
+def begin(check=None,principal=None):
     base=os.getenv('PLAYLOG_ORIGIN','').rstrip('/')
     parsed=urlsplit(base)
     if not os.getenv('STEAM_WEB_KEY') or parsed.scheme!='https' or not parsed.hostname or parsed.path or parsed.query or parsed.fragment:
@@ -20,9 +21,33 @@ def begin(check=None):
     with lock:
         for k in list(pending):
             if pending[k][0]<time.monotonic(): del pending[k]
+        for k in list(attempts):
+            if attempts[k]['expires']<time.monotonic(): del attempts[k]
+        if len(pending)>=512 or (principal is not None and sum(a['principal']==principal and a['state'] in ('pending','processing') for a in attempts.values())>=8):
+            raise ValueError('too many login attempts')
         pending[token]=(time.monotonic()+600,callback,check)
+        if principal is not None:
+            attempts[token]=dict(principal=principal,expires=time.monotonic()+600,state='pending')
     fields=dict(ns=NS,mode='checkid_setup',return_to=callback,realm=base+'/',identity=SELECT,claimed_id=SELECT)
     return OP+'?'+urlencode({'openid.'+k:v for k,v in fields.items()})
+
+def token_from_url(url):
+    fields=dict(parse_qsl(urlsplit(url).query))
+    return dict(parse_qsl(urlsplit(fields['openid.return_to']).query))['state']
+
+def outcome(token,principal):
+    with lock:
+        item=attempts.get(token)
+        if not item or item['principal']!=principal: return None
+        if item['expires']<time.monotonic(): return dict(state='expired')
+        return {k:v for k,v in item.items() if k not in ('principal','expires')}
+
+def complete(token,state,**fields):
+    with lock:
+        item=attempts.get(token)
+        if item and item['state']=='processing':
+            item.update(state=state,**fields)
+            item['expires']=time.monotonic()+600
 
 def finish(query):
     pairs=parse_qsl(query,max_num_fields=40,strict_parsing=True)
@@ -30,6 +55,14 @@ def finish(query):
     if len(p)!=len(pairs): raise ValueError()
     with lock:
         expiry,callback,check=pending.pop(p['state'])
+        if p['state'] in attempts: attempts[p['state']]['state']='processing'
+    try:
+        return verify_assertion(p,pairs,expiry,callback,check)
+    except Exception:
+        complete(p['state'],'failed')
+        raise
+
+def verify_assertion(p,pairs,expiry,callback,check):
     if (check is not None and not check()) or expiry<time.monotonic() or p['openid.return_to']!=callback: raise ValueError()
     if p['openid.mode']!='id_res' or p['openid.ns']!=NS or p['openid.op_endpoint']!=OP: raise ValueError()
     required={'op_endpoint','claimed_id','identity','return_to','response_nonce','assoc_handle'}
