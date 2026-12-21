@@ -1,0 +1,10 @@
+{
+  "api": 1,
+  "id": "demo.week",
+  "name": "我的七天",
+  "version": 1,
+  "cards": [
+    {"label": "近七天游玩", "metric": "week.minutes"},
+    {"label": "活跃日", "metric": "week.activeDays"}
+  ]
+}

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>游迹 · 小程序工作台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef4f3;color:#142f3d;font:16px/1.6 system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:clamp(14px,4vw,48px)}h1,h2,h3,p{margin:0 0 12px}
+h1{font-size:clamp(24px,4vw,34px)}h2{font-size:21px}h3{font-size:17px}p,small{color:#486065}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px}
+section{min-width:0}article,.panel{background:white;padding:18px;border-radius:16px;margin-bottom:16px}
+header,.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}header{justify-content:space-between}
+button,select,.file{background:#e4f1ef;color:#125953;font:inherit;border:0;border-radius:10px;padding:9px 12px;min-height:44px;cursor:pointer}
+button.primary{background:#096c68;color:white}button:disabled{opacity:.45;cursor:default}
+textarea{width:100%;min-height:265px;resize:vertical;border:1px solid #bfd3d0;border-radius:10px;padding:12px;font:14px/1.6 monospace;display:block;margin:12px 0}
+input{max-width:100%}strong{display:block;font-size:24px}#status{min-height:26px;overflow-wrap:anywhere}
+#preview article:first-child{background:#143846;color:white}#preview article:first-child small{color:#a2e5d8}
+.stat{flex:1;min-width:120px;overflow-wrap:anywhere}article h3{overflow-wrap:anywhere}
+:focus-visible{outline:3px solid #d47523;outline-offset:3px}@media(max-width:760px){.grid{grid-template-columns:1fr}}
+</style>
+<main>
+<header><h1>游迹 · 小程序工作台</h1><button id="reset">恢复示例布局</button></header>
+<p>使用虚构数据。所有调整仅在本页生效，刷新后重置。</p>
+<div class="grid">
+<section><header><h2>今天 · 预览</h2><select id="sample" aria-label="测试数据"><option value="normal">有记录</option><option value="zero">全部为零</option><option value="missing">数据缺失</option></select></header>
+<div id="preview"></div><h2>管理组件</h2><div id="list"></div></section>
+<section class="panel"><h2>编辑小程序</h2>
+<label>打开本地清单 <input id="file" type="file" accept=".json,application/json"></label>
+<textarea id="source" spellcheck="false" aria-label="JSON 清单"></textarea>
+<div class="tools"><button id="apply" class="primary">校验并预览</button><button id="save">下载 JSON</button></div>
+<p id="status" role="status"></p>
+<small>改写示例的标题或指标，再点预览。支持 week.minutes、week.activeDays、library.backlog。此处预览一个自定义小程序，替换后保留它的展示位置。</small>
+</section></div></main>
+<script src="core.js"></script><script src="preview.js"></script></html>
