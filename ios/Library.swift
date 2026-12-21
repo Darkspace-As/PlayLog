@@ -97,12 +97,8 @@ private struct Artwork: View {
     var body: some View {
         Rectangle().fill(.clear).aspectRatio(portrait ? 0.72 : 1.82,contentMode:.fit)
             .overlay {
-                AsyncImage(url:game.cover ?? fallback) { phase in
-                    if let image=phase.image { image.resizable().scaledToFill() }
-                    else if phase.error != nil,let fallback, fallback != game.cover {
-                        AsyncImage(url:fallback) { image in image.resizable().scaledToFill() } placeholder: { placeholder }
-                    } else { placeholder }
-                }
+                PublicArtwork(url:game.cover,fallback:fallback) {placeholder}
+
             }.clipped()
     }
 }
@@ -117,6 +113,7 @@ struct GameShelf: View {
     let open: (Session) -> Void
     @EnvironmentObject private var versionGroups: GameGroupsModel
     @EnvironmentObject private var personal: PlayerJournalModel
+    @Environment(\.playlogAccent) private var accent
     @State private var progressFilter = ""
     @State private var collectionFilter = ""
     @State private var search = ""
@@ -162,11 +159,15 @@ struct GameShelf: View {
             (alias.isEmpty || $0.account == alias)
         }
         let identity = GameIdentity(entries,links:versionGroups.snapshot.groups)
+        let personalIndex=Dictionary(personal.profiles.map{($0.identity,$0)},uniquingKeysWith:{first,_ in first})
         let groups = identity.groups(filtered).filter { _,rows in
-            let profiles = personal.profiles(for:rows)
-            let statusOK = progressFilter.isEmpty || (progressFilter=="收藏" ? profiles.contains{$0.favorite} : profiles.contains{$0.status==progressFilter} || (progressFilter=="未设置" && profiles.isEmpty))
-            let collectionOK = collectionFilter.isEmpty || profiles.contains{$0.collections.contains(collectionFilter)}
-            return statusOK && collectionOK && (search.isEmpty || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { $0.title.localizedCaseInsensitiveContains(search) })
+            let profiles = Set(rows.map{PersonalIdentity($0)}).map{personalIndex[$0] ?? PersonalProfile(identity:$0)}
+            let match = profiles.contains { p in
+                (progressFilter.isEmpty || (progressFilter=="收藏" ? p.favorite : p.status==progressFilter)) &&
+                (collectionFilter.isEmpty || p.collections.contains(collectionFilter))
+            }
+            return match && (search.isEmpty || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { ($0.title+" "+$0.platform).localizedCaseInsensitiveContains(search) })
+
         }
         let index = activityIndex
         return groups.map { pair in
@@ -197,13 +198,13 @@ struct GameShelf: View {
             VStack(spacing:16) {
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack(spacing:20) {
-                        ForEach(["全部"]+Set(entries.map(\.platform)).sorted(),id:\.self) { name in
+                        ForEach(["全部"]+Set(entries.map(\.platform)+(platform=="全部" ? []:[platform])).sorted(),id:\.self) { name in
                             Button { platform = name; account = "" } label: {
                                 Text(name).font(.subheadline.bold())
                                     .foregroundStyle(platform == name ? .white : .white.opacity(0.65))
                                     .padding(.bottom,9)
                                     .overlay(alignment:.bottom) {
-                                        if platform == name { Capsule().fill(.mint).frame(height:3) }
+                                        if platform == name { Capsule().fill(accent).frame(height:3) }
                                     }
                             }
                         }
@@ -230,7 +231,7 @@ struct GameShelf: View {
                     metric(String(plays.count),"游玩场次")
                 }
             }.foregroundStyle(.white).padding(18)
-             .background(LinearGradient(colors:[Color(red:0.08,green:0.14,blue:0.23),Color(red:0.1,green:0.28,blue:0.32)],startPoint:.leading,endPoint:.trailing))
+             .background(LinearGradient(colors:[Color(red:0.08,green:0.14,blue:0.23),accent.opacity(0.42)],startPoint:.leading,endPoint:.trailing),in:.rect(cornerRadius:18)).padding(.horizontal,12)
             HStack {
                 Text("我的游戏").font(.headline)
                 Spacer()
@@ -259,7 +260,7 @@ struct GameShelf: View {
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal,16)
             }
             if games.isEmpty {
-                ContentUnavailableView("暂无匹配游戏",systemImage:"gamecontroller",description:Text("试试切换平台，或在「我的」登录游戏账号。"))
+                ContentUnavailableView("暂无匹配游戏",systemImage:"gamecontroller",description:Text("试试切换平台、进度或收藏夹。"))
             }
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:columns),spacing:12) {
                 ForEach(games) { game in
@@ -308,7 +309,17 @@ struct GameShelf: View {
          }
          .refreshable { await refreshActivity(scope);await personal.refresh() }
          .searchable(text:$search,prompt:"搜索游戏")
-         .toolbar { NavigationLink { VersionGroupsView(entries:entries) } label: { Label("版本管理",systemImage:"square.stack") } }
+         .toolbar {
+             ToolbarItemGroup(placement:.topBarTrailing) {
+                 NavigationLink {
+                     SmartShelvesView(current:SmartShelf(name:"",platform:platform=="全部" ? "":platform,progress:progressFilter,collection:collectionFilter,search:String(search.prefix(120)))) { item in
+                         platform=item.platform.isEmpty ? "全部":item.platform;account=""
+                         progressFilter=item.progress;collectionFilter=item.collection;search=item.search
+                     }
+                 } label: {Label("收藏夹",systemImage:"folder")}
+                 NavigationLink { VersionGroupsView(entries:entries) } label: { Label("版本管理",systemImage:"square.stack") }
+             }
+         }
     }
 }
 

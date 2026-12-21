@@ -7,6 +7,8 @@ def init(c):
     c.execute('''CREATE TABLE IF NOT EXISTS player_profiles(
         platform TEXT, kind TEXT, value TEXT, revision TEXT NOT NULL, body TEXT NOT NULL,
         PRIMARY KEY(platform,kind,value))''')
+    c.execute("CREATE TABLE IF NOT EXISTS player_shelves(singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, body TEXT NOT NULL)")
+    c.execute("INSERT OR IGNORE INTO player_shelves VALUES(1,0,'[]')")
 
 def norm(x):
     if not isinstance(x,str):raise ValueError()
@@ -83,3 +85,64 @@ def achievements(c):
         dated.sort(key=lambda e:e['time'],reverse=True)
         rows.append(dict(uid=uid,appId=appid,title=item['title'],updated=stamp,total=len(entries),unlocked=len(unlocked),recent=dated[:12]))
     return rows
+
+# A saved shelf is just a named query, never a copy of games or credentials.
+def shelves(c):
+    revision,body=c.execute('SELECT revision,body FROM player_shelves WHERE singleton=1').fetchone()
+    return dict(revision=revision,items=json.loads(body))
+
+def validate_shelves(items):
+    if not isinstance(items,list) or len(items)>50:raise ValueError()
+    ids=set();names=set();out=[]
+    for row in items:
+        if not isinstance(row,dict) or set(row)!= {'id','name','platform','progress','collection','search'}:raise ValueError()
+        uid=text(row['id'],80,False);name=text(row['name'],40,False)
+        if not re.fullmatch('[a-zA-Z0-9-]{1,80}',uid) or uid in ids or norm(name) in names:raise ValueError()
+        progress=row['progress']
+        if progress not in ('','收藏',*STATES):raise ValueError()
+        ids.add(uid);names.add(norm(name))
+        out.append(dict(id=uid,name=name,platform=text(row['platform'],120),progress=progress,collection=text(row['collection'],40),search=text(row['search'],120)))
+    return out
+
+def write_shelves(c,old,items):
+    if old['items']==items:return old
+    revision=old['revision']+1
+    c.execute('UPDATE player_shelves SET revision=?,body=? WHERE singleton=1',(revision,json.dumps(items,ensure_ascii=False)))
+    return dict(revision=revision,items=items)
+
+def replace_shelves(c,payload):
+    if not isinstance(payload,dict) or set(payload)!= {'revision','items'} or type(payload['revision']) is not int or payload['revision']<0:raise ValueError()
+    items=validate_shelves(payload['items'])
+    old=shelves(c)
+    if old['revision']!=payload['revision']:return 409,old
+    return 200,write_shelves(c,old,items)
+
+def bundle(c):
+    return dict(format='playlog-personal',version=1,profiles=listing(c),shelves=shelves(c)['items'])
+
+def validate_bundle(payload):
+    if not isinstance(payload,dict) or set(payload)!= {'format','version','profiles','shelves'} or payload['format']!='playlog-personal' or type(payload['version']) is not int or payload['version']!=1:raise ValueError()
+    if not isinstance(payload['profiles'],list) or len(payload['profiles'])>10000:raise ValueError()
+    profiles=[validate(p) for p in payload['profiles']]
+    ids=[tuple(p['identity'][k] for k in ('platform','kind','value')) for p in profiles]
+    if len(set(ids))!=len(ids):raise ValueError()
+    return profiles,validate_shelves(payload['shelves'])
+
+def import_bundle(c,payload):
+    profiles,items=validate_bundle(payload)
+    old=shelves(c)
+    prior_ids={x['id'] for x in old['items']}
+    prior_names={norm(x['name']) for x in old['items']}
+    extra=[x for x in items if x['id'] not in prior_ids and norm(x['name']) not in prior_names]
+    if len(old['items'])+len(extra)>50:raise ValueError()
+    added=retained=0
+    for p in profiles:
+        key=tuple(p['identity'][k] for k in ('platform','kind','value'))
+        if c.execute('SELECT 1 FROM player_profiles WHERE platform=? AND kind=? AND value=?',key).fetchone():
+            retained+=1;continue
+        p['revision']=''
+        status,_=put(c,p)
+        if status!=200:raise ValueError()
+        added+=1
+    write_shelves(c,old,old['items']+extra)
+    return dict(profilesAdded=added,profilesRetained=retained,shelvesAdded=len(extra),shelvesRetained=len(items)-len(extra))

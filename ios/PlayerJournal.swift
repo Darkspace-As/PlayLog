@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PersonalIdentity: Codable, Hashable {
     let platform, kind, value: String
@@ -40,6 +41,30 @@ struct PersonalProfile: Codable, Identifiable, Equatable {
         try c.encode(challenges,forKey:.challenges)
     }
 }
+struct SmartShelf: Codable, Identifiable, Equatable {
+    var id=UUID().uuidString
+    var name,platform,progress,collection,search: String
+}
+struct SmartShelfSnapshot: Codable, Equatable {
+    var revision=0
+    var items=[SmartShelf]()
+}
+struct PersonalBundle: Codable {
+    var format="playlog-personal"
+    var version=1
+    var profiles: [PersonalProfile]
+    var shelves: [SmartShelf]
+    var hasData: Bool { !profiles.isEmpty || !shelves.isEmpty }
+}
+struct PersonalReceipt: Decodable {
+    var profilesAdded,profilesRetained,shelvesAdded,shelvesRetained: Int
+    var message: String { "新增 \(profilesAdded) 个游戏档案、\(shelvesAdded) 个智能列表，保留已有 \(profilesRetained+shelvesRetained) 项。" }
+}
+private struct PersonalCache: Codable {
+    let profiles: [PersonalProfile]
+    let shelves: SmartShelfSnapshot
+}
+
 struct GameMetadata: Codable {
     let source, name, description, release, languages, cover: String
     let genres, modes, systems, developers, publishers, shots: [String]
@@ -59,6 +84,7 @@ struct CachedAchievement: Decodable, Identifiable {
 }
 @MainActor final class PlayerJournalModel: ObservableObject {
     @Published private(set) var profiles = [PersonalProfile]()
+    @Published private(set) var shelves = SmartShelfSnapshot()
     @Published private(set) var metadata = [PersonalIdentity:GameMetadata]()
     @Published private(set) var error = ""
     @Published private(set) var busy = false
@@ -69,7 +95,22 @@ struct CachedAchievement: Decodable, Identifiable {
     private var scope = "local"
     private var generation = UUID()
     private var configured = false
-    private var cacheKey: String { "playlog.personal."+scope }
+    private static func read(_ scope:String) -> PersonalCache {
+        let defaults=UserDefaults.standard
+        if let data=defaults.data(forKey:"playlog.personal.v2."+scope),let value=try? JSONDecoder().decode(PersonalCache.self,from:data) {return value}
+        let old=defaults.data(forKey:"playlog.personal."+scope).flatMap{try? JSONDecoder().decode([PersonalProfile].self,from:$0)} ?? []
+        return PersonalCache(profiles:old,shelves:SmartShelfSnapshot())
+    }
+    static func localBundle() -> PersonalBundle {
+        let value=read("local")
+        return PersonalBundle(profiles:value.profiles,shelves:value.shelves.items)
+    }
+    private var bundle: PersonalBundle { PersonalBundle(profiles:profiles,shelves:shelves.items) }
+    private func persistState(_ rows:[PersonalProfile],_ lists:SmartShelfSnapshot) {
+        guard let data=try? JSONEncoder().encode(PersonalCache(profiles:rows,shelves:lists)) else {return}
+        UserDefaults.standard.set(data,forKey:"playlog.personal.v2."+scope)
+        profiles=rows;shelves=lists
+    }
     func configure(_ base: URL?,key: String,archive: String? = nil,proof: Archive.Proof? = nil) {
         self.proof = proof
         let scope = base.map { Archive.scope($0.absoluteString,archive ?? "") } ?? "local"
@@ -77,7 +118,8 @@ struct CachedAchievement: Decodable, Identifiable {
         configured = true; generation = UUID(); self.scope = scope
         self.base = base; self.secret = key; self.archive = archive
         busy = false; error = ""
-        profiles = UserDefaults.standard.data(forKey:cacheKey).flatMap { try? JSONDecoder().decode([PersonalProfile].self,from:$0) } ?? []
+        let cache=Self.read(scope)
+        profiles=cache.profiles;shelves=cache.shelves;metadata=[:]
     }
     func profile(_ id: PersonalIdentity) -> PersonalProfile {
         profiles.first(where:{$0.identity == id}) ?? PersonalProfile(identity:id)
@@ -87,8 +129,7 @@ struct CachedAchievement: Decodable, Identifiable {
         return profiles.filter { ids.contains($0.identity) }
     }
     private func persist(_ rows: [PersonalProfile]) {
-        profiles = rows
-        if let data = try? JSONEncoder().encode(rows) { UserDefaults.standard.set(data,forKey:cacheKey) }
+        persistState(rows,shelves)
     }
     private func request(_ path: String, query: [URLQueryItem] = [], body: Data? = nil) throws -> URLRequest {
         guard let base,base.scheme == "https",!secret.isEmpty else { throw SyncProblem.rejected }
@@ -107,7 +148,12 @@ struct CachedAchievement: Decodable, Identifiable {
         do {
             let (data,response) = try await URLSession.shared.data(for:request("personal/profiles"))
             guard generation == token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
-            persist(try JSONDecoder().decode([PersonalProfile].self,from:data)); error = ""
+            let profiles=try JSONDecoder().decode([PersonalProfile].self,from:data)
+            persist(profiles)
+            let (shelfData,shelfResponse)=try await URLSession.shared.data(for:request("personal/shelves"))
+            guard generation==token,!Task.isCancelled,(shelfResponse as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
+            persistState(profiles,try JSONDecoder().decode(SmartShelfSnapshot.self,from:shelfData))
+            error = ""
         } catch { if generation == token { error = "个人档案暂时无法同步，已保留原记录。" } }
     }
     func save(_ draft: PersonalProfile) async -> Bool {
@@ -135,6 +181,82 @@ struct CachedAchievement: Decodable, Identifiable {
             error = ""; return true
         } catch { if generation == token { error = "保存未确认，草稿仍保留。" }; return false }
     }
+    private func validShelves(_ items:[SmartShelf]) -> Bool {
+        guard items.count<=50,Set(items.map(\.id)).count==items.count,Set(items.map{PersonalIdentity.normalized($0.name)}).count==items.count else {return false}
+        return items.allSatisfy { s in
+            [s.name,s.platform,s.collection,s.search].allSatisfy{!$0.contains("\u{0}")} && s.id.range(of:"^[a-zA-Z0-9-]{1,80}$",options:.regularExpression) != nil &&
+            !s.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && s.name.count<=40 &&
+            s.platform.count<=120 && s.collection.count<=40 && s.search.count<=120 &&
+            (["","收藏"]+PersonalProfile.statuses).contains(s.progress)
+        }
+    }
+    func saveShelves(_ items:[SmartShelf],revision:Int) async -> Bool {
+        guard !busy,revision==shelves.revision,validShelves(items) else {error="列表名称重复、内容过长或档案已更新。";return false}
+        let token=generation;busy=true
+        defer {if generation==token {busy=false}}
+        do {
+            var value=SmartShelfSnapshot(revision:revision,items:items)
+            if base != nil {
+                let (data,response)=try await URLSession.shared.data(for:request("personal/shelves",body:try JSONEncoder().encode(value)))
+                guard generation==token,!Task.isCancelled,let status=(response as? HTTPURLResponse)?.statusCode,status==200 || status==409 else {throw SyncProblem.rejected}
+                value=try JSONDecoder().decode(SmartShelfSnapshot.self,from:data)
+                persistState(profiles,value)
+                if status==409 { error="其他设备已修改收藏夹，请重新选择。";return false }
+            } else {
+                value.revision += 1;persistState(profiles,value)
+            }
+            error="";return true
+        } catch {if generation==token {error="未确认保存，原列表已保留。"};return false}
+    }
+    private func validBundle(_ b:PersonalBundle) -> Bool {
+        guard b.format=="playlog-personal",b.version==1,b.profiles.count<=10000,Set(b.profiles.map(\.identity)).count==b.profiles.count,validShelves(b.shelves) else {return false}
+        let limit=Int(Date.now.timeIntervalSince1970)+300
+        func dateOK(_ d:Int?) -> Bool { d.map{$0>0 && $0<=limit} ?? true }
+        func noNUL(_ values:[String]) -> Bool {values.allSatisfy{!$0.contains("\u{0}")}}
+        return b.profiles.allSatisfy { p in
+            let i=p.identity
+            return noNUL([i.platform,i.value,p.note]+p.collections+p.challenges.map(\.title)) && !i.platform.isEmpty && i.platform.count<=120 && i.platform==PersonalIdentity.normalized(i.platform) &&
+            ["id","title"].contains(i.kind) && !i.value.isEmpty && i.value.count <= (i.kind=="id" ? 256:300) &&
+            (i.kind=="id" ? i.value==i.value.trimmingCharacters(in:.whitespacesAndNewlines):i.value==PersonalIdentity.normalized(i.value)) &&
+            PersonalProfile.statuses.contains(p.status) && (p.rating.map{(1...10).contains($0)} ?? true) &&
+            p.note.count<=2000 && dateOK(p.completedAt) && p.collections.count<=12 && p.collections.allSatisfy{!$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.count<=40} &&
+            p.challenges.count<=30 && Set(p.challenges.map(\.id)).count==p.challenges.count &&
+            p.challenges.allSatisfy{$0.id.range(of:"^[a-zA-Z0-9-]{1,80}$",options:.regularExpression) != nil && !$0.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.title.count<=120 && dateOK($0.doneAt)}
+        }
+    }
+    func exportBundle() async throws -> PersonalBundle {
+        guard !busy else {throw SyncProblem.rejected}
+        let token=generation;busy=true
+        defer {if generation==token {busy=false}}
+        if base==nil {return bundle}
+        let (data,response)=try await URLSession.shared.data(for:request("personal/bundle"))
+        guard generation==token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
+        return try JSONDecoder().decode(PersonalBundle.self,from:data)
+    }
+    func importBundle(_ value:PersonalBundle) async throws -> PersonalReceipt {
+        guard !busy,validBundle(value) else {throw SyncProblem.rejected}
+        let token=generation;busy=true
+        defer {if generation==token {busy=false}}
+        if base != nil {
+            // Ignore imported revision numbers; the server assigns new ones.
+            var clean=value
+            for i in clean.profiles.indices {clean.profiles[i].revision=""}
+            let (data,response)=try await URLSession.shared.data(for:request("personal/import",body:try JSONEncoder().encode(clean)))
+            guard generation==token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
+            let receipt=try JSONDecoder().decode(PersonalReceipt.self,from:data)
+            // Pull again after returning and unlocking, not as part of the receipt.
+            Task { await self.refresh() }
+            return receipt
+        }
+        let ids=Set(profiles.map(\.identity)),shelfIDs=Set(shelves.items.map(\.id)),names=Set(shelves.items.map{PersonalIdentity.normalized($0.name)})
+        var additions=value.profiles.filter{!ids.contains($0.identity)}
+        for i in additions.indices {additions[i].revision=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()}
+        let lists=value.shelves.filter{!shelfIDs.contains($0.id) && !names.contains(PersonalIdentity.normalized($0.name))}
+        guard profiles.count+additions.count<=10000,shelves.items.count+lists.count<=50 else {throw SyncProblem.rejected}
+        persistState(profiles+additions,SmartShelfSnapshot(revision:shelves.revision+(lists.isEmpty ? 0:1),items:shelves.items+lists))
+        return PersonalReceipt(profilesAdded:additions.count,profilesRetained:value.profiles.count-additions.count,shelvesAdded:lists.count,shelvesRetained:value.shelves.count-lists.count)
+    }
+
     func loadMetadata(_ id: PersonalIdentity) async {
         guard id.kind == "id",base != nil else { return }
         let token = generation
@@ -227,7 +349,7 @@ struct GameMetadataCard: View {
         VStack(alignment:.leading,spacing:12) {
             if let data=model.metadata[id] {
                 Text(data.name).font(.headline)
-                if !data.cover.isEmpty { AsyncImage(url:URL(string:data.cover)) { image in image.resizable().scaledToFit() } placeholder: { Image(systemName:"photo").foregroundStyle(.secondary) }.frame(maxHeight:140).clipShape(.rect(cornerRadius:10)) }
+                if !data.cover.isEmpty { PublicArtwork(url:URL(string:data.cover),fit:true) { Image(systemName:"photo").foregroundStyle(.secondary) }.frame(maxHeight:140).clipShape(.rect(cornerRadius:10)) }
                 if !data.description.isEmpty { Text(data.description).font(.subheadline) }
                 let fields = [("类型",data.genres.joined(separator:" · ")),("发行日期",data.release),("开发商",data.developers.joined(separator:"、")),("发行商",data.publishers.joined(separator:"、")),("游戏模式",data.modes.joined(separator:" · ")),("平台",data.systems.joined(separator:" · ")),("语言",data.languages)]
                 ForEach(fields.indices,id:\.self) { index in
@@ -235,7 +357,7 @@ struct GameMetadataCard: View {
                 }
                 if !data.shots.isEmpty {
                     ScrollView(.horizontal,showsIndicators:false) {
-                        HStack { ForEach(data.shots,id:\.self) { src in AsyncImage(url:URL(string:src)) { image in image.resizable().scaledToFill() } placeholder:{Color.secondary.opacity(0.12)}.frame(width:190,height:107).clipped().clipShape(.rect(cornerRadius:8)) } }
+                        HStack { ForEach(data.shots,id:\.self) { src in PublicArtwork(url:URL(string:src)) {Color.secondary.opacity(0.12)}.frame(width:190,height:107).clipped().clipShape(.rect(cornerRadius:8)) } }
                     }
                 }
                 Text(data.source+" · "+(data.stale==true ? "上次成功 ":"")+Date(timeIntervalSince1970:Double(data.checked)).formatted()).font(.caption).foregroundStyle(.secondary)
@@ -288,5 +410,124 @@ struct PersonalAchievementCenter: View {
         }.navigationTitle("成就与里程碑").toolbar(.hidden,for:.tabBar)
             .task { do {games=try await model.achievementCenter()} catch {self.error="暂时无法读取平台成就。"} }
             .refreshable { do {games=try await model.achievementCenter();error=""} catch {self.error="暂时无法刷新，保留最近数据。"} }
+    }
+}
+
+private struct PersonalBackupDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data:Data
+    init(data:Data=Data()) { self.data=data }
+    init(configuration:ReadConfiguration) throws {
+        guard let data=configuration.file.regularFileContents,data.count<=8_000_000 else {throw SyncProblem.rejected}
+        self.data=data
+    }
+    func fileWrapper(configuration:WriteConfiguration) throws -> FileWrapper {FileWrapper(regularFileWithContents:data)}
+}
+struct PersonalBackupView: View {
+    @EnvironmentObject private var model:PlayerJournalModel
+    @State private var document=PersonalBackupDocument()
+    @State private var exporting=false
+    @State private var importing=false
+    @State private var pending:PersonalBundle?
+    @State private var confirmImport=false
+    @State private var message=""
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("个人游戏档案",value:String(model.profiles.count))
+                LabeledContent("智能列表",value:String(model.shelves.items.count))
+                Button {
+                    Task {
+                        do {
+                            let value=try await model.exportBundle()
+                            let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
+                            document=PersonalBackupDocument(data:try encoder.encode(value));exporting=true
+                        } catch {message="暂时无法读取备份，请稍后重试。"}
+                    }
+                } label:{Label("导出备份",systemImage:"square.and.arrow.up")}
+                Button {importing=true} label:{Label("导入备份",systemImage:"square.and.arrow.down")}
+            } footer:{Text("保存进度、评分、收藏、笔记、挑战和智能列表，不包含账号凭据、平台授权或游玩场次。导入只新增缺失条目。")}
+            if !message.isEmpty {Text(message).font(.subheadline).foregroundStyle(.secondary)}
+        }.navigationTitle("个人档案备份").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        .disabled(model.busy)
+        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"PlayLog-个人档案") { result in
+            if case .failure = result {message="未能导出备份。"}
+        }
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
+            do {
+                let url=try result.get(),access=url.startAccessingSecurityScopedResource()
+                defer {if access {url.stopAccessingSecurityScopedResource()}}
+                guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<=8_000_000 else {throw SyncProblem.rejected}
+                let data=try Data(contentsOf:url)
+                guard data.count<=8_000_000 else {throw SyncProblem.rejected}
+                let value=try JSONDecoder().decode(PersonalBundle.self,from:data)
+                guard value.format=="playlog-personal",value.version==1 else {throw SyncProblem.rejected}
+                pending=value;confirmImport=true
+            } catch {message="无法读取有效备份，原档案未改动。"}
+        }
+        .alert("合并个人档案？",isPresented:$confirmImport) {
+            Button("合并") {
+                guard let pending else {return}
+                Task {
+                    do {message=try await model.importBundle(pending).message}
+                    catch {message="未确认导入，请检查文件或稍后重试。不会覆盖已有档案。"}
+                    self.pending=nil
+                }
+            }
+            Button("取消",role:.cancel) {pending=nil}
+        } message: {
+            Text("将新增缺失的 \(pending?.profiles.count ?? 0) 个个人档案和 \(pending?.shelves.count ?? 0) 个智能列表。已有条目和原文件保留。")
+        }
+    }
+}
+
+struct SmartShelvesView: View {
+    @EnvironmentObject private var model:PlayerJournalModel
+    @Environment(\.dismiss) private var dismiss
+    var current:SmartShelf
+    let apply:(SmartShelf)->Void
+    @State private var name=""
+    @State private var remove:SmartShelf?
+    @State private var confirmingRemoval=false
+    @State private var message=""
+    var body: some View {
+        List {
+            Section("智能列表") {
+                HStack {
+                    TextField("列表名称",text:$name)
+                    Button("保存当前筛选") {
+                        var item=current
+                        item.id=UUID().uuidString;item.name=name.trimmingCharacters(in:.whitespacesAndNewlines)
+                        let snapshot=model.shelves
+                        Task {
+                            if await model.saveShelves(snapshot.items+[item],revision:snapshot.revision) {name="";message="已保存"}
+                            else {message=model.error}
+                        }
+                    }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || name.count>40 || model.busy)
+                }
+                ForEach(model.shelves.items) { item in
+                    Button {apply(item);dismiss()} label:{
+                        VStack(alignment:.leading,spacing:5){
+                            Text(item.name).font(.headline)
+                            let summary=[item.platform,item.progress,item.collection,item.search].filter{!$0.isEmpty}.joined(separator:" · ")
+                            Text(summary.isEmpty ? "全部游戏":summary).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.swipeActions {Button("移除",role:.destructive){remove=item;confirmingRemoval=true}}
+                }
+                if !message.isEmpty {Text(message).font(.caption).foregroundStyle(.secondary)}
+            }
+            Section("游戏收藏") {
+                ForEach(Set(model.profiles.flatMap(\.collections)).sorted(),id:\.self) {tag in
+                    Button {apply(SmartShelf(name:tag,platform:"",progress:"",collection:tag,search:""));dismiss()} label:{Label(tag,systemImage:"folder")}
+                }
+            }
+        }.navigationTitle("收藏夹").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        .alert("移除此智能列表？",isPresented:$confirmingRemoval,presenting:remove) { item in
+            Button("移除",role:.destructive) {
+                let snapshot=model.shelves;remove=nil
+                Task {if !(await model.saveShelves(snapshot.items.filter{$0.id != item.id},revision:snapshot.revision)) {message=model.error}}
+            }
+            Button("取消",role:.cancel){remove=nil}
+        } message:{ _ in Text("游戏记录、个人收藏及标签不会被删除。")}
     }
 }

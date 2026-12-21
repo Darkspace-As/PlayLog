@@ -1,6 +1,7 @@
 """Exact external game identity lookup; no title guessing or private platform requests."""
 import json,os,re,time,threading
 from urllib.request import Request
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from tracker_store import safe_open
 from datetime import datetime,timezone
@@ -13,6 +14,9 @@ SOURCE_ALIASES={'gog':{'gog'},'epic':{'epic games store','epic game store'},'ama
 LOCK=threading.RLock()
 TOKEN=None
 CACHE={}
+NEGATIVE={}
+LAST_REQUEST=0.0
+BLOCKED_UNTIL=0.0
 def fetch_json(req,limit=2*1024*1024):
     with safe_open(req,timeout=12) as res:
         raw=res.read(limit+1)
@@ -31,12 +35,30 @@ def token():
     TOKEN=(cid,now+max(0,min(expires,86400)-60),access)
     return cid,access
 def api(endpoint,query):
+    global LAST_REQUEST,BLOCKED_UNTIL,TOKEN
     if endpoint not in ('external_game_sources','external_games','games'):raise ValueError()
-    cid,access=token()
-    response=fetch_json(Request('https://api.igdb.com/v4/'+endpoint,data=query.encode(),
-                      headers={'Client-ID':cid,'Authorization':'Bearer '+access,'Content-Type':'text/plain'}))
-    if not isinstance(response,list):raise ValueError()
-    return response
+    # Conservative client-side spacing; never fan out a mapping lookup in parallel.
+    with LOCK:
+        now=time.monotonic()
+        if now<BLOCKED_UNTIL:raise store_catalog.Throttled()
+        wait=0.35-(now-LAST_REQUEST)
+        if wait>0:time.sleep(wait)
+        cid,access=token()
+        LAST_REQUEST=time.monotonic()
+        try:
+            response=fetch_json(Request('https://api.igdb.com/v4/'+endpoint,data=query.encode(),
+                              headers={'Client-ID':cid,'Authorization':'Bearer '+access,'Content-Type':'text/plain'}))
+        except HTTPError as exc:
+            if exc.code==401:TOKEN=None
+            if exc.code==429:
+                try:delay=int(exc.headers.get('Retry-After','60'))
+                except (ValueError,AttributeError):delay=60
+                BLOCKED_UNTIL=time.monotonic()+max(30,min(600,delay))
+                raise store_catalog.Throttled() from None
+            raise
+        if not isinstance(response,list):raise ValueError()
+        return response
+
 def text(value,n=250):
     return value.strip()[:n] if isinstance(value,str) else ''
 def names(value):
@@ -82,12 +104,22 @@ def metadata(platform,appid):
     with LOCK:
         old=CACHE.get(key)
         if old and old['checked']+86400>time.time():return dict(old,stale=False)
+        if NEGATIVE.get(key,0)>time.monotonic():
+            if old:return dict(old,stale=True)
+            raise Missing()
         try:
             result=igdb(platform,appid)
             if len(CACHE)>=1000:CACHE.pop(next(iter(CACHE)))
             CACHE[key]=result
+            NEGATIVE.pop(key,None)
             return dict(result,stale=False)
         except Missing:
+            if os.getenv('IGDB_CLIENT_ID') and os.getenv('IGDB_CLIENT_SECRET'):
+                if len(NEGATIVE)>=1000:NEGATIVE.pop(next(iter(NEGATIVE)))
+                NEGATIVE[key]=time.monotonic()+600
+            if old:return dict(old,stale=True)
+            raise
+        except store_catalog.Throttled:
             if old:return dict(old,stale=True)
             raise
         except (OSError,ValueError,TypeError,KeyError,AttributeError):

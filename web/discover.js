@@ -33,11 +33,12 @@ function marketChart(a){
  const short=n=>n>=100000?(n/10000).toFixed(0)+'万':n>=1000?(n/1000).toFixed(1)+'k':String(n)
  return '<svg class="marketChart" viewBox="0 0 '+width+' 112" role="img" aria-label="最近七天 PlayLog 采集的 Steam 在线人数">'+[0,.5,1].map(t=>'<line class="gridline" x1="39" x2="300" y1="'+(9+80*t)+'" y2="'+(9+80*t)+'"/><text x="1" y="'+(13+80*t)+'">'+esc(short(Math.round(hi*(1-t))))+'</text>').join('')+'<path d="'+path+'" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>'+coords.map((p,i)=>'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="2.1" fill="currentColor"><title>'+esc(shopStamp(points[i].stamp)+' · '+shopCount(points[i].players))+'</title></circle>').join('')+'<text x="39" y="107">'+esc(shopDate(first))+'</text><text x="300" y="107" text-anchor="end">'+esc(shopDate(last))+'</text></svg><small>每小时已观测最高值；缺失时段不连线。仅 PlayLog 自开始采样的记录。</small>'
 }
+function reviewFresh(s){return '<small class="reviewFresh">评测 · '+(s.rating?.checked||s.recent?.checked?(s.ratingStale?'保留上次成功 · ':'更新于 ')+esc(shopStamp(s.rating?.checked||s.recent?.checked)):'尚未获取')+'</small>'}
 function marketOverview(s){
- return '<div class="shopMetrics">'+shopMetric(shopCount(s.players?.players),'当前在线（Steam）')+shopMetric(shopRate(s.rating),'Steam 总体好评率')+shopMetric(shopRate(s.recent),'近30天好评率')+shopMetric(shopCount(s.players?.peak24),'24小时采样峰值')+'</div>'+marketStatus(s.players)
+ return '<div class="shopMetrics">'+shopMetric(shopCount(s.players?.players),'当前在线（Steam）')+shopMetric(shopRate(s.rating),'Steam 总体好评率')+shopMetric(shopRate(s.recent),'近30天好评率')+shopMetric(shopCount(s.players?.peak24),'24小时采样峰值')+'</div>'+marketStatus(s.players)+reviewFresh(s)
 }
 function marketData(s){
- return '<h2>Steam 在线人数</h2><div class="shopMetrics">'+shopMetric(shopCount(s.players?.players),'当前在线')+shopMetric(shopCount(s.players?.peak24),'24小时采样峰值')+shopMetric(shopCount(s.players?.peak7),'7天采样峰值')+shopMetric(shopCount(s.players?.history?.length),'小时采样点')+'</div>'+marketStatus(s.players)+marketChart(s.players)
+ return '<h2>Steam 在线人数</h2><div class="shopMetrics">'+shopMetric(shopCount(s.players?.players),'当前在线')+shopMetric(shopCount(s.players?.peak24),'24小时采样峰值')+shopMetric(shopCount(s.players?.peak7),'7天采样峰值')+shopMetric(shopCount(s.players?.history?.length),'小时采样点')+'</div>'+marketStatus(s.players)+'<div class="shopMetrics">'+shopMetric(shopRate(s.rating),'Steam 总体好评率')+shopMetric(shopRate(s.recent),'近30天好评率')+'</div>'+reviewFresh(s)+marketChart(s.players)
 }
 function panel(html){return '<section class="shopPanel detailPanel">'+html+'</section>'}
 function shopNews(){
@@ -82,10 +83,11 @@ function shopDetail(){
   html+=panel('<h2>更多游戏资料</h2>'+['游戏特性','系统配置','游戏公告'].map(v=>'<button class="row" data-shop-sub="'+v+'">'+v+' <span>›</span></button>').join('')+shopLinks(g))
  }else if(s.pane==='数据'){
   html+=panel('<div data-market-live>'+marketData(s)+'</div>')+panel('<h2>地区价格趋势</h2>'+ (s.watch?shopHistory(s.watch):'<p>收藏后开始持续追踪当前地区价格。</p>'))+
-   panel('<h2>其他指标</h2><div class="shopMetrics">'+shopMetric(shopCount(g.achievement_total),'Steam 成就数')+shopMetric(g.metacritic==null?'—':g.metacritic+'/100','Metacritic')+shopMetric(shopCount(s.rating?.count),'Steam 购买评测数')+shopMetric(shopRate(s.rating),'Steam 好评率')+'</div><small>商店资料更新于 '+esc(shopStamp(g.checked))+'</small>'+shopLinks(g))
+   panel('<h2>其他指标</h2><div class="shopMetrics">'+shopMetric(shopCount(g.achievement_total),'Steam 成就数')+shopMetric(g.metacritic==null?'—':g.metacritic+'/100','Metacritic')+'</div><small>商店资料更新于 '+esc(shopStamp(g.checked))+'</small>'+shopLinks(g))
  } else if(s.pane==='评测'){
   const r=s.reviews
   html+='<section class="shopFilters"><label>语言<select '+((s.busy||s.followBusy)?'disabled':'')+' data-shop-filter="language"><option value="all">全部</option><option value="schinese" '+(s.language==='schinese'?'selected':'')+'>简体中文</option></select></label><label>排序<select '+((s.busy||s.followBusy)?'disabled':'')+' data-shop-filter="order"><option value="0">有帮助</option><option value="1" '+(s.order==='1'?'selected':'')+'>最新</option></select></label><label>评价<select '+((s.busy||s.followBusy)?'disabled':'')+' data-shop-filter="kind"><option value="0">全部</option><option value="1" '+(s.kind==='1'?'selected':'')+'>好评</option><option value="2" '+(s.kind==='2'?'selected':'')+'>差评</option></select></label></section>'
+  html+='<div class="shopFresh"><small>'+esc(r?.checked?'评测更新于 '+shopStamp(r.checked):'评测尚未获取')+'</small><button data-shop-review-retry '+(s.busy?'disabled':'')+'>刷新评测</button></div>'
   if(r?.count!=null)html+='<div class="shopMetrics">'+shopMetric(shopRate(r),'好评率')+shopMetric(r.count.toLocaleString('zh-CN'),'评测数')+'</div>'
   html+=r?r.entries.map(x=>'<article class="shopReview"><strong class="'+(x.positive?'owned':'')+'">'+(x.positive?'推荐':'不推荐')+'</strong><small> · '+shopDate(x.created)+(x.minutes==null?'':' · 评测时 '+fmt(x.minutes*60))+'</small><div class="shopDescription">'+esc(x.text)+'</div><small>'+(x.helpful??0)+' 人觉得有用</small></article>').join('')||'<p>暂无符合条件的评测</p>':s.reviewError?'<p>'+esc(s.reviewError)+' <button data-shop-review-retry>重试</button></p>':'<p>正在读取评测…</p>'
   if(r?.cursor&&r.entries.length)html+='<button data-shop-more '+((s.busy||s.followBusy)?'disabled':'')+'>更多评测</button>'
@@ -148,7 +150,7 @@ async function loadShop(){
 }
 async function openShop(id,region=shopState.region){
  const s=shopState,e=++shopEpoch
- s.id=Number(id);s.region=region;s.pane='概览';s.subpage='';s.news=null;s.newsError='';s.detail=s.watch=s.reviews=s.rating=s.players=s.recent=null;s.reviewError='';s.error='';s.busy=true;s.watchReady=false;s.followBusy=false;s.language='all';s.kind='0';s.order='0'
+ s.id=Number(id);s.region=region;s.pane='概览';s.subpage='';s.news=null;s.newsError='';s.detail=s.watch=s.reviews=s.rating=s.players=s.recent=null;s.reviewError='';s.ratingAttempt=Date.now()/1000;s.ratingStale=false;s.error='';s.busy=true;s.watchReady=false;s.followBusy=false;s.language='all';s.kind='0';s.order='0'
  paintShop();scrollTo(0,0)
  const params={id:s.id,region:s.region}
  // Independent sources: review or player-count failures don't hide the shop game.
@@ -173,7 +175,7 @@ async function shopReviews(append=false){
   if(append&&old){
    const ids=new Set(old.entries.map(r=>r.id)),newRows=res.entries.filter(r=>!ids.has(r.id))
    s.reviews={...old,entries:[...old.entries,...newRows],cursor:newRows.length&&res.cursor!==cursor?res.cursor:null}
-  }else {s.reviews=res;if(s.language==='all'&&s.kind==='0')s.rating=res}
+  }else {s.reviews=res;if(s.language==='all'&&s.kind==='0'&&(!s.rating?.checked||res.checked>=s.rating.checked))s.rating=res}
  }catch(err){if(shopAlive(e)){s.error=err.message;s.reviewError=err.message}}
  finally{if(shopAlive(e)){s.busy=false;paintShop()}}
 }
@@ -193,7 +195,7 @@ document.addEventListener('click',async e=>{
  if(b.dataset.shopSub){s.subpage=b.dataset.shopSub;paintShop();scrollTo(0,0);if(s.subpage==='游戏公告'&&!s.news)loadNews();return}
  if(b.hasAttribute('data-shop-sub-back')){s.subpage='';paintShop();scrollTo(0,0);return}
  if(b.hasAttribute('data-news-retry')){loadNews();return}
- if(b.hasAttribute('data-shop-refresh')){refreshMarket();return}
+ if(b.hasAttribute('data-shop-refresh')){refreshMarket(true);return}
  if(b.hasAttribute('data-shop-retry')){if(s.id)openShop(s.id);else loadShop();return}
  if(b.hasAttribute('data-shop-review-retry')){shopReviews();return}
  if(b.hasAttribute('data-shop-more')){shopReviews(true);return}
@@ -227,14 +229,25 @@ async function loadNews(){
  catch(err){if(shopAlive(e)&&id===s.id)s.newsError=err.message}
  finally{if(shopAlive(e)&&s.subpage==='游戏公告')paintShop()}
 }
-async function refreshMarket(){
+async function refreshMarket(force=false){
  const s=shopState,id=s.id,e=shopEpoch
  if(!id||!shopRoot()||document.hidden||shopPolling||s.busy||s.subpage)return
  shopPolling=true
  const host=shopRoot().querySelector('[data-market-live]')
  if(host?.querySelector('[data-shop-refresh]'))host.querySelector('[data-shop-refresh]').disabled=true
- try{const result=await shopAPI(shopURL('/store/activity',{id}));if(shopAlive(e)&&s.id===id)s.players=result}
- catch(err){if(shopAlive(e)&&s.id===id)s.players={...s.players,stale:true}}
+ try{
+  try{const result=await shopAPI(shopURL('/store/activity',{id}));if(shopAlive(e)&&s.id===id)s.players=result}
+  catch(err){if(shopAlive(e)&&s.id===id)s.players={...s.players,stale:true}}
+  if(shopAlive(e)&&s.id===id&&(force||!s.ratingAttempt||Date.now()/1000-s.ratingAttempt>=600)){
+   s.ratingAttempt=Date.now()/1000
+   let stale=false
+   for(const [key,query] of [['rating',{id}],['recent',{id,days:30,order:1}]]){
+    try{const value=await shopAPI(shopURL('/store/reviews',query));if(shopAlive(e)&&s.id===id)s[key]=value}
+    catch{stale=true}
+   }
+   if(shopAlive(e)&&s.id===id)s.ratingStale=stale
+  }
+ }
  finally{
   shopPolling=false
   if(shopAlive(e)&&s.id===id&&!s.subpage){

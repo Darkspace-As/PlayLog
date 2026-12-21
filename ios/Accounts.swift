@@ -32,6 +32,9 @@ struct LoginSheet: View {
     @State private var busy = false
     @State private var error = ""
     @State private var address = ""
+    @State private var pageURL = ""
+    @State private var loadTicket = UUID()
+    @State private var showItems = false
 
     private var accountPage: Bool {
         guard let url = browser.url,url.scheme == "https",let host = url.host,(url.path == "/account" || url.path.hasPrefix("/account/")) else { return false }
@@ -40,6 +43,7 @@ struct LoginSheet: View {
 
     @MainActor func read(automatic: Bool = false) async {
         guard !busy,accountPage,items.isEmpty else { return }
+        let target=browser.url,ticket=loadTicket
         busy = true
         defer { busy = false }
         do {
@@ -48,16 +52,17 @@ struct LoginSheet: View {
             let result = try await browser.callAsyncJavaScript(js,arguments:["platform":store],in:nil,contentWorld:.defaultClient)
             guard let string = result as? String else { throw SyncProblem.rejected }
             let list = try JSONDecoder().decode([Candidate].self,from:Data(string.utf8))
-            guard !list.isEmpty else { throw SyncProblem.rejected }
+            guard !list.isEmpty,list.count<=10000,browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else { throw SyncProblem.rejected }
             items = list
             selected = Set(list.map(\.id))
             error = ""
         } catch {
-            if !automatic { self.error = "未读取到列表。请确认已登录并进入账号页，或稍后重试。原档案未改动。" }
+            if !automatic && !Task.isCancelled && loadTicket==ticket { self.error = "未读取到列表。请确认已登录并进入账号页，或稍后重试。原档案未改动。" }
         }
     }
 
     @MainActor func send() async {
+        guard !busy,!selected.isEmpty,!alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return}
         busy = true
         defer { busy = false }
         let account = alias.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -70,7 +75,17 @@ struct LoginSheet: View {
         do {
             guard let base else {
                 let data = try JSONSerialization.data(withJSONObject:batch)
-                _ = try LocalJournal.save(JSONDecoder().decode([Session].self,from:data))
+                let incoming=try JSONDecoder().decode([Session].self,from:data)
+                let existing=try LocalJournal.read()
+                let clean=incoming.map { row -> Session in
+                    if let old=existing.first(where:{$0.kind=="library" && $0.platform==row.platform && $0.account==row.account && $0.appId==row.appId}) {
+                        var value=old;value.title=row.title
+                        if let cover=row.cover,!cover.isEmpty {value.cover=cover}
+                        return value
+                    }
+                    return row
+                }
+                _ = try LocalJournal.save(clean)
                 dismiss()
                 return
             }
@@ -104,21 +119,21 @@ struct LoginSheet: View {
                     List {
                         Section {
                             LabeledContent("同步到",value:alias)
-                            Text("请确认本次登录的是这个账号，再更新游戏库。").font(.caption).foregroundStyle(.secondary)
-                            Button(selected.isEmpty ? "全选" : "取消全选") {
-                                selected = selected.isEmpty ? Set(items.map(\.id)) : []
+                            LabeledContent("已读取",value:"\(items.count) 项")
+                            Text("确认本次登录的账号正确，即可同步。").font(.caption).foregroundStyle(.secondary)
+                            if store=="Epic" {Text("购买记录可能含 DLC 及其他商品；请确认选中的是游戏。").font(.caption).foregroundStyle(.secondary)}
+                            DisclosureGroup("核对游戏（已选择 \(selected.count) 项）",isExpanded:$showItems) {
+                                Button(selected.isEmpty ? "全选":"取消全选") {
+                                    selected=selected.isEmpty ? Set(items.map(\.id)):Set<String>()
+                                }
+                                ForEach(items) {game in
+                                    Button {
+                                        if !selected.insert(game.id).inserted {selected.remove(game.id)}
+                                    } label:{Label(game.title,systemImage:selected.contains(game.id) ? "checkmark.circle.fill":"circle")}
+                                }
                             }
-                        } footer: {
-                            Text(store == "Epic" ? "订单可能含 DLC 和其他商品，请核对后同步。" : "已默认选中全部游戏。")
                         }
-                        ForEach(items) { game in
-                            Button {
-                                if !selected.insert(game.id).inserted { selected.remove(game.id) }
-                            } label: {
-                                Label(game.title,systemImage:selected.contains(game.id) ? "checkmark.circle.fill" : "circle")
-                            }
-                        }
-                    }
+                    }.onAppear {if store=="Epic" {showItems=true}}
                     Button("加入游戏库 · "+String(selected.count)) { Task { await send() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
@@ -129,10 +144,24 @@ struct LoginSheet: View {
             .navigationTitle(store+" 登录").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("关闭") { dismiss() } }
             .disabled(busy)
-            .onReceive(browser.publisher(for:\.url)) { address = $0?.host ?? "" }
+            .onReceive(browser.publisher(for:\.url)) {
+                address=$0?.host ?? ""
+                let next=$0?.absoluteString ?? ""
+                if pageURL != next {pageURL=next;loadTicket=UUID()}
+            }
             .onReceive(browser.publisher(for:\.isLoading,options:[.new])) { loading in
                 if !loading && accountPage && items.isEmpty && !busy {
                     Task { await read(automatic:true) }
+                }
+            }
+            .task(id:pageURL) {
+                // A SPA can arrive at the account page before its session is ready.
+                guard accountPage else {return}
+                let ticket=loadTicket
+                for _ in 0..<2 {
+                    do {try await Task.sleep(for:.seconds(2))} catch {return}
+                    guard !Task.isCancelled,loadTicket==ticket,accountPage,items.isEmpty else {return}
+                    if !busy {await read(automatic:true)}
                 }
             }
             .onAppear {

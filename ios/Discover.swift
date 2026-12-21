@@ -6,9 +6,8 @@ private struct StoreArt: View {
     var body:some View {
         Rectangle().fill(Color.secondary.opacity(0.12)).aspectRatio(ratio,contentMode:.fit)
             .overlay {
-                AsyncImage(url:address.hasPrefix("https://") ? URL(string:address) : nil) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Image(systemName:"gamecontroller").foregroundStyle(.secondary) }
+                PublicArtwork(url:address.hasPrefix("https://") ? URL(string:address):nil) {Image(systemName:"gamecontroller").foregroundStyle(.secondary)}
+
             }.clipped().accessibilityHidden(true)
     }
 }
@@ -221,6 +220,9 @@ struct SteamDetail: View {
     @State private var reviewType = 0
     @State private var rating: OpinionPage?
     @State private var recentRating: OpinionPage?
+    @State private var ratingChecked:Date?
+    @State private var ratingStale=false
+    @State private var readingRating=false
     @State private var activity: MarketActivity?
     @State private var personalActivity = [SteamAccountActivity]()
     @State private var personalScope: ActivityScope?
@@ -276,11 +278,16 @@ struct SteamDetail: View {
     }
 
     @MainActor private func loadRecent() async {
+        guard !readingRating else {return}
+        readingRating=true;defer {readingRating=false}
         do {
-            let result = try await SteamStore.reviews(seed.id,"all",1,"*",days:30,limit:1)
-            guard !Task.isCancelled else { return }
-            recentRating = result
-        } catch { /* Public rate limits do not block game details. */ }
+            let result=try await SteamStore.reviews(seed.id,"all",0,"*",limit:1)
+            guard !Task.isCancelled else {return}
+            rating=result;ratingChecked=Date.now
+            let recent=try await SteamStore.reviews(seed.id,"all",1,"*",days:30,limit:1)
+            guard !Task.isCancelled else {return}
+            recentRating=recent;ratingStale=false
+        } catch {if !Task.isCancelled {ratingStale=true}}
     }
 
     private func rate(_ page: OpinionPage?) -> String {
@@ -316,7 +323,7 @@ struct SteamDetail: View {
                 page.cursor = result.cursor
             } else {
                 page = result
-                if language == "all" && reviewType == 0 { rating = result }
+
                 page.entries = unique
                 updated = Date.now
                 expanded.removeAll()
@@ -344,6 +351,7 @@ struct SteamDetail: View {
                 Text("玩家评测").font(.headline)
                 Spacer()
                 if let updated { Text("读取于 "+updated.formatted(date:.omitted,time:.shortened)).font(.caption).foregroundStyle(.secondary) }
+                Button {Task {await loadReviews()}} label:{Image(systemName:"arrow.clockwise")}.disabled(reading).accessibilityLabel("刷新评测")
             }
             HStack {
                 Picker("语言",selection:$language) {
@@ -443,8 +451,9 @@ struct SteamDetail: View {
             HStack {
                 Text(activity?.freshness ?? "正在读取在线人数").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("刷新") { Task { await loadPlayers() } }.font(.caption).disabled(readingPlayers)
+                Button("刷新") { Task { await loadPlayers();await loadRecent() } }.font(.caption).disabled(readingPlayers || readingRating)
             }
+            Text(ratingChecked.map{(ratingStale ? "评测保留上次成功 · ":"评测读取于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "评测暂未获取").font(.caption).foregroundStyle(.secondary)
             contentPanel {
                 HStack {
                     Text("游戏简介").font(.headline)
@@ -601,7 +610,13 @@ struct SteamDetail: View {
          .toolbar(.hidden,for:.tabBar)
          .toolbar { ShareLink(item:game.link) }
          .task { await loadDetail() }
-         .task { await loadRecent() }
+         .task(id:scene) {
+            guard scene == .active else {return}
+            while !Task.isCancelled {
+                await loadRecent()
+                do {try await Task.sleep(for:.seconds(600))} catch {break}
+            }
+         }
          .task(id:scene) {
             guard scene == .active else { return }
             while !Task.isCancelled {

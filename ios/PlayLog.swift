@@ -127,6 +127,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var message = "本机档案"
     @State private var busy = false
     @State private var localArchiveCount = 0
+    @State private var localPersonalCount = 0
     @State private var showLocalMerge = false
     @State private var mergingLocal = false
     @State private var localMergeNote = ""
@@ -136,8 +137,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     private func archiveFailure(_ body: Data) -> SyncProblem {
         (try? JSONDecoder().decode(ArchiveFailure.self,from:body).error) == "history_changed" ? .historyChanged : .archiveChanged
     }
-    private struct ArchiveCopy: Encodable { let archiveId: String; let rows: [Session] }
-    private struct ArchiveReceipt: Decodable { let added, existing, retained, total: Int }
+    private struct ArchiveCopy: Encodable { let archiveId: String; let rows: [Session]; let personal: PersonalBundle? }
+    private struct ArchiveReceipt: Decodable { let added, existing, retained, total: Int; let personal:PersonalReceipt? }
     private struct RecoveryExport: Encodable {
         let confirmed: [Session]
         let pending: [Session]
@@ -155,6 +156,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
 
     private func checkLocalArchive() {
+        let bundle=PlayerJournalModel.localBundle()
+        localPersonalCount=bundle.profiles.count+bundle.shelves.count
         do { localArchiveCount = try localArchiveRows().count }
         catch { localMergeNote = "本机档案暂时无法读取，原文件未改动。" }
     }
@@ -167,7 +170,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         defer { mergingLocal = false }
         do {
             let snapshot = try localArchiveRows()
-            guard !snapshot.isEmpty else { localMergeNote = "没有需要合并的本机记录。";return }
+            let bundle=PlayerJournalModel.localBundle()
+            guard !snapshot.isEmpty || bundle.hasData else { localMergeNote = "没有需要合并的本机记录。";return }
             var info = URLRequest(url:base.appending(path:"archive/info"),timeoutInterval:20)
             info.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
             let (identity,response) = try await URLSession.shared.data(for:info)
@@ -179,12 +183,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
             request.setValue("application/json",forHTTPHeaderField:"Content-Type")
             try Archive.protectVerified(&request,pinned,historyProof)
-            request.httpBody = try JSONEncoder().encode(ArchiveCopy(archiveId:pinned,rows:snapshot))
+            request.httpBody = try JSONEncoder().encode(ArchiveCopy(archiveId:pinned,rows:snapshot,personal:bundle.hasData ? bundle:nil))
             let (data,result) = try await URLSession.shared.data(for:request)
+            guard connected,host==target,key==credential,archiveId==pinned else {return}
             if (result as? HTTPURLResponse)?.statusCode == 412 { let failure = archiveFailure(data); pauseArchive(history:failure == .historyChanged);throw failure }
             guard (result as? HTTPURLResponse)?.statusCode == 200,connected,host == target,key == credential else { throw SyncProblem.rejected }
             let receipt = try JSONDecoder().decode(ArchiveReceipt.self,from:data)
-            localMergeNote = "新增 \(receipt.added) 条，已存在 \(receipt.existing) 条，保留服务器版本 \(receipt.retained) 条。本机原件保留。"
+            localMergeNote = "新增 \(receipt.added) 条，已存在 \(receipt.existing) 条，保留服务器版本 \(receipt.retained) 条。本机原件保留。"+(receipt.personal.map{" "+$0.message} ?? "")
             mergingLocal = false
             await refresh()
         } catch {
@@ -304,7 +309,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             checkPendingArchives()
             if isNewConnection {
                 checkLocalArchive()
-                offerLocalCopy = localArchiveCount > 0
+                offerLocalCopy = localArchiveCount > 0 || localPersonalCount > 0
             }
             versionGroups.configure(base,key:credential,archive:pinned,proof:historyProof)
             personal.configure(base,key:credential,archive:pinned,proof:historyProof)
@@ -445,7 +450,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         } label: { Label("收藏与降价提醒",systemImage:"bookmark") }
                         LabeledContent("当前档案",value:archiveChanged ? "同步暂停" : (connected ? "多端同步" : "本机"))
                         if archiveChanged { Text(message).font(.caption).foregroundStyle(.orange) }
-                        if connected && localArchiveCount > 0 {
+                        if connected && (localArchiveCount > 0 || localPersonalCount > 0) {
                             Button {
                                 showLocalMerge = true
                             } label: {
@@ -453,7 +458,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                                     Label("合并本机档案",systemImage:"icloud.and.arrow.up")
                                     Spacer()
                                     if mergingLocal { ProgressView() }
-                                    else { Text("\(localArchiveCount) 条").font(.subheadline).foregroundStyle(.secondary) }
+                                    else { Text("\(localArchiveCount+localPersonalCount) 项").font(.subheadline).foregroundStyle(.secondary) }
                                 }
                             }.disabled(busy || mergingLocal || archiveChanged)
                         }
@@ -462,6 +467,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         }
                     }
                     Section {
+                        NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
                         NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
                         NavigationLink {
                             Form {
@@ -527,7 +533,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}
         } message: {
-            Text("将 \(localArchiveCount) 条本机游戏和游玩记录添加到当前同步档案。服务器已有或已删除的记录不覆盖，本机原件保留。")
+            Text("将 \(localArchiveCount) 条本机游戏和游玩记录、\(localPersonalCount) 项个人档案与智能列表添加到当前同步档案。服务器已有或已删除的记录不覆盖，本机原件保留。")
         }
         .alert("连接新档案？",isPresented:$showArchiveSwitch) {
             Button("连接新档案") {

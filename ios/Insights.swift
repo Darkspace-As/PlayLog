@@ -207,6 +207,7 @@ struct PlayReport: View {
 }
 
 struct AnnualPlayReport: View {
+    @Environment(\.playlogAccent) private var accent
     @EnvironmentObject private var versionGroups: GameGroupsModel
     @EnvironmentObject private var personal: PlayerJournalModel
     let rows: [Session]
@@ -250,7 +251,7 @@ struct AnnualPlayReport: View {
                 HStack(alignment:.bottom,spacing:4) {
                     ForEach(0..<12,id:\.self) {i in
                         VStack {
-                            RoundedRectangle(cornerRadius:4).fill(Color.teal.opacity(months[i]>0 ? 0.95:0.15)).frame(height:4+80*CGFloat(months[i])/CGFloat(peak))
+                            RoundedRectangle(cornerRadius:4).fill(accent.opacity(months[i]>0 ? 0.95:0.15)).frame(height:4+80*CGFloat(months[i])/CGFloat(peak))
                             Text(String(i+1)).font(.caption2)
                         }.frame(maxWidth:.infinity).accessibilityLabel("\(i+1)月，"+shortTime(months[i]))
                     }
@@ -264,7 +265,7 @@ struct AnnualPlayReport: View {
             }
             Section("活动日历") {
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:3),count:14),spacing:3) {
-                    ForEach(days) {d in RoundedRectangle(cornerRadius:2).fill(Color.teal.opacity(d.seconds==0 ? 0.07:min(1,0.15+Double(d.seconds)/14400))).frame(height:12).accessibilityLabel(d.id.formatted(date:.abbreviated,time:.omitted)+"，"+shortTime(d.seconds))}
+                    ForEach(days) {d in RoundedRectangle(cornerRadius:2).fill(accent.opacity(d.seconds==0 ? 0.07:min(1,0.15+Double(d.seconds)/14400))).frame(height:12).accessibilityLabel(d.id.formatted(date:.abbreviated,time:.omitted)+"，"+shortTime(d.seconds))}
                 }
             }
         }.navigationTitle("年度游戏报告").toolbar(.hidden,for:.tabBar)

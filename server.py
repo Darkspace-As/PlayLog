@@ -92,7 +92,9 @@ def library_snapshot(payload):
     if source not in ('web-login','heroic'): raise ValueError()
     if not isinstance(account,str) or not account.strip() or len(account)>120: raise ValueError()
     account=account.strip()
-    if not isinstance(raw,list) or not 0<len(raw)<=10000: raise ValueError()
+    personal=payload.get('personal')
+    if personal is not None:player_journal.validate_bundle(personal)
+    if not isinstance(raw,list) or len(raw)>10000 or not raw and (personal is None or not (personal['profiles'] or personal['shelves'])): raise ValueError()
     allowed={'Epic','GOG'} if source=='web-login' else {'Epic','GOG','Amazon Games'}
     clean=[]
     for g in raw:
@@ -130,11 +132,13 @@ def archive_id(c):
 
 # A local archive is an additive copy, not a newer revision of server data.
 # Keep server edits and tombstones, and make retries safe after a lost response.
-def import_archive(payload):
+def import_archive(payload,headers=None):
     from library_sync import records
     raw=payload['rows']
     target=payload['archiveId']
-    if not isinstance(raw,list) or not 0<len(raw)<=10000: raise ValueError()
+    personal=payload.get('personal')
+    if personal is not None:player_journal.validate_bundle(personal)
+    if not isinstance(raw,list) or len(raw)>10000 or not raw and (personal is None or not (personal['profiles'] or personal['shelves'])): raise ValueError()
     if not isinstance(target,str) or not re.fullmatch('[a-f0-9]{32}',target):raise ValueError()
     fields=('id','title','platform','device','start','end','account','note','status','cover','achievement','appId','kind','minutes')
     def normalized(item):
@@ -159,6 +163,8 @@ def import_archive(payload):
     with sqlite3.connect(DB,timeout=15) as c:
         c.execute('begin immediate')
         if archive_id(c)!=target:return 409,{}
+        if headers is not None and not archive_history.matches(c,headers):return 412,dict(error='history_changed')
+        if personal is not None:counts['personal']=player_journal.import_bundle(c,personal)
         for uid,item in batch.items():
             prior=c.execute('select body from events where id=? order by seq desc limit 1',(uid,)).fetchone()
             if prior:
@@ -429,11 +435,12 @@ class API(BaseHTTPRequestHandler):
         if status_match:
             result=steam_login.outcome(status_match[1],self.principal)
             return self.reply(200,result) if result else self.reply(404,{})
-        if self.path in ('/personal/profiles','/personal/achievements'):
+        if self.path in ('/personal/profiles','/personal/achievements','/personal/shelves','/personal/bundle'):
             with sqlite3.connect(DB) as c:
                 c.execute('BEGIN')
                 if not self.guard_archive(c):return
-                return self.reply(200,player_journal.listing(c) if self.path.endswith('profiles') else player_journal.achievements(c))
+                reader={'profiles':player_journal.listing,'achievements':player_journal.achievements,'shelves':player_journal.shelves,'bundle':player_journal.bundle}[self.path.rsplit('/',1)[1]]
+                return self.reply(200,reader(c))
         if self.path.startswith('/personal/metadata?'):
             try:
                 q=parse_qs(urlsplit(self.path).query,max_num_fields=4,strict_parsing=True)
@@ -480,15 +487,17 @@ class API(BaseHTTPRequestHandler):
         with sqlite3.connect(DB) as c:
             if not self.guard_archive(c):return
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
-        if self.path=='/personal/profiles':
+        if self.path in ('/personal/profiles','/personal/shelves','/personal/import'):
             try:
                 n=int(self.headers['Content-Length'])
-                if not 0<n<=65536:raise ValueError()
+                if not 0<n<=(8000000 if self.path=='/personal/import' else 131072):raise ValueError()
                 value=json.loads(self.rfile.read(n))
                 with sqlite3.connect(DB,timeout=15) as c:
                     c.execute('BEGIN IMMEDIATE')
                     if not self.guard_archive(c):return
-                    status,result=player_journal.put(c,value)
+                    if self.path.endswith('profiles'):status,result=player_journal.put(c,value)
+                    elif self.path.endswith('shelves'):status,result=player_journal.replace_shelves(c,value)
+                    else:status,result=200,player_journal.import_bundle(c,value)
                 return self.reply(status,result)
             except (ValueError,TypeError,KeyError,UnicodeError):return self.reply(400,{})
         if self.path=='/presence':
@@ -550,7 +559,7 @@ class API(BaseHTTPRequestHandler):
             try:
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=8000000:raise ValueError()
-                status,result=import_archive(json.loads(self.rfile.read(n)))
+                status,result=import_archive(json.loads(self.rfile.read(n)),self.headers)
                 return self.reply(status,result)
             except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):
                 return self.reply(400,{})
