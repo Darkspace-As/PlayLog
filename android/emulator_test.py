@@ -21,14 +21,19 @@ def find(label, tap=True):
     last = []
     while time.monotonic() < end:
         time.sleep(1)
-        shell('uiautomator', 'dump', '/sdcard/ui.xml')
-        data = shell('cat', '/sdcard/ui.xml')
-        if not data.startswith('<?xml'):
+        # A cold WebView can briefly have no accessibility root after am start.
+        path = '/data/local/tmp/playlog-ui.xml'
+        shell('rm', '-f', path)
+        try:
+            shell('uiautomator', 'dump', path)
+            if not shell('ls', path).strip():
+                continue
+            root = ElementTree.fromstring(shell('cat', path))
+        except (subprocess.CalledProcessError, ElementTree.ParseError):
             continue
-        root = ElementTree.fromstring(data)
         last = [node.get('text', '') for node in root.iter('node')]
         for node in root.iter('node'):
-            if label not in node.get('text', ''):
+            if label not in node.get('text', '') and label not in node.get('hint', ''):
                 continue
             if tap:
                 a, b, c, d = map(int, re.findall(r'\d+', node.get('bounds')))
@@ -39,6 +44,7 @@ def find(label, tap=True):
 
 def launch():
     shell('am', 'start', '-W', '-n', package + '/.MainActivity')
+    time.sleep(6)
     find('快速记录', False)
     time.sleep(4)
 
@@ -46,6 +52,7 @@ def launch():
 adb('install', '-r', sys.argv[1])
 shell('input', 'keyevent', 'KEYCODE_WAKEUP')
 shell('wm', 'dismiss-keyguard')
+shell('settings','put','secure','show_ime_with_hard_keyboard',0)
 launch()
 find('快速记录')
 find('游戏名称')
