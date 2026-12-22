@@ -14,7 +14,10 @@ python3 - "$tmp/assets/app.js" <<'PY'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1])
-s=p.read_text()
+# Storage.key is a native method. The offline APK has no server credentials.
+for script in p.parent.glob("*.js"):
+    script.write_text(script.read_text().replace("localStorage.key", "localStorage.playlogOfflineKey"))
+s=p.read_text().replace("case 'connect':", "case 'connect':return alert('当前为本机测试版，暂不支持服务器同步');")
 start=s.index('function download(body,name){')
 end=s.index('document.onclick=',start)
 p.write_text(s[:start]+"""function download(body,name){

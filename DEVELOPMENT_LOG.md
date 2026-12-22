@@ -235,3 +235,5 @@ PR #1 合入 main（5e1a8b2）。[首次流水线](https://github.com/Darkspace-
 用户指定 iOS、Android 为主要交付。保留 rc.1，新增移动预发布。计划构建 iPhoneOS 未签名 IPA、Android 离线 WebView 测试 APK，分别校验平台与签名，记录安装和升级限制。
 
 已加入独立移动工作流、Android 本地壳、系统文档选择与导出、iPhoneOS 构建和安装手册。两端均成功后才创建移动预发布。
+
+首轮 Android 构建找不到 PATH 中的 sdkmanager，改用 SDK 绝对路径。打包时隔离 Storage.key 同名方法并拦截离线版服务器连接入口。
