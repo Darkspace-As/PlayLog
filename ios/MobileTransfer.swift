@@ -1,0 +1,188 @@
+import Foundation
+import CryptoKit
+
+enum TransferFailure:LocalizedError {
+    case invalid,large,conflict,permission,busy,offline
+    var errorDescription:String? {
+        switch self {
+        case .invalid: return "文件格式或内容不正确，未合并。"
+        case .large: return "跨设备文件超过 24 MB，请先使用独立备份。"
+        case .conflict: return "文件存在多个版本或已更新。请保留各版本后重试。"
+        case .permission: return "无法访问目录，请在文件中重新选择。"
+        case .busy: return "数据正在更新，稍后再试。"
+        case .offline: return "文件尚未下载或服务不可用，请联网后重试。"
+        }
+    }
+}
+
+// Only these fields travel between devices. WebKit identifiers and automatic login
+// preferences are deliberately local, even when the same profile is restored.
+struct PortableAccount: Codable,Equatable {
+    let uid:String
+    let site:LibrarySite
+    let alias:String
+    let nickname:String?
+    let remoteName:String?
+    let externalID:String?
+    let portrait:Data?
+    let games:[Candidate]
+    let selected:[String]
+    let lastRead:Date?
+    let lastImport:Date?
+    var key:[String] {[site.rawValue,alias]}
+    init(_ account:BrowserProfile) {
+        uid=account.transferID ?? SHA256.hash(data:Data(account.id.uuidString.utf8)).map{String(format:"%02x",$0)}.joined()
+        site=account.site;alias=account.alias;nickname=account.nickname;remoteName=account.remoteName
+        externalID=account.externalID;portrait=account.portrait;games=account.library
+        selected=account.checked.sorted();lastRead=account.lastRead;lastImport=account.lastImport
+    }
+    var valid:Bool {
+        guard uid.count==64,uid.allSatisfy({$0.isHexDigit}),!alias.isEmpty,alias.count<=128,
+              !alias.contains("\u{0}"),(portrait?.count ?? 0)<=500_000,games.count<=10000,
+              [nickname,remoteName,externalID].allSatisfy({($0?.count ?? 0)<=200}),
+              games.allSatisfy(\.valid),Set(games.map(\.id)).count==games.count,
+              Set(selected).isSubset(of:Set(games.map(\.id))) else {return false}
+        return true
+    }
+    func local(_ current:BrowserProfile?=nil) -> BrowserProfile {
+        var p=current ?? BrowserProfile(site:site,alias:alias,id:UUID())
+        p.transferID=uid;p.nickname=nickname;p.remoteName=remoteName;p.externalID=externalID
+        p.portrait=portrait;p.games=games;p.count=games.count;p.selectedIDs=Set(selected)
+        p.lastRead=lastRead;p.lastImport=lastImport
+        if current==nil {p.automatic=false;p.issue="已从文件恢复，更新前需登录或确认玩家 ID"}
+        return p
+    }
+}
+
+struct MobileTransfer:Codable,Identifiable {
+    static let limit=24_000_000
+    var format="playlog-mobile"
+    var version=1
+    let device:UUID
+    var id:UUID {device}
+    var accounts:[PortableAccount]
+    var rows:[Session]
+    var personal:PersonalBundle
+    var fileName:String {"PlayLog-"+device.uuidString+".json"}
+    var label:String {String(device.uuidString.prefix(8))}
+    var summary:String {"账号 \(accounts.count) · 游戏与场次 \(rows.count) · 档案 \(personal.profiles.count) · 列表 \(personal.shelves.count)"}
+    static var deviceID:UUID {
+        let key="mobile.device.v1"
+        if let raw=UserDefaults.standard.string(forKey:key),let id=UUID(uuidString:raw){return id}
+        let id=UUID();UserDefaults.standard.set(id.uuidString,forKey:key);return id
+    }
+    @MainActor static func current() throws -> Self {
+        let book=try AccountLedger(scope:"local").load()
+        return Self(device:deviceID,accounts:book.accounts.map(PortableAccount.init),
+                    rows:try LocalJournal.read(),personal:try PlayerJournalModel.checkedLocalBundle())
+    }
+    func encode() throws -> Data {
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
+        let data=try encoder.encode(self)
+        guard data.count<=Self.limit else {throw TransferFailure.large}
+        return data
+    }
+    static func decode(_ data:Data) throws -> Self {
+        guard data.count<=limit else {throw TransferFailure.large}
+        let value=try JSONDecoder().decode(Self.self,from:data)
+        guard value.format=="playlog-mobile",value.version==1,value.accounts.count<=200,
+              Set(value.accounts.map(\.key)).count==value.accounts.count,
+              Set(value.accounts.map(\.uid)).count==value.accounts.count,
+              value.accounts.allSatisfy(\.valid),value.rows.count<=100_000,
+              Set(value.rows.map(\.id)).count==value.rows.count,
+              value.rows.allSatisfy({row in
+                  row.validHistoryEvent && row.rev<Int.max && row.deleted != true && !row.title.isEmpty &&
+                  !row.platform.isEmpty && row.end<253402300800 && (row.kind=="library" || row.end>row.start) &&
+                  (0...100_000_000).contains(row.minutes ?? 0) && row.title.count<=2000 &&
+                  (row.cover?.isEmpty != false || URL(string:row.cover ?? "")?.scheme=="https")
+              }) else {throw TransferFailure.invalid}
+        return value
+    }
+}
+
+struct TransferMerge {
+    var profiles:[BrowserProfile]
+    var events=[Session]()
+    var changedAccounts=0
+    var conflicts=[String]()
+    var personal:PersonalBundle
+    var changedPersonal=0
+    var summary:String {"账号 \(changedAccounts) · 游戏与场次 \(events.count) · 个人资料与列表 \(changedPersonal) · 冲突 \(conflicts.count)"}
+
+    // Keep independently edited local records. Only an explicitly paired peer
+    // can update existing values, and only if they still match its prior export.
+    init(_ incoming:MobileTransfer,current:MobileTransfer,book:AccountLedger.Book,previous:MobileTransfer?) throws {
+        guard previous==nil || previous?.device==incoming.device else {throw TransferFailure.invalid}
+        profiles=book.accounts;personal=current.personal
+        var blocked=Set<[String]>()
+        var byKey=Dictionary(uniqueKeysWithValues:profiles.enumerated().map{([$0.element.site.rawValue,$0.element.alias],$0.offset)})
+        for account in incoming.accounts {
+            let old=previous?.accounts.first{$0.uid==account.uid}
+            if let index=byKey[account.key] {
+                let local=PortableAccount(profiles[index])
+                if local.uid != account.uid || (local.externalID != nil && local.externalID != account.externalID) {
+                    blocked.insert(account.key);conflicts.append("账号归属不同 · "+account.alias);continue
+                }
+                if local==account || old==account {continue}
+                if local==old {profiles[index]=account.local(profiles[index]);changedAccounts+=1}
+                else {conflicts.append("账号 · "+account.alias)}
+            } else if old == nil && !profiles.contains(where:{$0.transferID==account.uid}) {
+                byKey[account.key]=profiles.count
+                profiles.append(account.local());changedAccounts+=1
+            } else {blocked.insert(account.key);conflicts.append("已移除或重名 · "+account.alias)}
+        }
+        let localRows=Dictionary(uniqueKeysWithValues:current.rows.map{($0.id,$0)})
+        let oldRows=Dictionary(uniqueKeysWithValues:(previous?.rows ?? []).map{($0.id,$0)})
+        func same(_ a:Session?,_ b:Session) -> Bool {
+            guard var copy=a else {return false}
+            copy.rev=b.rev
+            return copy==b
+        }
+        for var row in incoming.rows {
+            let local=localRows[row.id], old=oldRows[row.id]
+            if same(local,row) || same(old,row) {continue}
+            if blocked.contains([row.platform,row.account ?? ""]) {continue}
+            if let local {
+                guard same(old,local),local.platform==row.platform,local.kind==row.kind,local.account==row.account else {
+                    conflicts.append("游戏或场次 · "+row.title);continue
+                }
+                row.rev=local.rev
+            } else {
+                guard old==nil else {conflicts.append("已在本机移除 · "+row.title);continue}
+                row.rev=0
+            }
+            events.append(row)
+        }
+        let indices=Dictionary(uniqueKeysWithValues:personal.profiles.enumerated().map{($0.element.identity,$0.offset)})
+        let previousProfiles=Dictionary(uniqueKeysWithValues:(previous?.personal.profiles ?? []).map{($0.identity,$0)})
+        for var p in incoming.personal.profiles {
+            let old=previousProfiles[p.identity]
+            if old==p {continue}
+            if let index=indices[p.identity] {
+                let local=personal.profiles[index]
+                if p==local {continue}
+                guard old==local else {conflicts.append("个人档案 · "+p.identity.value);continue}
+                personal.profiles[index]=p
+            } else {
+                guard old==nil else {conflicts.append("已移除的个人档案");continue}
+                if p.revision.isEmpty {p.revision=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()}
+                personal.profiles.append(p)
+            }
+            changedPersonal+=1
+        }
+        for item in incoming.personal.shelves {
+            let old=previous?.personal.shelves.first{$0.id==item.id}
+            if old==item || personal.shelves.contains(item) {continue}
+            if personal.shelves.contains(where:{$0.id != item.id && PersonalIdentity.normalized($0.name)==PersonalIdentity.normalized(item.name)}) {
+                conflicts.append("同名列表 · "+item.name);continue
+            }
+            if let i=personal.shelves.firstIndex(where:{$0.id==item.id}) {
+                guard personal.shelves[i]==old else {conflicts.append("列表 · "+item.name);continue}
+                personal.shelves[i]=item
+            } else if old==nil {personal.shelves.append(item)}
+            else {conflicts.append("已移除列表 · "+item.name);continue}
+            changedPersonal+=1
+        }
+    }
+}

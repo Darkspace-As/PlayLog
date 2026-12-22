@@ -113,6 +113,21 @@ struct CachedAchievement: Decodable, Identifiable {
         let value=read("local")
         return PersonalBundle(profiles:value.profiles,shelves:value.shelves.items)
     }
+    static func checkedLocalBundle() throws -> PersonalBundle {
+        if let raw=UserDefaults.standard.data(forKey:"playlog.personal.v2.local") {
+            let cache=try JSONDecoder().decode(PersonalCache.self,from:raw)
+            return PersonalBundle(profiles:cache.profiles,shelves:cache.shelves.items)
+        }
+        if let old=UserDefaults.standard.data(forKey:"playlog.personal.local") {
+            return PersonalBundle(profiles:try JSONDecoder().decode([PersonalProfile].self,from:old),shelves:[])
+        }
+        return localBundle()
+    }
+    var canMergeLocal:Bool {configured && base==nil && !busy}
+    func applyTransfer(_ value:PersonalBundle) throws {
+        guard canMergeLocal,validBundle(value) else {throw TransferFailure.busy}
+        persistState(value.profiles,SmartShelfSnapshot(revision:shelves.revision+1,items:value.shelves))
+    }
     private var bundle: PersonalBundle { PersonalBundle(profiles:profiles,shelves:shelves.items) }
     private func persistState(_ rows:[PersonalProfile],_ lists:SmartShelfSnapshot) {
         guard let data=try? JSONEncoder().encode(PersonalCache(profiles:rows,shelves:lists)) else {return}
@@ -216,7 +231,7 @@ struct CachedAchievement: Decodable, Identifiable {
             error="";return true
         } catch {if generation==token {self.error="未确认保存，原列表已保留。"};return false}
     }
-    private func validBundle(_ b:PersonalBundle) -> Bool {
+    func validBundle(_ b:PersonalBundle) -> Bool {
         guard b.format=="playlog-personal",b.version==1,b.profiles.count<=10000,Set(b.profiles.map(\.identity)).count==b.profiles.count,validShelves(b.shelves) else {return false}
         let limit=Int(Date.now.timeIntervalSince1970)+300
         func dateOK(_ d:Int?) -> Bool { d.map{$0>0 && $0<=limit} ?? true }

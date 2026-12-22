@@ -20,6 +20,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 }
 
 @MainActor struct Home: View {
+    @StateObject private var folderSync=FolderSync()
+    @Environment(\.scenePhase) private var mobilePhase
     @StateObject private var versionGroups = GameGroupsModel()
     @StateObject private var personal = PlayerJournalModel()
     @AppStorage("appearanceMode") private var appearanceMode = PlayLogMode.system.rawValue
@@ -575,6 +577,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
             }
             Section {
+                if !connected {
+                    NavigationLink { MobileSyncPanel(sync:folderSync) } label: {
+                        Label("跨设备同步 · iCloud 与网盘",systemImage:"icloud")
+                    }
+                } else if !archiveChanged,let url=URL(string:host) {
+                    NavigationLink {ServerTransfers(base:url,key:key)} label:{Label("服务器快照",systemImage:"externaldrive.badge.icloud")}
+                }
                 NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
                 NavigationLink { JournalBackupView(reload:{ loadLocal() }) } label: {
                     Label("本机游戏库与场次",systemImage:"internaldrive")
@@ -670,6 +679,14 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
             EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
         }
+        .onChange(of:folderSync.changed) {_,_ in if !connected {loadLocal()} }
+        .task(id:mobilePhase) {
+            guard mobilePhase == .active else {return}
+            while !Task.isCancelled {
+                if !connected && !busy && editing==nil {await folderSync.run(personal)}
+                do {try await Task.sleep(for:.seconds(60))} catch {return}
+            }
+        }
         .task(id:connected) {
             if !connected { recorderSnapshot = nil;recorderFailed = false;return }
             while !Task.isCancelled {
@@ -697,7 +714,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     mergeRows()
                 } else { loadLocal() }
                 await refresh()
-            } else { loadLocal() }
+            } else { loadLocal();await folderSync.run(personal) }
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(25)) } catch { break }
                 if connected { await refresh() }

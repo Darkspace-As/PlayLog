@@ -37,6 +37,7 @@ struct BrowserProfile: Codable, Identifiable {
     var issue:String?
     var automatic:Bool?
     var selectedIDs:Set<String>?
+    var transferID:String?
     var display:String {
         for name in [nickname,remoteName,externalID] {
             if let name,!name.isEmpty { return name }
