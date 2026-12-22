@@ -14,3 +14,5 @@ local-library.tmp
 tracker-*.archive*
 
 recorder.lock
+
+/dist/

@@ -1,17 +1,5 @@
 import SwiftUI
 
-struct Session: Codable, Identifiable, Equatable {
-    var id, title, platform, device: String
-    var start, end, rev: Int
-    var deleted: Bool?
-    var note, account, achievement, cover, status: String?
-    var kind: String?
-    var appId: String?
-    var minutes: Int?
-    var date: Date { Date(timeIntervalSince1970: Double(start)) }
-    var countsAsPlay: Bool { deleted != true && kind != "library" && start >= 0 && end > start }
-}
-
 func playedSeconds(_ rows: [Session], since: Int = 0) -> Int {
     var boundary = since
     var seconds = 0
@@ -60,6 +48,12 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var showArchiveSwitch = false
 
     private var scope: String { Archive.scope(host,archiveId ?? "") }
+    private var toolScope: String? {
+        guard !archiveChanged, !historyChanged else { return nil }
+        if !connected { return "local" }
+        guard let id = archiveId, Archive.valid(id), historyProof != nil else { return nil }
+        return id
+    }
     private func checkPendingArchives() {
         legacyPending = (try? PendingJournal.read(host).count) ?? 0
         otherPending = (try? PendingJournal.otherCount(host:host,scope:scope)) ?? 0
@@ -193,6 +187,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             if (result as? HTTPURLResponse)?.statusCode == 412 { let failure = archiveFailure(data); pauseArchive(history:failure == .historyChanged);throw failure }
             guard (result as? HTTPURLResponse)?.statusCode == 200,connected,host == target,key == credential else { throw SyncProblem.rejected }
             let receipt = try JSONDecoder().decode(ArchiveReceipt.self,from:data)
+            guard receipt.total == snapshot.count,receipt.added >= 0,receipt.added <= receipt.total,
+                  receipt.existing >= 0,receipt.existing <= receipt.total-receipt.added,
+                  receipt.retained == receipt.total-receipt.added-receipt.existing,
+                  (bundle.hasData ? receipt.personal?.matches(bundle) == true : receipt.personal == nil) else { throw SyncProblem.rejected }
             localMergeNote = "新增 \(receipt.added) 条，已存在 \(receipt.existing) 条，保留服务器版本 \(receipt.retained) 条。本机原件保留。"+(receipt.personal.map{" "+$0.message} ?? "")
             mergingLocal = false
             await refresh()
@@ -285,7 +283,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
                 let page = try JSONDecoder().decode([Session].self,from:body)
                 for row in page {
-                    guard row.rev > cursor else { throw SyncProblem.rejected }
+                    guard row.validHistoryEvent,row.rev > cursor else { throw SyncProblem.rejected }
                     if upgrading,let previous = expected.removeValue(forKey:row.rev),previous != row { throw SyncProblem.historyChanged }
                     if (data[row.id]?.rev ?? -1) <= row.rev { data[row.id] = row }
                     cursor = row.rev
@@ -342,16 +340,20 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
                 guard status == 200 else { throw SyncProblem.rejected }
                 let received = try JSONDecoder().decode(Session.self,from:body)
-                guard received.id == sent.id,received.rev > 0 else { throw SyncProblem.rejected }
+                guard received.acknowledges(sent),
+                      !confirmedRows.contains(where:{$0.id != received.id && $0.rev == received.rev}) else { throw SyncProblem.rejected }
                 // Save the confirmed version without advancing the GET cursor:
                 // another device may have written intervening revisions.
-                confirmedRows.removeAll { $0.id == received.id }
-                confirmedRows.append(received)
                 let acknowledged = try Archive.Proof.read(response,revision:received.rev)
                 if let current = historyProof,current.cursor == acknowledged.cursor,current != acknowledged { throw SyncProblem.historyChanged }
-                if historyProof == nil || acknowledged.cursor >= (historyProof?.cursor ?? 0) { historyProof = acknowledged }
-                if let proof = historyProof { try Archive.saveProof(target,pinned,proof) }
-                if remember,let proof = historyProof { try Archive.write(target,pinned,confirmedRows,cursor:serverCursor,proof:proof) }
+                let nextProof = (historyProof?.cursor ?? 0) > acknowledged.cursor ? (historyProof ?? acknowledged) : acknowledged
+                var nextRows = confirmedRows.filter { $0.id != received.id }
+                nextRows.append(received)
+                try Archive.saveProof(target,pinned,nextProof)
+                if remember { try Archive.write(target,pinned,nextRows,cursor:serverCursor,proof:nextProof) }
+                // Publish only after the receipt, checkpoint and durable cache agree.
+                confirmedRows = nextRows
+                historyProof = nextProof
                 pendingRows = try PendingJournal.update(queueScope) { queue in
                     if let index = queue.firstIndex(where:{$0.id == sent.id}) {
                         if queue[index] == sent { queue.remove(at:index) }
@@ -443,6 +445,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)) }
                     WeeklySummary(rows:visible,message:message)
                         .listRowBackground(Rectangle().fill(layout.heroSurface(palette)))
+                    if let toolScope {
+                        ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
+                    }
                     if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
                         RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
                                             confirmed:Set(confirmedRows.map(\.id)))
@@ -453,6 +458,19 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     NavigationLink {
                         PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
                     } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
+                    if let toolScope {
+                        NavigationLink {
+                            PlayRecaps(rows:rows.filter { $0.deleted != true },record:{createEntry($0)}).id(toolScope)
+                        } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
+                        if let last = visible.first(where: { $0.countsAsPlay }) {
+                            Button("继续上一次 · "+last.title) {
+                                var seed = last
+                                let aliases = Set(rows.filter { $0.deleted != true && PersonalIdentity($0) == PersonalIdentity(last) }.compactMap(\.account))
+                                if aliases.count > 1 { seed.account = nil }
+                                createEntry(seed)
+                            }
+                        }
+                    }
                     NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
                     if visible.isEmpty {
                         ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
@@ -513,6 +531,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     }
                     Section {
                         NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
+                        if let toolScope {
+                            NavigationLink {
+                                ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:false).id(toolScope)
+                            } label: { Label("小程序",systemImage:"square.grid.2x2") }
+                        } else { Text("小程序已暂停，请先确认档案连接。") }
                         NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
                         NavigationLink {
                             Form {

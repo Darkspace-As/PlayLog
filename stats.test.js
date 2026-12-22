@@ -59,3 +59,58 @@ assert.equal(ctx.rolling(noisy,7,999,'',today).seconds,5400)
 const dstStart=new Date(2024,2,10),dstEnd=new Date(2024,2,11)
 const daylight=ctx.report([{title:'DST fixture',start:dstStart/1000,end:dstEnd/1000}],2024,2)
 assert.equal(daylight.days[9].seconds,(dstEnd-dstStart)/1000)
+
+// Home summary uses the same interval union and local calendar boundaries.
+const home=ctx.todaySummary(noisy,today)
+assert.equal(home.days.length,7)
+assert.equal(home.today,3600)
+assert.equal(home.seconds,5400)
+assert.equal(home.active,2)
+const dstHome=ctx.todaySummary([{start:dstStart/1000,end:dstEnd/1000}],new Date(2024,2,10,12))
+assert.equal(dstHome.today,(dstEnd-dstStart)/1000)
+assert.equal(dstHome.active,1)
+assert.equal(ctx.todaySummary([{kind:'library',start:a,end:a+5400}],today).seconds,0)
+
+const touch=[{start:a-1800,end:a+1800},{start:a,end:a},{start:a-60,end:a},{start:a+86400,end:a+86400}]
+assert.equal(touch.filter(x=>ctx.sessionTouches(x,a,new Date(2024,2,2)/1000)).length,2)
+assert.equal(ctx.sessionTouches({start:dstStart/1000,end:dstEnd/1000},dstStart/1000,dstEnd/1000),true)
+assert.equal(ctx.sessionTouches({start:dstEnd/1000,end:dstEnd/1000},dstStart/1000,dstEnd/1000),false)
+
+// Deterministic large and overlapping data; compare merged-interval queries to
+// an independent copy of the simple sorted sweep (including DST boundaries).
+const reference=(rows,a=0,b=Infinity)=>{
+ let boundary=a,sum=0
+ for(const x of rows.filter(r=>r&&!r.deleted&&r.kind!=='library'&&Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.start>=0&&r.end>r.start).sort((l,r)=>l.start-r.start)){
+  sum+=Math.max(0,Math.min(x.end,b)-Math.max(boundary,x.start));boundary=Math.max(boundary,x.end)
+ }
+ return sum
+}
+const history=Array.from({length:1400},(_,i)=>{
+ const start=new Date(2024,0,1)/1000+(i*2718281)%(366*86400)
+ return {id:'history-'+i,title:'Fixture '+i%29,platform:i%2?'Steam':'Epic',start,end:start+(i%11)*2200,deleted:i%19===0}
+})
+history.push({start:a-86400*4,end:a+86400*4,title:'Long',platform:'Steam'},{start:a,end:a,title:'Zero',platform:'Epic'})
+const original=JSON.stringify(history)
+const union=ctx.mergedPlayIntervals(history)
+for(let i=1;i<union.length;i++)assert(union[i-1][1]<union[i][0])
+for(let i=0;i<85;i++){
+ const from=new Date(2024,0,1+i*4)/1000,to=new Date(2024,0,1+i*4+5)/1000
+ assert.equal(ctx.intervalSeconds(union,from,to),reference(history,from,to))
+ assert.equal(ctx.total(history,from,to),reference(history,from,to))
+}
+const annual=ctx.report(history,2024,null)
+for(let i=0;i<annual.days.length;i++){
+ const start=annual.days[i].day,stop=new Date(start);stop.setDate(stop.getDate()+1)
+ assert.equal(annual.days[i].seconds,reference(history,start/1000,stop/1000))
+}
+for(const count of [7,30,90])for(const index of [-1,0,2]){
+ const r=ctx.rolling(history,count,index,'Steam',new Date(2024,10,10,12))
+ assert.equal(r.seconds,reference(history.filter(x=>x.platform==='Steam'),r.a,r.b))
+ let active=0
+ for(let d=new Date(r.a*1000);d/1000<r.b;){
+  const start=d/1000;d.setDate(d.getDate()+1)
+  if(reference(history.filter(x=>x.platform==='Steam'),start,d/1000))active++
+ }
+ assert.equal(r.days,active)
+}
+assert.equal(JSON.stringify(history),original,'stats never modify the input')

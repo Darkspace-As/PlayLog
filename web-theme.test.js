@@ -12,7 +12,7 @@ const context=vm.createContext({
 })
 const run=source=>vm.runInContext(source,context)
 run("function playlogIcon(){return ''}")
-for(const file of ['theme','identity','stats','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
+for(const file of ['theme','identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
 const layouts=['journal','arena','focus','stream','cinema','studio']
 assert.deepEqual(Array.from(run('Object.keys(playlogLayouts)')),layouts)
 assert.equal(run('Object.keys(playlogThemes).length'),8)

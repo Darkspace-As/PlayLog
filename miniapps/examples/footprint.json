@@ -1,0 +1,10 @@
+{
+  "api": 1,
+  "id": "mygames.weekend",
+  "name": "七天足迹",
+  "version": 1,
+  "cards": [
+    {"label": "近七天活跃", "metric": "week.activeDays"},
+    {"label": "近七天时长", "metric": "week.minutes"}
+  ]
+}

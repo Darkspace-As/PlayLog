@@ -6,7 +6,7 @@ const env={document:{querySelector:s=>({'main':main,'nav':nav,'#editor':editor,'
 vm.createContext(env)
 const run=source=>vm.runInContext(source,env)
 run("function playlogIcon(){return ''}")
-for(const file of ['identity','stats','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
+for(const file of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
 ;(async()=>{
  run(`state.data={
  a:{id:'a',title:'Demo',platform:'Steam',appId:'1',kind:'library',minutes:120,start:0,end:0},

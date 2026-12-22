@@ -1,0 +1,28 @@
+{
+  "links": [
+    ["https://github.com/example/tools/blob/main/cards/week.json", "https://raw.githubusercontent.com/example/tools/main/cards/week.json"],
+    ["https://raw.githubusercontent.com/example/tools/refs/heads/main/week.json", "https://raw.githubusercontent.com/example/tools/refs/heads/main/week.json"],
+    ["https://github.com/example/tools/blob/feature/cards/week.json?raw=true", "https://raw.githubusercontent.com/example/tools/feature/cards/week.json"],
+    ["https://github.com/example/tools/blob/main/七天.json", "https://raw.githubusercontent.com/example/tools/main/%E4%B8%83%E5%A4%A9.json"],
+    ["https://github.com/example/tools/blob/main/week.json?token=fake", null],
+    ["https://github.com.invalid/example/tools/blob/main/week.json", null],
+    ["https://github.com/example/tools/tree/main", null],
+    ["https://github.com/example/tools/blob/main/week.js", null],
+    ["https://name@github.com/example/tools/blob/main/week.json", null],
+    ["http://raw.githubusercontent.com/example/tools/main/week.json", null]
+  ],
+  "samples": {"footprint.json":true,"week.json":true,"backlog.json":true,"dashboard.json":true},
+  "invalid": [
+    {"api":1,"id":"builtin.test","name":"A","version":1,"cards":[{"metric":"week.minutes","label":"M"}]},
+    {"api":1,"id":"demo.test","name":"A","version":1,"cards":[{"metric":"unknown","label":"M"}]},
+    {"api":1,"id":"demo.test","name":"A","version":1,"cards":[{"metric":"week.minutes","label":"M","extra":1}]},
+    {"api":1,"id":"demo.test","name":"A","version":1,"cards":[{"metric":"week.minutes","label":"M"},{"metric":"week.minutes","label":"M"}]},
+    {"api":1,"id":"demo.test","name":"A","version":9007199254740992,"cards":[{"metric":"week.minutes","label":"M"}]},
+    {"api":1,"id":"demo.test","name":"A","version":1,"cards":[{"metric":"week.minutes","label":"M"}],"code":"no"}
+  ],
+  "weeks":[
+    {"anchor":"2026-03-09T12:00:00-04:00","spans":[["2026-03-08T00:00:00-05:00","2026-03-09T00:00:00-04:00"]],"minutes":1380,"days":1},
+    {"anchor":"2026-11-02T12:00:00-05:00","spans":[["2026-11-01T00:00:00-04:00","2026-11-02T00:00:00-05:00"]],"minutes":1500,"days":1},
+    {"anchor":"2026-03-10T12:00:00-04:00","spans":[["2026-03-09T23:59:00-04:00","2026-03-10T00:01:00-04:00"],["2026-03-10T00:00:30-04:00","2026-03-10T00:02:05-04:00"]],"minutes":3,"days":2}
+  ]
+}

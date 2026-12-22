@@ -14,6 +14,8 @@ services:
       HOST: 0.0.0.0
     volumes:
       - ./server.py:/app/server.py:ro
+      - ./web_shell.py:/app/web_shell.py:ro
+      - ./journal_schema.py:/app/journal_schema.py:ro
       - ./player_journal.py:/app/player_journal.py:ro
       - ./game_metadata.py:/app/game_metadata.py:ro
       - ./tracker_store.py:/app/tracker_store.py:ro

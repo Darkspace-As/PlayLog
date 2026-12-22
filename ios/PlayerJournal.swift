@@ -58,6 +58,11 @@ struct PersonalBundle: Codable {
 }
 struct PersonalReceipt: Decodable {
     var profilesAdded,profilesRetained,shelvesAdded,shelvesRetained: Int
+    func matches(_ bundle:PersonalBundle) -> Bool {
+        let p = bundle.profiles.count, s = bundle.shelves.count
+        return profilesAdded >= 0 && profilesAdded <= p && profilesRetained == p - profilesAdded &&
+               shelvesAdded >= 0 && shelvesAdded <= s && shelvesRetained == s - shelvesAdded
+    }
     var message: String { "新增 \(profilesAdded) 个游戏档案、\(shelvesAdded) 个智能列表，保留已有 \(profilesRetained+shelvesRetained) 项。" }
 }
 private struct PersonalCache: Codable {
@@ -92,6 +97,9 @@ struct CachedAchievement: Decodable, Identifiable {
     private var secret = ""
     private var archive: String?
     private var proof: Archive.Proof?
+    var hasProfileSnapshot: Bool {
+        base == nil || UserDefaults.standard.data(forKey:"playlog.personal.v2."+scope) != nil
+    }
     private var scope = "local"
     private var generation = UUID()
     private var configured = false
@@ -244,6 +252,7 @@ struct CachedAchievement: Decodable, Identifiable {
             let (data,response)=try await URLSession.shared.data(for:request("personal/import",body:try JSONEncoder().encode(clean)))
             guard generation==token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
             let receipt=try JSONDecoder().decode(PersonalReceipt.self,from:data)
+            guard receipt.matches(value) else { throw SyncProblem.rejected }
             // Pull again after returning and unlocking, not as part of the receipt.
             Task { await self.refresh() }
             return receipt

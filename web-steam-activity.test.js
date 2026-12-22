@@ -4,7 +4,7 @@ const env={document:{querySelector:s=>({'main':main,'nav':nav,'#editor':{},'#syn
 vm.createContext(env)
 const run=source=>vm.runInContext(source,env)
 run("function playlogIcon(){return ''}")
-for(const file of ['identity','stats','app','discover'])run(fs.readFileSync('web/'+file+'.js','utf8'))
+for(const file of ['identity','stats','core','sync','personal','profile','pages','app','discover'])run(fs.readFileSync('web/'+file+'.js','utf8'))
 run(`state.data={
  a:{id:'a',title:'Played',platform:'Steam',kind:'library',account:'76561198000000001',appId:'101',minutes:600,start:0,end:0},
  b:{id:'b',title:'Played',platform:'Steam',kind:'library',account:'76561198000000002',appId:'101',minutes:20,start:0,end:0},

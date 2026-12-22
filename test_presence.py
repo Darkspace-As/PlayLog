@@ -93,8 +93,9 @@ class RecorderQueue(unittest.TestCase):
         db.close()
     def test_conflict_does_not_block(self):
         db=tracker_store.open_db('test.db')
-        with db:db.executemany('INSERT INTO queue VALUES(?,?)',[('bad','{}'),('good','{}')])
-        with patch.object(tracker_store,'post',side_effect=[HTTPError('https://example.com',409,'conflict',{},io.BytesIO()),{'id':'good'}]):
+        rows=[dict(id=ident,title='Fixture',platform='Local',device='PC',start=10,end=20,rev=0) for ident in ('bad','good')]
+        with db:db.executemany('INSERT INTO queue VALUES(?,?)',[(r['id'],json.dumps(r)) for r in rows])
+        with patch.object(tracker_store,'post',side_effect=[HTTPError('https://example.com',409,'conflict',{},io.BytesIO()),dict(rows[1],rev=1)]):
             self.assertEqual(tracker_store.flush_one(db,'https://example.com','secret',archive='a'*32),'blocked')
             self.assertEqual(tracker_store.flush_one(db,'https://example.com','secret',archive='a'*32),'sent')
         self.assertEqual(db.execute('SELECT id FROM queue').fetchall(),[('bad',)])

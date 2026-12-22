@@ -4,7 +4,7 @@ const env={document:{querySelector:s=>({'main':main,'nav':nav,'#editor':editor,'
 vm.createContext(env)
 const run=source=>vm.runInContext(source,env)
 run("function playlogIcon(){return ''}")
-for(const file of ['identity','stats','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
+for(const file of ['identity','stats','core','sync','personal','profile','pages','app'])run(fs.readFileSync('web/'+file+'.js','utf8'))
 run(`localStorage.key='fixture';recorderKey='fixture';recorderReceived=Date.now();recorderSnapshot={serverTime:1000,expiresAfter:75,devices:[{id:'pc',name:'电脑',state:'playing',lastSeen:990,sessions:[{id:'live',title:'示例游戏',platform:'Steam',cover:'',start:800,end:980}]}]};draw()`)
 assert(main.innerHTML.includes('正在游玩'));assert(main.innerHTML.includes('示例游戏'));assert(main.innerHTML.includes('0h 3m'))
 run("tab=6;draw()");assert(nav.hidden);assert(main.innerHTML.includes('设备状态'))

@@ -2,7 +2,8 @@
 import archive_history, presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, player_journal, game_metadata, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+import web_shell
+from journal_schema import validate, clean_event, EVENT_FIELDS, LIBRARY_FIELDS
 from urllib.parse import urlsplit, parse_qs
 
 DB = os.getenv("DB", "playlog.db")
@@ -36,32 +37,9 @@ with sqlite3.connect(DB) as db:
         uid TEXT, appid TEXT, generation TEXT, stamp INTEGER, body TEXT,
         PRIMARY KEY(uid,appid))""")
 
-def validate(x):
-    if not re.fullmatch('[a-zA-Z0-9-]{1,80}',x['id']): raise ValueError()
-    for k in ('title','platform','device','account','note','status','cover','achievement'):
-        if not isinstance(x.get(k,''),str) or len(x.get(k,''))>2000: raise ValueError()
-    if not all(x[k].strip() for k in ('title','platform','device')): raise ValueError()
-    if not isinstance(x.get('appId',''),str) or len(x.get('appId',''))>256: raise ValueError()
-    if any(type(x[k])!=int for k in ('start','end','rev')): raise ValueError()
-    if not 0<=x['start']<=x['end']<=time.time()+300: raise ValueError()
-    if type(x.get('deleted',False))!=bool: raise ValueError()
-
-# Persist only the portable journal schema. Unknown client fields (including
-# accidental account tokens) must never become durable history.
-EVENT_FIELDS=frozenset(('id','title','platform','device','start','end','rev','account',
-                        'note','status','cover','achievement','appId','deleted'))
-LIBRARY_FIELDS=EVENT_FIELDS|{'kind','minutes'}
-
 class WriteRejected(Exception):
     def __init__(self,status,error):
         self.status,self.error=status,error
-
-def clean_event(raw,library=False):
-    if not isinstance(raw,dict):raise ValueError()
-    item={k:v for k,v in raw.items() if k in (LIBRARY_FIELDS if library else EVENT_FIELDS)}
-    validate(item)
-    if item.get('cover') and not item['cover'].startswith('https://'):raise ValueError()
-    return item
 
 def import_library(items,guard=None):
     if not isinstance(items,list) or len(items)>100: raise ValueError()
@@ -359,7 +337,7 @@ class API(BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(data)))
         self.send_header("Cache-Control","no-store")
         self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy","default-src 'self'; img-src https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy","default-src 'self'; connect-src 'self' https://raw.githubusercontent.com; img-src https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         for name,value in (headers or {}).items(): self.send_header(name,value)
         self.end_headers()
         self.wfile.write(data)
@@ -435,10 +413,10 @@ class API(BaseHTTPRequestHandler):
             steam_login.complete(token,'success',games=games,libraryAvailable=batch is not None,changed=count)
             return self.login_result(True,games)
 
-        files={'/theme.js':('theme.js','text/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/app-icon.svg':('app-icon.svg','image/svg+xml'),'/discover.js':('discover.js','text/javascript'),'/identity.js':('identity.js','text/javascript'),'/icons.js':('icons.js','text/javascript'),'/stats.js':('stats.js','text/javascript'),'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
-        if self.path in files:
-            name,mime=files[self.path]
-            return self.reply(200,(Path(__file__).parent/'web'/name).read_bytes(),mime)
+        shell=web_shell.asset(self.path)
+        if shell is not None:
+            data,mime=shell
+            return self.reply(200,data,mime)
         if not self.authorized(): return self.reply(401,{})
         with sqlite3.connect(DB) as c:
             if not self.guard_archive(c):return

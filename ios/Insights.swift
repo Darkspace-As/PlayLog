@@ -1,29 +1,5 @@
 import SwiftUI
 
-struct PlayDay: Identifiable {
-    let id: Date
-    let seconds: Int
-}
-
-func daily(_ rows: [Session], count: Int, ending: Date = .now) -> [PlayDay] {
-    guard count > 0 else { return [] }
-    let calendar = Calendar.current
-    let today = calendar.startOfDay(for: ending)
-    let ordered = rows.filter(\.countsAsPlay).sorted { $0.start < $1.start }
-    return (1-count...0).compactMap { offset -> PlayDay? in
-        guard let date = calendar.date(byAdding:.day,value:offset,to:today),
-              let next = calendar.date(byAdding:.day,value:1,to:date) else { return nil }
-        var boundary = Int(date.timeIntervalSince1970)
-        let stop = Int(next.timeIntervalSince1970)
-        var seconds = 0
-        for item in ordered where item.end > boundary && item.start < stop {
-            seconds += max(0,min(stop,item.end)-max(boundary,item.start))
-            boundary = max(boundary,item.end)
-        }
-        return PlayDay(id:date,seconds:seconds)
-    }
-}
-
 struct WeeklySummary: View {
     @Environment(\.playlogLayout) private var layout
     @Environment(\.playlogAccent) private var accent
@@ -90,7 +66,7 @@ private struct UsageBar: Identifiable {
     var label: String { id.formatted(.dateTime.month(.twoDigits).day(.twoDigits)) }
 }
 
-private func shortTime(_ seconds: Int) -> String {
+func shortTime(_ seconds: Int) -> String {
     if seconds > 0 && seconds < 60 { return "不足 1 分" }
     return "\(seconds/3600) 小时 \(seconds%3600/60) 分"
 }
@@ -260,6 +236,7 @@ struct AnnualPlayReport: View {
                     }
                 }.frame(height:110,alignment:.bottom)
             } footer: {Text("只统计实际记录，重叠时间只计一次。未记录的历史不从平台累计时长倒推。")}
+            AnnualCard(year:year,active:active,games:groups.count,months:months).id(year)
             Section("年度游戏排行") {
                 ForEach(Array(ranking.prefix(15).map { $0.key }),id:\.self) {key in
                     let items=groups[key] ?? []

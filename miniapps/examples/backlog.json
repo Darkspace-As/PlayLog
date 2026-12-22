@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "demo.backlog",
+  "name": "待玩清单",
+  "version": 1,
+  "cards": [
+    {"label": "已标为待玩", "metric": "library.backlog"}
+  ]
+}

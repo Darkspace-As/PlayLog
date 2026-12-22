@@ -1,0 +1,221 @@
+# PlayLog 开发日志与执行计划
+
+> 本文件是开发期间的滚动记录（北京时间 UTC+8）。每轮先记录计划与风险，再记录实际修改、测试、阻塞与下一步；不将模拟测试等同于真实设备验收。长期范围见 [ROADMAP.md](ROADMAP.md)，详细任务见 [PLAN.md](PLAN.md)，发布门槛见 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)。
+
+## 当前计划（0.4 源码候选）
+
+基线：main `ea6b48c`；上一轮存储保护在 PR #1 分支 `cf7b6aa`（尚未合并）。延续该审阅分支，不直接覆盖 main。未获明确许可前不 Build、签名、安装、发布或新增未经确认的大功能。
+
+| 优先级 | 任务 | 验收条件 | 状态 |
+|---|---|---|---|
+| P0 | Web 同步请求超时和重试 | 网络挂起后退出忙碌状态；队列不丢；重试仍校验档案归属和回执 | 源码与回归通过 |
+| P0 | 损坏浏览器档案的保护 | 无法解析时不覆盖原文、不自动同步；提供可导出原始备份和明确恢复入口 | 源码与回归通过 |
+| P1 | PWA 离线应用壳可靠性 | 不缓存私有 API；缓存异常时不阻断正常网络响应；测试覆盖更新及离线回退 | 源码与回归通过 |
+| P1 | 全量回归和交接 | 所有 Python/Node 回归、静态检查及 Linux 记录器冒烟；更新文档，核对实际提交 | 源码、全量回归与远程提交核对通过 |
+| P2 | 浏览器实际渲染、多真实账号、多设备与 iOS 验收 | 必须有实际 Chromium/设备/账号及必要授权，不伪造通过 | 受外部条件限制 |
+
+## 时间线
+
+### 2026-12-21 23:22 CST — 启动本轮
+
+- 确认 PR #1 仍为 open、可合并，main 未变化。使用已验证的 PR 分支继续开发。
+- 本轮目标是既有核心稳定性，不扩大产品范围。上一轮基线回归：111 项 Python，14 个 Node 脚本，Linux 测试进程与纽约 DST 检查通过；真实浏览器仍缺可启动 Chromium。
+- 先处理网络挂起造成的阻塞，再根据实际复现决定下一项修复。每个完成的阶段记录证据和未解决事项。
+
+### 2026-12-21 23:23 CST — 网络超时保护完成
+
+- Web 同步采用单轮 30 秒请求预算（含响应体）；普通 API 操作也有独立请求期限，电脑在线状态保留 8 秒预算。旧浏览器使用 AbortController 后备。
+- 失败不自动重放普通 POST；场次队列仍按原归属、历史校验和服务端回执重试。同步超时会释放忙碌标志并单独显示。
+- 新增 web-timeout.test.js：模拟身份挂起、响应体挂起、已提交但回执丢失、幂等重放、辅助缓存超时与手动连接超时。15 个 Node 脚本全部通过，最终全量回归待执行。
+- 下一项：保护不可解析的本机/云端缓存和旧版迁移数据。
+
+### 2026-12-21 23:26 CST — 损坏档案恢复保护完成
+
+- 无法解析 JSON 或核心档案结构无效时进入恢复页，自动暂停写入和同步，不把原文覆盖为空档案。支持导出原文、重新读取及显式保留副本后重建。副本存储失败或已有不同副本时拒绝重建。
+- 旧版迁移保留原文，不覆盖既有恢复档案；切换档案先验证目标，避免失败后错用目标标识。健康云端不因独立本机档案损坏崩溃，依然可单独恢复本机档案。
+- 新增 web-recovery.test.js：覆盖损坏 JSON / 结构、备份失败和冲突、重建确认、重新启动、旧版迁移、云端及本机隔离。16 个 Node 脚本全部通过。
+- 下一项：应用壳缓存异常降级和离线回退测试。
+
+
+### 2026-12-21 23:29 CST — PWA 与全量回归
+
+- PWA 仅缓存固定的同源 GET 静态应用壳（无查询参数、无 Authorization）。缓存刷新放入后台生命周期，缓存打开/写入失败不改变正常网络回执；离线回退只使用本版本缓存。HTTP 错误、重定向响应不会作为成功壳更新。
+- 新增 web-sw.test.js，验证应用壳安装、旧缓存清理、授权/API 绕过、缓存空间或权限异常、写入挂起、离线回退及无缓存时的错误返回。应用壳版本 v18。
+- 全量验证：111 项 Python unittest、17 个 Node 测试脚本（15 个 Web）、纽约 DST 统计和 Web JS 语法检查均通过。Linux 独立进程冒烟观察到 5 秒场次，退出后精确保留一条本机待同步记录。
+- 重试 320/390/1120 px 的 Playwright 主题脚本；浏览器在启动阶段报 `/usr/lib/chromium/chromium: not found`，未获得任何真实渲染结果。PWA 缓存与损坏档案恢复新增测试为 VM 夹具，不代表 Safari 或 Chromium 实测。
+- 本轮没有执行 iOS Build、签名、安装、真实游戏账户登录或 Release。所有修改继续留在 PR #1，待审阅。
+
+## 后续安排（未开始，不作为已完成）
+
+| 顺序 | 事项 | 前置条件 / 验收 |
+|---|---|---|
+| 1 / P0 | 多标签页并发、页面刷新与离线队列交叉写入审计 | 设计不会跨档案覆盖的方案，增加真实双页面并发故障回归；保留现有本机数据 |
+| 2 / P0 | 真实浏览器与移动 PWA | 可运行 Chromium 或 Safari；验证六套主题、窄屏、触控、离线、缓存升级与损坏档案恢复入口 |
+| 3 / P0 | 多设备、Steam 登录和备份恢复实测 | 隔离测试服务器、真实平台账户及用户许可；记录与官方数据逐项对照 |
+| 4 / P1 | iOS 与桌面端实际运行验收 | 明确允许 Build 后用 Xcode/真机与 Windows/macOS 核验，不直接发 Release |
+| 5 / P1 | 候选验收、文档与发布评审 | 关闭明确的阻塞项、用户审阅并授权后再决定版本发布 |
+
+每次后续开发先读取本日志、最新分支 HEAD、PR 状态及验收清单；每个阶段结束写入实际证据，环境限制如实保留。
+
+### 2026-12-21 23:30 CST — 远端交付核对
+
+- 本轮分阶段提交：[计划启动](https://github.com/Darkspace-As/PlayLog/commit/2ad0ae1430b3ad777a3822f1b3160ed548bc3b52)、[网络期限](https://github.com/Darkspace-As/PlayLog/commit/82ca7afcdff234fb605b4f12a86cd4cd4cb14eb0)、[档案恢复](https://github.com/Darkspace-As/PlayLog/commit/2cb24433f83bd55f75ac58b49e985ba113495e20)、[PWA 与全量回归](https://github.com/Darkspace-As/PlayLog/commit/f7a92a72f8f9a64f0c477c43c54a3707fa77a36c)。
+- 远端 Git 树中本轮最终提交的文件 blob SHA 与本地测试版本一致。main 仍为 `ea6b48c`；[PR #1](https://github.com/Darkspace-As/PlayLog/pull/1) 保持开放，未合并、未发行。
+- 本轮源码任务已完成；下一轮从上方后续计划开始，真实浏览器、设备与账号验收仍待具备条件。
+
+### 2026-12-21 23:38 CST — 新的全方位工作计划（规划阶段）
+
+- 已提交 [NEXT_WORK_PLAN.md](NEXT_WORK_PLAN.md)（[计划提交](https://github.com/Darkspace-As/PlayLog/commit/f3990660a3d6b8a3f240b6ba65a4fbb0e43b732e））；重新规划功能、五栏信息架构、UI/UX 设计系统、Web/iOS/服务端/桌面模块化、数据规范、测试与发布验收。
+- 下一步建议 R0–R2：基线审计、数据与同步保护、核心页面信息架构及 UI 规范；随后小步模块化与既有功能细化。新增功能候选 C01–C06 独立选型，未获确认不实施。
+- 本轮仅调整计划与日志，未修改产品代码、未重新运行测试、未 Build 或 Release；main 仍保持原样。
+
+
+### 2026-12-21 23:48 CST — R0 批准与交接机制
+
+- 用户批准按 NEXT_WORK_PLAN.md 的 R0–R2 开展，并明确把计划与进度写入仓库供另一位 AI 接手。新增 [AGENTS.md](AGENTS.md)、[AI_HANDOFF.md](AI_HANDOFF.md)，记录当前 PR 分支、模块定位、回归命令、禁止事项、待办与接手方法。
+- 工作开始时 PR #1 HEAD 为 6554262，main 为 ea6b48c；本地取得的 Web/Python 源码与远端 blob SHA 比对，基线 111 Python / 17 Node 全绿，核对当前静态壳、单一同步与持久化入口。iOS 未在本环境完整检出及编译。
+- 风险：同一浏览器多标签页共享 localStorage，但旧 app.js 各自持有档案快照；后提交的页面可能覆盖前一页数据。另需验证实际渲染、账号和跨设备。
+
+### 2026-12-21 23:52 CST — R1 多页面保护与 R2 UI 规范
+
+- Web 在载入档案和旧版迁移前申请同源排他 Web Lock；无法取得锁的页面显示暂停状态，不正常加载档案或同步。关闭/离开页面释放锁；BFCache 恢复需重新读取。
+- 写入和受保护请求前检查原始快照，监听档案/连接相关 storage 事件；冲突暂停，拒绝陈旧快照覆盖，保留编辑窗口。浏览器不支持 Web Locks 时使用保守后备检查，但检查与写入不是原子操作，无法承诺完全避免同时写入；旧版客户端不遵循锁。已发出的网络请求仍可能在服务器完成，原有回执/历史保护继续适用。需要真实浏览器多页、旧缓存与更新并存、移动 PWA 实测。
+- 新增 web-multitab.test.js：两独立 VM 上下文/共享存储及模拟锁，覆盖未获锁不迁移、排他、释放后接管、旧页面晚写拒绝、BFCache、无锁时检测陈旧快照和 storage 事件、锁请求拒绝。应用壳缓存版本 v19。
+- R2 新增 [UI_SPEC.md](UI_SPEC.md)，包括五页结构与一二级导航、今天/游戏库线框、设计 token、保留 6 布局 8 配色、状态与可访问性验收；首批 Web 同步 live region、导航和搜索可访问名称及键盘焦点样式。未重做五页、未执行真实视觉验收。
+- 本轮全量源码回归：111 Python、18 Node 脚本（16 Web）、纽约 DST、Web JS 语法通过；Node 多页面与 PWA 为 VM 测试。历史 Linux 进程冒烟已通过，本轮未重做。Chromium、iOS、账号、多设备未完成实测。
+- 下轮：见 AI_HANDOFF.md 中的具体顺序，先补 R1 真浏览器验证准备，再按 UI_SPEC 逐步实现今天/游戏库，之后小步抽核心边界。PR #1 继续审阅，未改变 main、未构建、未发行。
+
+
+### 2026-12-22 00:36 CST — R2 继续，基线确认
+
+- 用户要求继续。核对 PR #1 起始 HEAD 为 ae5f150；83 个本地已取得的 Web、Python、测试和文档文件 blob SHA 与远端一致。读取 AGENTS.md、AI_HANDOFF.md 与 UI_SPEC.md，按计划先做今天和游戏库的主界面。
+- 系统 Chromium 启动器存在，但 /usr/lib/chromium/chromium 及 Playwright 缓存浏览器不存在。继续源码和夹具工作，不以模拟结果当实际渲染。
+
+### 2026-12-22 00:38 CST — 今天 / 游戏库一级页面
+
+- web/stats.js 抽出 todaySummary：按本地自然日和区间并集统计今日、近七天及活跃日；stats.test.js 增加跨午夜、DST 和仅入库排除断言。
+- web/app.js 的 todayPage 整理标题及日期、独立今日/近七天指标、电脑记录器、最近游玩与全部足迹，保留统计/年度报告入口；区分无游玩记录、只有导入库、已有记录但近七天无游玩。空状态的新增按钮复用原编辑器，打开不写档案。记录器显示等待、无设备、失败等真实状态。
+- 游戏库搜索提前，平台/排序/进度/收藏夹布局收拢；实时可见数量、空库与无匹配提示、清除搜索/全部筛选。清除筛选不改排序或封面墙偏好、不会改档案；保持组、平台时长及记录时长原语义。CSS 显式处理 hidden，避免列表显示规则覆盖隐藏，补响应式按钮与主题 token。没有新静态资源，server.py 白名单和 index.html 加载顺序保持；sw.js 壳版本 v20，已有测试同步更新。
+- 新增 web-home-library.test.js 夹具覆盖上述分支、输入和搜索按钮、筛选复位、跳转、统计标签、HTML 转义和档案不变。全量本地：111 Python、19 Node（17 Web）、纽约 DST、Web JS 语法均通过。
+- 扩展 web-theme-browser.smoke.js：三宽度/六布局、真实可见搜索结果与清除筛选、空态录入及真实两页 Web Locks 接管；限制仅回环地址、隔离 context 并阻止外网请求、禁用 Service Worker。重试时浏览器启动阶段退出 127（/usr/lib/chromium/chromium: not found），未得到渲染、多页真实或焦点证据；离线 PWA、BFCache、混合版本仍待实测。
+- 更新 UI_SPEC、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一步真实浏览器条件、游戏详情、发现/足迹/我的分批精修，R3 小步模块化。没有改版本、主分支、数据库、真实账号；未执行 iOS Build/Release。
+
+
+### 2026-12-22 00:54 CST — R2 游戏详情与个人档案启动
+
+- 用户要求继续开发。核对 PR #1 起始 HEAD 为 8c09b60；86 个本地已取得的 Web、Python、测试和文档文件与远端 blob SHA 一致。按 AGENTS 与 AI_HANDOFF 执行第三批源码改造。
+
+### 2026-12-22 00:58 CST — 详情页、草稿及保存回执
+
+- web/app.js 提取 gameDetailPage、platformSnapshot、personalVersions、detailRecordSeed 等函数。标题/封面、实际游玩区间并集与平台最长累计独立展示、空记录与未知明确、各账号/商品快照分离；保留个人档案、资料、成就、各 Steam 商品入口、版本管理及场次。默认优先导入商品 ID；补录根据当前个人版本预填，同一商品有多个不同已知账号时账号留空、不擅自选择。Steam 显示尾号；仍可编辑记录字段。
+- 个人档案增加 dirty 输入/挑战跟踪、取消/确认离开和版本切换、重新读取、记录编辑之前确认；保存期间禁用表单，拒绝离开；常规 sync 不重绘脏表单（即使折叠）。保存回执需要正确身份、新 revision、完整有效字段，200 与提交内容相符；409 更新已确认缓存但保留旧编辑草稿。首次通关未填日期用当天，未修改通关日期保留原时间戳；新保存挑战时间写回表单，重复保存不改时间。未加入挑战不会被静默丢弃。beforeunload 为尽力提示，未实现持久化草稿；崩溃、强制刷新、档案安全屏替换仍可能失去当前表单。
+- Steam 成就请求增加请求代次、当前账号/商品以及档案/凭据检查，旧响应不能覆盖当前结果；历史保护失败显示明确暂停。CSS 使用现有 token 及移动栅格；无新静态资源，server.py 白名单和 index.html 加载顺序不变，sw.js 应用壳版本 v21。
+- 新增 web-game-detail.test.js：合并作品多商品/多账号、时长不叠加、未知/零区分、选择版本、补录、草稿与时间戳、错误/冲突/成功回执、持久化及乱序请求。全量本地回归：111 Python、20 Node（18 Web）、纽约 DST、Web JS 语法通过。扩展 web-theme-browser.smoke.js 的游戏详情与未保存草稿弹窗检查；再次启动 Chromium 失败（/usr/lib/chromium/chromium: not found），未真实渲染或验证 Steam/iOS。
+- 已更新 UI_SPEC、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一步发现页 -> 足迹/统计 -> 我的/设置，在有真实浏览器条件时优先实测前三批页面和多标签锁。不修改产品版本、main、真实账号、数据库，不构建或发行。
+
+
+### 2026-12-22 CST — R2 发现 / 足迹与统计启动
+
+- 用户批准把下一批两个模块一起开发。PR #1 起始 HEAD 为 fa1df43；87 个本地已取得的 Web、Python、测试及文档 blob SHA 与远端一致。
+- 本轮先改发现：区分搜索草稿与已提交查询、地区切换、旧响应、结果空态/错误/加载、追踪地区返回与提醒已读范围；再改足迹：组合搜索和平台过滤、自然日期间与全部记录、跨日场次及统计口径。保持原 API、档案格式和既有主题；追加回归后才提交。
+
+
+### 2026-12-22 01:12 CST — 发现及足迹两个模块源码完成
+
+- web/discover.js：搜索草稿和提交查询分开、输入保留及清除、计数、分类缺失与真实空结果分开、加载/失败重试、手动刷新；请求代次及同源档案校验，切换关键词与地区时清理旧结果。浏览/收藏详情区域分开，返回恢复浏览区；已读操作捕获提醒 ID 和代次，避免在后续新档案执行第二次写请求。报价来自 Steam 且可能缓存，不填未经提供的时间或价格。
+- web/stats.js + app.js：足迹默认当前月/年，可切全部记录，游戏/设备/平台组合筛选贯穿日历、游戏排行、列表和指定日；星期标记/今日/回到今天；日期与滚动区间明确。重叠只计一次，单日时长裁剪但列表保留完整场次；零时长记录保留可编辑，不计实际时长。年度报告指定日入口清除旧筛选，切档案复位足迹及报告状态。无档案格式、API、版本号或新资源变化，静态应用壳升级 v22。
+- 新增 web-discover-flow.test.js、web-footprint.test.js，扩展 stats.test.js 与 web-theme-browser.smoke.js。全量 111 Python、22 Node（20 Web）、纽约 DST 和 Web JS 语法通过；Chromium 启动器退出 127（/usr/lib/chromium/chromium: not found），真实页面、Steam、iOS 仍未验收。浏览器脚本新增三宽度六布局的足迹筛选、日期返回及未连接发现页。
+- 已同步 UI_SPEC v1.3、AI_HANDOFF、NEXT_WORK_PLAN、README、PLAN、ROADMAP、RELEASE_CHECKLIST。下一批我的/设置，之后 R3 小步拆分核心与页面边界；保留多标签锁、无锁非原子、私人草稿非持久化、实机验证门槛。准备提交现有 PR #1，不合并 main、不构建/发布。
+
+
+### 2026-12-22 CST — 剩余既有范围启动（R2/R3/R4）
+
+- 用户要求继续开发剩余内容；先完成我的/设置与权限边界、再渐进拆分 Web 核心与页面、补既有功能可靠性和验收契约。起始 PR #1 HEAD b89499e，main ea6b48c；89 个本地相关文件与远端一致。
+- 新增候选 C01–C06 具体选型、真实账号与设备、构建/发布/合并仍保留单独确认；本轮不重写三端或不经实测迁移数据。
+
+
+### 2026-12-22 01:25 CST — 剩余既有功能精修、模块化与回归
+
+- R2 我的/设置：档案与设备、游戏与偏好、数据与维护三组；独立连接页、本机/服务器/等待/暂停、待传和冲突计数局部刷新，密钥不回显，切回本机确认保留缓存。账号状态/空态/重试，设备角色、签发/撤销与一次性码，回执后检查档案、凭据代次和页面；连接码不持久化、切页确认。个人 JSON、记录 JSON/CSV、服务器完整备份明确区别；已有恢复副本、冲突项与安全合并仍在高级设置。
+- R3 Web：从原 1220 余行 app.js 抽出 core（API/期限/历史/存储/多页锁）、sync（事件同步）、personal（个人档案及年度报告等）、profile（设置/账号/授权）、pages（今天/库/详情），app.js 约 410 行/32KB；仍用共享全局的经典 JS，不引入框架。服务端拆 journal_schema.py 与 web_shell.py；桌面复用事件回执校验；Compose 挂载新模块。静态路径、HTML 顺序、SW v23 清单有相互一致性测试，加载缺模块停止启动而不迁移档案；旧新缓存混用仍未实测。
+- R4：同步在删除队列前校验回执 ID、业务字段及新增 revision；桌面 DELETE 限制原始 body，已替换的条目保留。Web 拒绝畸形历史/可选快照和非整数/负时间，个人导入数量回执须与输入一致；备份导出先校验。具体错误/冲突不覆盖原缓存；不改 API、数据库格式、产品版本。账号及设备、里程碑、记录器状态防迟到响应；服务器已经发出的请求不能保证取消，失败须刷新确认。
+- 新增 ARCHITECTURE.md（加载、模块、HTTP/事件契约、时间和身份口径）、verify_source.py（隔离 Python/Node/DST/语法，选配真实 Linux 和 Chromium）；扩充设置/收据/桌面收据、壳与浏览器脚本。实际 112 Python、24 Node（22 Web）、纽约 DST、语法均通过；Linux 独立实进程观测 5 秒并落盘一条完整场次、未包含进程路径。Chromium 启动失败 127（缺 /usr/lib/chromium/chromium），不能声称视觉/PWA/真实 Web Locks 或 Steam 真账户通过。
+- 已更新 AI_HANDOFF、NEXT_WORK_PLAN、UI_SPEC v1.4、README/PLAN/ROADMAP/RELEASE_CHECKLIST。R2 五栏源码完成；R3 第一轮结构拆分、R4 本轮核心收尾完成；iOS 深层改造和后端/桌面深层拆分按测试和环境逐步执行。R5 未完成：真实 Chromium/Safari、实机主题、真实账号、Win/macOS、iOS、跨设备、真实恢复/升级；R6 待授权。无锁后备仍非原子，刷新不保证个人草稿和一次性连接码恢复。不实施未经逐项选择的新候选，不 Build 或 Release，不合并 main。
+
+### 2026-12-22 CST — R5 本地真实 HTTP / 恢复验收启动
+
+- 用户确认继续。PR #1 起始 HEAD b47153d，main ea6b48c；复核 101 个已有 Web/Python/Node/文档及 Compose 文件的 blob，全部与分支一致。真实 Chromium 可执行文件与 Xcode 仍不可用；本轮优先隔离端到端演练和 PWA 壳代际风险，不接触个人数据与线上服务。
+
+### 2026-12-22 CST — R5 壳代际保护与隔离恢复演练
+
+- web/index.html、manifest、web_shell.py、app.js、sw.js：静态壳 v24 以精确 ?shell=v24 资源 URL 和 HTML data-shell 标记统一代次；保留无查询路径兼容，拒绝旧代次别名/任意查询。SW 安装先校验网络 HTML 代次，再完整预缓存资源并写根页；正常 waiting/activate，不强制接管旧页面；缓存优先读取已安装代次，网络降级不写入旧 cache；仅处理同源 GET 白名单且无 Authorization。新入口在不匹配 HTML/脚本版本或缺模块时禁止初始化，原档案数据不变。部署仍需停服务后整体更新同一提交，关闭全部旧页面、联网重新打开；v23 及更旧客户端不受新策略控制，未实际验证旧版升级、淘汰或 Safari。
+- test_web_shell.py / web-sw.test.js：精确 HTTP 路径、脚本顺序、版本化 manifest、完整安装/失败不写根页、旧代次及认证绕过、缓存优先/淘汰/离线失败、旧 HTML + 新入口不触及存储。新增真实浏览器脚本分支：允许 SW 的独立 context 安装/接管、补录、断网重载并比对 localStorage；原三宽/六布局及多页锁仍保留。
+- r5_integration.py + web-r5-integration.js：使用临时 SQLite、回环 HTTP 的真实 API、随机一次性夹具凭据及独立 Node VM Web 客户端（非真实浏览器）与真实 recorder store。桌面首条回执后删除队列；Web A 断网落盘、服务已确认后丢失回执、再次提交不重复；设备 B 读取、同 revision 竞争编辑 409 后仍留本地队列。实际服务 3 个事件 / 2 个场次。在线调用 backup.py 生成新快照、inspect 数量报告不含笔记；停服务生成 restore 候选，同一回环地址启动新档案。验证源/快照文件字节未变、已有文件拒绝覆盖、恢复副本数量一致且身份更换、两旧设备令牌 401；旧 Web 队列自动暂停且原缓存字节不变，明确重新连接后仍隔离；旧桌面队列原样保留，不误传。夹具无个人数据；未演练生产部署或 HTTPS/真设备、真实价格采样。
+- verify_source.py 新增 --integration，--browser 使用精确静态注册表。全量证据与剩余验收请见 AI_HANDOFF、RELEASE_CHECKLIST。Chromium 启动器本轮再次退出 127（/usr/lib/chromium/chromium: not found），PWA 安装/真实离线、页面渲染、多标签真实锁、升级、账号、Windows/macOS、iOS 真机、跨设备 TLS 仍是 R5 未解决门槛；不宣称发布就绪，不改产品版本/UI 方案/main、不 Build/Release、不新增 C01–C06。
+- 本轮最终回归：`python verify_source.py --recorder --integration`：112 Python、24 Node（22 Web）、纽约 DST、Web/冒烟 JS 语法、Linux 独立真实进程（5 秒，无路径泄露）、真实 HTTP 恢复演练全部通过；--browser 未通过启动门槛。计划、架构、README、交接、路线图和发布清单已更新；Git 仅提交当前审阅分支，main 保持 ea6b48c。
+
+### 2026-12-22 CST — 用户要求最后一次集中收尾
+
+- 核对 PR #1 HEAD 1a9eabc、main ea6b48c、未合并；完整补齐 21 个此前缺失的 iOS 源码/项目文件，130/131 个本地可读 blob 与远端一致（仅未取无关 Accounts.svg）。Swift/Xcode/Chromium 实际可执行程序仍不可用。本轮直接完成可安全实施的源码、性能、验收脚本及最终交接，不冒充实际设备验收。
+- iOS：抽离 Foundation-only Session.swift，project.yml 同步纳入；历史行拒绝畸形 ID、负时间、非法区间或 revision；200 回执要求同一 ID、全部事件业务字段、递增 revision 与历史证明，保存确认快照后才清 outbox，错误不清待传；防重复 revision；Archive 缓存验证、独立本机及 outbox 重复 ID 拒绝写入；个人/本机导入数量回执按输入核验。新增 ios-session-contract.swift 和 --swift-contract（Swift CLI 缺失未运行，不是 Xcode 编译），新增 iOS 源码清单及 Compose 路径静态测试。
+- Web stats.js：一次合并有序实际游玩区间，再二分查询自然日/月/年/滚动期间。原来全年每格重排全部记录。新 1400 条合成场次逐日与参考扫描比较，重叠/无效/删项/DST/选择柱/平台筛选及输入不变；固定 10,000 条 CPU 基准（Node v24.24.0 / UTC / 五次中位数）：全年 5026.18→74.97ms（29,789,606 秒一致）、90 日 382.58→41.90ms、七日 88.16→6.94ms；搜索 6.39→7.38ms（42 场不变、未优化），不是浏览器或手机端耗时。
+- PWA v25 原子代次同时更新资源、入口、manifest、服务器注册表和 SW；安装请求拒绝重定向，新增 v24 绕过与清理验证。--browser 静态夹具增加受控合成次代升级：waiting 时旧代继续保留，关闭控制页后新代激活，原本机记录匹配；脚本语法通过，真实浏览器仍未启动验证。并尝试 Playwright 已安装二进制或 CHROMIUM_PATH。
+- 最终收尾档案 FINAL_HANDOFF.md：明确源码状态、统一回归入口、实际性能证据、真实实机验收操作顺序与发布/回滚门槛。已写入 AI_HANDOFF、README、RELEASE_CHECKLIST、架构、计划和路线图。用户可结束当前会话；不要循环重复源码开发，下一位从有真实环境的验收开始。
+- 最终命令 `python verify_source.py --recorder --integration --performance` 成功：114 Python、24 Node、DST、Web/冒烟语法、Linux 实进程、真实 HTTP 恢复、10,000 条基准结果一致（重复运行年度 87.33ms、90 日 65.50ms、7 日 9.93ms、搜索 8.21ms）。独立 SW 最后调整测试通过。--browser 实际尝试启动退出 127，缺 /usr/lib/chromium/chromium；--swift-contract 跳过，CLI 不可用。仅提交现有 PR 审阅分支；不合并、不 Build/Release、无生产数据操作。
+
+### 2026-12-22 北京时间 · 开源调研与长期规划启动
+
+- 用户要求全面规划结构、UI、功能。PR #1 仍开放，起点 21c9f00，main ea6b48c。抽核 23 个相关源码及文档与远端一致。保留 0.4 验收状态，本轮只做调研与决策草案。
+- 对照历史 B 系列及 C01–C06，查上游说明、公开接口、源码与测试，分别记录可复用思路、数据风险、跨端交付和退出条件。
+- 完成 OPEN_SOURCE_RESEARCH.md，对照 11 个上游的项目说明、领域模型、能力接口、测试或官方文档及许可标识，另列一项许可未明确案例。FUTURE_PLAN.md 覆盖产品任务、五栏与桌面、交互草图、身份边界、数据演进、架构、隐私、质量门槛、六周时间盒与 A1–D1 任务。推荐先验证 0.4，再评估 C01 和同步差异、批量整理及 C02。未自动批准新功能或发版。
+- 更新项目入口及历史基线说明。本轮仅文档，检查内部链接、编号、上游来源和 Git 变更范围。无运行时代码或依赖变化，未重跑应用测试，文中历史结果来自 0.4 收尾记录。真实设备、账户与发布门槛不变。
+
+### 2026-12-22 北京时间 · 组件与小程序规划启动
+
+- 核对 PR #1 起始 c68bfe9、main ea6b48c 和九份相关文档。原调研与未来规划已在分支上。本轮重排 README，保留完整历史，细化 C03 与小程序开发流程。先做独立的虚构数据示例，正式客户端继续使用原壳和档案。
+- 新 README 以标志、已有账号设计图、五栏说明、快速启动、组件示例及 Mermaid 数据流组织。原 342 行完整内容保留在 README_HISTORY.md。新增 COMPONENT_PLAN.md 拆分 M0–M7，明确显隐、添加移除、停用卸载、权限、存储、跨端、实测与回退。
+- 新增 miniapps/README.md、两份清单、工作台及 CLI。API 1 仅接收声明式 JSON 和三种虚构汇总指标。编辑器支持布局调整、预览、读写清单，不连接正式客户端；布局仅本页有效。仅在独立目录运行，未修改 Web 壳、应用版本、授权及档案。
+- python verify_source.py 通过 114 Python、25 Node、纽约 DST 和语法。新增 miniapps.test.js 覆盖字段拒绝、CLI 重复、零值与未知、排序及最小 DOM 事件。独立回环 HTTP 测试页面与四个资源均为 200，手册样例清单、文档链接和 Markdown 解析通过。环境无可执行 Chromium，未验证真实浏览器外观、下载重开、GitHub 最终渲染、iOS 或多端。下一批 M1 先提取周趋势和默认布局对照。
+
+## 2026-12-22 · Web 首页 M1–M3
+
+- 开始前核对 PR #1 开放，分支 fix/web-storage-durability 基线 9271228，main ea6b48c。合并推进内置组件、首页编辑与本机偏好，保持小程序实验区独立。
+- 实现 web/pages.js 五项内置组件和惰性渲染，web/app.js 接入草稿控制、拖放和跨页面提示。单独保存当前档案布局，遇到冲突停止覆盖，配额失败保留草稿，未知版本只读，损坏可导出后重置。壳 v25 → v26，产品版本不变。
+- node web-widgets.test.js 及 python verify_source.py --integration 通过。114 项 Python 测试、26 个 Node 脚本、纽约 DST、JS 语法与回环 HTTP 同步、恢复和记录器集成通过。更新 README、接手说明及 M4 分解。
+- --browser 启动失败，/usr/bin/chromium 找不到 /usr/lib/chromium/chromium，退出 127。三宽六布局脚本已扩展，视觉、触摸、真实 PWA 升级与多端仍待验收。未发行，未合并 main。
+
+## 2026-12-22 · M4 内置小程序
+
+- 核对 PR #1 开放，分支 fix/web-storage-durability 基线 a257848，main ea6b48c。开始接入「我的七天」管理、授权、详情与首页固定，外部清单仍留在工作台。
+- M4.1–M4.3 完成 Web 代码。新增 web/miniapps.js，启用与只读授权分开，固定位置复用首页布局，授权按档案本机保存。合并重叠区间，渲染器仅接收总分钟和活跃日。历史暂停立即刷新旧视图，保存失败当前页暂停读取。壳 v26 → v27。
+- 新增 web-miniapps.test.js 并扩展浏览器流程。python verify_source.py --integration 通过 114 Python、27 Node、纽约 DST、语法及回环 HTTP。--browser 启动时找不到 /usr/lib/chromium/chromium，退出 127。未完成真实浏览器、触屏和 iOS 验收。
+- README、作者手册、架构、计划、验收与交接已更新。下一步 M5 本地 JSON 预览、安装、升级授权和卸载。产品版本不变，未合并 main 或发行。
+
+## 2026-12-22 · M5 本地清单安装
+
+- 已核对 PR #1 开放，fix/web-storage-durability 基线 ac9be61，main ea6b48c。开始复用 API 1 校验，接入本地预览、安装、权限变更、首页固定与卸载。
+- 实现 Web 壳 v28，工作台 API 1 校验器随壳分发并由测试检查一致性。选择本地 UTF-8 JSON 后先显示模拟预览，首次安装默认关闭，启用与授权分开。可下载 footprint.json 同内容示例。真实数据仅支持七天分钟和活跃日，待玩计数只在工作台演示。
+- 同 ID 更新检查版本与指标差异，扩权清除原授权。固定、隐藏、撤销授权与卸载按浏览器和档案隔离。卸载第二次写入失败时尝试恢复未被他人修改的布局，两键不能保证崩溃原子性。
+- node miniapps/check.js miniapps/examples/*.json 三份通过。python verify_source.py --integration 通过 114 Python、28 Node、纽约 DST、语法和回环 HTTP。新增 web-local-tools.test.js 覆盖真实脚本顺序下的 VM 冷重开、错误清单、更新、卸载回滚和迟到文件。--browser 找不到 /usr/lib/chromium/chromium，退出 127，真实文件选择与 PWA 离线重开待实测。
+- 更新 README、开发手册、架构、验收、计划与 AI 接手说明。下一步 M6 跨端契约与实机验证。未改变产品版本、合并 main 或发布。
+
+## 2026-12-22 · GitHub 链接与 M6 跨端接入
+
+- 已核对 PR #1 开放，fix/web-storage-durability 基线 f40ef4a，main ea6b48c。保留文件选择，增加公开 GitHub 清单链接导入，并推进 Swift 清单、七天统计、原生页面和验证。
+- Web 壳 v29 与 server.py CSP 同步更新。支持公开 GitHub 文件页和 Raw 直链，保留文件导入。无凭据，拒绝重定向，12 秒超时，流式上限 8192 字节，旧请求取消及代次保护。两种来源共用预览与更新授权。
+- M6 新增共享清单、链接与跨日样例，Swift Foundation 契约入口，SwiftUI 管理页与首页固定、文件和链接导入。复用原有自然日合并算法，iOS 工程清单已更新，产品版本未改。
+- python verify_source.py --integration --performance 通过 114 Python、28 Node、纽约 DST、语法、回环 HTTP 与万场模拟。七天汇总中位数 8.86 ms，仅 CPU 样例。链接响应由模拟提供，未实测公网下载。--swift-contract 缺 swift CLI，--browser 缺 Chromium 实体，iOS 尚未编译及真机验收。README、手册、任务及接手文档已同步。
+
+## 2026-12-22 · M6 验收准备和 M7 功能收尾
+
+- 核对 PR #1 开放，分支 fix/web-storage-durability 基线 2ca7cd8，main ea6b48c。按组件计划推进待玩、回忆、价格、年度卡与补录等扩展。优先复用既有游戏身份和统计口径。
+- Web 壳 v30 新增 recaps.js。五个可选卡片、固定补录模板、多账号与重叠保护、周目和目标、待玩与收藏推荐、那年今天、月度回顾、地区价格与发售、匿名年度卡 PNG/SVG 与内置布局包。409 校验服务器响应后本页对照，保留原队列。只新增 library.backlog 一项授权。新增 dashboard.json。
+- iOS 新增 Recaps.swift，接入待玩、回顾、周目、倒计时、年度卡与待玩清单授权。工程文件清单验证通过，未实际编译或装机。
+- 万场十卡编辑脚本重绘 P95 最初 297.4 ms，改为同档案、同日、同状态下复用草稿统计，复测 8.8 ms，最终完整回归 14.3 ms。非实机延迟。
+- python verify_source.py --integration --performance --recorder 通过 114 Python、29 Node、DST、语法、Linux 实际进程和 HTTP（含双方 409 内容）。四个示例清单及 JavaScriptCoreGTK 模拟视图通过。--browser 缺 Chromium 实体，Swift CLI、Xcode、实际联网与玩家任务仍待验收。详见 M7_ACCEPTANCE.md。0.4 未升版，未合并 main 或发布。
+
+## 2026-12-22 · 合并与首个预发布
+
+- 用户明确授权重写 README、合并主分支、Build 和 Release。已核对 PR #1 头 aaf4221、main ea6b48c，PR 可合并。当前无历史 GitHub Release。将可验证的 Python/Web 交付范围定为 v0.4.0-rc.1，iOS 仍需编译、签名和实机验收。
+- 重写 README，新增 RELEASE_NOTES.md 和 build_release.py。按白名单打包，数据库、账号配置、密钥、缓存及游戏路径不进入安装包。Web pyz 真实启动，全部静态资源逐一核对。桌面 ZIP 校验模块加载，未宣称 Windows/macOS GUI 或 iPhone 通过。
+- 回归通过 114 Python、29 Node、Linux 进程、隔离 HTTP 备份恢复与冲突处理、性能及 JavaScriptCoreGTK 模拟视图。GitHub Release 状态以仓库 Releases 为准。

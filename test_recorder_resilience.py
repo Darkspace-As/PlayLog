@@ -1,6 +1,7 @@
 """Multiple installs, archive-safe queue drain, and partial failures."""
 import json,os,sqlite3,tempfile,unittest,uuid
 from pathlib import Path
+from unittest.mock import patch
 from test import url,server,post
 import steam,tracker,tracker_store as store
 
@@ -99,3 +100,27 @@ class PendingTests(unittest.TestCase):
         store.remember_binding(url,'a'*32 if self.archive!='a'*32 else 'b'*32)
         with self.assertRaises(store.ArchiveChanged):self.flush()
         with sqlite3.connect(self.path) as db:self.assertEqual(store.queue_counts(db),(1,0))
+
+
+class ReceiptTests(unittest.TestCase):
+    def test_wrong_receipt_and_changed_row_never_delete_queue(self):
+        row=dict(id='fixture',title='Original',platform='Steam',device='PC',start=100,end=200,rev=0)
+        with tempfile.TemporaryDirectory() as root:
+            db=store.open_db(Path(root)/'queue.db')
+            try:
+                with db:db.execute('INSERT INTO queue VALUES(?,?)',(row['id'],json.dumps(row)))
+                archive='a'*32
+                for wrong in (dict(row,title='Other',rev=1),dict(row,rev=0),{'id':row['id'],'rev':1}):
+                    with patch.object(store,'post',return_value=wrong):
+                        self.assertEqual(store.flush_one(db,'https://example.com','fixture',archive=archive),'retry')
+                    self.assertEqual(store.queue_counts(db),(1,0))
+                def changed(*args,**kwargs):
+                    with db:db.execute('UPDATE queue SET body=? WHERE id=?',(json.dumps(dict(row,title='Later')),row['id']))
+                    return dict(row,rev=1)
+                with patch.object(store,'post',side_effect=changed):
+                    self.assertEqual(store.flush_one(db,'https://example.com','fixture',archive=archive),'retry')
+                self.assertEqual(json.loads(db.execute('SELECT body FROM queue').fetchone()[0])['title'],'Later')
+                with patch.object(store,'post',return_value=dict(row,title='Later',rev=1)):
+                    self.assertEqual(store.flush_one(db,'https://example.com','fixture',archive=archive),'sent')
+                self.assertEqual(store.queue_counts(db),(0,0))
+            finally:db.close()
