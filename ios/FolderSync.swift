@@ -37,6 +37,10 @@ enum TransferFolder {
         let root=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
         guard !stale,root.startAccessingSecurityScopedResource() else {throw TransferFailure.permission}
         defer {root.stopAccessingSecurityScopedResource()}
+        return try exchange(in:root,packet:packet)
+    }
+
+    static func exchange(in root:URL,packet:MobileTransfer) throws -> ([MobileTransfer],Int) {
         let fm=FileManager.default
         let own=root.appendingPathComponent(packet.fileName)
         let files=try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
@@ -60,6 +64,7 @@ enum TransferFolder {
         try result.get()
         var peers=[MobileTransfer](),skipped=0,bytes=0
         for file in files where file.lastPathComponent.hasPrefix("PlayLog-") && file.pathExtension=="json" && file.lastPathComponent != packet.fileName {
+            guard UUID(uuidString:String(file.deletingPathExtension().lastPathComponent.dropFirst(8))) != nil else {continue}
             do {
                 guard peers.count<12,bytes<48_000_000 else {throw TransferFailure.large}
                 let data=try read(file);bytes+=data.count
@@ -79,7 +84,16 @@ enum TransferFolder {
     @Published var last:Date?
     @Published var enabled=UserDefaults.standard.data(forKey:"playlog.folder") != nil
     @Published var changed=0
-    @Published var conflicts=[String]()
+    @Published private(set) var conflicts=UserDefaults.standard.stringArray(forKey:"mobile.conflicts.v1") ?? []
+    func clearHistory() {
+        conflicts=[];UserDefaults.standard.removeObject(forKey:"mobile.conflicts.v1")
+    }
+    private func remember(_ reports:[String]) {
+        guard !reports.isEmpty else {return}
+        var unique=Set<String>()
+        conflicts=Array((reports+conflicts).filter{unique.insert($0).inserted}.prefix(50))
+        UserDefaults.standard.set(conflicts,forKey:"mobile.conflicts.v1")
+    }
     private var generation=UUID()
     private var prefix:String {"mobile.paired."+(UserDefaults.standard.string(forKey:"playlog.folder.id") ?? "")+"."}
     func paired(_ id:UUID)->Bool {UserDefaults.standard.bool(forKey:prefix+id.uuidString)}
@@ -96,7 +110,7 @@ enum TransferFolder {
         }
         UserDefaults.standard.removeObject(forKey:"playlog.folder")
         UserDefaults.standard.removeObject(forKey:"playlog.folder.id")
-        enabled=false;peers=[];conflicts=[];last=nil;status="已停止，原目录中的文件仍保留。"
+        enabled=false;peers=[];clearHistory();last=nil;status="已停止，原目录中的文件仍保留。"
     }
     func choose(_ url:URL) throws {
         guard url.startAccessingSecurityScopedResource() else {throw TransferFailure.permission}
@@ -134,7 +148,8 @@ enum TransferFolder {
             try peer.encode().write(to:baseline(peer.device),options:[.atomic,.completeFileProtection])
             UserDefaults.standard.set(true,forKey:prefix+peer.device.uuidString)
         }
-        conflicts=merge.conflicts
+        // Retain a bounded history instead of erasing a warning on the next empty pass.
+        remember(merge.conflicts.map{peer.label+" · "+$0})
         return merge.summary
     }
 
@@ -148,15 +163,15 @@ enum TransferFolder {
             let (inbox,bad)=try await Task.detached(priority:.utility) {try TransferFolder.exchange(bookmark,packet:packet)}.value
             guard token==generation,enabled,personal.canMergeLocal,!Task.isCancelled else {return}
             peers=inbox
-            var issues=[String]()
+            var failures=bad
             for peer in peers where paired(peer.device) {
-                _=try receive(peer,personal:personal,pair:true)
-                issues+=conflicts
+                do {_=try receive(peer,personal:personal,pair:true)}
+                catch {failures+=1;remember([peer.label+" · 未完成合并，请保留源文件后重试"])}
             }
-            conflicts=issues;last=Date()
+            last=Date()
             status="本机文件已写入 · 其他设备 \(peers.count) 台"
-            if bad>0 {status+=" · \(bad) 个文件待下载或无法识别"}
-            if !issues.isEmpty {status+=" · 保留本机冲突 \(issues.count) 项"}
+            if failures>0 {status+=" · \(failures) 个文件待下载或合并"}
+            if !conflicts.isEmpty {status+=" · 待查看提示 \(conflicts.count) 项"}
         } catch {if token==generation {status="同步未完成。"+error.localizedDescription}}
     }
 }

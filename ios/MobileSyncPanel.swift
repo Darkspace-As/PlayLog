@@ -69,8 +69,9 @@ struct MobileSyncPanel:View {
                 Text("包含头像、账号预览、游戏库、场次、个人档案及智能列表。JSON 未加密，请妥善保管。不会传输登录凭据。恢复后在新设备上重新登录。")
             }
             if !sync.conflicts.isEmpty {
-                Section("保留本机内容，来源文件不变") {
+                Section("同步提示记录 · 保留本机内容") {
                     ForEach(Array(sync.conflicts.prefix(50).enumerated()),id:\.offset){_,item in Text(item)}
+                    Button("已查看，清除提示"){sync.clearHistory()}
                 }
             }
         }.navigationTitle("跨设备同步").navigationBarTitleDisplayMode(.inline)

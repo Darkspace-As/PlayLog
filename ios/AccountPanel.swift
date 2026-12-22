@@ -28,7 +28,8 @@ struct AccountPanel:View {
     }
     private var needsID:Bool {profile.site == .psn || profile.site == .xbox}
     private var filtered:[Candidate] {
-        profile.library.filter{search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)}
+        if search.isEmpty {return profile.library}
+        return profile.library.filter{$0.title.localizedCaseInsensitiveContains(search)}
     }
     @discardableResult private func accept(_ value:BrowserProfile) -> Bool {
         guard value.id == profile.id,save(value) else {message="保存失败，请重新进入账号页。";return false}
@@ -82,7 +83,7 @@ struct AccountPanel:View {
                 Toggle("自动更新公开游戏",isOn:Binding(get:{profile.automatic ?? false},set:{ enabled in
                     var copy=profile;copy.automatic=enabled;accept(copy)
                 }))
-                Text("进入账号页或回到前台时检查，每半小时最多一次。仅自动更新已入库条目，新游戏等待确认。").font(.caption).foregroundStyle(.secondary)
+                Text("在账号页每半小时检查，失败后 5 分钟重试。可下拉提前刷新。只更新已入库的游戏，新游戏需要确认。").font(.caption).foregroundStyle(.secondary)
             }
             if profile.site.console && base==nil {
                 Button {editingGame=Candidate(title:"",appId:"",cover:"")} label:{

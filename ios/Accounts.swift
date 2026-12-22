@@ -291,26 +291,85 @@ struct Accounts: View {
             }
         }
     }
-    @MainActor private func refreshPublic() async {
-        guard base==nil,route==nil,refreshingID==nil else {return}
-        let token=UUID();refreshToken=token
+    @State private var progress=""
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    private func readProfiles() {
+        guard route==nil else {return}
+        do {
+            let book=try ledger.load()
+            if revision != book.revision {browsers=book.accounts;revision=book.revision}
+        } catch {revision=nil;message="暂时无法读取账号，已暂停写入。请解锁后下拉重试。"}
+    }
+    private func stopRefresh() {
+        refreshToken=UUID();refreshingID=nil;progress=""
+    }
+    @MainActor private func refreshPublic(manual:Bool=false) async {
+        guard base==nil,route==nil,refreshingID==nil,scene == .active else {return}
+        readProfiles()
+        guard revision != nil else {return}
+        let token=UUID(),startScope=scope
+        refreshToken=token
+        func current() -> Bool {
+            !Task.isCancelled && refreshToken==token && scene == .active && scope==startScope && route==nil
+        }
         defer { if token==refreshToken {refreshingID=nil} }
-        for initial in browsers where initial.site == .steam && initial.automatic==true {
-            guard !Task.isCancelled,refreshToken==token,route==nil else {return}
-            guard let owner=initial.externalID,initial.lastAttempt.map({Date().timeIntervalSince($0)>1800}) ?? true else {continue}
+        let due=browsers.filter{$0.steamRefreshDue(now:Date(),manual:manual)}
+        if due.isEmpty {
+            if manual {progress="已读取本机记录，暂无可刷新的公开账号。"}
+            return
+        }
+        var failures=0
+        for (index,initial) in due.enumerated() {
+            guard current(),let owner=initial.externalID else {return}
+            let started=revision
             refreshingID=initial.id
+            progress="正在更新 "+initial.alias+" · \(index+1)/\(due.count)"
             var updated=initial
             do {
                 updated=try await initial.publicSteamPreview(owner:owner)
-                guard !Task.isCancelled,refreshToken==token,route==nil else {return}
+                guard current() else {return}
+                readProfiles()
+                guard revision==started,revision != nil else {progress="账号已变更，请重新刷新。";return}
                 let changes=updated.additions(existing:try LocalJournal.read(),onlyKnown:true)
                 if !changes.isEmpty {_=try LocalJournal.save(changes);updated.lastImport=Date()}
             } catch {
-                guard !Task.isCancelled,refreshToken==token,route==nil else {return}
-                updated=initial;updated.issue="公开页刷新失败，保留上次数据";updated.lastAttempt=Date()
+                guard current() else {return}
+                readProfiles()
+                guard revision==started,revision != nil else {progress="账号已变更，已中止过期结果。";return}
+                failures+=1;updated=initial;updated.lastAttempt=Date()
+                updated.issue = error is LedgerError ? "玩家标识或数据不符，已保留旧记录" : "公开页暂不可用，已保留上次数据"
             }
-            if update(updated) {await reload()}
+            guard update(updated) else {progress="账号已变化，请重新读取。";return}
         }
+        guard current() else {return}
+        progress="更新成功 \(due.count-failures) 个 · 待重试 \(failures) 个"
+        await reload();await fetchImports()
+    }
+
+    private var accountSummary:some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Label("账号概览",systemImage:"person.2.fill").font(.headline)
+                Spacer()
+                if refreshingID != nil {Button("停止"){stopRefresh()}.buttonStyle(.borderless)}
+            }
+            HStack {
+                metric("已添加",browsers.count)
+                Spacer()
+                metric("已读取",browsers.filter{$0.lastRead != nil}.count)
+                Spacer()
+                metric("需检查",browsers.filter{$0.issue != nil}.count)
+            }
+            if refreshingID != nil { ProgressView().frame(maxWidth:.infinity) }
+            Text(progress.isEmpty ? "下拉检查已开启自动更新的 Steam 账号。" : progress)
+                .font(.caption).foregroundStyle(.secondary).accessibilityLabel(progress.isEmpty ? "下拉刷新" : progress)
+        }.padding(.vertical,6).animation(reducedMotion ? nil : .easeInOut(duration:0.2),value:progress)
+    }
+    private func metric(_ name:String,_ value:Int) -> some View {
+        VStack(alignment:.leading,spacing:3) {
+            Text(String(value)).font(.title2.bold().monospacedDigit()).contentTransition(.numericText())
+            Text(name).font(.caption).foregroundStyle(.secondary)
+        }.accessibilityElement(children:.combine)
     }
 
     @MainActor func fetchImports() async {
@@ -503,6 +562,7 @@ struct Accounts: View {
 
     var body: some View {
         List {
+            if base==nil && !browsers.isEmpty {accountSummary}
             browserRows
             if !links.isEmpty {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
@@ -541,15 +601,16 @@ struct Accounts: View {
             }
         }.navigationTitle("游戏账号").toolbar(.hidden,for:.tabBar)
         .task(id:scope) {
-            refreshToken=UUID();refreshingID=nil;revision=nil;browsers=[]
-            do {
-                let book=try ledger.load()
-                browsers=book.accounts;revision=book.revision
-            } catch {message="本机账号暂不可读取。已暂停写入，请解锁后重新进入。"}
+            stopRefresh();revision=nil;browsers=[];readProfiles()
             await fetchImports();await fetchLinks();await refreshPublic()
+            while !Task.isCancelled && base==nil {
+                do {try await Task.sleep(for:.seconds(60))} catch {return}
+                await refreshPublic()
+            }
         }
-        .onChange(of:route?.id) { _,_ in refreshToken=UUID();refreshingID=nil }
-        .refreshable { await fetchLinks(); await fetchImports(); await reload() }
+        .onChange(of:route?.id) { _,_ in stopRefresh() }
+        .onDisappear {stopRefresh()}
+        .refreshable {readProfiles();await fetchLinks();await fetchImports();await reload();await refreshPublic(manual:true)}
         .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in
             Button("解绑",role:.destructive) { Task { await manage(item,"unlink") } }
             Button("取消",role:.cancel) {}
@@ -561,6 +622,7 @@ struct Accounts: View {
         }
         .alert("移除本机网页登录？",isPresented:Binding(get:{forgetting != nil},set:{if !$0 {forgetting=nil}}),presenting:forgetting) { item in
             Button("移除",role:.destructive) {
+                stopRefresh()
                 WKWebsiteDataStore.remove(forIdentifier:item.id) { failure in
                     if failure == nil { _ = persist(browsers.filter{$0.id != item.id}) }
                     else { message="未能清除网页登录，请关闭网页后重试。" }
@@ -575,7 +637,7 @@ struct Accounts: View {
             }
         }
         .onChange(of:scene) { _,phase in
-            if phase == .active { Task { if !attempt.isEmpty {await checkLogin()} else {await refreshPublic()} } }
+            if phase == .active { Task { if !attempt.isEmpty {await checkLogin()} else {await refreshPublic()} } } else {stopRefresh()}
         }
     }
 }

@@ -156,3 +156,15 @@ struct AccountLedger {
         #endif
     }
 }
+
+// The account screen owns the work. Pull-to-refresh bypasses the normal
+// interval, but never refreshes a profile without the player's opt-in.
+extension BrowserProfile {
+    func steamRefreshDue(now:Date,manual:Bool) -> Bool {
+        guard site == .steam, automatic==true,let owner=externalID,
+              owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil else {return false}
+        guard let lastAttempt else {return true}
+        let elapsed=now.timeIntervalSince(lastAttempt)
+        return elapsed<0 || elapsed >= (manual ? 10 : (issue==nil ? 1800 : 300))
+    }
+}
