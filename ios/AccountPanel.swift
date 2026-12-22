@@ -40,11 +40,47 @@ struct AccountPanel:View {
         var copy=profile
         copy.nickname=String(nickname.trimmingCharacters(in:.whitespacesAndNewlines).prefix(40))
         if needsID && copy.externalID==nil {
-            let id=player.trimmingCharacters(in:.whitespacesAndNewlines)
-            guard !id.isEmpty,id.count<=64,!id.contains("/"),id != ".",id != ".." else {message="请输入有效的玩家 ID";return}
+            guard let id=profile.site.publicPlayer(player) else {message="请输入有效的玩家 ID 或个人主页链接";return}
             copy.externalID=id
         }
         if accept(copy) {message="资料已保存到此 iPhone。"}
+    }
+    @State private var lookup:String?
+    @ViewBuilder private var publicSteam:some View {
+        if profile.site == .steam && base==nil && profile.externalID==nil && profile.library.isEmpty {
+            Section {
+                TextField("SteamID64 或 Steam 社区资料链接",text:$player)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                if lookup != nil {
+                    HStack {ProgressView();Text("正在检查公开游戏…");Spacer();Button("停止"){lookup=nil}}
+                } else {
+                    Button("读取公开游戏") {
+                        guard let owner=LibrarySite.steam.publicPlayer(player) else {
+                            message="请填写 17 位 SteamID64，或粘贴 https://steamcommunity.com/ 下的玩家资料链接。";return
+                        }
+                        message="";lookup=owner
+                    }.disabled(player.isEmpty)
+                }
+            } header: {Text("公开资料")} footer: {
+                Text("只访问 Steam 公开游戏页，不验证账号所有权。成功后可单独开启自动更新。")
+            }
+        }
+    }
+    @MainActor private func checkSteam() async {
+        guard let owner=lookup else {return}
+        defer {if !Task.isCancelled && lookup==owner {lookup=nil}}
+        do {
+            var expected=profile
+            expected.externalID=owner
+            let result=try await expected.publicSteamPreview(owner:owner)
+            guard !Task.isCancelled,lookup==owner,profile.externalID==nil,profile.library.isEmpty else {return}
+            var copy=profile
+            try copy.receive(result.library,owner:owner,name:result.remoteName)
+            if accept(copy) {message="已保存 \(copy.library.count) 款公开游戏，请核对后加入游戏库。"}
+        }catch {
+            guard !Task.isCancelled,lookup==owner else {return}
+            message="未读取到匹配的公开游戏。请检查资料链接和游戏详情可见性，或使用网页登录。"
+        }
     }
     private var header:some View {
         Section {
@@ -60,7 +96,7 @@ struct AccountPanel:View {
             }
             if let owner=profile.externalID {LabeledContent("玩家标识",value:owner)}
             if needsID && profile.externalID==nil {
-                TextField(profile.site == .psn ? "PSN 在线 ID" : "Xbox 玩家代号",text:$player)
+                TextField(profile.site == .psn ? "PSN 在线 ID 或 PSNProfiles 链接" : "Xbox 玩家代号或主页链接",text:$player)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             TextField("为这个账号起个昵称",text:$nickname)
@@ -143,9 +179,10 @@ struct AccountPanel:View {
     var body:some View {
         NavigationStack {
             List {
-                header
+                header.disabled(lookup != nil)
+                publicSteam
                 if !message.isEmpty {Text(message).font(.footnote)}
-                actions
+                actions.disabled(lookup != nil)
                 games
             }.navigationTitle("账号详情").navigationBarTitleDisplayMode(.inline)
              .toolbar {Button("完成"){dismiss()}}
@@ -171,6 +208,7 @@ struct AccountPanel:View {
             }
             Button("取消",role:.cancel){}
         } message:{ Text("仅更新该账号的同一款游戏，不移除旧记录。") }
+        .task(id:lookup) {await checkSteam()}
         .task(id:photo) {
             guard let photo else {return}
             do {

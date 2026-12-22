@@ -118,3 +118,34 @@ extension BrowserProfile {
         throw ProfileReadIssue.empty
     }
 }
+
+extension LibrarySite {
+    // Only extract the player identifier. The browser never loads a pasted URL.
+    func publicPlayer(_ input:String)->String? {
+        let raw=input.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !raw.isEmpty,raw.count<=1024,!raw.contains("\\"),
+              raw.rangeOfCharacter(from:.controlCharacters)==nil else {return nil}
+        if self == .steam,raw.range(of:"^[0-9]{17}$",options:.regularExpression) != nil {return "profiles/"+raw}
+        var player=raw
+        if raw.contains("/") {
+            guard let url=URL(string:raw),url.scheme=="https",url.user==nil,url.password==nil,
+                  url.port==nil || url.port==443 else {return nil}
+            var parts=Array(url.pathComponents.dropFirst())
+            if self == .steam {
+                guard url.host=="steamcommunity.com",parts.count==2 || (parts.count==3 && parts.last=="games") else {return nil}
+                let owner=parts[0]+"/"+parts[1]
+                guard owner.range(of:"^(profiles/[0-9]{17}|id/[A-Za-z0-9_-]{1,64})$",options:.regularExpression) != nil else {return nil}
+                return owner
+            }
+            if self == .xbox,parts.first?.range(of:"^[a-z]{2}(-[A-Za-z]{2})?$",options:.regularExpression) != nil {parts.removeFirst()}
+            guard (self == .psn && url.host=="psnprofiles.com" && parts.count==1) ||
+                  (self == .xbox && url.host=="www.xbox.com" && parts.count==3 && parts.prefix(2).elementsEqual(["play","user"])),
+                  let last=parts.last else {return nil}
+            player=last
+        }
+        guard self == .psn || self == .xbox,player.count<=64,!player.isEmpty,
+              player != ".",player != "..",!player.contains("/"),!player.contains("\\"),
+              !player.contains(":"),player.rangeOfCharacter(from:.controlCharacters)==nil else {return nil}
+        return player
+    }
+}

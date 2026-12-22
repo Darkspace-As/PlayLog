@@ -186,7 +186,8 @@ struct LoginSheet: View {
             }
             .task(id:pageURL) {
                 // A SPA can arrive at the account page before its session is ready.
-                guard accountPage,!profile.site.console,!browsingMore else {return}
+                guard accountPage,!browsingMore,profile.site != .nintendo else {return}
+                if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
                 let ticket=loadTicket
                 for _ in 0..<2 {
                     do {try await Task.sleep(for:.seconds(2))} catch {return}
@@ -250,9 +251,9 @@ struct Accounts: View {
         changed[index]=item
         return persist(changed)
     }
-    private func open(_ site:LibrarySite,alias:String?=nil) {
+    private func open(_ site:LibrarySite,alias:String?=nil,publicOnly:Bool=false) {
         guard base == nil || archive != nil else {message="请先确认当前档案";return}
-        startWeb = !site.console
+        startWeb = !site.console && !publicOnly
         if let alias,let saved=browsers.first(where:{$0.site==site && $0.alias==alias}) {
             route=saved;return
         }
@@ -574,6 +575,11 @@ struct Accounts: View {
                 }
             }
             Section("添加账号") {
+                if base==nil {
+                    Button { open(.steam,publicOnly:true) } label: {
+                        Label("Steam · 用公开资料链接或 ID 添加",systemImage:"link")
+                    }
+                }
                 ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
                     Button {
                         if site == .steam && base != nil { Task { await steam() } }

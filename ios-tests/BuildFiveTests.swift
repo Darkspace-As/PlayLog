@@ -3,6 +3,19 @@ import WebKit
 @testable import PlayLog
 
 final class BuildFiveTests:XCTestCase {
+    func testPublicProfileLinks() throws {
+        let steam=LibrarySite.steam
+        XCTAssertEqual(steam.publicPlayer("76561198000000000"),"profiles/76561198000000000")
+        XCTAssertEqual(steam.publicPlayer("https://steamcommunity.com/id/name-1/games/?tab=all"),"id/name-1")
+        for url in ["https://steamcommunity.com.invalid/id/abc","https://example.com@steamcommunity.com/id/abc","http://steamcommunity.com/id/abc","https://steamcommunity.com:8080/id/abc","https://steamcommunity.com/profiles/12","https://steamcommunity.com/id/abc/friends","123"] {
+            XCTAssertNil(steam.publicPlayer(url))
+        }
+        XCTAssertEqual(LibrarySite.psn.publicPlayer("https://psnprofiles.com/Player-1"),"Player-1")
+        XCTAssertEqual(LibrarySite.xbox.publicPlayer("https://www.xbox.com/en-us/play/user/Test%20Player"),"Test Player")
+        XCTAssertEqual(LibrarySite.xbox.publicPlayer("Another Player"),"Another Player")
+        XCTAssertNil(LibrarySite.xbox.publicPlayer("https://psnprofiles.com/Player"))
+        XCTAssertNil(LibrarySite.psn.publicPlayer("https://psnprofiles.com/trophies/1/Player"))
+    }
     func testSteamRefreshIntervals() {
         let now=Date()
         var a=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())
