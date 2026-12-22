@@ -309,14 +309,39 @@ async function run(){
     await page.locator('[data-profile-pane="home"]').click()
     await settings()
    }
-   await page.locator('[data-theme-mode="dark"]').click()
+   // Exercise every actual palette control for both explicit display modes,
+   // not merely the presence of eight buttons. CSS variables must be distinct.
+   const paletteNames=['sea','blue','violet','amber','graphite','sky','jade','rose']
+   for(const mode of ['light','dark']){
+    await page.locator('[data-theme-mode="'+mode+'"]').click()
+    assert.equal(await root.getAttribute('data-appearance'),mode)
+    const accents=new Set()
+    for(const palette of paletteNames){
+     const control=page.locator('[data-theme-color="'+palette+'"]')
+     await control.click()
+     assert.equal(await root.getAttribute('data-palette'),palette)
+     assert.equal(await control.getAttribute('aria-pressed'),'true')
+     const accent=await root.evaluate((node,mode)=>getComputedStyle(node).getPropertyValue('--accent-'+mode).trim(),mode)
+     assert.match(accent,/^#[0-9a-f]{6}$/i)
+     accents.add(accent)
+     await noOverflow(width+' '+mode+' '+palette)
+    }
+    assert.equal(accents.size,paletteNames.length)
+   }
    await page.locator('[data-theme-color="jade"]').click()
+   await page.locator('[data-theme-glass]').check()
+   assert.equal(await root.getAttribute('data-glass'),'on')
+   await page.locator('[data-profile-pane="home"]').click()
+   await nav(1)
+   assert.match(await page.locator('nav').evaluate(node=>getComputedStyle(node).backdropFilter),/blur\(/)
+   await settings()
    await page.locator('[data-theme-glass]').uncheck()
    assert.equal(await root.getAttribute('data-appearance'),'dark')
    assert.equal(await root.getAttribute('data-palette'),'jade')
    assert.equal(await root.getAttribute('data-glass'),'off')
    await page.locator('[data-profile-pane="home"]').click()
    await nav(1)
+   assert.equal(await page.locator('nav').evaluate(node=>getComputedStyle(node).backdropFilter),'none')
    await page.locator('#toggleShelf').click()
    assert.equal(await page.locator('.tiles').count(),1)
    await settings()
@@ -336,7 +361,7 @@ async function run(){
    assert.equal(await page.evaluate(()=>localStorage.playlogLocal),saved,'appearance must not mutate records')
    assert.deepEqual(failures,[])
    await context.close()
-   console.log('PASS: '+width+'px, six layouts, shelf preference, navigation, persistence and record isolation')
+   console.log('PASS: '+width+'px, six layouts, eight palettes in light/dark, glass on/off, shelf preference, navigation, persistence and record isolation')
   }
   await runContention(browser)
   await runOfflineShell(browser)
