@@ -1,8 +1,8 @@
-name: PlayLog mobile preview
+name: PlayLog validated preview
 on:
   push:
     branches: [main, 'release/0.4.0-rc.2']
-    paths: ['.github/workflows/mobile.yml', 'android/**', 'ios/**', 'web/**', 'RELEASE_NOTES.md']
+    paths: ['.github/workflows/**', 'android/**', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift', 'web/**', 'miniapps/**', '*.py', '*.pyw', '*.js', 'compose.yaml', 'requirements.txt', 'RELEASE_NOTES.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,7 +27,9 @@ jobs:
           cp -R "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/PlayLog.app" Payload/
           app=Payload/PlayLog.app
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
-          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 7
+          expected=$(sed -n 's/.*CURRENT_PROJECT_VERSION: "\([0-9]*\)".*/\1/p' project.yml)
+          test -n "$expected"
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$expected"
           test -s "$app/AccountRead.js"
           xcrun lipo "$app/PlayLog" -verify_arch arm64
           zip -qry PlayLog-iOS-unsigned.ipa Payload
@@ -38,11 +40,34 @@ jobs:
           path: ios/PlayLog-iOS-unsigned.ipa
           if-no-files-found: error
   verify:
-    if: github.ref == 'refs/heads/release/0.4.0-rc.2'
     uses: ./.github/workflows/release.yml
   browser:
-    if: github.ref == 'refs/heads/release/0.4.0-rc.2'
     uses: ./.github/workflows/browser.yml
+  candidate:
+    needs: [android, iphone, verify, browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: '{iphone,android,portable}'
+          merge-multiple: true
+      - name: Verify all platform packages and provenance
+        run: |
+          set -euo pipefail
+          python3 verify_candidate.py dist "$GITHUB_SHA" "$GITHUB_RUN_ID"
+          cd dist
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlayLog-validated-preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
   publish:
     needs: [android, iphone, verify, browser]
     if: github.event_name == 'push' && github.ref == 'refs/heads/release/0.4.0-rc.2' && startsWith(github.event.head_commit.message, 'Publish PlayLog v0.4.0-rc.2 ')

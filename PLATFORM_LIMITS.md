@@ -1,5 +1,12 @@
 # PlayLog · 平台接入难点与攻坚记录（0.1）
 
+## 2026-12-22 · 主机平台官方接入评估
+
+- Xbox：[Microsoft GDK Xbox 服务概览](https://learn.microsoft.com/en-us/xbox/gdk/docs/services/fundamentals/live-xbl-overview?view=gdk-2604) 和 [网站接入说明](https://learn.microsoft.com/en-us/gaming/gdk/docs/services/fundamentals/s2s-auth-calls/service-authentication/live-website-authentication?view=gdk-2604) 描述开发者服务及注册认证。PlayLog 尚无自己的获批应用身份，因此现阶段使用玩家 ID 的可见网页和本机导入，不把普通 Microsoft 登录等同于完整游戏库授权。
+- PlayStation：[Sony 官方合作伙伴申请流程](https://sonyinteractive.com/en/news/blog/showing-your-game-to-playstation/) 面向开发者及项目合作。尚未确认适用于 PlayLog 的通用玩家数据授权；继续采用用户主动打开的公开奖杯资料和补录。
+- Switch：[Nintendo 开发者注册](https://developer.nintendo.com/web/development/register) 说明开发及发布资源须申请权限。这不证明第三方个人档案工具拥有全部游玩历史接口。暂以实际可见购买页与手动补录为准。
+- 上述三类官方能力均未取得本项目授权。不使用其他应用的凭据、设备标识冒充或规避权限。真正登录、数据完整性和个人隐私范围由实机验收逐项核对。
+
 本文件是核心功能验收记录，不是 0.2 新功能调研。以下官方文档于本轮核对；平台接口可变化，未以个人真实账号实测的接入一律不能宣称正式可用。
 
 ## 1. 最关键的难点：登录身份不等于完整游戏库授权

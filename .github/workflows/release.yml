@@ -3,14 +3,14 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main, 'fix/ios-*']
+    branches: ['fix/ios-*']
     paths: [.github/workflows/release.yml, "ios/**", "ios-tests/**", "ios-ui-tests/**", "ios-*.swift", "android/transfer.js", "android/transfer.test.js"]
 permissions:
   contents: read
 
 jobs:
   packages:
-    if: github.ref == 'refs/heads/release/0.4.0-rc.2' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.4.0-rc.2' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
