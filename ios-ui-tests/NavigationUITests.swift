@@ -104,6 +104,27 @@ final class NavigationUITests: XCTestCase {
             XCTAssertTrue(profile.waitForExistence(timeout:5))
         }
     }
+    @MainActor func testTimeEditorIsPresentedSeparately() {
+        let app=launch()
+        app.tabBars.buttons["今天"].tap()
+        tap(app,"today.record")
+        tap(app,"record.start")
+        XCTAssertTrue(app.navigationBars["开始时间"].waitForExistence(timeout:8))
+        app.navigationBars["开始时间"].buttons["取消"].tap()
+        XCTAssertTrue(app.navigationBars["记录游玩"].waitForExistence(timeout:8))
+    }
+
+    @MainActor func testDiscoverHasSeparateSearchAndFilters() {
+        let app=launch()
+        app.tabBars.buttons["发现"].tap()
+        tap(app,"discover.search")
+        expectPage(app,"搜索游戏")
+        app.navigationBars.buttons["筛选"].tap()
+        XCTAssertTrue(app.navigationBars["筛选游戏"].waitForExistence(timeout:8))
+        app.navigationBars["筛选游戏"].buttons["完成"].tap()
+        XCTAssertTrue(app.navigationBars["搜索游戏"].waitForExistence(timeout:8))
+    }
+
     // A synthetic Switch entry exercises both stores without contacting a provider.
     @MainActor func testWrittenSwitchAccountSurvivesRestart() {
         let app=launch()

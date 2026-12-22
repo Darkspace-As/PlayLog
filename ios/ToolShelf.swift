@@ -81,6 +81,7 @@ enum BundledTools {
     @State private var search=""
     @State private var focused:String?
     @State private var showingDetail=false
+    @State private var importSource:String?
     @Environment(\.dynamicTypeSize) private var fontSize
     private func ids(_ data:Data)->[String] {(try? JSONDecoder().decode([String].self,from:data)) ?? []}
     private func stored(_ ids:[String])->Data {(try? JSONEncoder().encode(ids)) ?? Data()}
@@ -161,11 +162,7 @@ enum BundledTools {
         if !recents.isEmpty && search.isEmpty {Section("最近打开"){tiles(recents)}}
         if !matching.isEmpty {Section("已安装 · "+String(matching.count)){tiles(matching)}}
         if catalog.isEmpty && matching.isEmpty {Text("没有匹配的小程序").foregroundStyle(.secondary)}
-        Section {
-            Button { showingDetail=true } label:{
-                Label("从 GitHub 或文件导入",systemImage:"square.and.arrow.down")
-            }
-        }
+
     }
     private struct Preview {
         let app: ToolManifest
@@ -247,7 +244,11 @@ enum BundledTools {
                 Button("取消", role: .cancel) { showingDetail = false }
             }
         } else {
-            Section("导入小程序") {
+            Section("选择来源") {
+                if importSource == nil {
+                    Button {importSource="GitHub"} label:{Label("GitHub 链接",systemImage:"link")}
+                    Button {importSource="文件";selecting=true} label:{Label("本机或网盘文件",systemImage:"doc")}
+                } else if importSource == "GitHub" {
                 TextField("公开 GitHub JSON 文件链接", text: $link)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(request != nil)
                 Button("从链接预览") {
@@ -256,7 +257,10 @@ enum BundledTools {
                         prepare(source: url.absoluteString) { try await ManifestTransport.load(url) }
                     } catch { failure = error.localizedDescription }
                 }.disabled(link.isEmpty || request != nil)
-                Button("选择 JSON 文件") { selecting = true }.disabled(request != nil)
+                } else {
+                    Button("选择 JSON 文件") { selecting = true }.disabled(request != nil)
+                }
+                if importSource != nil {Button("重新选择来源"){importSource=nil;link=""}.disabled(request != nil)}
                 if request != nil { ProgressView("正在读取") }
                 Text("仅支持 API 1，最多 8192 字节。不要粘贴令牌。私有仓库请下载后选择文件。").font(.caption)
             }
@@ -347,12 +351,16 @@ enum BundledTools {
                 List { directory(db) }
                     .navigationTitle("小程序").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
                     .searchable(text:$search,prompt:"搜索小程序")
+                    .toolbar {ToolbarItem(placement:.topBarTrailing) {
+                        Button {focused=nil;importSource=nil;showingDetail=true} label:{Label("导入",systemImage:"square.and.arrow.down")}
+                    }}
                     .navigationDestination(isPresented:$showingDetail) { detail(db) }
                     .onChange(of:showingDetail) { _,open in
                         if !open {
                             request?.cancel()
                             request=nil
                             focused=nil
+                            importSource=nil
                             preview=nil
                             removing=nil
                             failure=""

@@ -108,3 +108,13 @@ assert.equal(run('MobileTransfer.previewRows(longPreview,71)'),'')
 assert(run('MobileTransfer.panel()').includes('添加本机账号'))
 console.log('Native game search, identity preservation, duplicate ID protection, manual fallback and export passed')
 console.log('Local account creation, additive preview and pagination passed')
+context.metadataAccount={uid:'d'.repeat(64),site:'Epic',alias:'Epic1',games:[{title:'Example',appId:'epic-product',cover:'',steamMetadataID:22,productKind:'game',epicStoreURL:'https://store.epicgames.com/p/example'}],selected:['epic-product']}
+const transferred=run('MobileTransfer.plan({...p,rows:[],accounts:[metadataAccount]},state).next.mobileAccounts.find(a=>a.site==="Epic").games[0]')
+assert.equal(transferred.steamMetadataID,22)
+assert.equal(transferred.productKind,'game')
+assert.equal(transferred.epicStoreURL,'https://store.epicgames.com/p/example')
+for(const change of [{steamMetadataID:-1},{productKind:'wrong'},{epicStoreURL:'https://store.epicgames.com.evil/p/example'}]){
+ context.change=change
+ assert.throws(()=>run('MobileTransfer.plan({...p,rows:[],accounts:[{...metadataAccount,games:[{...metadataAccount.games[0],...change}]}]},state)'))
+}
+console.log('Epic shared metadata, explicit product type and store URL transfer validation passed')

@@ -1,13 +1,38 @@
 import Foundation
 
 enum StoreSearch {
-    struct Hit: Equatable { let id:Int; let name:String; let price:String?; var image:String?=nil; var discount:Int=0; var original:String?=nil }
+    struct Hit: Equatable { let id:Int; let name:String; let price:String?; var image:String?=nil; var discount:Int=0; var original:String?=nil; var year:Int?=nil; var positivePercent:Int?=nil }
     struct Page { let hits:[Hit]; let next:Int? }
     enum Issue: Error { case format, unavailable }
 
     static func normalize(_ value:String) -> String {
         let folded=value.folding(options:[.caseInsensitive,.widthInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US"))
         return String(folded.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+    // Never match a merely similar title or collapse multiple Steam products.
+    // Preserve punctuation and edition words when matching product identity;
+    // normalize only case, width, whitespace and trademark marks.
+    static func catalogueTitleKey(_ value:String)->String {
+        let folded=value.folding(options:[.caseInsensitive,.widthInsensitive],locale:Locale(identifier:"en_US"))
+            .replacingOccurrences(of:"™",with:"").replacingOccurrences(of:"®",with:"")
+        return folded.lowercased().split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
+    }
+    static func exactMatch(_ title:String,hits:[Hit])->Hit? {
+        let normalized=catalogueTitleKey(title)
+        guard !normalized.isEmpty else {return nil}
+        let matches=hits.filter{catalogueTitleKey($0.name)==normalized}
+        guard Set(matches.map(\.id)).count==1 else {return nil}
+        return matches.first
+    }
+    // Steam public tag IDs, used only as search filters (not inferred genres).
+    static let genreTags=["动作":19,"冒险":21,"角色扮演":122,"策略":9,"模拟":599,"休闲":597,"竞速":699,"体育":701,"独立":492]
+    static func tag(_ names:[String])->Int? {
+        for name in names {
+            if let exact=genreTags[name] {return exact}
+            let english=["action":"动作","adventure":"冒险","rpg":"角色扮演","strategy":"策略","simulation":"模拟","casual":"休闲","racing":"竞速","sports":"体育","indie":"独立"]
+            if let key=english[name.lowercased()],let tag=genreTags[key] {return tag}
+        }
+        return nil
     }
     static func term(_ input:String) -> String {
         let aliases=["老头环":"ELDEN RING","艾尔登法环":"ELDEN RING","大表哥2":"Red Dead Redemption 2",
@@ -65,15 +90,39 @@ enum StoreSearch {
                url.host?.hasSuffix(".steamstatic.com")==true,url.path.contains("/apps/\(id)/") {
                 image=url.absoluteString
             }
-            if !name.isEmpty { hits.append(Hit(id:id,name:name,price:price,image:image,discount:min(100,percent),original:original)) }
+            let release=try first(#"<div[^>]*class=["'][^"']*search_released[^"']*["'][^>]*>(.*?)</div>"#,fragment)
+            let year=try release.flatMap { try first(#"\b((?:19|20)\d{2})\b"#,plain($0)) }.flatMap(Int.init)
+            let review=try first(#"data-tooltip-html=["'][^"']*?(\d{1,3})\s*%"#,fragment).flatMap(Int.init)
+            if !name.isEmpty {
+                hits.append(Hit(id:id,name:name,price:price,image:image,discount:min(100,percent),original:original,
+                    year:year,positivePercent:review.flatMap{(0...100).contains($0) ? $0:nil}))
+            }
         }
         guard !hits.isEmpty || total<=start else { throw Issue.format }
         return Page(hits:hits,next:rows>0 && start+rows<total ? start+rows : nil)
     }
 
-    static func page(board:String,query:String,region:String,start:Int) async throws -> Page {
+    static func catalogueMatch(_ title:String) async throws -> Hit? {
+        let chinese=title.unicodeScalars.contains{(0x3400...0x9fff).contains(Int($0.value))}
+        let language=chinese ? "schinese":"english"
+        var hits=[Hit](), start=0
+        for index in 0..<3 {
+            try Task.checkCancellation()
+            let page=try await self.page(board:"热销",query:title,region:"us",start:start,language:language)
+            hits.append(contentsOf:page.hits)
+            guard let next=page.next else {return exactMatch(title,hits:hits)}
+            guard next>start else {throw Issue.format}
+            start=next
+            if index<2 {try await Task.sleep(for:.milliseconds(450))}
+        }
+        // We did not exhaust all returned results. Do not claim uniqueness.
+        return nil
+    }
+
+    static func page(board:String,query:String,region:String,start:Int,tag:Int?=nil,language:String="schinese") async throws -> Page {
         var parts=URLComponents(string:"https://store.steampowered.com/search/results/")!
-        var params=["cc":region,"l":"schinese","start":String(start),"count":"25","infinite":"1","category1":"998","query":""]
+        var params=["cc":region,"l":language,"start":String(start),"count":"25","infinite":"1","category1":"998","query":""]
+        if let tag {params["tags"]=String(tag)}
         if !query.isEmpty {params["term"]=term(query)}
         else {
             params["filter"]=["热销":"topsellers","特惠":"specials","新品":"popularnew","即将推出":"comingsoon"][board]

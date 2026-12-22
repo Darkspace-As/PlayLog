@@ -90,45 +90,98 @@ if(consolePage){
 }else if(steamPage){
  // Read only game cards rendered on the library page. No cookies or login fields.
  const cards=new Map()
- for(const link of document.querySelectorAll('a[href]')){
-  let url
-  try { url=new URL(link.href) } catch { continue }
-  if(url.origin!=='https://store.steampowered.com')continue
-  const match=url.pathname.match(/^\/app\/([1-9]\d{0,9})(?:\/|$)/)
-  if(!match)continue
-  const card=link.closest?.('.gameListRow, .gameListRowItem, [data-appid]')
+ const appID=link=>{
+  try {
+   const url=new URL(link.href,location.href)
+   if(!['https://store.steampowered.com','https://steamcommunity.com'].includes(url.origin))return
+   return url.pathname.match(/^\/app\/([1-9]\d{0,9})(?:\/|$)/)?.[1]
+  }catch{}
+ }
+ const rowSelector='.gameListRow, .gameListRowItem, [data-appid], [class*="gamelistitem" i], [class*="gameslistitem" i], [class*="gamelistrow" i], [data-testid="game-card"]'
+ const titleSelector='.gameListRowItemName, .game_name, [data-testid="game-title"], [class*="gamename" i], [class*="gametitle" i]'
+ const timeSelector='.hours_played, .gameListRowItemHours, [data-testid="playtime"], [class*="playtime" i]'
+ const hidden=card=>card?.hidden||card?.getAttribute?.('aria-hidden')==='true'
+ function capture(id,card,link){
+  if(!id||!/^[1-9]\d{0,9}$/.test(id)||hidden(card))return
   const owner=card?.getAttribute?.('data-appid')
-  if(owner && owner!==match[1])continue
-  const title=(card?.querySelector('.gameListRowItemName, .game_name')?.textContent||link.querySelector('img')?.alt||link.textContent||link.title||'').trim()
+  if(owner&&owner!==id)return
+  const title=(card?.querySelector(titleSelector)?.textContent||link?.querySelector?.('img')?.alt||link?.textContent||link?.title||'').trim()
   let fallback=''
-  try {fallback=decodeURIComponent(url.pathname.split('/')[3]||'').replaceAll('_',' ')}catch{}
-  const name=(!title||/^(store page|商店页面|商店|visit store page)$/i.test(title))?fallback:title
-  if(name && name.length<=300){
-   const time=card?.querySelector('.hours_played, .gameListRowItemHours, [data-testid="playtime"]')?.textContent
-   const duration=minutes(time)
-   const prior=cards.get(match[1])
-   const quality=(card?4:0)+(duration!=null?2:0)+(name===fallback?0:1)
-   if(!prior||prior.quality<quality)cards.set(match[1],{name,duration,quality})
-   if(cards.size>10000)throw Error('limit')
+  try{fallback=decodeURIComponent(new URL(link.href).pathname.split('/')[3]||'').replaceAll('_',' ')}catch{}
+  const name=(!title||/^(store page|商店页面|商店|visit store page|成就|achievements)$/i.test(title))?fallback:title
+  if(!name||name.length>300)return
+  const body=card?.innerText||card?.textContent||''
+  const totalTime=body.match(/(?:总游玩时间|总游戏时间|总时长|總遊玩時間|total playtime|hours played|playtime total)\s*[:：]?\s*([^\n]+(?:\s+(?:小时|hours?|hrs?))?)/i)
+  const duration=minutes(card?.querySelector(timeSelector)?.textContent)??minutes(totalTime?.[1])
+  const score=body.match(/(?:成就|achievements?)\s*[:：]?\s*(\d{1,5})\s*\/\s*(\d{1,5})/i)
+  const earned=score&&+score[1]<=+score[2]?+score[1]:undefined
+  const total=earned!=null?+score[2]:undefined
+  const prior=cards.get(id)
+  const quality=(card?4:0)+(duration!=null?2:0)+(name===fallback?0:1)
+  if(!prior||prior.quality<quality)cards.set(id,{name,duration,earned,total,quality})
+  else{
+   if(prior.duration==null&&duration!=null)prior.duration=duration
+   if(prior.earned==null&&earned!=null){prior.earned=earned;prior.total=total}
+  }
+  if(cards.size>10000)throw Error('limit')
+ }
+ function collect(){
+  for(const link of document.querySelectorAll('a[href]')){
+   const id=appID(link)
+   if(!id)continue
+   const card=link.closest?.(rowSelector)
+   // Community app links identify a game only inside a library row.
+   if(!card && !link.href.startsWith('https://store.steampowered.com/'))continue
+   capture(id,card,link)
+  }
+  for(const card of document.querySelectorAll(rowSelector)){
+   if(hidden(card))continue
+   const link=card.querySelector?.('a[href*="/app/"]')
+   const image=card.querySelector?.('img[src*="/apps/"], img[data-src*="/apps/"]')
+   const source=image?.currentSrc||image?.src||image?.getAttribute?.('data-src')||''
+   let imageID
+   try{
+    const url=new URL(source,location.href)
+    if(url.protocol==='https:'&&url.hostname.endsWith('.steamstatic.com'))imageID=url.pathname.match(/\/apps\/([1-9]\d{0,9})\//)?.[1]
+   }catch{}
+   capture(card.getAttribute?.('data-appid')||appID(link||{})||imageID,card,link)
+  }
+  progress.count=cards.size
+ }
+ collect()
+ // Modern Steam pages virtualize the game list. Collect each visible page,
+ // including recycled rows. Stop on observed total, timeout, or no progress.
+ const expectedText=document.body?.innerText||''
+ const declared=expectedText.match(/(?:所有游戏|全部游戏|所有遊戲|全部遊戲|All Games)\s*[（(]([\d,]+)[）)]/i)
+ const expected=declared?Number(declared[1].replaceAll(',','')):null
+ if(Number.isInteger(expected)&&expected>0&&expected<=10000)progress.expected=expected
+ let scroll=document.scrollingElement
+ // Some mobile layouts scroll inside the games panel, not the document.
+ const sample=document.querySelector?.(rowSelector)
+ if(typeof getComputedStyle==='function'){
+  for(let parent=sample?.parentElement;parent;parent=parent.parentElement){
+   if(parent.scrollHeight>parent.clientHeight+8 && /auto|scroll/.test(getComputedStyle(parent).overflowY)){
+    scroll=parent;break
+   }
   }
  }
- // Some layouts have no store link. Require an explicit ID and title on
- // the same visible library card. Do not infer ownership from names.
- for(const card of document.querySelectorAll('.gameListRow[data-appid], .gameListRowItem[data-appid], [data-testid="game-card"][data-appid]')){
-  if(card.hidden||card.getAttribute?.('aria-hidden')==='true')continue
-  const id=card.getAttribute?.('data-appid')
-  if(!id||!/^[1-9]\d{0,9}$/.test(id))continue
-  const name=card.querySelector('.gameListRowItemName, .game_name, [data-testid="game-title"]')?.textContent?.trim()
-  if(!name||name.length>300)continue
-  const duration=minutes(card.querySelector('.hours_played, .gameListRowItemHours, [data-testid="playtime"]')?.textContent)
-  const prior=cards.get(id)
-  if(!prior)cards.set(id,{name,duration})
-  else if(prior.duration==null && duration!=null)prior.duration=duration
-  if(cards.size>10000)throw Error('limit')
+ if(scroll&&progress.expected>cards.size){
+  const original=scroll.scrollTop
+  let stalled=0
+  try{
+   for(let page=2;page<=150&&Date.now()+600<deadline&&cards.size<progress.expected;page++){
+    const before=cards.size,position=scroll.scrollTop
+    scroll.scrollTop=Math.min(scroll.scrollHeight,position+Math.max(250,Math.floor(scroll.clientHeight*0.85)))
+    await new Promise(resolve=>setTimeout(resolve,350))
+    collect();progress.page=page
+    stalled=cards.size===before&&scroll.scrollTop===position?stalled+1:0
+    if(stalled>=5)break
+   }
+  }finally{scroll.scrollTop=original}
  }
  for(const [id,card] of cards){
   add(card.name,id)
-  games.get(id).minutes=card.duration
+  Object.assign(games.get(id),{minutes:card.duration,earned:card.earned,total:card.total})
   games.get(id).cover='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/'+id+'/library_600x900.jpg'
  }
 }else if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
@@ -182,6 +235,28 @@ if(consolePage){
     const preferred=['DieselGameBoxTall','OfferImageTall','DieselGameBox','OfferImageWide','Thumbnail']
     const art=preferred.map(type=>images.find(i=>i?.type===type)?.url)
     add(item.description||item.title,item.catalogItemId||item.offerId,[...art,item.imageUrl,item.image])
+    // Only classify explicit product-type fields. A title is not evidence that
+    // an order was for a base game, extension or consumable.
+    const rawKind=String(item.productType||item.offerType||'').toLowerCase().replace(/[^a-z]/g,'')
+    const kind=['game','basegame'].includes(rawKind)?'game':
+      ['dlc','addon','expansion'].includes(rawKind)?'dlc':
+      ['currency','consumable','subscription','inapp'].includes(rawKind)?'other':undefined
+    if(kind)games.get(String(item.catalogItemId||item.offerId)).productKind=kind
+    // Only provider-returned product URL/slug, never infer an Epic store page
+    // from a Steam title or an opaque order id.
+    const entry=games.get(String(item.catalogItemId||item.offerId))
+    const rawURL=item.productUrl||item.storeUrl
+    const slug=item.productSlug
+    const raw=typeof rawURL==='string'?rawURL:typeof slug==='string'&&/^[A-Za-z0-9_-]+$/.test(slug)?'https://store.epicgames.com/p/'+slug:undefined
+    if(raw){
+     try{
+      const url=new URL(raw)
+      if(url.origin==='https://store.epicgames.com'&&!url.username&&!url.password&&
+        /^\/(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?p\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)){
+       entry.epicStoreURL=url.origin+url.pathname
+      }
+     }catch{}
+    }
    }
   }
   token=data.nextPageToken

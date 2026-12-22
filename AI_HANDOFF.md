@@ -1,5 +1,19 @@
 # PlayLog · AI 接手说明
 
+## 最新接手点 · Build 8 暂停构建 / PR #4
+
+用户最新要求只归并本轮产品改动至默认分支 main 并重写 README，暂不 Build、不发布。先核对实际 main 与 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4)。此授权替代旧「全部验证通过才合并」门槛，但不替代发布/实机验收。#2 保持打开，诊断分支不合并。
+
+- Build 8 已实施多级导航、自动入库、Steam 滚动读取、Epic 精确匹配和前台补图续跑、应用内 DLC/类似游戏、平台版本及入库足迹。保留平台和账号身份、旧封面及历史值，未知不当零。没有系统后台长期补图。
+- 本地 120 Python、30 Node、HTTP 集成/记录器/性能通过。[Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985) 与 [Android APK/模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 通过。
+- [iOS 复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 的 Swift 契约、跨端夹具和 Release 模拟器编译通过；iPhone 单元导航测试取消。[独立设备构建](https://github.com/Darkspace-As/PlayLog/actions/runs/51076191133) 取消。未验证 Build 8 IPA、真实账号、实机、签名及升级。
+- 下次用户明确同意 Build 时，先检查两个独立 CI 的实际日志及产物，再执行完整验收。不重做已完成的源码功能，不把历史 Build 7 冒充 Build 8。见 [接续计划](NEXT_WORK_PLAN.md) 与 [实机表](IOS_ACCEPTANCE.md)。
+
+## 当前审阅 · 真机反馈第二轮
+
+`fix/ios-build7-quality` 从 main 开始，#2 保持打开。优先看 NEXT_WORK_PLAN。新增的 Steam DOM / 自动本机入库 / Epic 精确匹配、搜索及导航尚须模拟器与真实账号复验。不以本次源码编辑冒充发布。匹配独立于付费权益、平台时长和商品身份；旧日期不造数。已增加单独平台与账号版本页、明确 DLC 分类和导入来源分步选择。真实 Steam 现代 DOM、全量数量、Epic 匹配覆盖率及全部设备布局仍待验；不自动发布。
+
+
 > **本轮交付入口**：[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已获用户授权并合入主分支 3f7898f；[统一构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 验证全部平台候选。以 main、BUILD_INFO.txt 和最新 CI 证据为准；不假定旧 Review 分支或历史 Release 为最新。真实授权、原签名及实际设备仍需要用户验收。
 
 ## 2026-12-22 · 当前接手点

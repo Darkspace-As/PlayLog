@@ -55,6 +55,8 @@ struct LoginSheet: View {
     @State private var address = ""
     @State private var pageURL = ""
     @State private var loadTicket = UUID()
+    @State private var importResult = ""
+    @State private var expectedCount:Int?
     @State private var showItems = false
     @State private var browsingMore = false
     @State private var observed = Set<String>()
@@ -114,14 +116,19 @@ struct LoginSheet: View {
         profile=updated;items=updated.library;selected=updated.checked
         observed=Set(reading.rows.map(\.id));showRetained=false
         observedCovers=reading.rows.filter { !$0.cover.isEmpty }.count
-        error=""
-        if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
+        error="";expectedCount=reading.expected;importResult=""
+        // The player opened this account to import. Save only the currently
+        // observed selection; never include retained rows from an old read.
+        if base==nil && !updated.site.console {
             do {
-                let plan=reading.plan(existing:try LocalJournal.read())
+                let plan=reading.automaticPlan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {throw LedgerError.invalid}
-                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
+                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.rowsForSave())}
                 updated.acknowledge(plan)
-                if save(updated) {profile=updated} else {self.error="游戏已更新，未能保存入库状态。"}
+                if save(updated) {
+                    profile=updated
+                    importResult="已自动入库 \(plan.inserted) 项 · 更新 \(plan.updated) 项"
+                } else {self.error="游戏已更新，未能保存入库状态。"}
             } catch {self.error="已保存预览，游戏库暂时无法更新。"}
         }
     }
@@ -155,7 +162,8 @@ struct LoginSheet: View {
         let visible=items.filter {observed.contains($0.id) != showRetained}
         let ids=Set(visible.map(\.id))
         let all=ids.isSubset(of:selected)
-        return DisclosureGroup("核对游戏 · 已选 \(selected.count) 项",isExpanded:$showItems) {
+        return NavigationLink {
+            List {
             if items.count>observed.count {
                 Picker("查看范围",selection:$showRetained) {
                     Text("本次 \(observed.count)").tag(false)
@@ -177,7 +185,8 @@ struct LoginSheet: View {
                     }
                 }.accessibilityValue(selected.contains(game.id) ? "已选择":"未选择")
             }
-        }
+            }.navigationTitle("高级：核对游戏").navigationBarTitleDisplayMode(.inline)
+        } label: { Text("高级：核对游戏 · \(selected.count) 项") }
     }
 
     @MainActor func send() async {
@@ -191,7 +200,7 @@ struct LoginSheet: View {
             guard let base else {
                 let plan=profile.importPlan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {error="同一游戏有多条记录，请先核对本机游戏库。";return}
-                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
+                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.rowsForSave())}
                 profile.acknowledge(plan)
                 if save(profile) {dismiss()} else {error="游戏已保存，但账号状态写入失败。"}
                 return
@@ -212,88 +221,152 @@ struct LoginSheet: View {
         } catch { self.error = base == nil ? "本机保存失败，请稍后重试。" : "未确认同步结果。可安全重试，原有游戏及记录不会被清空。" }
     }
 
-    var body: some View {
+    private var webContent:some View {
+        VStack {
+            HStack {
+                PlatformMark(site:profile.site,size:16).foregroundStyle(profile.site.ink)
+                Text(store).bold()
+                Text(address).lineLimit(1).foregroundStyle(.secondary)
+            }.font(.caption)
+            if let other=LibrarySite.allCases.first(where:{$0 != profile.site && $0.accepts(browser.url)}) {
+                Text("当前页面属于 "+other.rawValue+"，不能读入 "+store+"。请返回该平台游戏库。")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            StoreBrowser(browser:browser,error:$error)
+            Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
+            if profile.page != nil {
+                HStack {
+                    Button(profile.site.console ? "返回平台主页" : "返回 "+store+" 游戏库") {visitLibrary()}.disabled(busy)
+                    Button(busy ? "读取中…" : "读取游戏") {Task{await read()}}
+                        .disabled(!accountPage || busy)
+                }.buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var importedCountText:String {
+        let count="\(observed.count) 项"
+        guard let expectedCount else {return count}
+        return count+" / \(expectedCount)"
+    }
+    @ViewBuilder private var readSummary:some View {
+        LabeledContent("账号",value:alias)
+        if let name=profile.remoteName {LabeledContent("页面昵称",value:name)}
+        if profile.site == .epic || profile.site == .gog {
+            Text("请确认网页中的玩家属于这个账号。切换玩家时请另建账号，以免合并游戏。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        LabeledContent("本次读取",value:importedCountText)
+        if !importResult.isEmpty {
+            Label(importResult,systemImage:"checkmark.circle.fill").foregroundStyle(.green)
+        }
+        if let expectedCount,observed.count<expectedCount {
+            Text("尚未读全，可继续读取；已保存的游戏不受影响。").foregroundStyle(.orange)
+        }
+        if items.count>observed.count {
+            LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
+            Text("已选数量包含历史勾选，可在下方分开核对。").font(.caption)
+        }
+    }
+    @ViewBuilder private var readingActions:some View {
+        LabeledContent("本次含封面地址",value:"\(observedCovers) / \(observed.count) 项")
+        if profile.site == .epic {
+            Text("按订单商品 ID 去重。未返回的封面沿用已保存的图片。").font(.caption).foregroundStyle(.secondary)
+        }else{
+            Text("数量偏少时，可返回网页加载更多游戏后再次读取。").font(.caption)
+            Button("继续浏览网页",action:continueReading)
+        }
+        if importResult.isEmpty {
+            Text("请确认账号后保存。").font(.caption).foregroundStyle(.secondary)
+        }
+        if profile.site == .epic {
+            Text("已识别的 DLC 与其他商品保存在账号的独立列表。无法分类的订单保留 Epic 原始来源。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        selectionList
+    }
+    private var resultContent:some View {
+        VStack {
+            List {
+                Section {
+                    readSummary
+                    readingActions
+                }
+            }
+            if importResult.isEmpty {
+                Button("加入游戏库 · "+String(selected.count)) {Task{await send()}}
+                    .buttonStyle(.borderedProminent)
+                    .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }else{
+                Button("完成"){dismiss()}.buttonStyle(.borderedProminent)
+            }
+        }
+    }
+    private var progressText:String {
+        if sending {return "已核对 \(selected.count) 项"}
+        if readPage>0 {return "第 \(readPage) 页 · 已读取 \(readCount) 项"}
+        return "正在读取游戏条目"
+    }
+    @ViewBuilder private var busyOverlay:some View {
+        if busy {
+            ZStack {
+                Color.black.opacity(0.35).ignoresSafeArea()
+                VStack(alignment:.leading,spacing:15) {
+                    HStack {ProgressView();Text("更新 "+store+" 账号").font(.headline)}
+                    Divider()
+                    Label("已进入平台页面",systemImage:"checkmark.circle.fill")
+                    Label(progressText,systemImage:sending ? "checkmark.circle.fill":"arrow.triangle.2.circlepath")
+                    Label(sending ? "正在写入游戏库":"等待读取完成后保存预览",systemImage:sending ? "tray.and.arrow.down":"clock").foregroundStyle(.secondary)
+                    ProgressView().progressViewStyle(.linear)
+                }.font(.subheadline).padding(22).frame(maxWidth:320)
+                 .background(.regularMaterial,in:.rect(cornerRadius:22)).padding()
+            }
+        }
+    }
+    private var sheetContent:some View {
+        VStack {
+            if items.isEmpty {webContent}else{resultContent}
+            if !error.isEmpty {Text(error).font(.footnote).foregroundStyle(.red)}
+        }.overlay{busyOverlay}
+    }
+
+    @MainActor private func monitorReadProgress() async {
+        guard busy,!sending else {return}
+        while !Task.isCancelled && busy && accountPage {
+            do {try await Task.sleep(for:.milliseconds(400))} catch {return}
+            guard busy,!sending,accountPage else {return}
+            let status="return [globalThis.playlogReadState?.page ?? 0,globalThis.playlogReadState?.count ?? 0]"
+            if let pair=try? await browser.callAsyncJavaScript(status,arguments:[:],in:nil,contentWorld:.defaultClient) as? [Int],pair.count==2 {
+                readPage=pair[0];readCount=pair[1]
+            }
+        }
+    }
+    private func observeURL(_ url:URL?) {
+        address=url?.host ?? ""
+        let next=url?.absoluteString ?? ""
+        if pageURL != next {pageURL=next;loadTicket=UUID()}
+    }
+    private func observeLoading(_ loading:Bool) {
+        if !browsingMore && !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
+            Task {await read(automatic:true)}
+        }
+    }
+    @MainActor private func readWhenReady() async {
+        // A SPA can arrive at the account page before its session is ready.
+        guard accountPage,!browsingMore,profile.site != .nintendo else {return}
+        if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
+        let ticket=loadTicket
+        for _ in 0..<2 {
+            do {try await Task.sleep(for:.seconds(2))} catch {return}
+            guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty else {return}
+            if !busy {await read(automatic:true)}
+        }
+        if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,identityReview==nil,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
+    }
+    var body:some View {
         NavigationStack {
-            VStack {
-                if items.isEmpty {
-                    HStack {
-                        PlatformMark(site:profile.site,size:16).foregroundStyle(profile.site.ink)
-                        Text(store).bold()
-                        Text(address).lineLimit(1).foregroundStyle(.secondary)
-                    }.font(.caption)
-                    if let other = LibrarySite.allCases.first(where:{ $0 != profile.site && $0.accepts(browser.url) }) {
-                        Text("当前页面属于 "+other.rawValue+"，不能读入 "+store+"。请返回该平台游戏库。")
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-                    StoreBrowser(browser:browser,error:$error)
-                    Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
-                    if profile.page != nil {
-                        HStack {
-                            Button(profile.site.console ? "返回平台主页" : "返回 "+store+" 游戏库") { visitLibrary() }.disabled(busy)
-                            Button(busy ? "读取中…" : "读取游戏") { Task { await read() } }
-                                .disabled(!accountPage || busy)
-                        }.buttonStyle(.bordered)
-                    }
-                } else {
-                    List {
-                        Section {
-                            LabeledContent("账号",value:alias)
-                            if let name=profile.remoteName {LabeledContent("页面昵称",value:name)}
-                            if profile.site == .epic || profile.site == .gog {
-                                Text("请确认网页中的玩家属于这个账号。切换玩家时请另建账号，以免合并游戏。")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                            LabeledContent("本次读取",value:"\(observed.count) 项")
-                            if items.count>observed.count {
-                                LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
-                                Text("已选数量包含历史勾选，可在下方分开核对。").font(.caption)
-                            }
-                            LabeledContent("本次含封面地址",value:"\(observedCovers) / \(observed.count) 项")
-                            if profile.site == .epic {
-                                Text("按订单商品 ID 去重。未返回的封面沿用已保存的图片。").font(.caption).foregroundStyle(.secondary)
-                            }
-                            if profile.site != .epic {
-                                Text("数量偏少时，可返回网页加载更多游戏后再次读取。").font(.caption)
-                                Button("继续浏览网页",action:continueReading)
-                            }
-                            Text("请核对账号与游戏，点下方「加入游戏库」才会保存。").font(.caption).foregroundStyle(.secondary)
-                            if store=="Epic" {Text("购买记录可能含 DLC 及其他商品；请确认选中的是游戏。").font(.caption).foregroundStyle(.secondary)}
-                            selectionList
-                        }
-                    }.onAppear {if store=="Epic" {showItems=true}}
-                    Button("加入游戏库 · "+String(selected.count)) { Task { await send() } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                }
-                if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
-            }
-            .overlay {
-                if busy {
-                    ZStack {
-                        Color.black.opacity(0.35).ignoresSafeArea()
-                        VStack(alignment:.leading,spacing:15) {
-                            HStack {ProgressView();Text("更新 "+store+" 账号").font(.headline)}
-                            Divider()
-                            Label("已进入平台页面",systemImage:"checkmark.circle.fill")
-                            Label(sending ? "已核对 \(selected.count) 项" : readPage>0 ? "第 \(readPage) 页 · 已读取 \(readCount) 项":"正在读取游戏条目",systemImage:sending ? "checkmark.circle.fill":"arrow.triangle.2.circlepath")
-                            Label(sending ? "正在写入游戏库":"等待读取完成后保存预览",systemImage:sending ? "tray.and.arrow.down":"clock").foregroundStyle(.secondary)
-                            ProgressView().progressViewStyle(.linear)
-                        }.font(.subheadline).padding(22).frame(maxWidth:320)
-                          .background(.regularMaterial,in:.rect(cornerRadius:22)).padding()
-                    }
-                }
-            }
-            .task(id:busy) {
-                guard busy,!sending else {return}
-                while !Task.isCancelled && busy && accountPage {
-                    do {try await Task.sleep(for:.milliseconds(400))} catch {return}
-                    guard busy,!sending,accountPage else {return}
-                    let status="return [globalThis.playlogReadState?.page ?? 0,globalThis.playlogReadState?.count ?? 0]"
-                    if let pair=try? await browser.callAsyncJavaScript(status,arguments:[:],in:nil,contentWorld:.defaultClient) as? [Int],pair.count==2 {
-                        readPage=pair[0];readCount=pair[1]
-                    }
-                }
-            }
+            sheetContent
+            .task(id:busy) {await monitorReadProgress()}
             .navigationTitle(profile.alias+" · "+store).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("关闭") { loadTicket=UUID();dismiss() }.disabled(sending) }
@@ -303,28 +376,9 @@ struct LoginSheet: View {
                     }
                 }
             }
-            .onReceive(browser.publisher(for:\.url)) {
-                address=$0?.host ?? ""
-                let next=$0?.absoluteString ?? ""
-                if pageURL != next {pageURL=next;loadTicket=UUID()}
-            }
-            .onReceive(browser.publisher(for:\.isLoading,options:[.new])) { loading in
-                if !browsingMore && !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
-                    Task { await read(automatic:true) }
-                }
-            }
-            .task(id:pageURL) {
-                // A SPA can arrive at the account page before its session is ready.
-                guard accountPage,!browsingMore,profile.site != .nintendo else {return}
-                if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
-                let ticket=loadTicket
-                for _ in 0..<2 {
-                    do {try await Task.sleep(for:.seconds(2))} catch {return}
-                    guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty else {return}
-                    if !busy {await read(automatic:true)}
-                }
-                if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,identityReview==nil,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
-            }
+            .onReceive(browser.publisher(for:\.url)) {observeURL($0)}
+            .onReceive(browser.publisher(for:\.isLoading,options:[.new])) {observeLoading($0)}
+            .task(id:pageURL) {await readWhenReady()}
             .onAppear {
                 alias = profile.alias
                 if browser.url == nil { visitLibrary() }
@@ -481,7 +535,7 @@ struct Accounts: View {
                 guard revision==started,revision != nil else {progress="账号已变更，请重新刷新。";return}
                 let plan=reading.plan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {throw LedgerError.invalid}
-                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.changes)}
+                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.rowsForSave())}
                 updated.acknowledge(plan)
             } catch {
                 guard current() else {return}
@@ -496,6 +550,56 @@ struct Accounts: View {
         guard current() else {return}
         progress="更新成功 \(due.count-failures) 个 · 待重试 \(failures) 个"
         await reload();await fetchImports()
+    }
+
+    // Continue small batches in the foreground account hub. Account panels
+    // own their own task while open; the shared revision/token prevents races.
+    @MainActor private func refreshEpicCatalogue(manual:Bool=false) async {
+        guard base==nil,route==nil,refreshingID==nil,scene == .active else {return}
+        readProfiles()
+        guard revision != nil else {return}
+        let token=UUID(),startScope=scope
+        refreshToken=token
+        func current()->Bool {
+            !Task.isCancelled && refreshToken==token && scene == .active &&
+            scope==startScope && route==nil
+        }
+        defer {if refreshToken==token {refreshingID=nil}}
+        let work=browsers.filter{$0.site == .epic}.flatMap {profile in
+            profile.catalogueCandidates(force:manual,limit:8).map{(profile.id,$0)}
+        }
+        if work.isEmpty {return}
+        var matched=0,failures=0,stored=0
+        for (owner,candidate) in work.prefix(8) {
+            guard current(),let started=revision,let profile=browsers.first(where:{$0.id==owner}) else {return}
+            refreshingID=owner
+            progress="资料匹配 · \(profile.alias) · \(stored+1)/\(min(work.count,8))"
+            do {
+                let id:Int?,image:String?
+                if let known=candidate.steamMetadataID {id=known;image=nil}
+                else {let hit=try await StoreSearch.catalogueMatch(candidate.title);id=hit?.id;image=hit?.image}
+                guard current() else {return}
+                readProfiles()
+                guard revision==started,let latest=browsers.first(where:{$0.id==owner}) else {return}
+                var updated=latest
+                try updated.completeCatalogue(candidate,steamID:id,artwork:image)
+                let artwork=updated.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
+                if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
+                guard update(updated) else {return}
+                stored+=1
+                if id != nil {matched+=1}
+                failures=0
+            }catch{
+                guard current() else {return}
+                failures+=1
+                if failures>=3 {progress="自动匹配暂停，下次刷新继续";return}
+            }
+            do {try await Task.sleep(for:.milliseconds(500))}catch{return}
+        }
+        if current() {
+            progress="资料匹配 · 已匹配 \(matched) 款，本次检查 \(stored) 款"
+            await reload();await fetchImports()
+        }
     }
 
     @MainActor func fetchImports() async {
@@ -698,6 +802,26 @@ struct Accounts: View {
         } catch { message = "Steam 登录暂不可用，请稍后重试。" }
     }
 
+    private var platformPicker:some View {
+        VStack(spacing:14) {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:135,maximum:220),spacing:10)],spacing:10) {
+                        ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
+                            Button {
+                                if site == .steam && base != nil { Task { await steam() } }
+                                else { open(site) }
+                            } label: {PlatformTile(site:site,remote:base != nil)}
+                            .buttonStyle(.plain).accessibilityIdentifier("account.add."+site.rawValue)
+                            .disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
+                        }
+                    }
+
+            if base==nil {
+                Button { open(.steam,publicOnly:true) } label:{Label("Steam · 公开资料链接或 ID",systemImage:"link")}
+                    .disabled(revision==nil || importError)
+            }
+        }
+    }
+
     var body: some View {
         List {
             if !browsers.isEmpty {
@@ -712,7 +836,8 @@ struct Accounts: View {
                         }
                     }
                 }
-                DisclosureGroup("管理全部账号 · "+String(browsers.count)) {
+                NavigationLink {
+                    List {
                     ForEach(browsers) { item in
                         HStack {
                             Button {route=AccountRoute(item)} label:{
@@ -721,7 +846,8 @@ struct Accounts: View {
                             Button("移除",role:.destructive){forgetting=item}.buttonStyle(.borderless)
                         }
                     }
-                }
+                    }.navigationTitle("管理全部账号").toolbar(.hidden,for:.tabBar)
+                } label:{Label("管理全部账号 · "+String(browsers.count),systemImage:"person.2")}
             }
             if !links.isEmpty {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
@@ -732,29 +858,16 @@ struct Accounts: View {
                     if importError { Text("暂未确认最新导入状态，请下拉刷新。").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            Section {
-                VStack(spacing:14) {
-                    if browsers.isEmpty && links.isEmpty {NewPlayerHero()}
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:135,maximum:220),spacing:10)],spacing:10) {
-                        ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
-                            Button {
-                                if site == .steam && base != nil { Task { await steam() } }
-                                else { open(site) }
-                            } label: {PlatformTile(site:site,remote:base != nil)}
-                            .buttonStyle(.plain).accessibilityIdentifier("account.add."+site.rawValue)
-                            .disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
-                        }
-                    }
-                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
-            } header: {
-                if !browsers.isEmpty || !links.isEmpty {Text("添加账号")}
-            }
-            Section {
-                if base==nil {
-                    Button { open(.steam,publicOnly:true) } label: {
-                        Label("Steam · 用公开资料链接或 ID 添加",systemImage:"link")
-                    }.disabled(revision==nil || importError)
-                } else {Text("主机账号暂保存在本机，切回本机档案后添加。").font(.caption)}
+            if browsers.isEmpty && links.isEmpty {
+                Section {
+                    NewPlayerHero()
+                    platformPicker
+                }.listRowBackground(Color.clear)
+            } else {
+                Section {
+                    NavigationLink { List {platformPicker} .navigationTitle("添加账号") }
+                    label:{Label("添加账号",systemImage:"plus.circle")}
+                }
             }
             if !message.isEmpty { Text(message) }
             if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
@@ -767,22 +880,23 @@ struct Accounts: View {
             if !presented,let id=initialPlayer,let item=browsers.first(where:{$0.id==id}) {
                 presented=true;route=AccountRoute(item)
             }
-            await fetchImports();await fetchLinks();await refreshPublic()
+            await fetchImports();await fetchLinks();await refreshPublic();await refreshEpicCatalogue()
             while !Task.isCancelled && base==nil {
                 do {try await Task.sleep(for:.seconds(60))} catch {return}
                 await refreshPublic()
+                await refreshEpicCatalogue()
             }
         }
         .onChange(of:route?.id) { _,_ in stopRefresh() }
         .onDisappear {stopRefresh()}
-        .refreshable {readProfiles();await fetchLinks();await fetchImports();await reload();await refreshPublic(manual:true)}
+        .refreshable {readProfiles();await fetchLinks();await fetchImports();await reload();await refreshPublic(manual:true);await refreshEpicCatalogue(manual:true)}
         .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in
             Button("解绑",role:.destructive) { Task { await manage(item,"unlink") } }
             Button("取消",role:.cancel) {}
         } message: { item in
             Text("停止同步 "+item.uid+"，保留所有已导入游戏和游玩记录。")
         }
-        .fullScreenCover(item:$route,onDismiss:{ Task { await reload(); await fetchImports() } }) { item in
+        .fullScreenCover(item:$route,onDismiss:{ Task { await reload(); await fetchImports(); await refreshEpicCatalogue() } }) { item in
             AccountPanel(profile:item.profile,base:base,key:key,startWeb:item.startWeb) { value in
                 guard route?.id == item.id, item.matches(value) else { return false }
                 return update(value)
@@ -805,7 +919,7 @@ struct Accounts: View {
             }
         }
         .onChange(of:scene) { _,phase in
-            if phase == .active { Task { if !attempt.isEmpty {await checkLogin()} else {await refreshPublic()} } } else {stopRefresh()}
+            if phase == .active { Task { if !attempt.isEmpty {await checkLogin()} else {await refreshPublic();await refreshEpicCatalogue()} } } else {stopRefresh()}
         }
     }
 }

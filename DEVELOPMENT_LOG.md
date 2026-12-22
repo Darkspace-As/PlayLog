@@ -1,5 +1,49 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-22 · 用户指示暂停构建，归并源码
+
+- 最新指示：将当前产品修改通过 PR #4 归并默认分支 main，重写 README，暂不 Build 或发布。采用合并提交的 `[skip ci]`，避免合并自动启动新构建；不改变全局 Actions 或分支保护设置。
+- 复查 CI：51069052192 的 Swift 契约、传输夹具和 Release 模拟器编译通过，iPhone 单元/导航测试取消；独立设备构建 51076191133 取消，暂无 Build 8 IPA。此前 Chromium、Android、本地回归已通过。
+- README 改为简洁图文入口：实际早期模拟器预览、核心功能、Build 8 变更、历史安装表、平台接入边界及维护链接；旧包明确标为 Build 7。同步接手、计划与设备验收说明。合并不等于发布验收。
+
+## 2026-12-22 · 独立 iPhoneOS 预览 Build
+
+- 61e30d6 的 [iOS CI 51069052192](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 三个 Swift 契约、Android 传输夹具、Release 模拟器编译均通过；iPhone 单元和导航测试长时间未退出，后续真机包尚未开始。
+- 按用户要求立即生成独立 Build 8，新增只读 `ios-device-review.yml` 审阅工作流，执行相同 iPhoneOS Release 编译、版本、资源、arm64、ZIP 和 SHA-256 核验，不依赖模拟器完成。生成的包明确为独立设备编译预览，并不等于完整模拟器、实机测试通过。
+- 原测试任务保持运行，合并 main 的完整验证门槛不变。不自动发布 Release。
+
+## 2026-12-22 · GitHub runner 已恢复，进入实际编译修复
+
+- 用户主动将仓库公开。GitHub Actions 标准托管 runner 再次成功获分配；51064928900 第 2 次尝试的 Swift Session、Search、Ledger 契约及 Android 文件夹具生成全部成功。
+- 首个实际 Xcode 编译失败：Accounts.swift:224:25，SwiftUI LoginSheet.body 类型推断超时。拆分网页阶段、读取汇总、确认动作、进度弹层及异步观察逻辑，保留既有登录与入库行为，重新触发审阅构建。
+- 7397a14 的 [Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985) 与 [Android APK 和模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 已全部通过；61e30d6 的本地 120 Python、30 Node 与集成/记录器/性能再次通过，后续仅 iOS 与文档修改。最终需要核对最新候选和 main，未验证的 IPA 不对外宣称完成。
+
+## 2026-12-22 · Build 8 · 独立 runner 排障与静态修复
+
+- 不依赖网页登录，直接通过连接器复核 PR #4 的 7397a14。51054350119 第 2 次尝试的 157668254213 仍失败：runner_id=0、steps=[]、无产物。提交 Checks 列表显示两个错误注释，但当前连接器拒绝读取 annotations 正文；不能猜测其具体文字。
+- 单独建立 ci/runner-diagnostic，提交 0a130bd，最小工作流 [51064536749](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 不 checkout、不安装、不编译，仅两台标准 GitHub-hosted runner 各执行 echo。macOS 15（157669120359）、Ubuntu 24.04（157669119876）均失败，runner_id=0、steps=[]。由此排除 PlayLog 源码、Xcode、第三方 Action 作为当前启动失败的直接原因。账户计费、额度或其他分配策略尚无注释原文证据；不调整支付、额度、仓库可见性或安全策略。诊断分支不合并。
+- 独立代码复查定位一处静态编译缺陷：Accounts.refreshEpicCatalogue 之前误将账号绑定改为 contains，在进度字符串中仍引用 profile.alias。修复为 guard let profile=browsers.first(where:)；保留账号身份及版本校验，真实 Swift 编译仍待 runner 恢复。
+- 重新执行 python3 verify_source.py --integration --recorder --performance，返回 0；Python 120 项、Node 30 个脚本、进程记录器、HTTP 同步恢复及性能基准再次通过。Swift 与真实浏览器仍未运行。
+- 当前目标仍为最新 HEAD 完整验证后合并 main 并交付真实 IPA。先解决运行服务器分配，随后处理任何实际编译/测试日志；不循环重试已证实不能启动的任务，不将旧包冒充新包。
+
+## 2026-12-22 · Build 8 整改与构建排障（进行中）
+
+- 继续 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4)，前序源码提交 914c72e 后追加 CI 修订 af478cf：固定 macOS 15、记录 Xcode/Swift、保留 xcresult、审阅分支模拟器通过后构建 unsigned iphoneos arm64 IPA，验证 Build、资源、ZIP、SHA-256 和来源。
+- GitHub Jobs API：旧 iOS 51049692847 各重试无 runner、无 steps；新 iOS 51053062010 和 Android 51053062131 同样在分配前失败。没有实际编译日志；已请求仓库所有者查看 Actions 页面的原始诊断。无法确认是账单、额度或其他策略。保持 PR 为 draft，不跳过门槛。
+- 本地候选检查发现 iOS Build 8 与 Android Build 7 不一致；统一 Android versionCode 为 8，Python 120 项重新通过。
+- Epic：唯一精确匹配保留标点、版本词；分页最多 3 页，未穷尽不假定唯一。每商品持久化检查点，24 小时冷却，优先未尝试项目，账号管理页前台每 60 秒续跑小批次，账号详情可暂停/继续，3 次连续失败停止。保留返回的 Steam 图片，不覆盖原封面、成就、时长或原始商品 ID；仅明确 Epic 商品链接/slug 才展示商店入口。
+- DLC：删除概览重复的直接外跳卡，统一应用内三级导航；单个详情不可用时保留真实 ID 并继续其他项目。平台与账号版本页可打开明确的 Epic 链接。Android 文件传输新增目录 ID、商品类型和链接校验。
+- 本地完整命令 python3 verify_source.py --integration --recorder --performance 返回 0：Python 120，Node 30 个脚本、JS 语法、真实进程记录器冒烟、环回 HTTP 集成及性能基准均通过；Android transfer 独立新增测试也通过。
+- Swift 新增续跑、隔离、保真及严格匹配契约；JS 新增 URL 白名单、禁止猜测、跨端元数据；600 项合成 Steam 虚拟列表通过。Swift、模拟器、真实浏览器、iOS IPA 尚未执行当前提交的验证（Linux 本地无 Xcode/Swift、远端 runner 未获分配）。旧构建不能当作 Build 8。
+
+## 2026-12-22 · 真机反馈第二轮（开发中）
+
+- 基于 main 建立 `fix/ios-build7-quality`。修复今日列表样式、账号卡裁切风险、独立时间编辑及年度分享弹层。
+- 登录读取后自动保存本次观察项；部分读取不删除已有项。Steam 现代卡片、列表滚动和中英文时长/成就识别增加回归用例。
+- Epic 自动按唯一精确名称寻找公共 Steam 封面与资料，保留 Epic 商品 ID、账号、未知字段。无匹配不猜测，购买记录可能含非游戏商品。补图仅在打开账号页期间进行。
+- 新增独立商店搜索、年份/类型/好评筛选、内部 DLC 和相似类型列表、本地新入库时间足迹。复验待记录，真实设备与平台仍未验收。
+
+
 > 本文件是开发期间的滚动记录（北京时间 UTC+8）。每轮先记录计划与风险，再记录实际修改、测试、阻塞与下一步；不将模拟测试等同于真实设备验收。长期范围见 [ROADMAP.md](ROADMAP.md)，详细任务见 [PLAN.md](PLAN.md)，发布门槛见 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)。
 
 ## 当前进度 · 2026-12-22 三项 P0
@@ -520,3 +564,10 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 - [main CI 51034652936](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936) 六个核心作业全部通过：iPhoneOS arm64 IPA、Android 签名 APK、Android 35 模拟器含新增本机账号、iOS 43+5 测试和 18/18 公共 Steam 首选图片、Chromium 六平台离线 DOM 与三宽六布局、Python 120 项和 Node 30 脚本及三种 Web/桌面包。
 - 最终 candidate 作业两次在 runner ID 为 0、没有任何步骤时失败；具体原因未确认。重试该失败作业仍未启动。不能将整条 GitHub workflow 标记成功，但六个核心作业实际成功。将本次实际的 Android、iPhone、portable 三组 ZIP 下载，确认归档及内部五包完整性，执行 verify_candidate.py 和 sha256sum -c，五项全部 OK。独立总包也通过 ZIP 完整性检查，提供给用户。核对 [构建信息、分包链接与 SHA256SUMS](docs/builds/3f7898f/README.md)。
 - 版本号保持原 0.4 / 7（用户未单独确认提升构建号），以 3f7898f 源代码提交标识候选；历史 Release 和 #2 不变。真实账号、双机网盘、长期签名及覆盖升级仍待本人按实机表验证。README 已切换为可点击的实际构建分包。
+
+### 真机反馈 · 第二批层级与入库边界
+
+- 待玩推荐／那年今天／月度回顾、年度排行和日历改为下钻；账号添加与管理独立页；小程序右上角导入先选择来源。
+- 游戏库封面双列，宽屏四列；游戏平台版本按实际账户与已匹配公共资料展示，不把 Steam 资产计入 Epic 所有权或时长。
+- 订单中有明确商品类型的 DLC 与其他商品不自动作为本体入库；无法分类的商品继续标识来源。加入合成订单与跨平台身份测试。
+- 第一批 [b8dc19c](https://github.com/Darkspace-As/PlayLog/commit/b8dc19cebd50204503065acb9c352833f87e1342) 本地 `verify_source.py --integration --recorder --performance` 通过（120 Python，Node 合成 Steam 600 项）。[iOS CI](https://github.com/Darkspace-As/PlayLog/actions/runs/51048952878) 与 [Chromium CI](https://github.com/Darkspace-As/PlayLog/actions/runs/51048952879) 标记失败、无步骤或日志。Linux 的 Chromium 启动器引用不存在的二进制，因此本地真实浏览器运行也未完成；不算验收通过。

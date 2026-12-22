@@ -11,6 +11,23 @@ struct EntryEditor: View {
     @State private var deleting = false
     @State private var failure = ""
     @State private var conflict = false
+    private enum TimeField:String,Identifiable {case start="开始",end="结束";var id:String{rawValue}}
+    @State private var timeField:TimeField?
+    @State private var draftTime=Date.now
+
+    private func timeRow(_ field:TimeField,_ value:Int)->some View {
+        Button {
+            draftTime=Date(timeIntervalSince1970:Double(value))
+            timeField=field
+        } label:{
+            LabeledContent(field.rawValue) {
+                HStack(spacing:6) {
+                    Text(Date(timeIntervalSince1970:Double(value)).formatted(date:.abbreviated,time:.shortened))
+                    Image(systemName:"chevron.right").font(.caption)
+                }.foregroundStyle(.secondary)
+            }
+        }.buttonStyle(.plain).accessibilityIdentifier(field == .start ? "record.start":"record.end")
+    }
     private let platforms = ["Epic","GOG","Amazon Games","Steam","Xbox","PSN","Switch","本地"]
 
     private func date(_ field: WritableKeyPath<Session, Int>) -> Binding<Date> {
@@ -82,8 +99,8 @@ struct EntryEditor: View {
                     }
                 }
                 Section {
-                    DatePicker("开始",selection:date(\.start),in:...Date.now)
-                    DatePicker("结束",selection:date(\.end),in:...Date.now)
+                    timeRow(.start,entry.start)
+                    timeRow(.end,entry.end)
                     if entry.end < entry.start {
                         Text("结束时间不能早于开始时间").foregroundStyle(.red)
                     } else { LabeledContent("本次时长",value:duration([entry])) }
@@ -111,6 +128,24 @@ struct EntryEditor: View {
                 ToolbarItem(placement:.confirmationAction) {
                     Button("保存") { save() }.disabled(invalid || conflict).accessibilityIdentifier("record.save")
                 }
+            }
+            .sheet(item:$timeField) { field in
+                NavigationStack {
+                    Form {
+                        DatePicker("日期",selection:$draftTime,in:...Date.now,displayedComponents:.date)
+                            .datePickerStyle(.graphical)
+                        DatePicker("时间",selection:$draftTime,in:...Date.now,displayedComponents:.hourAndMinute)
+                            .datePickerStyle(.compact)
+                    }.navigationTitle(field.rawValue+"时间").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement:.cancellationAction){Button("取消"){timeField=nil}}
+                        ToolbarItem(placement:.confirmationAction){Button("确定"){
+                            let seconds=Int(draftTime.timeIntervalSince1970)
+                            if field == .start {entry.start=seconds} else {entry.end=seconds}
+                            timeField=nil
+                        }}
+                    }
+                }.presentationDetents([.large]).presentationDragIndicator(.visible)
             }
             .disabled(saving)
             .confirmationDialog("确认删除这条游玩记录？",isPresented:$deleting,titleVisibility:.visible) {

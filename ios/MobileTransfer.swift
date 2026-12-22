@@ -55,6 +55,7 @@ struct PortableAccount: Codable,Equatable {
         // A portable snapshot is not a new provider read on this device.
         p.observedFields=nil
         p.chosenCovers=nil;p.pendingCovers=nil
+        p.catalogueChecks=nil
         p.accessIssue=nil
         if current==nil {p.automatic=false;p.issue="已从文件恢复，更新前需登录或确认玩家 ID"}
         return p

@@ -78,9 +78,14 @@ struct AccountPanel:View {
             expected.externalID=owner
             let result=try await expected.publicSteamPreview(owner:owner)
             guard !Task.isCancelled,lookup==owner,profile.externalID==nil,profile.library.isEmpty else {return}
-            var copy=profile
-            try copy.receive(result.rows,owner:owner,name:result.profile.remoteName)
-            if accept(copy) {message="已保存 \(copy.library.count) 款公开游戏，请核对后加入游戏库。"}
+            var copy=result.profile
+            if accept(copy) {
+                let plan=result.automaticPlan(existing:try LocalJournal.read())
+                guard plan.conflicts==0 else {message="已保留预览，游戏库有冲突，请核对。";return}
+                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.rowsForSave())}
+                copy.acknowledge(plan)
+                if accept(copy) {message="已读取 \(copy.library.count) 款 · 自动入库 \(plan.inserted) 款"}
+            }
         }catch {
             guard !Task.isCancelled,lookup==owner else {return}
             message="未读取到匹配的公开游戏。请检查资料链接和游戏详情可见性，或使用网页登录。"
@@ -145,6 +150,47 @@ struct AccountPanel:View {
     @State private var manage=false
     @State private var retryArt = Date.distantPast
     @State private var batch=false
+    @State private var matchingArt=false
+    @State private var artMessage=""
+    @State private var artGeneration=0
+    @State private var consumedArtGeneration=0
+    @State private var cataloguePaused=false
+    @Environment(\.scenePhase) private var scene
+    @MainActor private func fillEpicArtwork() async {
+        guard base==nil,profile.site == .epic,!web,scene == .active,!matchingArt,!cataloguePaused,
+              profile.lastRead != nil else {return}
+        let force=artGeneration != consumedArtGeneration
+        consumedArtGeneration=artGeneration
+        let candidates=profile.catalogueCandidates(force:force)
+        guard !candidates.isEmpty else {return}
+        let read=profile.lastRead
+        matchingArt=true
+        var solved=0,failures=0
+        defer {matchingArt=false}
+        for (index,candidate) in candidates.enumerated() {
+            guard !Task.isCancelled,!web,scene == .active,profile.lastRead==read else {return}
+            artMessage="自动匹配资料 \(index+1)/\(candidates.count) · 已匹配 \(solved)"
+            do {
+                let id:Int?,image:String?
+                if let known=candidate.steamMetadataID {id=known;image=nil}
+                else {let hit=try await StoreSearch.catalogueMatch(candidate.title);id=hit?.id;image=hit?.image}
+                guard !Task.isCancelled,!web,scene == .active,profile.lastRead==read else {return}
+                failures=0
+                var copy=profile
+                try copy.completeCatalogue(candidate,steamID:id,artwork:image)
+                let artwork=copy.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
+                if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
+                guard accept(copy) else {return}
+                if id != nil {solved+=1}
+            }catch{
+                if Task.isCancelled {return}
+                failures+=1
+                if failures>=3 {artMessage="匹配暂停（网络或保存不可用），已匹配 \(solved) 款。重试时会继续。";return}
+            }
+            do {try await Task.sleep(for:.milliseconds(500))}catch{return}
+        }
+        artMessage="本次已匹配 \(solved) 款；未匹配项目保留，明日或手动重试。"
+    }
     @State private var selectingGames=false
     @State private var selectedGame:Candidate?
     @Environment(\.dynamicTypeSize) private var textSize
@@ -198,7 +244,7 @@ struct AccountPanel:View {
         }.buttonStyle(.borderless)
     }
     private var collection:some View {
-        let items=results
+        let items=results.filter{$0.productKind != "dlc" && $0.productKind != "other"}
         let longest=profile.library.compactMap(\.minutes).max() ?? 0
         let columns=Array(repeating:GridItem(.flexible(),spacing:9),count:showingGrid ? 3:1)
         return LazyVGrid(columns:columns,spacing:showingGrid ? 10:17){
@@ -230,8 +276,17 @@ struct AccountPanel:View {
                 HStack {
                     Text(profile.readStatus).font(.caption.bold()).foregroundStyle(profile.issue==nil ? Color.secondary : .orange)
                     Spacer()
-                    Button { retryArt = Date() } label: {
+                    Button { retryArt = Date();cataloguePaused=false;artGeneration+=1 } label: {
                         Label("重试图片",systemImage:"arrow.clockwise").font(.caption)
+                    }.disabled(matchingArt)
+                }
+                if !artMessage.isEmpty {
+                    HStack(alignment:.top) {
+                        if matchingArt {ProgressView()}
+                        Text(artMessage).font(.caption).foregroundStyle(.secondary)
+                        Spacer(minLength:4)
+                        if matchingArt {Button("暂停"){cataloguePaused=true;artMessage="已暂停；可继续匹配。"}.font(.caption)}
+                        else if cataloguePaused {Button("继续"){cataloguePaused=false}.font(.caption)}
                     }
                 }
                 if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
@@ -246,6 +301,21 @@ struct AccountPanel:View {
                     }
                 }
                 if profile.site == .psn {Text("更新会将此 ID 发送给第三方 PSNProfiles。").font(.caption).foregroundStyle(.secondary)}
+                let extras=profile.library.filter{$0.productKind=="dlc" || $0.productKind=="other"}
+                if !extras.isEmpty {
+                    NavigationLink {
+                        List(extras) { game in
+                            Button {selectedGame=game} label:{
+                                HStack {
+                                    game.artwork(profile.site).frame(width:80,height:45).clipShape(.rect(cornerRadius:8))
+                                    Text(game.title)
+                                    Spacer()
+                                    Text(game.productKind=="dlc" ? "DLC":"其他").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }.navigationTitle("扩展与其他商品")
+                    } label:{Label("扩展与其他商品 · \(extras.count) 项",systemImage:"square.on.square")}
+                }
                 libraryControls
                 collection
                 Text("橙条按本账号最长游玩时长对比。绿色表示已知的成就进度。").font(.caption2).foregroundStyle(.secondary)
@@ -261,7 +331,12 @@ struct AccountPanel:View {
     }
     @ViewBuilder private var importSummary:some View {
         if let plan {
-            ImportSummary(plan:plan, selected:profile.checked.count, site:profile.site, review:reviewImport)
+            if !plan.changes.isEmpty || plan.conflicts>0 {
+                ImportSummary(plan:plan,selected:profile.checked.count,site:profile.site,review:reviewImport)
+            } else {
+                Label("已选游戏无需更新",systemImage:"checkmark.circle")
+                    .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("account.synced")
+            }
         } else if compareFailed {
             Button("本机游戏库暂不可读取，点此重试") {comparison+=1}
         } else { ProgressView("正在核对游戏库") }
@@ -296,7 +371,7 @@ struct AccountPanel:View {
                 message="本机游戏库已变化，请重新核对。"
                 return
             }
-            let rows=onlyArt ? current.artworkOnly : current.changes
+            let rows=onlyArt ? current.artworkOnly : current.rowsForSave()
             guard !rows.isEmpty else {return}
             _=try LocalJournal.save(rows)
             var copy=profile;copy.acknowledge(current,onlyArt:onlyArt)
@@ -369,6 +444,9 @@ struct AccountPanel:View {
             Button("取消",role:.cancel){}
         } message:{ Text((plan?.summary ?? "")+"。不删除旧游戏，不改动游玩场次。") }
         .task(id:comparison) {await compareLibrary()}
+        .task(id:[String(web),String(artGeneration),String(cataloguePaused),String(describing:scene),profile.lastRead.map{String($0.timeIntervalSince1970)} ?? ""]) {
+            await fillEpicArtwork()
+        }
         .task(id:lookup) {await checkSteam()}
         .task(id:photo) {
             guard let photo else {return}

@@ -1,5 +1,9 @@
 # PlayLog 开发协作说明 / Agent guide
 
+## 当前授权 · Build 8（PR #4，暂停 Build）
+
+用户最新明确要求归并全部本轮产品修改到默认分支 main、重写 README，完成即暂停；不再启动 Build、发布或新增功能。此次在完整 iOS 测试尚未通过的情况下允许源码合并，但不能宣称已验证发布。用 `[skip ci]` 合并提交避免自动启动新构建，不修改全局 Actions/保护规则。诊断分支不合并。接手先读 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[交接](AI_HANDOFF.md)、[验收](IOS_ACCEPTANCE.md)，核对 main 实际 HEAD 与 PR 状态。历史授权仅供追溯；需要用户再次授权才能 Build。
+
 ## 当前主分支 · 2026-12-22
 
 本轮用户已授权完成既定可开发事项、合并主分支、重写 README 和 Build 验证。[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已合并 main，合并提交 3f7898f。继续开发从远端 main 开始，不再从旧审阅分支覆盖；新的统一 CI 构建未签名 IPA、临时签名 APK、Web 及桌面候选，不自动发布 Release。核心作业已成功，汇总 job 两次未执行；若再次遇到，按 [候选记录](docs/builds/3f7898f/README.md) 取回已核验产物，勿宣称失败的 job 已通过。先阅读 [计划](NEXT_WORK_PLAN.md)、[开发日志](DEVELOPMENT_LOG.md)、[接手说明](AI_HANDOFF.md)，再核对 Actions 及 #2 实机反馈。以下历史构建授权不得当成当前发版授权。
