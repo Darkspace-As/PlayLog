@@ -91,7 +91,7 @@ struct Discover: View {
                 do {
                     let page=try await StoreSearch.page(board:board,query:term,region:shop,start:start)
                     guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
-                    let incoming=page.hits.map {StoreItem(id:$0.id,name:$0.name,price:$0.price)}
+                    let incoming=page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
                     let previous=more ? (groups[key] ?? []) : []
                     let combined=ranked(previous+incoming,term:term)
                     groups[key]=combined
@@ -120,24 +120,105 @@ struct Discover: View {
         do { followed = try await MarketService.followed(base:base,key:key,archive:archive,proof:proof);followIssue=false }
         catch { if !Task.isCancelled { followIssue=true } }
     }
-    private func tile(_ item: StoreItem,compact:Bool) -> some View {
-        NavigationLink { SteamDetail(seed:item,entries:entries,base:base,key:key) } label: {
-            let row = compact || visualStyle == .focus
-            let layout = row ? AnyLayout(HStackLayout(spacing:visualStyle.gap)) : AnyLayout(VStackLayout(alignment:.leading,spacing:7))
+    @State private var hideOwned=false
+    @State private var deals=false
+    @State private var featureIndex=0
+    private var featured:[StoreItem] {
+        var ids=Set<Int>()
+        let all=["热销","特惠","新品","即将推出"].flatMap{(groups[$0] ?? []).prefix(2)}
+        return Array(all.filter{ids.insert($0.id).inserted}.prefix(6))
+    }
+    private func tile(_ item:StoreItem,compact:Bool)->some View {
+        let row=compact || visualStyle == .focus
+        return NavigationLink {SteamDetail(seed:item,entries:entries,base:base,key:key)} label:{
+            let layout=row ? AnyLayout(HStackLayout(spacing:12)):AnyLayout(VStackLayout(alignment:.leading,spacing:8))
             layout {
-                StoreArt(address:item.header).frame(width:row ? (visualStyle == .focus ? 99 : 124) : nil).clipShape(.rect(cornerRadius:visualStyle.radius/2))
+                GameCover(title:item.name,source:item.header,steam:item.id)
+                    .aspectRatio(2.0,contentMode:.fit).frame(width:row ? 112:nil)
+                    .overlay(alignment:.topLeading) {
+                        if item.discount>0 {
+                            Text("−\(item.discount)%").font(.caption2.bold()).foregroundStyle(.white)
+                                .padding(.horizontal,6).padding(.vertical,4).background(Color(red:0,green:0.46,blue:0.29),in:.rect(bottomTrailingRadius:7))
+                        }
+                    }.clipShape(.rect(cornerRadius:9))
                 VStack(alignment:.leading,spacing:5) {
-                    Text(item.name).font(.subheadline.bold()).lineLimit(2)
+                    Text(item.name).font(.subheadline.bold()).lineLimit(row ? 2:1)
                     PriceLine(game:item)
                     if owned.contains(item.id) {
-                        Label("已入库",systemImage:"checkmark").font(.caption2.bold()).foregroundStyle(accent)
+                        Label("已入库",systemImage:"checkmark.circle.fill").font(.caption2.bold()).foregroundStyle(accent)
+                    } else if !item.genres.isEmpty {
+                        Text(item.genres.prefix(2).joined(separator:" · ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }
+            }.contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
+    private var filterBar:some View {
+        ScrollView(.horizontal,showsIndicators:false) {
+            HStack {
+                Toggle("隐藏已拥有",isOn:$hideOwned)
+                Toggle("仅折扣",isOn:$deals)
+                if hideOwned || deals {Button("重置"){hideOwned=false;deals=false}}
+            }.toggleStyle(.button).font(.caption.bold())
+        }
+    }
+    private func banner(_ item:StoreItem)->some View {
+        NavigationLink {SteamDetail(seed:item,entries:entries,base:base,key:key)} label:{
+            GameCover(title:item.name,source:item.header,steam:item.id,shape:.hero)
+                .overlay {
+                    LinearGradient(colors:[.black.opacity(0.03),.black.opacity(0.16),.black.opacity(0.94)],startPoint:.top,endPoint:.bottom)
+                }.overlay(alignment:.bottomLeading) {
+                    HStack(alignment:.bottom,spacing:10) {
+                        GameCover(title:item.name,source:item.header,steam:item.id,shape:.poster)
+                            .frame(width:50,height:68).clipShape(.rect(cornerRadius:7))
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(item.name).font(.headline.bold()).lineLimit(2)
+                            PriceLine(game:item)
+                        }
+                        Spacer(minLength:2)
+                        Image(systemName:"arrow.up.right").font(.headline)
+                    }.foregroundStyle(.white).padding(14)
+                }.overlay(alignment:.topLeading) {
+                    Text("STEAM   /   商店精选").tracking(0.5).font(.caption2.bold()).padding(7)
+                        .foregroundStyle(.white).background(.black.opacity(0.52),in:.rect(cornerRadius:7)).padding(12)
+                }.clipShape(.rect(cornerRadius:17))
+        }.buttonStyle(.plain)
+    }
+    @ViewBuilder private var spotlight:some View {
+        let games=featured
+        if !games.isEmpty {
+            TabView(selection:$featureIndex) {
+                ForEach(Array(games.enumerated()),id:\.element.id){index,game in
+                    banner(game).tag(index)
+                }
+            }.tabViewStyle(.page(indexDisplayMode:.never)).aspectRatio(1.74,contentMode:.fit)
+            HStack(spacing:5) {
+                ForEach(games.indices,id:\.self) { i in
+                    Capsule().fill(i==featureIndex ? accent:Color.secondary.opacity(0.3))
+                        .frame(width:i==featureIndex ? 20:6,height:4)
+                }
+            }.frame(maxWidth:.infinity).accessibilityHidden(true)
+        }
+    }
+    private var quickBoards:some View {
+        let icons=["热销":"flame.fill","特惠":"tag.fill","新品":"sparkles","即将推出":"calendar"]
+        let shades:[Color]=[.orange,.green,.blue,.purple]
+        return LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:7),count:textSize.isAccessibilitySize ? 2:4)){
+            ForEach(Array(["热销","特惠","新品","即将推出"].enumerated()),id:\.offset){i,name in
+                Button {board=name;category="榜单"} label:{
+                    VStack(spacing:7) {
+                        Image(systemName:icons[name] ?? "star").foregroundStyle(shades[i]).font(.headline)
+                        Text(name).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                    }.frame(maxWidth:.infinity).padding(.vertical,12).background(shades[i].opacity(0.1),in:.rect(cornerRadius:11))
+                }.buttonStyle(.plain)
+            }
+        }
+    }
     @ViewBuilder private var resultsList: some View {
-        let results = groups[query.isEmpty ? board : "搜索"] ?? []
+        let games = groups[query.isEmpty ? board : "搜索"] ?? []
+        let ids=Set(owned)
+        let results=games.filter{(!hideOwned || !ids.contains($0.id)) && (!deals || $0.discount>0)}
+        filterBar
         HStack {
             Text(query.isEmpty ? board+"榜" : "相关游戏").font(.headline)
             Text("\(results.count) 款").font(.caption).foregroundStyle(.secondary)
@@ -149,7 +230,7 @@ struct Discover: View {
                 Button("当前为服务器精选，直接从 Steam 读取更多") {direct=true}.font(.footnote)
             } else { Text("分页暂不可用，显示商店精选或搜索建议。").font(.caption).foregroundStyle(.secondary) }
         }
-        if results.isEmpty && !loading && error.isEmpty { Text("没有找到游戏").foregroundStyle(.secondary) }
+        if results.isEmpty && !loading && error.isEmpty { Text(games.isEmpty ? "没有找到游戏":"本页没有符合筛选的内容，可重置或继续加载。").foregroundStyle(.secondary) }
         ForEach(Array(results.enumerated()),id:\.offset) { index,game in
             HStack(spacing:8) {
                 if query.isEmpty { Text(String(index+1)).font(.headline.monospacedDigit()).frame(minWidth:28).foregroundStyle(index<3 ? accent : Color.secondary) }
@@ -166,17 +247,21 @@ struct Discover: View {
     }
 
     @ViewBuilder private var recommendations: some View {
-        if let lead = groups["热销"]?.first {
-            NavigationLink { SteamDetail(seed:lead,entries:entries,base:base,key:key) } label: {
-                StoreArt(address:lead.header,ratio:1.85)
-                    .overlay(alignment:.bottomLeading) {
-                        VStack(alignment:.leading,spacing:4) {
-                            Text("STEAM  /  热销精选").font(.caption2.bold())
-                            Text(lead.name).font(.title3.bold()).lineLimit(2)
-                        }.foregroundStyle(.white).padding(14).frame(maxWidth:.infinity,alignment:.leading)
-                         .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
-                    }.clipShape(.rect(cornerRadius:visualStyle.radius))
-            }.buttonStyle(.plain)
+        spotlight
+        quickBoards
+        if groups.isEmpty && loading {
+            LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())]) {
+                ForEach(0..<6,id:\.self){_ in RoundedRectangle(cornerRadius:10).fill(.quaternary).aspectRatio(2,contentMode:.fit)}
+            }.redacted(reason:.placeholder)
+        }
+        if groups.isEmpty && !loading && !error.isEmpty {
+            let local=entries.filter{$0.platform=="Steam" && $0.kind=="library" && Int($0.appId ?? "") != nil}
+            if !local.isEmpty {
+                Text("本机已拥有").font(.headline)
+                ForEach(local.prefix(8)) {row in
+                    if let id=Int(row.appId ?? "") {tile(StoreItem(id:id,name:row.title,image:row.cover),compact:true)}
+                }
+            }
         }
         ForEach(["特惠","新品","热销","即将推出"], id: \.self) { name in
             if let items = groups[name], !items.isEmpty {
@@ -194,7 +279,7 @@ struct Discover: View {
             Button("更多 ›") { board = name; category = "榜单" }.font(.subheadline)
         }
         LazyVGrid(columns: columns, alignment: .leading, spacing: visualStyle.gap) {
-            ForEach(0..<min(4, items.count), id: \.self) { index in
+            ForEach(0..<min(8, items.count), id: \.self) { index in
                 tile(items[index], compact: false)
             }
         }
@@ -265,7 +350,7 @@ struct Discover: View {
                         recommendations
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
-            }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
+            }.onChange(of:category) { _,_ in featureIndex=0;hideOwned=false;deals=false }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
              .searchable(text:$search,prompt:"游戏名、别名或部分关键词")
              .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
@@ -289,7 +374,7 @@ struct Discover: View {
                 }
              }
              .task(id:requestKey) {
-                groups=[:];nextPage=nil;lastUpdate=nil;fallback=false
+                groups=[:];nextPage=nil;lastUpdate=nil;fallback=false;featureIndex=0
                 await load(delay:true)
              }
              .refreshable { await load(delay:false) }
@@ -435,14 +520,55 @@ struct SteamDetail: View {
         }
     }
 
+    @State private var picture=0
     private var gallery:some View {
-        let pictures = [game.header]+Array(game.shots.prefix(10))
-        return TabView {
-            ForEach(pictures,id:\.self) { url in
-                StoreArt(address:url,ratio:1.78)
+        let pictures=[game.header]+Array(game.shots.prefix(10))
+        return VStack(spacing:7) {
+            TabView(selection:$picture) {
+                ForEach(pictures.indices,id:\.self) { i in
+                    if i==0 {
+                        GameCover(title:game.name,source:game.header,steam:game.id).tag(i)
+                    } else {
+                        StoreArt(address:pictures[i],ratio:1.78).tag(i)
+                    }
+                }
+            }.tabViewStyle(.page(indexDisplayMode:.never)).aspectRatio(1.86,contentMode:.fit)
+             .overlay(alignment:.topTrailing) {
+                 Text("\(picture+1) / \(pictures.count)").font(.caption2.monospacedDigit().bold()).padding(6)
+                     .foregroundStyle(.white).background(.black.opacity(0.6),in:Capsule()).padding(10)
+             }
+            if pictures.count>1 {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        LazyHStack(spacing:6) {
+                            ForEach(pictures.indices,id:\.self) { i in
+                                Button {picture=i} label:{
+                                    StoreArt(address:pictures[i],ratio:1.8).frame(width:71).clipShape(.rect(cornerRadius:5))
+                                        .overlay {RoundedRectangle(cornerRadius:5).stroke(picture==i ? accent:.clear,lineWidth:3)}
+                                }.id(i).accessibilityLabel("图片 "+String(i+1))
+                            }
+                        }.padding(.vertical,2)
+                    }.onChange(of:picture) {_,i in proxy.scrollTo(i,anchor:.center)}
+                }
             }
-        }.tabViewStyle(.page(indexDisplayMode:pictures.count > 1 ? .always : .never))
-         .aspectRatio(1.78,contentMode:.fit)
+        }.onChange(of:pictures.count){_,count in if picture>=count {picture=0}}
+    }
+    @ViewBuilder private var expansions:some View {
+        if !game.dlc.isEmpty {
+            Text("DLC 与扩展 · "+String(game.dlc.count)).font(.headline)
+            ScrollView(.horizontal,showsIndicators:false) {
+                LazyHStack(spacing:10) {
+                    ForEach(Array(Set(game.dlc.filter{$0>0})).sorted().prefix(12),id:\.self){ id in
+                        Link(destination:URL(string:"https://store.steampowered.com/app/\(id)/")!) {
+                            VStack(alignment:.leading) {
+                                GameCover(title:"DLC",steam:id).frame(width:154,height:77).clipShape(.rect(cornerRadius:9))
+                                Text("Steam · "+String(id)+" ↗").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var summary:some View {
@@ -557,6 +683,7 @@ struct SteamDetail: View {
                 Text(ratingChecked.map{(ratingStale ? "总体 · 上次成功 ":"总体 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "总体评测暂未获取")
                 Text(recentRating?.checked.map{(recentStale ? "近30天 · 上次成功 ":"近30天 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "近30天评测暂未获取")
             }.font(.caption).foregroundStyle(.secondary)
+            expansions
             contentPanel {
                 HStack {
                     Text("游戏简介").font(.headline)
