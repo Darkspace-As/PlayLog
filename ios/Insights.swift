@@ -278,10 +278,9 @@ struct AnnualReportInput:Equatable {
         let identity=GameIdentity(identityRows,links:links)
         let ranking=ReportRanking.make(identity.groups(clipped),identity:identity)
         let profileIDs=Set(identityRows.map{PersonalIdentity($0)})
-        let completions=profiles.filter{profile in
-            guard profileIDs.contains(profile.identity),let t=profile.completedAt else {return false}
-            return t>=a && t<b
-        }.count
+        let completions=profiles.filter{profileIDs.contains($0.identity)}.reduce(0){count,profile in
+            count+profile.completionDates.filter{$0>=a && $0<b}.count
+        }
         let streak=days.reduce((current:0,best:0)){acc,day in let current=day.seconds>0 ? acc.current+1:0;return (current,max(acc.best,current))}.best
         return AnnualReportResult(days:days,months:months,ranking:ranking,seconds:days.reduce(0){$0+$1.seconds},
             active:days.filter{$0.seconds>0}.count,sessions:clipped.count,completions:completions,
@@ -328,7 +327,7 @@ struct AnnualPlayReport: View {
                     LabeledContent("活跃天数",value:String(value.active))
                     LabeledContent("游戏",value:String(ranking.count))
                     LabeledContent("场次",value:String(value.sessions))
-                    LabeledContent("通关档案",value:String(value.completions))
+                    LabeledContent("通关次数",value:String(value.completions))
                     LabeledContent("最长连续天数",value:String(value.streak))
                     LabeledContent("最长单场",value:shortTime(value.longest))
                 }.font(.subheadline)

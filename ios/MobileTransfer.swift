@@ -182,7 +182,9 @@ struct TransferMerge {
             if let index=indices[p.identity] {
                 let local=personal.profiles[index]
                 if p==local {continue}
-                guard old==local else {conflicts.append("个人档案 · "+p.identity.value);continue}
+                let preservesHistory=Set(local.pastCompletions ?? []).isSubset(of:Set(p.pastCompletions ?? []))
+                let preservesLast=Set(local.completionDates).isSubset(of:Set(p.completionDates)) || (local.status=="通关" && p.status=="通关")
+                guard old==local,preservesHistory,preservesLast else {conflicts.append("个人档案 · "+p.identity.value);continue}
                 personal.profiles[index]=p
             } else {
                 guard old==nil else {conflicts.append("已移除的个人档案");continue}

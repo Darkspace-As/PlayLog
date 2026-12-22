@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## 最新接手点 · P3 核心源码收尾
+
+2026-12-23 接续审阅分支 `8e03c01`，用户确认完成 P3。Steam/GOG 已绑定公开玩家直接更新、来源覆盖与失败状态；个人档案新增可选 `pastCompletions`，server/iOS/Web/Android 文件口径兼容，重复读/旧客户端提交不抹去旧轮次；年度通关次数和里程碑纳入历史。iOS 本地缓存损坏阻止写入；Web 冲突比较仅取经保护 GET 的记录，重载继续读取，iOS 从 confirmedRows 展示，Android 无配对冲突提示。Web 壳 v34。同一源码版本测试、更新 Issue #2，未构建、发行或合并。下一轮先核对远端、计划/日志，再由用户明确授权受限模拟器测试。真实账号、真实平台、浏览器、签名升级、双机尚待验证；不可宣称 1.0 已完成。
+
 ## 最新接手点 · P2/P3 六平台导入优先
 
 2026-12-23 接续 `fix/p0-p1-quality` 的 addf9e5。新增 `ios/GOGPublic.swift`、`library_sync.public_gog_games`、`POST /gog/public/import`、原子来源回执与可选公开玩家 ID，iOS 本机/服务器与 Web 更新入口；原 GOG 购买库不移除。Android transfer 对可选 ID 保真。Steam 未知总量滚动、PSN 显式连续分页、PSN/Xbox 简化 ID 流程，Switch 不自动认定所有权；资料能力及待核对二三级页。Web v33 全套资源一起变更，旧用户存档仍保持。不启动 Build/Release/合并；独立模拟器测试仍需明确许可。先查远端、Issue #2 和最新回归记录，实际账号、iOS 与 Chromium 尚未验证。

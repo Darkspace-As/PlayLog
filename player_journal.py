@@ -32,7 +32,8 @@ def stamp(x):
     return x
 
 def validate(x):
-    if not isinstance(x,dict) or set(x)!=set(('identity','revision','status','favorite','rating','collections','note','completedAt','challenges')):raise ValueError()
+    required={'identity','revision','status','favorite','rating','collections','note','completedAt','challenges'}
+    if not isinstance(x,dict) or not required<=set(x)<=required|{'pastCompletions'}:raise ValueError()
     ident=identity(x['identity'])
     rev=x['revision']
     if not isinstance(rev,str) or (rev and not re.fullmatch('[a-f0-9]{32}',rev)):raise ValueError()
@@ -51,8 +52,13 @@ def validate(x):
         if not re.fullmatch('[a-zA-Z0-9-]{1,80}',key) or key in seen:raise ValueError()
         seen.add(key)
         clean.append(dict(id=key,title=text(item['title'],120,False),doneAt=stamp(item.get('doneAt'))))
-    return dict(identity=ident,revision=rev,status=x['status'],favorite=x['favorite'],rating=rating,
+    history=x.get('pastCompletions',[])
+    if not isinstance(history,list) or len(history)>100 or any(t is None for t in history):raise ValueError()
+    history=sorted(set(stamp(t) for t in history))
+    result=dict(identity=ident,revision=rev,status=x['status'],favorite=x['favorite'],rating=rating,
                 collections=collections,note=text(x['note'],2000),completedAt=stamp(x['completedAt']),challenges=clean)
+    if history:result['pastCompletions']=history
+    return result
 
 def listing(c):
     return [json.loads(body) for body, in c.execute('SELECT body FROM player_profiles ORDER BY platform,kind,value')]
@@ -64,6 +70,15 @@ def put(c,value):
     if value['revision']!=(old[0] if old else ''):
         return 409,json.loads(old[1]) if old else {}
     if not old and c.execute('SELECT count(*) FROM player_profiles').fetchone()[0]>=10000:raise ValueError()
+    # Preserve prior rounds even with an older client that omits the new field.
+    # Editing the current completion date is a correction, not another round.
+    if old:
+        before=json.loads(old[1])
+        history=set(before.get('pastCompletions',[]))|set(value.get('pastCompletions',[]))
+        if before['status']=='通关' and value['status']!='通关' and before['completedAt'] is not None:
+            history.add(before['completedAt'])
+        if len(history)>100:raise ValueError()
+        if history:value['pastCompletions']=sorted(history)
     value['revision']=secrets.token_hex(16)
     c.execute('INSERT OR REPLACE INTO player_profiles VALUES(?,?,?,?,?)',(*key,value['revision'],json.dumps(value,ensure_ascii=False)))
     return 200,value

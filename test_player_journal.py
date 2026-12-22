@@ -33,6 +33,34 @@ class JournalTests(unittest.TestCase):
         changed=self.call('/personal/profiles',dict(saved,note='second device'))
         self.assertNotEqual(changed['revision'],saved['revision'])
         with sqlite3.connect(server.DB) as c:self.assertEqual(c.execute('select count(*) from events').fetchone()[0],before)
+    def test_repeat_completion_history_legacy_clients_and_revision(self):
+        first=self.call('/personal/profiles',self.profile())
+        replay=self.call('/personal/profiles',dict(first,status='在玩',completedAt=None))
+        self.assertEqual(replay['pastCompletions'],[100])
+        second=self.call('/personal/profiles',dict(replay,status='通关',completedAt=200))
+        self.assertEqual(second['pastCompletions'],[100])
+        corrected=self.call('/personal/profiles',dict(second,completedAt=201))
+        self.assertEqual(corrected['pastCompletions'],[100]) # correction is not a round
+        legacy={k:v for k,v in corrected.items() if k!='pastCompletions'}
+        again=self.call('/personal/profiles',dict(legacy,status='在玩',completedAt=None))
+        self.assertEqual(again['pastCompletions'],[100,201])
+        with self.assertRaises(HTTPError) as err:self.call('/personal/profiles',corrected)
+        self.assertEqual(err.exception.code,409)
+        self.assertEqual(json.load(err.exception),again)
+        self.assertEqual(self.call('/personal/bundle')['profiles'],[again])
+
+    def test_invalid_or_excess_completion_history_retains_prior(self):
+        value=self.call('/personal/profiles',self.profile())
+        for invalid in ([None],[True],[0],[int(time.time())+3600],list(range(1,102)),'100'):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(HTTPError) as err:self.call('/personal/profiles',dict(value,pastCompletions=invalid))
+                self.assertEqual(err.exception.code,400)
+                self.assertEqual(self.call('/personal/profiles'),[value])
+        filled=self.call('/personal/profiles',dict(value,completedAt=101,pastCompletions=list(range(1,101))))
+        with self.assertRaises(HTTPError) as err:self.call('/personal/profiles',dict(filled,completedAt=None,status='在玩'))
+        self.assertEqual(err.exception.code,400)
+        self.assertEqual(self.call('/personal/profiles'),[filled])
+
     def test_achievement_visibility(self):
         uid='76561198000000991';appid='812346'
         server.link_steam(server.steam_login.records([dict(title='Fixture Journal',platform='Steam',appId=appid)],uid))

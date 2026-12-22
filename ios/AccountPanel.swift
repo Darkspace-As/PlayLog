@@ -57,6 +57,11 @@ struct AccountPanel:View {
         }
         web=true
     }
+    private var canReadPublic:Bool {base==nil && profile.hasPublicRefresh}
+    private func refreshAccount() {
+        if canReadPublic {lookup=profile.externalID}
+        else {openWeb()}
+    }
     @State private var lookup:String?
     @State private var publicAssociation:String?
     @State private var askPublicAssociation=false
@@ -146,15 +151,19 @@ struct AccountPanel:View {
     }
     private var actions:some View {
         Section {
-            if let date=profile.lastRead {LabeledContent("最近读取",value:date.formatted())}
+            if let date=profile.lastRead {LabeledContent("最近成功读取",value:date.formatted())}
+            if let date=profile.lastAttempt,profile.issue != nil {LabeledContent("最近尝试",value:date.formatted())}
             if let date=profile.lastImport {LabeledContent("最近入库",value:date.formatted())}
-            Button {
-                if profile.site == .gog,profile.hasPublicRefresh {lookup=profile.externalID}
-                else {openWeb()}
-            } label:{
-                Label(profile.site == .psn ? "读取公开奖杯与游戏" :
-                    (profile.site == .nintendo ? "登录 Nintendo 并读取购买记录" : (profile.site == .gog ? (profile.hasPublicRefresh ? "更新公开游戏与时长":"登录 GOG 读取购买库"):"打开网页并更新")),systemImage:"arrow.clockwise")
-            }.disabled((profile.page==nil && (!needsID || profile.site.publicPlayer(player)==nil)) || lookup != nil)
+            Button {refreshAccount()} label:{
+                Label(canReadPublic ? "更新公开游戏与时长":(profile.site == .psn ? "读取公开奖杯与游戏" :
+                    (profile.site == .nintendo ? "登录 Nintendo 并读取购买记录" : (profile.site == .gog ? "登录 GOG 读取购买库":"打开网页并更新"))),systemImage:"arrow.clockwise")
+            }.disabled((!canReadPublic && profile.page==nil && (!needsID || profile.site.publicPlayer(player)==nil)) || lookup != nil)
+            if canReadPublic && profile.site == .steam {
+                Button {openWeb()} label:{Label("登录 Steam 读取私人游戏库",systemImage:"person.crop.circle.badge.checkmark")}.disabled(lookup != nil)
+            }
+            if canReadPublic && profile.site == .gog {
+                Text("要补充私人购买库，请另建 GOG 登录账号，避免把未经确认的玩家数据合并到公开账号。").font(.caption).foregroundStyle(.secondary)
+            }
             if base==nil && profile.hasPublicRefresh {
                 Toggle("自动更新公开游戏",isOn:Binding(get:{profile.automatic ?? false},set:{ enabled in
                     var copy=profile;copy.automatic=enabled;accept(copy)
@@ -319,6 +328,8 @@ struct AccountPanel:View {
         return List {
             Section("读取覆盖范围") {
                 LabeledContent("已保存条目",value:total.formatted())
+                if let count=profile.count {LabeledContent("最近成功读取",value:count.formatted())}
+                if let date=profile.lastRead {LabeledContent("读取时间",value:date.formatted())}
                 LabeledContent("时长",value:"\(times) / \(total)")
                 LabeledContent(profile.site == .psn ? "奖杯":"成就",value:"\(achievements) / \(total)")
                 LabeledContent("平台封面地址",value:nativeArt.formatted())
@@ -378,10 +389,7 @@ struct AccountPanel:View {
                 if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
                 if let issue=profile.issue {Label(issue,systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)}
                 HStack {
-                    Button {
-                        if profile.site == .gog,profile.hasPublicRefresh {lookup=profile.externalID}
-                        else {openWeb()}
-                    } label:{Label(lookup != nil ? "更新中…":(profile.accessIssue == .signIn ? "重新登录":"更新"),systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}
+                    Button {refreshAccount()} label:{Label(lookup != nil ? "更新中…":(profile.issue != nil ? "重试":(canReadPublic ? "更新数据":(profile.accessIssue == .signIn ? "重新登录":"更新"))),systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}
                         .disabled(lookup != nil)
                         .buttonStyle(.borderedProminent).tint(profile.site.ink)
                     Button {manage=true} label:{Label("管理",systemImage:"slider.horizontal.3").frame(maxWidth:.infinity)}

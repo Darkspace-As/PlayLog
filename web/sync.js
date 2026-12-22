@@ -25,8 +25,15 @@ async function sync(){
   const expected=new Map(Object.values(state.data).filter(x=>!state.queue[x.id]&&x.rev>0).map(x=>[x.rev,x]))
   if(upgrading&&Object.values(state.queue).some(x=>x.rev>0)){pauseHistory(true,true);return}
   const same=(a,b)=>JSON.stringify(Object.keys(a).sort().map(k=>[k,a[k]]))===JSON.stringify(Object.keys(b).sort().map(k=>[k,b[k]]))
-  let cursor=upgrading?0:state.cursor,proof=upgrading?zeroProof():state.proof
+  const queue=state.queue,views=typeof conflictViews!=='undefined'?conflictViews:null
+  // The rendered archive overlays pending edits on confirmed records. Re-read
+  // verified history after reload when the server-side comparison is missing.
+  const needsComparison=views&&Object.entries(state.conflicts||{}).some(([id,code])=>{
+   const v=views.get(id);return code===409&&queue[id]&&(!v||v.scope!==verified||v.row!==queue[id])
+  })
+  let cursor=upgrading||needsComparison?0:state.cursor,proof=upgrading?zeroProof():state.proof
   let data=upgrading||cursor===0?{}:{...state.data},dirty=upgrading||cursor===0
+  const observedRows=new Map()
   while(true){
    const r=await archiveFetch('/events?after='+cursor,{headers:{...headers,'X-PlayLog-Archive':verified,...proofHeaders(proof)}},signal)
    if(!current())return
@@ -41,6 +48,7 @@ async function sync(){
      if(!same(expected.get(x.rev),x)){pauseHistory(true);return}
      expected.delete(x.rev)
     }
+    if(queue[x.id])observedRows.set(x.id,x)
     if(!data[x.id]||data[x.id].rev<=x.rev)data[x.id]=x
     cursor=x.rev;dirty=true
    }
@@ -51,6 +59,13 @@ async function sync(){
   }
   if(upgrading&&(expected.size||cursor<state.cursor)){pauseHistory(true);return}
   commitState({...state,data:{...data,...state.queue},cursor,proof})
+  if(views){
+   for(const [id,view] of views)if(!state.queue[id]||view.scope!==verified||view.row!==state.queue[id])views.delete(id)
+   for(const [id,remote] of observedRows)if(state.conflicts?.[id]===409&&state.queue[id]&&remote.rev>state.queue[id].rev)views.set(id,{scope:verified,row:state.queue[id],remote})
+   if(needsComparison)for(const [id,code] of Object.entries(state.conflicts||{})){
+    if(code===409&&state.queue[id]&&!views.has(id))views.set(id,{scope:verified,row:state.queue[id],remote:null})
+   }
+  }
   archiveMismatch=false;historyMismatch=false;legacyUnverified=false
   Object.assign(headers,protectedHeaders(credential,{'Content-Type':'application/json'}))
   for(const x of Object.values(state.queue)){
@@ -59,12 +74,9 @@ async function sync(){
    if(!current())return
    if(await failedGuard(r))return
    if(r.status===409||r.status===400){
-    if(r.status===409&&typeof conflictViews!=='undefined'&&typeof r.json==='function'){
-     let remote
-     try{remote=await r.json()}catch{}
-     if(!current())return
-     if(checkedServerEvent(remote)&&remote.id===x.id)conflictViews.set(x.id,{scope:activeArchive,row:x,remote})
-    }
+    // A 409 body is not a verified history event. Use only a row from the
+    // protected GET above; if absent, next sync replays verified history.
+    if(r.status===409&&views&&observedRows.get(x.id)?.rev>x.rev)views.set(x.id,{scope:verified,row:x,remote:observedRows.get(x.id)})
     if(state.queue[x.id]!==x)continue
     dirty=true
     commitState({...state,conflicts:{...state.conflicts,[x.id]:r.status}});continue}
@@ -111,7 +123,7 @@ async function sync(){
    if(await failedGuard(response))return
    if(response.ok&&current()){
     const value=await response.json()
-    const valid=Array.isArray(value)&&value.every(p=>objectMap(p)&&objectMap(p.identity)&&Array.isArray(p.collections)&&Array.isArray(p.challenges)&&p.challenges.every(objectMap))
+    const valid=Array.isArray(value)&&value.every(p=>objectMap(p)&&objectMap(p.identity)&&Array.isArray(p.collections)&&Array.isArray(p.challenges)&&p.challenges.every(objectMap)&&validPastCompletions(p))
     if(!valid)personalRefreshOK=false
     if(current()&&!personalSaving&&personalRevision===revision&&valid&&JSON.stringify(value)!==JSON.stringify(state.personalProfiles)){commitState({...state,personalProfiles:value});dirty=true}
    }else personalRefreshOK=false

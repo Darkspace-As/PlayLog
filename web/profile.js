@@ -24,7 +24,7 @@ function profilePage(games,list){
  (activeArchive&&hasLocalArchive()?'<div class="prefBlock"><h2>本机档案</h2><p>'+localArchiveRows().length+' 条本机条目</p><button id="copyLocal">合并本机档案</button>'+(archiveNote?'<p>'+esc(archiveNote)+'</p>':'')+'</div>':'')+
  (activeArchive&&localArchiveReadFailure?'<div class="prefBlock"><h2>本机档案需要恢复</h2><p>当前云端缓存仍可使用；无法读取的本机原始文件未修改。</p><button id="recoverLocalArchive">查看恢复选项</button></div>':'')+corruptBackupsMarkup()+
  (localStorage.playlogRecovery?'<div class="prefBlock"><h2>旧版档案备份</h2><p>旧版同步归属无法确认，已保留原始缓存与待同步数据。</p><button id="recoverArchive">导出旧版档案</button></div>':'')+
- (Object.keys(state.conflicts||{}).length?'<div class="prefBlock"><h2>待处理同步记录</h2>'+Object.entries(state.conflicts).map(([id,code])=>'<div class="row"><div>'+esc(state.queue[id]?.title||'记录')+'<small>'+ (code===409?'其他设备已修改':'记录格式需要修正')+'</small>'+(typeof comparePending==='function'?comparePending(id,code):'')+'</div>'+(code===409&&!state.queue[id]?.deleted?'<button data-copy-pending="'+esc(id)+'">另存副本</button>':'')+'<button data-discard-pending="'+esc(id)+'">放弃修改</button></div>').join('')+'</div>':'')+'<button class="row" data-profile-pane="backup">备份与导出 ›</button>'
+ '<div id="pendingComparisons">'+pendingComparisonsMarkup()+'</div>'+'<button class="row" data-profile-pane="backup">备份与导出 ›</button>'
  const platforms=[...new Set(list.map(x=>x.platform))].sort()
  const entry=(pane,label,caption)=>'<button data-profile-pane="'+pane+'"><div><strong>'+label+'</strong><small>'+caption+'</small></div><span aria-hidden="true">›</span></button>'
  return '<h1>我的</h1><div class="hero profileHero"><small>PlayLog 实际记录</small><b>'+fmt(total(list))+'</b><div class="profileCounts"><span><strong>'+games.size+'</strong><small>游戏</small></span><span><strong>'+list.length+'</strong><small>游玩记录</small></span><span><strong>'+platforms.length+'</strong><small>记录平台</small></span></div></div>'+profileSyncCard()+
@@ -47,7 +47,20 @@ function profileSyncContent(){
 function profileSyncCard(){
  return '<div class="prefBlock profileSyncCard"><div id="profileSyncSummary" role="status" aria-live="polite">'+profileSyncContent()+'</div><div class="actionRow">'+(archiveCredential()?'<button class="primary" id="syncNow">立即同步</button>':'')+(profilePane==='sync'?'<button data-profile-pane="advanced">维护与恢复 ›</button>':'<button data-profile-pane="sync">'+(archiveCredential()?'连接设置':'连接服务器')+' ›</button>')+'</div></div>'
 }
-function paintProfileSync(){const host=$('#profileSyncSummary');if(host){const value=profileSyncContent();if(host.innerHTML!==value)host.innerHTML=value}const button=$('#syncNow');if(button)button.disabled=busy||archiveImporting||groupSaving}
+function pendingComparisonsMarkup(){return Object.keys(state.conflicts||{}).length?'<div class="prefBlock"><h2>待处理同步记录</h2>'+Object.entries(state.conflicts).filter(([id])=>state.queue[id]).map(([id,code])=>'<div class="row"><div>'+esc(state.queue[id]?.title||'记录')+'<small>'+ (code===409?'其他设备已修改':'记录格式需要修正')+'</small>'+(typeof comparePending==='function'?comparePending(id,code):'')+'</div>'+(code===409&&!state.queue[id]?.deleted?'<button data-copy-pending="'+esc(id)+'">另存副本</button>':'')+'<button data-discard-pending="'+esc(id)+'">放弃修改</button></div>').join('')+'</div>':''}
+function paintProfileSync(){const host=$('#profileSyncSummary');if(host){const value=profileSyncContent();if(host.innerHTML!==value)host.innerHTML=value}const button=$('#syncNow');if(button)button.disabled=busy||archiveImporting||groupSaving
+ const pending=$('#pendingComparisons')
+ if(pending){
+  const value=pendingComparisonsMarkup()
+  // Keep any open comparison panel when a sync updates this section.
+  if(pending.dataset.markup!==value){
+   const opened=[...(pending.querySelectorAll?.('details')||[])].map(d=>d.open)
+   pending.innerHTML=value;pending.dataset.markup=value
+   ;[...(pending.querySelectorAll?.('details')||[])].forEach((d,i)=>{d.open=opened[i]===true})
+  }
+  for(const action of pending.querySelectorAll?.('button')||[])action.disabled=busy||!canWriteArchive()
+ }
+}
 function pauseProfileViews(){
  if(tab!==3)return
  for(const id of ['#steamLinks','#librarySources','#deviceAccess','#milestoneContent']){

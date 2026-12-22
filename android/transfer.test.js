@@ -127,3 +127,18 @@ assert.equal(run('MobileTransfer.plan(gogPacket,blankArchive()).next.mobileAccou
 assert.throws(()=>run('MobileTransfer.plan({...gogPacket,accounts:[{...gogPacket.accounts[0],publicPlayerID:"invalid"}]},blankArchive())'))
 assert.equal(run('MobileTransfer.plan({...gogPacket,accounts:[{...gogPacket.accounts[0],publicPlayerID:"919"}]},MobileTransfer.plan(gogPacket,blankArchive()).next).next.mobileAccounts[0].publicPlayerID'),'918')
 console.log('GOG public identity round-trip and conflict guard passed')
+
+
+// Personal completion history is portable and differing unpaired profiles
+// remain untouched with a conflict count (including old-client snapshots).
+context.roundsPacket=run(`({...p,rows:[],accounts:[],personal:{...p.personal,profiles:[{
+ identity:{platform:'steam',kind:'id',value:'730'},revision:'',status:'在玩',
+ favorite:false,rating:null,collections:[],note:'',completedAt:null,challenges:[],pastCompletions:[100,200]
+}]}})`)
+const roundsState=run('MobileTransfer.plan(roundsPacket,blankArchive()).next')
+assert.deepEqual(Array.from(roundsState.personalProfiles[0].pastCompletions),[100,200])
+context.roundsState=roundsState
+const retained=run('MobileTransfer.plan({...roundsPacket,personal:{...roundsPacket.personal,profiles:[{...roundsPacket.personal.profiles[0],pastCompletions:[100]}]}},roundsState)')
+assert.deepEqual(Array.from(retained.next.personalProfiles[0].pastCompletions),[100,200])
+assert.match(retained.summary,/冲突 1/)
+console.log('Android completion history preserved with divergent profile conflict')

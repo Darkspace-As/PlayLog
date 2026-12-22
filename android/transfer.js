@@ -87,8 +87,17 @@ const MobileTransfer = (() => {
    data[r.id]=r;added++
   }
   const profiles=[...(current.personalProfiles||[])],old=current.personalShelves||{items:[],revision:0},shelves=[...old.items]
-  const keys=new Set(profiles.map(x=>personalKey(x.identity)))
-  for(const v of p.personal.profiles)if(!keys.has(personalKey(v.identity)))profiles.push({...v,revision:crypto.randomUUID().replaceAll('-','')})
+  const byKey=new Map(profiles.map(x=>[personalKey(x.identity),x]))
+  for(const v of p.personal.profiles){
+   const existing=byKey.get(personalKey(v.identity))
+   if(!existing)profiles.push({...v,revision:crypto.randomUUID().replaceAll('-','')})
+   else {
+    // Never silently erase a previous round when a peer (including an older
+    // client) sends a different personal profile.
+    const canonical=checkedBundle({format:'playlog-personal',version:1,profiles:[existing],shelves:[]}).profiles[0]
+    if(JSON.stringify(canonical)!==JSON.stringify(v))conflicts++
+   }
+  }
   for(const v of p.personal.shelves)if(!shelves.some(s=>s.id===v.id||normalizedGameValue(s.name)===normalizedGameValue(v.name)))shelves.push(v)
   requireValid(accounts.length<=200&&Object.keys(data).length<=100000&&profiles.length<=10000&&shelves.length<=50)
   const next={...current,data,mobileAccounts:accounts,personalProfiles:profiles,personalShelves:{items:shelves,revision:old.revision+Number(shelves.length!==old.items.length)}}

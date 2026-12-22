@@ -94,9 +94,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
 
     @MainActor private func resolvePending(_ row:Session,copy:Bool) async {
-        guard connected,!busy else { return }
+        guard connected,!busy,!archiveChanged,!historyChanged,pendingRows.contains(row),
+              !copy || (pendingProblems[row.id]=="其他设备已修改" && row.deleted != true && row.kind==nil) else { return }
         do {
             pendingRows = try PendingJournal.update(scope) { queue in
+                guard queue.contains(row) else {throw SyncProblem.conflict}
                 queue.removeAll { $0.id == row.id }
                 if copy {
                     var replacement = row
@@ -111,7 +113,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
 
     private var queueView: some View {
-        PendingWrites(rows:pendingRows,problems:pendingProblems,busy:busy,message:message,
+        PendingWrites(rows:pendingRows,confirmed:confirmedRows,problems:pendingProblems,busy:busy || archiveChanged || historyChanged,message:message,
                       retry:{ await refresh() },resolve:{ row,copy in await resolvePending(row,copy:copy) },
                       edit:{ editing = $0 })
     }
@@ -156,10 +158,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
 
     private func checkLocalArchive() {
-        let bundle=PlayerJournalModel.localBundle()
-        localPersonalCount=bundle.profiles.count+bundle.shelves.count
-        do { localArchiveCount = try localArchiveRows().count }
-        catch { localMergeNote = "本机档案暂时无法读取，原文件未改动。" }
+        do {
+            let bundle=try PlayerJournalModel.checkedLocalBundle()
+            localPersonalCount=bundle.profiles.count+bundle.shelves.count
+            localArchiveCount=try localArchiveRows().count
+        } catch { localMergeNote = "本机档案暂时无法读取，原文件未改动。" }
     }
 
     @MainActor private func mergeLocalArchive() async {
@@ -170,7 +173,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         defer { mergingLocal = false }
         do {
             let snapshot = try localArchiveRows()
-            let bundle=PlayerJournalModel.localBundle()
+            let bundle=try PlayerJournalModel.checkedLocalBundle()
             guard !snapshot.isEmpty || bundle.hasData else { localMergeNote = "没有需要合并的本机记录。";return }
             var info = URLRequest(url:base.appending(path:"archive/info"),timeoutInterval:20)
             info.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
