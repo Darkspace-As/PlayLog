@@ -39,6 +39,7 @@ def fetch(endpoint,query,ttl=300):
         'featured':STORE+'/api/featuredcategories',
         'search':STORE+'/api/storesearch/',
         'detail':STORE+'/api/appdetails',
+        'deck':STORE+'/saleaction/ajaxgetdeckappcompatibilityreport',
         'players':API+'/ISteamUserStats/GetNumberOfCurrentPlayers/v1/',
         'reviews':API+'/IUserReviewsService/GetAppReviews/v1/',
         'news':API+'/ISteamNews/GetNewsForApp/v2/'
@@ -111,12 +112,19 @@ def strings(rows,key):
 def https(value):
     return value[:2000] if isinstance(value,str) and value.startswith('https://') and len(value)<=2000 else ''
 
-def item(raw):
+def item(raw, *, include_dlc=False):
     if not isinstance(raw,dict): return None
     try: ident=appid(raw.get('steam_appid',raw.get('id')))
     except ValueError: return None
     name=clean(raw.get('name'),300)
-    if not name or ('type' in raw and raw['type'] not in ('game','app',0)): return None
+    kinds=('game','app',0,'dlc') if include_dlc else ('game','app',0)
+    if not name or ('type' in raw and (type(raw['type']) not in (str,int) or raw['type'] not in kinds)): return None
+    product_type=raw['type'] if isinstance(raw.get('type'),str) else None
+    parent=None
+    if product_type=='dlc' and isinstance(raw.get('fullgame'),dict):
+        try: parent=appid(raw['fullgame'].get('appid'))
+        except ValueError: pass
+        if parent==ident:parent=None
     price=raw.get('price_overview') or raw.get('price') or raw
     if not isinstance(price,dict): price={}
     amount=price.get('final',price.get('final_price'))
@@ -144,7 +152,7 @@ def item(raw):
         ({2},'单人'),({1,9,20,36,37,38,39,47,48,49},'多人'),
         ({36,38,20},'在线多人'),({9,38,39,48},'合作'),
         ({24,37,39},'本地分屏'),({44},'远程同乐'),({23},'Steam 云存档'),
-        ({28},'完整控制器支持'),({18},'部分控制器支持'),({30},'创意工坊')] if ids & group]
+        ({27},'跨平台多人'),({28},'完整控制器支持'),({18},'部分控制器支持'),({30},'创意工坊')] if ids & group]
     meta=raw.get('metacritic')
     score=meta.get('score') if isinstance(meta,dict) else None
     achievements=raw.get('achievements')
@@ -163,7 +171,7 @@ def item(raw):
                 if data.get(field): requirements.append([title+' · '+kind,clean(data[field],4000)])
     shots=raw.get('screenshots')
     shots=[https(row.get('path_full')) for row in shots[:10] if isinstance(row,dict)] if isinstance(shots,list) else []
-    return dict(id=ident,name=name,image=https(raw.get('header_image')) or https(raw.get('large_capsule_image')) or f'https://cdn.cloudflare.steamstatic.com/steam/apps/{ident}/header.jpg',
+    return dict(id=ident,name=name,product_type=product_type,parent_app_id=parent,image=https(raw.get('header_image')) or https(raw.get('large_capsule_image')) or f'https://cdn.cloudflare.steamstatic.com/steam/apps/{ident}/header.jpg',
                 amount=amount,currency=currency,initial=initial,price=label,original=clean(price.get('initial_formatted'),40) if initial else None,discount=discount,free=free,
                 description=clean(raw.get('short_description')),release=release,developers=names('developers'),publishers=names('publishers'),
                 genres=genres,features=features,capabilities=capability,coming_soon=coming,
@@ -193,10 +201,23 @@ def details(ident,shop):
     response=fetch('detail',dict(appids=ident,cc=region(shop),l='schinese'),300)
     raw=response.get(str(ident))
     if not isinstance(raw,dict) or raw.get('success') is not True: raise Unavailable()
-    result=item(raw.get('data'))
+    result=item(raw.get('data'),include_dlc=True)
     if not result or result['id']!=ident: raise Unavailable()
     result['checked']=response.get('_playlog_received')
     return result
+
+def deck(ident,shop):
+    # Public storefront report, not a partner API. Fail closed on changes.
+    ident=appid(ident)
+    result=fetch('deck',dict(nAppID=ident,cc=region(shop),l='schinese'),3600)
+    raw=result.get('results')
+    if result.get('success')!=1 or not isinstance(raw,dict):raise Unavailable()
+    try: actual=appid(raw.get('appid'))
+    except ValueError:raise Unavailable() from None
+    if actual!=ident:raise Unavailable()
+    category=raw.get('resolved_category')
+    if type(category) is not int or category not in (0,1,2,3):raise Unavailable()
+    return {'id':ident,'category':category,'checked':result.get('_playlog_received')}
 
 def players(ident):
     result=fetch('players',dict(appid=appid(ident)),90)

@@ -76,6 +76,7 @@ struct PlayReport: View {
     @EnvironmentObject private var versionGroups: GameGroupsModel
     let rows: [Session]
     var identityRows: [Session] = []
+    var fixedWeek=false
     @State private var range = 7
     @State private var focus: Date?
     @State private var platform = ""
@@ -139,9 +140,11 @@ struct PlayReport: View {
         }
         List {
             Section {
-                Picker("统计范围",selection:$range) {
-                    ForEach([7,30,90],id:\.self) { Text("近\($0)天").tag($0) }
-                }.pickerStyle(.segmented).onChange(of:range) { _,_ in focus = nil }
+                if !fixedWeek {
+                    Picker("统计范围",selection:$range) {
+                        ForEach([7,30,90],id:\.self) { Text("近\($0)天").tag($0) }
+                    }.pickerStyle(.segmented).onChange(of:range) { _,_ in focus = nil }
+                }
                 Picker("平台",selection:$platform) {
                     Text("全部平台").tag("")
                     ForEach(Set(rows.map(\.platform)).sorted(),id:\.self) { Text($0).tag($0) }
@@ -182,7 +185,7 @@ struct PlayReport: View {
                     }
                 }
             }
-        }.navigationTitle("游玩统计").toolbar(.hidden,for:.tabBar)
+        }.navigationTitle(fixedWeek ? "我的七天":"游玩统计").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 }
 
@@ -246,17 +249,17 @@ struct AnnualPlayReport: View {
                             NavigationLink {
                                 List(items) {row in
                                     LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
-                                }.navigationTitle(identity.title(items))
+                                }.navigationTitle(identity.title(items)).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
                             } label:{LabeledContent(identity.title(items),value:duration(items))}
                         }
-                    }.navigationTitle("年度游戏排行")
+                    }.navigationTitle("年度游戏排行").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
                 } label:{Label("年度游戏排行 · \(ranking.count) 款",systemImage:"chart.bar.xaxis")}
                 NavigationLink {
                     ScrollView {
                         LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:4),count:14),spacing:4) {
                             ForEach(days) {d in RoundedRectangle(cornerRadius:3).fill(accent.opacity(d.seconds==0 ? 0.07:min(1,0.15+Double(d.seconds)/14400))).frame(height:20).accessibilityLabel(d.id.formatted(date:.abbreviated,time:.omitted)+"，"+shortTime(d.seconds))}
                         }.padding()
-                    }.navigationTitle("年度活动日历")
+                    }.navigationTitle("年度活动日历").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
                 } label:{Label("活动日历",systemImage:"calendar")}
             }
         }.navigationTitle("年度游戏报告").toolbar(.hidden,for:.tabBar)

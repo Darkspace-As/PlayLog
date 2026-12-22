@@ -445,7 +445,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 WeeklySummary(rows:visible,message:message)
                     .padding(.horizontal,16).padding(.vertical,8)
                     .frame(maxWidth:.infinity,alignment:.leading)
-                    .background(layout.heroSurface(palette),in:.rect(cornerRadius:18))
+                    .background(layout.heroSurface(palette),in:Rectangle())
                     .listRowInsets(EdgeInsets(top:4,leading:16,bottom:8,trailing:16))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
         case .resume:
@@ -630,11 +630,16 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     NavigationLink { syncSettings } label: { Label("同步与备份",systemImage:"arrow.triangle.2.circlepath.icloud") }
                         .accessibilityIdentifier("profile.sync")
                     if let toolScope {
+                        // Native first-party report needs no miniapp installation
+                        // or authorization. Imported tools retain their permission flow.
+                        NavigationLink {
+                            PlayReport(rows:visible,identityRows:rows.filter{$0.deleted != true},fixedWeek:true)
+                        } label:{Label("我的七天",systemImage:"chart.bar.xaxis")}
+                            .accessibilityIdentifier("profile.week")
                         NavigationLink {
                             ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:false).id(toolScope)
                         } label: {
-                            LabeledContent { Text("我的七天").font(.subheadline) }
-                                label: { Label("小程序",systemImage:"square.grid.2x2") }
+                            Label("小程序",systemImage:"square.grid.2x2")
                         }.accessibilityIdentifier("profile.tools")
                     } else { Text("小程序已暂停，请先确认档案连接。") }
                     NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }

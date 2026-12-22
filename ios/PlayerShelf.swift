@@ -53,8 +53,10 @@ extension Candidate {
 
 struct PlayerStats {
     let minutes:Int?,earned:Int?,perfect:Int,top:[Candidate]
+    let count:Int,timeKnown:Int,achievementsKnown:Int
     init(_ games:[Candidate],site:LibrarySite? = nil) {
         let times=games.compactMap(\.minutes),scores=games.compactMap(\.earned)
+        count=games.count;timeKnown=times.count;achievementsKnown=scores.count
         minutes=times.isEmpty ? nil:times.reduce(0,+)
         earned=scores.isEmpty ? nil:scores.reduce(0,+)
         perfect=games.filter{($0.total ?? 0)>0 && $0.total==$0.earned}.count
@@ -100,9 +102,13 @@ struct PlayerBanner:View {
                 if compact { Image(systemName:"chevron.right").font(.caption.bold()) }
             }
             HStack(spacing:10) {
-                stat(profile.library.isEmpty && profile.lastRead == nil ? "—" : profile.library.count.formatted(),"已读游戏")
-                stat(stats.minutes.map{(Double($0)/60).formatted(.number.precision(.fractionLength(0...1)))} ?? "—","累计小时")
-                stat(stats.earned.map{String($0)} ?? "—",profile.site == .psn ? "已获奖杯":"已获成就")
+                stat(profile.library.isEmpty && profile.lastRead == nil ? "—" : profile.library.count.formatted(),profile.site == .epic ? "已读商品":"已读游戏")
+                stat(stats.minutes.map{(Double($0)/60).formatted(.number.precision(.fractionLength(0...1)))} ?? "—",stats.timeKnown < stats.count ? "已知小时":"累计小时")
+                stat(stats.earned.map{String($0)} ?? "—",profile.site == .psn ? "已知奖杯":"已知成就")
+            }
+            if stats.count>0 && (stats.timeKnown<stats.count || stats.achievementsKnown<stats.count) {
+                Text("时长覆盖 \(stats.timeKnown)/\(stats.count) · 成就覆盖 \(stats.achievementsKnown)/\(stats.count)")
+                    .font(.caption2).opacity(0.84).fixedSize(horizontal:false,vertical:true)
             }
             if !stats.top.isEmpty {
                 HStack(spacing:5) {

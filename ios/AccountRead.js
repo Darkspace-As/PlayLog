@@ -22,14 +22,16 @@ const add = (title,id,image) => {
      Switch:['nintendo.com','nintendo.net','nintendo.co.jp']}[platform]
    if(url.protocol==='https:' && !url.port && !url.username && !url.password && trusted.some(domain=>host.endsWith('.'+domain))){
     url.search='';url.hash=''
-    if(platform==='GOG'&&!/\.(?:png|jpe?g|webp|avif)$/i.test(url.pathname))url.pathname+='.jpg'
     if(url.href.length<=2000){cover=url.href;break}
    }
   }catch{}
  }
  const old=games.get(appId)
  if(old&&old.title!==title.trim())throw Error('conflicting identity')
- games.set(appId,{title:title.trim(),appId,cover:cover||old?.cover||''})
+ // Epic history is newest first. Repeated purchases/claims must not erase
+ // already observed product classification/link or replace a newer good image.
+ if(platform==='Epic'&&old)games.set(appId,{...old,cover:old.cover||cover})
+ else games.set(appId,{title:title.trim(),appId,cover:cover||old?.cover||''})
  progress.count=games.size
  if(games.size>10000)throw Error('limit')
 }
@@ -234,14 +236,14 @@ if(consolePage){
     const images=Array.isArray(item.keyImages)?item.keyImages:[]
     const preferred=['DieselGameBoxTall','OfferImageTall','DieselGameBox','OfferImageWide','Thumbnail']
     const art=preferred.map(type=>images.find(i=>i?.type===type)?.url)
-    add(item.description||item.title,item.catalogItemId||item.offerId,[...art,item.imageUrl,item.image])
+    add(item.description||item.title,item.catalogItemId||item.offerId,[...art,item.imageUrl,item.image,...images.map(i=>i?.url)])
     // Only classify explicit product-type fields. A title is not evidence that
     // an order was for a base game, extension or consumable.
     const rawKind=String(item.productType||item.offerType||'').toLowerCase().replace(/[^a-z]/g,'')
     const kind=['game','basegame'].includes(rawKind)?'game':
       ['dlc','addon','expansion'].includes(rawKind)?'dlc':
       ['currency','consumable','subscription','inapp'].includes(rawKind)?'other':undefined
-    if(kind)games.get(String(item.catalogItemId||item.offerId)).productKind=kind
+    if(kind){const entry=games.get(String(item.catalogItemId||item.offerId));if(!entry.productKind)entry.productKind=kind}
     // Only provider-returned product URL/slug, never infer an Epic store page
     // from a Steam title or an opaque order id.
     const entry=games.get(String(item.catalogItemId||item.offerId))
@@ -253,7 +255,7 @@ if(consolePage){
       const url=new URL(raw)
       if(url.origin==='https://store.epicgames.com'&&!url.username&&!url.password&&
         /^\/(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?p\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)){
-       entry.epicStoreURL=url.origin+url.pathname
+       if(!entry.epicStoreURL)entry.epicStoreURL=url.origin+url.pathname
       }
      }catch{}
     }

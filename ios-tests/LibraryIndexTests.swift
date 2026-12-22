@@ -42,6 +42,24 @@ final class LibraryIndexTests: XCTestCase {
         XCTAssertNil(draft.cover)
     }
 
+    func testPublicChoiceDoesNotClaimOwnershipOrCopyAnotherAccount() throws {
+        let choice=try XCTUnwrap(RecordingChoice.publicSteam(id:620,title:"Portal 2",cover:"https://cdn.cloudflare.steamstatic.com/steam/apps/620/header.jpg"))
+        var draft=Session(id:"session",title:"old",platform:"Epic",device:"phone",start:10,end:20,rev:7,
+                          note:"keep",account:"other",appId:"epic-id")
+        choice.apply(to:&draft)
+        XCTAssertEqual(draft.platform,"Steam")
+        XCTAssertEqual(draft.appId,"620")
+        XCTAssertNil(draft.account)
+        XCTAssertNil(draft.kind)
+        XCTAssertNil(draft.minutes)
+        XCTAssertEqual(draft.note,"keep")
+        XCTAssertEqual(draft.id,"session")
+        XCTAssertEqual(draft.rev,7)
+        XCTAssertEqual(draft.end,20)
+        XCTAssertNil(RecordingChoice.publicSteam(id:0,title:"Bad",cover:nil))
+        XCTAssertNil(RecordingChoice.publicSteam(id:620,title:" ",cover:nil))
+    }
+
     func testVersionSearchAndMergePreserveHiddenMembers() throws {
         let group = GameGroup(id:"old",title:"合并名称",members:[
             GroupMember(platform:"steam",appId:"1"), GroupMember(platform:"epic",appId:"missing")

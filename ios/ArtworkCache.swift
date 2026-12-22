@@ -105,22 +105,32 @@ enum GameImages {
             guard let url,url.scheme=="https",url.user==nil,url.password==nil,!list.contains(url) else {return}
             list.append(url)
         }
-        let supplied=URL(string:address)
         let derived=steamID(address)
+        // A stale cover for a different Steam product must not outrank the
+        // explicit AppID. Non-Steam metadata may intentionally use a matched
+        // Steam image; only reject when both identities are explicitly known.
+        let supplied=(steam != nil && derived != nil && steam != derived) ? nil:URL(string:address)
         if let id=steam ?? derived,id>0,id<=Int(UInt32.max) {
             let base="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/\(id)/"
             let legacy="https://cdn.akamai.steamstatic.com/steam/apps/\(id)/"
             let preferred=shape == .hero ? "library_hero.jpg" : shape == .poster ? "library_600x900.jpg" : "header.jpg"
             if supplied?.host=="cdn.cloudflare.steamstatic.com" {add(URL(string:base+preferred))}
             if derived==nil || address.contains(preferred) || (shape == .wide && !address.contains("600x900") && !address.contains("library_hero")) {add(supplied)}
+            // Modern Steam artwork often has a versioned hash directory.
+            // A sibling asset may be available there even if the bare URL 404s.
+            if let supplied,derived==id,supplied.query==nil,
+               supplied.pathComponents.contains("apps"),
+               ["header.jpg","library_600x900.jpg","library_hero.jpg","capsule_184x69.jpg","capsule_616x353.jpg"].contains(supplied.lastPathComponent) {
+                add(supplied.deletingLastPathComponent().appendingPathComponent(preferred))
+            }
             add(URL(string:base+preferred))
             add(URL(string:legacy+preferred))
             add(supplied)
             add(URL(string:base+"header.jpg"))
             add(URL(string:legacy+"header.jpg"))
         } else {
-            if let url=supplied,url.host?.hasSuffix(".gog-statics.com")==true,url.pathExtension.isEmpty {add(url.appendingPathExtension("jpg"))}
             add(supplied)
+            if let url=supplied,url.host?.hasSuffix(".gog-statics.com")==true,url.pathExtension.isEmpty {add(url.appendingPathExtension("jpg"))}
         }
         add(extra)
         return list
@@ -160,7 +170,7 @@ struct PublicArtwork<Placeholder:View>: View {
         Group {
             if let loaded,choices.contains(loaded.0) {rendered(loaded.1)}
             else if let ready=choices.lazy.compactMap({ ArtworkPool.shared.cached($0) }).first {rendered(ready)}
-            else if let first=choices.first,!PublicArtworkSession.allows(first) {
+            else if let first=choices.first,!choices.contains(where:PublicArtworkSession.allows) {
                 AsyncImage(url:first) { phase in
                     if let image=phase.image {image.resizable().aspectRatio(contentMode:fit ? .fit:.fill)}
                     else {placeholder()}
@@ -169,6 +179,7 @@ struct PublicArtwork<Placeholder:View>: View {
             } else {placeholder()}
         }.task(id:ArtworkRequest(paths:choices,retry:retry)) {
             if loaded?.0 == choices.first, loaded != nil { return }
+            if retry == .distantPast, let loaded,choices.contains(loaded.0) {return}
             if let loaded, !choices.contains(loaded.0) { self.loaded = nil }
             for candidate in choices where PublicArtworkSession.allows(candidate) {
                 guard !Task.isCancelled else {return}

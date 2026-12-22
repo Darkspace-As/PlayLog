@@ -39,6 +39,23 @@ class StoreGatewayTests(unittest.TestCase):
             self.assertEqual(store.players(12)['players'],0)
             self.assertEqual(upstream.call_count,2)
         self.assertFalse(store.inflight)
+    def test_dlc_detail_preserves_parent_and_excludes_from_browse(self):
+        raw={'steam_appid':123,'name':'Expansion','type':'dlc','fullgame':{'appid':'456'},'categories':[{'id':27,'description':'Cross-Platform Multiplayer'}]}
+        self.assertIsNone(store.item(raw))
+        detail=store.item(raw,include_dlc=True)
+        self.assertEqual((detail['product_type'],detail['parent_app_id']),('dlc',456))
+        with patch.object(store,'fetch',return_value={'123':{'success':True,'data':raw},'_playlog_received':100}):
+            self.assertEqual(store.details(123,'cn')['parent_app_id'],456)
+        with patch.object(store,'fetch',return_value={'124':{'success':True,'data':raw}}):
+            with self.assertRaises(store.Unavailable):store.details(124,'cn')
+
+    def test_deck_requires_exact_product_and_valid_enum(self):
+        with patch.object(store,'fetch',return_value={'success':1,'results':{'appid':'123','resolved_category':3},'_playlog_received':100}):
+            self.assertEqual(store.deck(123,'cn'),{'id':123,'category':3,'checked':100})
+        for payload in ({'appid':124,'resolved_category':3},{'appid':123,'resolved_category':99},{'appid':123,'resolved_category':True},{}):
+            with patch.object(store,'fetch',return_value={'success':1,'results':payload}):
+                with self.assertRaises(store.Unavailable):store.deck(123,'cn')
+
     def test_transport_failure_retriable(self):
         with patch.object(store.opener,'open',side_effect=OSError('offline')):
             with self.assertRaises(store.Unavailable):store.players(12)

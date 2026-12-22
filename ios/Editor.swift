@@ -75,24 +75,20 @@ struct EntryEditor: View {
         NavigationStack {
             Form {
                 Section("游戏") {
-                    if !library.isEmpty {
-                        NavigationLink {
-                            RecordingPicker(rows:library) { choice in
-                                choice.apply(to:&entry)
-                                manual = false
-                            }
-                        } label: {
-                            if entry.title.isEmpty {
-                                Label("从游戏库选择或搜索",systemImage:"magnifyingglass")
-                                    .foregroundStyle(Color.accentColor)
-                            } else {
-                                RecordingLabel(row:entry)
-                            }
-                        }.accessibilityIdentifier("record.library")
-                        DisclosureGroup("手动输入",isExpanded:$manual) { manualFields }
-                    } else {
-                        manualFields
-                    }
+                    NavigationLink {
+                        RecordingPicker(rows:library) { choice in
+                            choice.apply(to:&entry)
+                            manual = false
+                        }
+                    } label: {
+                        if entry.title.isEmpty {
+                            Label("从游戏库选择或搜索",systemImage:"magnifyingglass")
+                                .foregroundStyle(Color.accentColor)
+                        } else {
+                            RecordingLabel(row:entry)
+                        }
+                    }.accessibilityIdentifier("record.library")
+                    DisclosureGroup("手动输入",isExpanded:$manual) { manualFields }.accessibilityIdentifier("record.manual")
                     Picker("进度",selection:text(\.status)) {
                         Text("未设置").tag("")
                         ForEach(["在玩","通关","搁置","未玩"],id:\.self) { Text($0).tag($0) }
@@ -172,42 +168,127 @@ private struct RecordingLabel: View {
 
 private struct RecordingPicker: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("steamRegion") private var region="cn"
     let rows: [Session]
     let select: (RecordingChoice) -> Void
     @State private var catalog: [RecordingChoice]?
     @State private var search = ""
+    @State private var online = false
+    @State private var hits=[StoreSearch.Hit]()
+    @State private var pages=PageWindow<Int>()
+    @State private var ticket=UUID()
+    @State private var activeScope:String?
+    @State private var loading=false
+    @State private var issue=""
+    @State private var retryMore=false
+
+    private var query:String {search.trimmingCharacters(in:.whitespacesAndNewlines)}
+    private var scope:String {"\(online)|\(region)|\(query)"}
+
+    @MainActor private func fetch(more:Bool=false) async {
+        guard online,!query.isEmpty else {
+            ticket=UUID();activeScope=nil;hits=[];pages=PageWindow();loading=false;issue=""
+            return
+        }
+        if more {
+            guard !loading,activeScope==scope,let next=pages.next,pages.canRequest(next) else {return}
+        }
+        let token=UUID(),target=scope,term=query,shop=region
+        let offset=more ? pages.next ?? 0:0
+        ticket=token;loading=true;issue="";retryMore=more
+        if !more {hits=[];pages=PageWindow();activeScope=nil}
+        defer {if ticket==token {loading=false}}
+        do {
+            if !more {try await Task.sleep(for:.milliseconds(350))}
+            try Task.checkCancellation()
+            let result=try await StoreSearch.page(board:"热销",query:term,region:shop,start:offset)
+            guard !Task.isCancelled,ticket==token,target==scope else {return}
+            var seen=Set(hits.map(\.id))
+            let added=result.hits.filter{seen.insert($0.id).inserted}
+            hits += added;activeScope=target
+            pages.receive(offset,next:result.next.flatMap{$0>offset ? $0:nil},added:added.count)
+        }catch{
+            guard !Task.isCancelled,ticket==token,target==scope else {return}
+            issue="Steam 商店暂不可用"
+        }
+    }
+
+    private func choiceRow(_ choice:RecordingChoice)->some View {
+        Button {
+            select(choice);dismiss()
+        } label: {
+            RecordingLabel(row:choice.game).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("record.choice")
+    }
+    @ViewBuilder private var libraryResults:some View {
+        if let catalog {
+            let alias=StoreSearch.term(query)
+            let matches=catalog.filter{
+                query.isEmpty || $0.keywords.localizedCaseInsensitiveContains(query) ||
+                (alias != query && $0.game.title.localizedCaseInsensitiveContains(alias))
+            }
+            if matches.isEmpty {
+                ContentUnavailableView("没有匹配的游戏",systemImage:"magnifyingglass",
+                    description:Text("可搜索 Steam 商店，或返回手动输入。"))
+                Button("搜索 Steam 商店") {search="";online=true}
+            }
+            ForEach(matches) {choice in choiceRow(choice)}
+        }else{ProgressView("正在整理游戏库")}
+    }
+    @ViewBuilder private var publicResults:some View {
+        Section {
+            Text("仅搜索 Steam 公共商品。选择后用于记录，不会自动添加拥有权或关联账号。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if query.isEmpty {
+            ContentUnavailableView("搜索 Steam 游戏",systemImage:"magnifyingglass",
+                                   description:Text("输入游戏名称或常用别名"))
+        }else{
+            if activeScope==scope {
+                ForEach(hits,id:\.id) { hit in
+                    if let choice=RecordingChoice.publicSteam(id:hit.id,title:hit.name,cover:hit.image) {
+                        choiceRow(choice)
+                    }
+                }
+            }
+            if loading {ProgressView("正在搜索")}
+            else if !issue.isEmpty {Button(issue+" · 重试"){Task{await fetch(more:retryMore)}}}
+            else if activeScope==scope {
+                if let next=pages.next {
+                    let token=ticket,target=scope
+                    Color.clear.frame(height:1).id(token).onAppear {
+                        Task { @MainActor in
+                            guard token==ticket,target==scope,!loading,issue.isEmpty,pages.canRequest(next) else {return}
+                            await fetch(more:true)
+                        }
+                    }.accessibilityHidden(true)
+                }else if hits.isEmpty {Text("没有找到游戏").foregroundStyle(.secondary)}
+            }
+        }
+    }
 
     var body: some View {
         List {
-            if let catalog {
-                let query = search.trimmingCharacters(in:.whitespacesAndNewlines)
-                let alias = StoreSearch.term(query)
-                let matches = catalog.filter {
-                    query.isEmpty || $0.keywords.localizedCaseInsensitiveContains(query) ||
-                    (alias != query && $0.game.title.localizedCaseInsensitiveContains(alias))
-                }
-                if matches.isEmpty {
-                    ContentUnavailableView("没有匹配的游戏",systemImage:"magnifyingglass",
-                        description:Text("换个关键词，或返回记录页手动输入。"))
-                }
-                ForEach(matches) { choice in
-                    Button {
-                        select(choice)
-                        dismiss()
-                    } label: {
-                        RecordingLabel(row:choice.game).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("record.choice")
-                }
-            } else { ProgressView("正在整理游戏库") }
+            Picker("来源",selection:Binding(get:{online},set:{value in
+                // Do not send local account/ID search terms to a public store.
+                if value != online {search="";online=value}
+            })) {
+                Text("我的游戏库").tag(false)
+                Text("Steam 商店").tag(true)
+            }.pickerStyle(.segmented)
+            if online {publicResults}else{libraryResults}
         }
-        .searchable(text:$search,prompt:"游戏名、平台、账号或商品 ID")
-        .navigationTitle("选择游戏").navigationBarTitleDisplayMode(.inline)
+        .searchable(text:$search,prompt:online ? "Steam 游戏名称":"游戏名、平台、账号或商品 ID")
+        .navigationTitle("选择游戏").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         .task(id:rows) {
-            let snapshot = rows
-            let choices = await Task.detached(priority:.userInitiated) { RecordingChoice.catalog(snapshot) }.value
-            guard !Task.isCancelled else { return }
-            catalog = choices
+            let snapshot=rows
+            let worker=Task.detached(priority:.userInitiated){RecordingChoice.catalog(snapshot)}
+            let choices=await withTaskCancellationHandler(operation:{await worker.value},onCancel:{worker.cancel()})
+            guard !Task.isCancelled else {return}
+            catalog=choices
         }
+        .task(id:scope){await fetch()}
+        .onDisappear {ticket=UUID();loading=false}
     }
 }
 

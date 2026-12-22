@@ -268,11 +268,50 @@ struct AccountPanel:View {
             if items.isEmpty {Text("没有匹配的游戏").font(.footnote).foregroundStyle(.secondary)}
         }
     }
+    private var dataCoverage:some View {
+        let games=profile.library
+        let total=games.count
+        let nativeArt=games.filter{!$0.cover.isEmpty && (profile.site == .steam || GameImages.steamID($0.cover)==nil)}.count
+        let derivedArt=games.filter{!$0.cover.isEmpty && profile.site != .steam && GameImages.steamID($0.cover) != nil}.count
+        let times=games.filter{$0.minutes != nil}.count
+        let achievements=games.filter{$0.earned != nil}.count
+        return List {
+            Section("读取覆盖范围") {
+                LabeledContent("已保存条目",value:total.formatted())
+                LabeledContent("时长",value:"\(times) / \(total)")
+                LabeledContent(profile.site == .psn ? "奖杯":"成就",value:"\(achievements) / \(total)")
+                LabeledContent("平台封面地址",value:nativeArt.formatted())
+                if profile.site == .steam {Text("无原始地址时可按 Steam AppID 尝试公共封面。").font(.caption)}
+                else {LabeledContent("匹配的 Steam 封面地址",value:derivedArt.formatted())}
+            }
+            if profile.site == .epic {
+                Section("Epic 订单商品") {
+                    LabeledContent("明确为游戏",value:games.filter{$0.productKind=="game"}.count.formatted())
+                    LabeledContent("明确为 DLC",value:games.filter{$0.productKind=="dlc"}.count.formatted())
+                    LabeledContent("其他商品",value:games.filter{$0.productKind=="other"}.count.formatted())
+                    LabeledContent("类型未提供",value:games.filter{$0.productKind==nil}.count.formatted())
+                    LabeledContent("已匹配公共资料",value:games.filter{$0.steamMetadataID != nil}.count.formatted())
+                    Text("订单不代表完整授权库。Steam 公共资料不提供 Epic 的拥有权、时长或成就。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section("数据来源") {
+                Text(profile.site.hint)
+                Text("数字表示本机已保存的字段覆盖范围，不是平台总数；有封面地址也不保证图片下载成功。").font(.caption).foregroundStyle(.secondary)
+            }
+        }.navigationTitle("资料覆盖").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
     private var dashboard:some View {
         ScrollView {
             LazyVStack(alignment:.leading,spacing:16) {
                 PlayerBanner(profile)
                 if base == nil { importSummary }
+                if !profile.library.isEmpty {
+                    NavigationLink {dataCoverage} label:{
+                        Label("资料覆盖与缺失项",systemImage:"chart.bar.xaxis")
+                            .font(.subheadline).frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }
                 HStack {
                     Text(profile.readStatus).font(.caption.bold()).foregroundStyle(profile.issue==nil ? Color.secondary : .orange)
                     Spacer()
@@ -313,7 +352,7 @@ struct AccountPanel:View {
                                     Text(game.productKind=="dlc" ? "DLC":"其他").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                        }.navigationTitle("扩展与其他商品")
+                        }.navigationTitle("扩展与其他商品").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
                     } label:{Label("扩展与其他商品 · \(extras.count) 项",systemImage:"square.on.square")}
                 }
                 libraryControls

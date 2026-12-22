@@ -1,5 +1,12 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-22 · P0/P1 源码整改
+
+- 基线 main f5d275a，审阅分支 fix/p0-p1-quality。修复直角卡片、原生七天入口、空库也可选游戏、公共 Steam 搜索、自动分页、返回路径、废弃任务取消、图片回退、Switch 登录与导入来源无效按钮；原品牌资源、主题及用户存档保持。
+- iOS 和网关接受真实 DLC 单品详情（搜索仍只列游戏/应用），保留本体 AppID、跨平台多人标签，并按确切 AppID 验证 Deck 兼容报告。Epic 重复订单保留已知字段，来源覆盖页不把未知变成零，不把 Steam 元数据当成 Epic 权益。公开搜索独立临时会话，不发送本机账号搜索词。
+- 本地全量 `python3 verify_source.py --integration --recorder --performance` 返回 0：122 Python、30 Node、DST、JS 语法、真实 Linux 记录器、HTTP 复演和性能基准。Android transfer 脚本返回 0；新增网关 2 项测试及 Epic 订单夹具通过。Chromium 复测因二进制缺失在启动阶段失败。新增 Swift 与 UI 测试尚未运行；无新 Build/Release、无真实平台账号或物理设备验收。
+- 不宣称彻底解决真机卡死或所有平台完整授权；#2 继续打开，详见 NEXT_WORK_PLAN 与 IOS_ACCEPTANCE。
+
 ## 2026-12-22 · 用户指示暂停构建，归并源码
 
 - 最新指示：将当前产品修改通过 PR #4 归并默认分支 main，重写 README，暂不 Build 或发布。采用合并提交的 `[skip ci]`，避免合并自动启动新构建；不改变全局 Actions 或分支保护设置。

@@ -161,7 +161,8 @@ struct GroupSnapshot: Codable, Equatable {
             guard index?.source != source else { return }
             selection = []
             confirmMerge = false
-            let result = await Task.detached(priority:.userInitiated) { VersionIndex(source) }.value
+            let worker = Task.detached(priority:.userInitiated) { VersionIndex(source) }
+            let result = await withTaskCancellationHandler(operation:{await worker.value},onCancel:{worker.cancel()})
             guard !Task.isCancelled, source == input else { return }
             index = result
         }

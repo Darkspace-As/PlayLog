@@ -1,5 +1,9 @@
 # PlayLog 开发协作说明 / Agent guide
 
+## 当前授权 · P0/P1 源码审阅
+
+2026-12-22 用户授权完成 P0/P1，从 main f5d275a 开始，审阅分支 fix/p0-p1-quality；仍暂不 Build、Release 或合并。使用 [skip ci] 避免自动构建；保留 #2 待真机。先核对 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[交接](AI_HANDOFF.md)、[验收](IOS_ACCEPTANCE.md)。旧授权只作历史记录。
+
 ## 当前授权 · Build 8（PR #4，暂停 Build）
 
 用户最新明确要求归并全部本轮产品修改到默认分支 main、重写 README，完成即暂停；不再启动 Build、发布或新增功能。此次在完整 iOS 测试尚未通过的情况下允许源码合并，但不能宣称已验证发布。用 `[skip ci]` 合并提交避免自动启动新构建，不修改全局 Actions/保护规则。诊断分支不合并。接手先读 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[交接](AI_HANDOFF.md)、[验收](IOS_ACCEPTANCE.md)，核对 main 实际 HEAD 与 PR 状态。历史授权仅供追溯；需要用户再次授权才能 Build。

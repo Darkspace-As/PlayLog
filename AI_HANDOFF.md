@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## 最新接手点 · P0/P1 源码审阅
+
+用户已授权 P0/P1 开发，仍未授权新 Build/Release。从 main f5d275a 派生 fix/p0-p1-quality，先核对远端实际提交与 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[验收](IOS_ACCEPTANCE.md)。本轮公共 Steam 搜索/详情分页、DLC/Deck、七天、选库、图片、Epic 覆盖与导航源码已整改；122 Python、30 Node、进程/HTTP/性能与 Android transfer 通过。无 Swift/Xcode 且 Chromium 二进制缺失，新增原生测试待运行。不能拿既往 Build 8 自动化结果作为本轮结果。保护真实账号、签名与历史数据；不自动启动 CI、合并或发布，#2 未关闭。
+
 ## 最新接手点 · Build 8 暂停构建 / PR #4
 
 用户最新要求只归并本轮产品改动至默认分支 main 并重写 README，暂不 Build、不发布。先核对实际 main 与 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4)。此授权替代旧「全部验证通过才合并」门槛，但不替代发布/实机验收。#2 保持打开，诊断分支不合并。

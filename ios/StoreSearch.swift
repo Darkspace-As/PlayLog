@@ -119,6 +119,16 @@ enum StoreSearch {
         return nil
     }
 
+    private static let publicSession:URLSession = {
+        let config=URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies=false
+        config.httpCookieStorage=nil
+        config.urlCredentialStorage=nil
+        config.httpMaximumConnectionsPerHost=4
+        config.timeoutIntervalForResource=25
+        return URLSession(configuration:config)
+    }()
+
     static func page(board:String,query:String,region:String,start:Int,tag:Int?=nil,language:String="schinese") async throws -> Page {
         var parts=URLComponents(string:"https://store.steampowered.com/search/results/")!
         var params=["cc":region,"l":language,"start":String(start),"count":"25","infinite":"1","category1":"998","query":""]
@@ -133,8 +143,8 @@ enum StoreSearch {
         guard let url=parts.url else { throw Issue.format }
         var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
         request.httpShouldHandleCookies=false
-        let (data,response)=try await URLSession.shared.data(for:request)
-        guard (response as? HTTPURLResponse)?.statusCode==200, data.count<=5_000_000,
+        let (data,response)=try await publicSession.data(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode==200,response.url?.host==url.host, data.count<=5_000_000,
               let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],
               let html=obj["results_html"] as? String, let total=obj["total_count"] as? Int else {throw Issue.unavailable}
         return try parse(html,start:start,total:total)

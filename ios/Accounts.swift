@@ -419,7 +419,7 @@ struct AccountRoute: Identifiable {
     let profile: BrowserProfile
     let start: Start
     var id: UUID { profile.id }
-    var startWeb: Bool { start == .login && !profile.site.console }
+    var startWeb: Bool { start == .login && (!profile.site.console || profile.site == .nintendo) }
 
     init(_ profile: BrowserProfile, start: Start = .profile) {
         self.profile = profile
@@ -636,8 +636,8 @@ struct Accounts: View {
                     if let saved=AccountRoute.existing(in:browsers,site:site,alias:item.account) {
                         Button("查看账号") {route=AccountRoute(saved)}.font(.subheadline).buttonStyle(.borderless)
                     }
-                } else if (item.source == "web-login" || item.source == "local") && (item.platform != "Steam" || base == nil) {
-                    Button("更新") { if let site=LibrarySite(rawValue:item.platform) { open(site,alias:item.account) } }
+                } else if let site=LibrarySite(rawValue:item.platform),(item.source == "web-login" || item.source == "local") && (item.platform != "Steam" || base == nil) {
+                    Button("更新") { open(site,alias:item.account) }
                         .font(.subheadline).buttonStyle(.borderless)
                 }
             }
@@ -651,7 +651,7 @@ struct Accounts: View {
             if let site=LibrarySite(rawValue:item.platform),site.console {
                 Text(site.hint).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(item.source == "heroic" ? "在电脑端更新 · 非持续授权" : "更新时沿用本机网页登录，过期后需重新登录")
+                Text(item.source == "heroic" || LibrarySite(rawValue:item.platform)==nil ? "导入来源 · 非持续授权" : "更新时沿用本机网页登录，过期后需重新登录")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.vertical,4)
@@ -865,7 +865,7 @@ struct Accounts: View {
                 }.listRowBackground(Color.clear)
             } else {
                 Section {
-                    NavigationLink { List {platformPicker} .navigationTitle("添加账号") }
+                    NavigationLink { List {platformPicker} .navigationTitle("添加账号").toolbar(.hidden,for:.tabBar) }
                     label:{Label("添加账号",systemImage:"plus.circle")}
                 }
             }

@@ -52,6 +52,7 @@ final class NavigationUITests: XCTestCase {
         back(app)
         tap(app,"today.record")
         let title=app.textFields["record.title"]
+        if !title.exists {tap(app,"record.manual")}
         if title.waitForExistence(timeout:4) {
             title.tap()
             title.typeText("PlayLog Sample")
@@ -73,6 +74,9 @@ final class NavigationUITests: XCTestCase {
         let profile=app.tabBars.buttons["我的"]
         XCTAssertTrue(profile.waitForExistence(timeout:15))
         profile.tap()
+        tap(app,"profile.week")
+        expectPage(app,"我的七天")
+        back(app)
         tap(app,"profile.tools")
         tap(app,"tool.demo.week")
         expectPage(app,"我的七天")
