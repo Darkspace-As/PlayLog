@@ -50,6 +50,7 @@ struct LoginSheet: View {
     @State private var sending = false
     @State private var readPage=0
     @State private var readCount=0
+    @State private var observedCovers=0
     @State private var error = ""
     @State private var address = ""
     @State private var pageURL = ""
@@ -77,6 +78,7 @@ struct LoginSheet: View {
             guard save(updated) else {self.error="无法保存账号预览，请重新进入账号页。";return}
             profile=updated;items=updated.library;selected=updated.checked
             observed=Set(reading.rows.map(\.id));showRetained=false
+            observedCovers=reading.rows.filter { !$0.cover.isEmpty }.count
             error=""
             if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
                 do {
@@ -173,12 +175,20 @@ struct LoginSheet: View {
         NavigationStack {
             VStack {
                 if items.isEmpty {
-                    Text(address).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        PlatformMark(site:profile.site,size:16).foregroundStyle(profile.site.ink)
+                        Text(store).bold()
+                        Text(address).lineLimit(1).foregroundStyle(.secondary)
+                    }.font(.caption)
+                    if let other = LibrarySite.allCases.first(where:{ $0 != profile.site && $0.accepts(browser.url) }) {
+                        Text("当前页面属于 "+other.rawValue+"，不能读入 "+store+"。请返回该平台游戏库。")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
                     StoreBrowser(browser:browser,error:$error)
                     Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
                     if profile.page != nil {
                         HStack {
-                            Button(profile.site.console ? "返回平台主页" : "返回游戏库") { visitLibrary() }.disabled(busy)
+                            Button(profile.site.console ? "返回平台主页" : "返回 "+store+" 游戏库") { visitLibrary() }.disabled(busy)
                             Button(busy ? "读取中…" : "读取游戏") { Task { await read() } }
                                 .disabled(!accountPage || busy)
                         }.buttonStyle(.bordered)
@@ -191,6 +201,10 @@ struct LoginSheet: View {
                             if items.count>observed.count {
                                 LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
                                 Text("已选数量包含历史勾选，可在下方分开核对。").font(.caption)
+                            }
+                            if profile.site == .epic {
+                                LabeledContent("本次含封面地址",value:"\(observedCovers) / \(observed.count) 项")
+                                Text("按订单商品 ID 去重。未返回的封面沿用已保存的图片。").font(.caption).foregroundStyle(.secondary)
                             }
                             if profile.site != .epic {
                                 Text("数量偏少时，可返回网页加载更多游戏后再次读取。").font(.caption)
@@ -291,13 +305,36 @@ struct ImportedLibrary: Decodable, Identifiable {
     var id: [String] { [platform,account,source] }
 }
 
+/// The presentation owns its account and initial screen together. Selecting a
+/// second platform cannot inherit the previous sheet's web flag or web view.
+struct AccountRoute: Identifiable {
+    enum Start { case profile, login, publicSteam }
+    let profile: BrowserProfile
+    let start: Start
+    var id: UUID { profile.id }
+    var startWeb: Bool { start == .login && !profile.site.console }
+
+    init(_ profile: BrowserProfile, start: Start = .profile) {
+        self.profile = profile
+        self.start = start
+    }
+
+    static func existing(in profiles:[BrowserProfile], site:LibrarySite, alias:String) -> BrowserProfile? {
+        profiles.first { $0.site == site && $0.alias == alias }
+    }
+
+    func matches(_ value: BrowserProfile) -> Bool {
+        value.id == id && value.site == profile.site && value.alias == profile.alias
+    }
+}
+
 struct Accounts: View {
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
     @State private var links = [SteamLink]()
     @State private var imported = [ImportedLibrary]()
     @State private var importError = false
-    @State private var route: BrowserProfile?
+    @State private var route: AccountRoute?
     @State private var browsers: [BrowserProfile] = []
     @State private var forgetting: BrowserProfile?
     private var scope: String { base == nil ? "local" : (archive ?? "unverified") }
@@ -305,7 +342,6 @@ struct Accounts: View {
     @State private var revision:Int?
     @State private var refreshingID:UUID?
     @State private var refreshToken=UUID()
-    @State private var startWeb=false
     @discardableResult private func persist(_ profiles:[BrowserProfile]) -> Bool {
         guard let revision else {return false}
         do {
@@ -315,16 +351,18 @@ struct Accounts: View {
         } catch {message="账号文件无法更新或已发生变化，请重新进入。保留已有数据。";return false}
     }
     private func update(_ item:BrowserProfile) -> Bool {
-        guard let index=browsers.firstIndex(where:{$0.id==item.id}) else {return false}
+        guard let index = browsers.firstIndex(where:AccountRoute(item).matches) else { return false }
         var changed=browsers
         changed[index]=item
         return persist(changed)
     }
     private func open(_ site:LibrarySite,alias:String?=nil,publicOnly:Bool=false) {
         guard base == nil || archive != nil else {message="请先确认当前档案";return}
-        startWeb = !site.console && !publicOnly
-        if let alias,let saved=browsers.first(where:{$0.site==site && $0.alias==alias}) {
-            route=saved;return
+        guard route == nil, !publicOnly || site == .steam else { return }
+        let start: AccountRoute.Start = publicOnly ? .publicSteam : .login
+        if let alias, let saved = AccountRoute.existing(in:browsers,site:site,alias:alias) {
+            route=AccountRoute(saved,start:start)
+            return
         }
         var used=Set(imported.filter{$0.platform==site.rawValue}.map(\.account)+browsers.filter{$0.site==site}.map(\.alias))
         var local=[Session]()
@@ -345,7 +383,7 @@ struct Accounts: View {
                 return entry.valid ? entry:nil
             }
         }
-        if persist(browsers+[profile]) {route=profile}
+        if persist(browsers+[profile]) {route=AccountRoute(profile,start:start)}
     }
 
     @State private var progress=""
@@ -598,7 +636,7 @@ struct Accounts: View {
         List {
             if !browsers.isEmpty {
                 Section {
-                    AccountDeck(profiles:browsers) {item in startWeb=false;route=item}
+                    AccountDeck(profiles:browsers) {item in route=AccountRoute(item)}
                         .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                     if base==nil {
                         if refreshingID != nil {
@@ -611,7 +649,7 @@ struct Accounts: View {
                 DisclosureGroup("管理全部账号 · "+String(browsers.count)) {
                     ForEach(browsers) { item in
                         HStack {
-                            Button {startWeb=false;route=item} label:{
+                            Button {route=AccountRoute(item)} label:{
                                 HStack {AccountBadge(profile:item);Text(item.alias);Spacer()}
                             }.buttonStyle(.plain)
                             Button("移除",role:.destructive){forgetting=item}.buttonStyle(.borderless)
@@ -637,7 +675,8 @@ struct Accounts: View {
                                 if site == .steam && base != nil { Task { await steam() } }
                                 else { open(site) }
                             } label: {PlatformTile(site:site,remote:base != nil)}
-                            .buttonStyle(.plain).disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
+                            .buttonStyle(.plain).accessibilityIdentifier("account.add."+site.rawValue)
+                            .disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
                         }
                     }
                 }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
@@ -660,7 +699,7 @@ struct Accounts: View {
         .task(id:scope) {
             stopRefresh();revision=nil;browsers=[];readProfiles()
             if !presented,let id=initialPlayer,let item=browsers.first(where:{$0.id==id}) {
-                presented=true;startWeb=false;route=item
+                presented=true;route=AccountRoute(item)
             }
             await fetchImports();await fetchLinks();await refreshPublic()
             while !Task.isCancelled && base==nil {
@@ -678,7 +717,10 @@ struct Accounts: View {
             Text("停止同步 "+item.uid+"，保留所有已导入游戏和游玩记录。")
         }
         .fullScreenCover(item:$route,onDismiss:{ Task { await reload(); await fetchImports() } }) { item in
-            AccountPanel(profile:item,base:base,key:key,startWeb:startWeb,save:update).id(item.id)
+            AccountPanel(profile:item.profile,base:base,key:key,startWeb:item.startWeb) { value in
+                guard route?.id == item.id, item.matches(value) else { return false }
+                return update(value)
+            }.id(item.id)
         }
         .alert("移除本机网页登录？",isPresented:Binding(get:{forgetting != nil},set:{if !$0 {forgetting=nil}}),presenting:forgetting) { item in
             Button("移除",role:.destructive) {

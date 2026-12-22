@@ -47,6 +47,14 @@ extension LibrarySite {
 }
 
 extension BrowserProfile {
+    var bannerTitle: String {
+        for candidate in [nickname,remoteName] {
+            if let value = candidate?.trimmingCharacters(in:.whitespacesAndNewlines), !value.isEmpty { return value }
+        }
+        if site.console, let id = externalID, !id.isEmpty { return id }
+        return alias
+    }
+
     var page:URL? {
         if site == .psn || site == .xbox {
             guard let externalID,!externalID.isEmpty,externalID != ".",externalID != "..",
@@ -91,7 +99,7 @@ struct AccountBadge:View {
             if let data=profile.portrait,let image=UIImage(data:data) {
                 Image(uiImage:image).resizable().scaledToFill()
             } else {
-                Image(systemName:profile.site.symbol).font(.title).foregroundStyle(Color.accentColor)
+                PlatformMark(site:profile.site,size:29).foregroundStyle(profile.site.ink)
             }
         }.frame(width:48,height:48).background(.thinMaterial,in:.circle).clipShape(.circle)
     }

@@ -142,6 +142,7 @@ struct AccountPanel:View {
     @AppStorage("playerGrid.v6") private var grid=true
     @State private var ordering="时长"
     @State private var manage=false
+    @State private var retryArt = Date.distantPast
     @State private var batch=false
     @State private var selectingGames=false
     @State private var selectedGame:Candidate?
@@ -224,6 +225,9 @@ struct AccountPanel:View {
         ScrollView {
             LazyVStack(alignment:.leading,spacing:16) {
                 PlayerBanner(profile)
+                Button { retryArt = Date() } label: {
+                    Label("重试图片",systemImage:"arrow.clockwise").font(.caption)
+                }
                 if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
                 if let issue=profile.issue {Label(issue,systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)}
                 HStack {
@@ -240,7 +244,8 @@ struct AccountPanel:View {
                 collection
                 Text("橙条按本账号最长游玩时长对比。绿色表示已知的成就进度。").font(.caption2).foregroundStyle(.secondary)
             }.padding(.horizontal,16).padding(.bottom,24)
-        }.safeAreaInset(edge:.bottom) {
+        }.environment(\.artworkRetry,retryArt)
+        .safeAreaInset(edge:.bottom) {
             if base==nil && selectingGames {
                 Button("加入或更新到游戏库 · \(profile.checked.count)") {reviewImport()}
                     .buttonStyle(.borderedProminent).disabled(profile.checked.isEmpty)
@@ -284,7 +289,7 @@ struct AccountPanel:View {
              }
         }
         .fullScreenCover(isPresented:$web) {
-            LoginSheet(profile:profile,base:base,key:key,save:accept)
+            LoginSheet(profile:profile,base:base,key:key,save:accept).id(profile.id)
         }
         .sheet(isPresented:$batch) {
             CoverBatch(games:profile.library.filter{$0.cover.isEmpty}) {art in

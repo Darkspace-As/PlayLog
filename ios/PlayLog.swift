@@ -506,31 +506,70 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
     }
 
-    @State private var localPlayers:[BrowserProfile]=[]
-    @State private var playerDestination:UUID?
+    @State private var players: [BrowserProfile] = []
+    @State private var playerScope: String?
+    @State private var playerReadError = false
+    @State private var playerReload = 0
+    @State private var playerDestination: UUID?
+
+    private func accountPage(_ id: UUID? = nil) -> some View {
+        Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
+            if connected { await refresh() } else { loadLocal() }
+        },initialPlayer:id)
+    }
+
+    private func loadPlayers(_ target:String?) async {
+        guard let target else { players=[]; playerScope=nil; return }
+        let ledger = AccountLedger(scope:target)
+        do {
+            // Reading and validating large libraries should not block the tab.
+            // Only the original main-actor loader may migrate an older ledger.
+            let snapshot = try await Task.detached(priority:.userInitiated) { () throws -> AccountLedger.Book? in
+                do { return try ledger.read() }
+                catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError {
+                    return nil
+                }
+            }.value
+            guard !Task.isCancelled, target == toolScope else { return }
+            let book = try snapshot ?? ledger.load()
+            players = book.accounts
+            playerReadError = false
+        } catch {
+            guard !Task.isCancelled, target == toolScope else { return }
+            playerReadError = true
+            if playerScope != target { players = [] }
+        }
+        playerScope = target
+    }
+
+    @ViewBuilder private var playerHeader: some View {
+        if let target = toolScope {
+            Section {
+                if playerScope != target {
+                    ProgressView("正在读取账号")
+                } else if playerReadError {
+                    VStack(alignment:.leading,spacing:8) {
+                        Label("账号暂时无法读取，原有数据已保留。",systemImage:"exclamationmark.icloud")
+                        Button("重新读取") { playerReload += 1 }
+                    }.font(.subheadline)
+                } else if !players.isEmpty {
+                    AccountDeck(profiles:players) { playerDestination=$0.id }
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                } else if !connected {
+                    NavigationLink { accountPage() } label: {
+                        NewPlayerHero(link:true)
+                    }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
+            }
+        }
+    }
+
     private var profileTab: some View {
         NavigationStack {
             Form {
-                if !connected && !localPlayers.isEmpty {
-                    Section {
-                        AccountDeck(profiles:localPlayers){playerDestination=$0.id}
-                            .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                    }
-                } else if !connected {
-                    Section {
-                        NavigationLink {
-                            Accounts(base:nil,key:key,reload:{loadLocal()})
-                        } label:{
-                            NewPlayerHero(link:true)
-                        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                    }
-                }
+                playerHeader
                 Section {
-                    NavigationLink {
-                        Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
-                            if connected { await refresh() } else { loadLocal() }
-                        })
-                    } label: { Label("游戏账号",systemImage:"person.2.fill") }
+                    NavigationLink { accountPage() } label: { Label("游戏账号",systemImage:"person.2.fill") }
                     NavigationLink { PersonalAchievementCenter(rows:rows.filter { $0.deleted != true }) } label: { Label("成就与里程碑",systemImage:"trophy") }
                     NavigationLink {
                         PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
@@ -563,9 +602,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
 
             }.navigationTitle("我的")
-             .onAppear {localPlayers = connected ? [] : ((try? AccountLedger(scope:"local").load().accounts) ?? [])}
+             .task(id:[toolScope ?? "",String(playerReload)]) { await loadPlayers(toolScope) }
              .navigationDestination(isPresented:Binding(get:{playerDestination != nil},set:{if !$0 {playerDestination=nil}})) {
-                Accounts(base:nil,key:key,reload:{loadLocal()},initialPlayer:playerDestination)
+                accountPage(playerDestination)
              }
         }
     }

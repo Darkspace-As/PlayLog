@@ -26,9 +26,10 @@ final class PublicArtworkSession: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void) {
         completionHandler(request.url.map(Self.allows)==true ? request:nil)
     }
-    func image(_ url:URL) async throws -> UIImage {
+    func image(_ url:URL, reload:Bool = false) async throws -> UIImage {
         guard Self.allows(url) else {throw SyncProblem.rejected}
-        let (data,response)=try await session.data(from:url)
+        let policy: URLRequest.CachePolicy = reload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
+        let (data,response)=try await session.data(for:URLRequest(url:url,cachePolicy:policy))
         guard let http=response as? HTTPURLResponse,http.statusCode==200,
               http.mimeType?.hasPrefix("image/")==true,data.count<=8*1024*1024,
               let source=CGImageSourceCreateWithData(data as CFData,nil),
@@ -47,19 +48,25 @@ final class PublicArtworkSession: NSObject, URLSessionTaskDelegate {
         misses.countLimit=512
     }
     func cached(_ url:URL)->UIImage? {memory.object(forKey:url as NSURL)}
-    func fetch(_ url:URL) async throws -> UIImage {
+    static func mayAttempt(failed:Date, retry:Date, now:Date) -> Bool {
+        retry > failed || now.timeIntervalSince(failed) >= 45
+    }
+
+    func fetch(_ url:URL, retry:Date = .distantPast) async throws -> UIImage {
         if let image=cached(url) {return image}
-        if let until=misses.object(forKey:url as NSURL),until.timeIntervalSinceNow>0 {throw SyncProblem.rejected}
         if let job=jobs[url] {return try await job.value}
-        let task=Task {try await PublicArtworkSession.shared.image(url)}
+        let failed = misses.object(forKey:url as NSURL) as Date?
+        if let failed, !Self.mayAttempt(failed:failed,retry:retry,now:Date()) { throw SyncProblem.rejected }
+        let task=Task {try await PublicArtworkSession.shared.image(url,reload:failed != nil)}
         jobs[url]=task
         defer {jobs[url]=nil}
         do {
             let image=try await task.value
+            misses.removeObject(forKey:url as NSURL)
             memory.setObject(image,forKey:url as NSURL,cost:Int(image.size.width*image.size.height)*4)
             return image
         } catch {
-            misses.setObject(Date(timeIntervalSinceNow:45) as NSDate,forKey:url as NSURL)
+            misses.setObject(Date() as NSDate,forKey:url as NSURL)
             throw error
         }
     }
@@ -101,7 +108,22 @@ enum GameImages {
     }
 }
 
+private struct ArtworkRetryKey: EnvironmentKey {
+    static let defaultValue = Date.distantPast
+}
+extension EnvironmentValues {
+    var artworkRetry: Date {
+        get { self[ArtworkRetryKey.self] }
+        set { self[ArtworkRetryKey.self] = newValue }
+    }
+}
+private struct ArtworkRequest: Hashable {
+    let paths: [URL]
+    let retry: Date
+}
+
 struct PublicArtwork<Placeholder:View>: View {
+    @Environment(\.artworkRetry) private var retry
     var url:URL?
     var fallback:URL?=nil
     var fit:Bool=false
@@ -124,12 +146,14 @@ struct PublicArtwork<Placeholder:View>: View {
                     if let image=phase.image {image.resizable().aspectRatio(contentMode:fit ? .fit:.fill)}
                     else {placeholder()}
                 }
+                .id(retry)
             } else {placeholder()}
-        }.task(id:choices) {
-            loaded=nil
+        }.task(id:ArtworkRequest(paths:choices,retry:retry)) {
+            if loaded?.0 == choices.first, loaded != nil { return }
+            if let loaded, !choices.contains(loaded.0) { self.loaded = nil }
             for candidate in choices where PublicArtworkSession.allows(candidate) {
                 guard !Task.isCancelled else {return}
-                if let picture=try? await ArtworkPool.shared.fetch(candidate),!Task.isCancelled {
+                if let picture=try? await ArtworkPool.shared.fetch(candidate,retry:retry),!Task.isCancelled {
                     loaded=(candidate,picture);return
                 }
             }
@@ -176,6 +200,6 @@ struct GameCover:View {
         let paths=GameImages.sources(source,steam:steam,shape:shape,extra:extra)
         Color.clear.overlay {
             PublicArtwork(url:paths.first,alternatives:Array(paths.dropFirst())) {GamePrint(title:shape == .hero ? "" : title)}
-        }.clipped().accessibilityHidden(true)
+        }.clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 }

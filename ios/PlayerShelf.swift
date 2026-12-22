@@ -11,16 +11,31 @@ extension LibrarySite {
         case .nintendo:return Color(red:0.92,green:0.16,blue:0.22)
         }
     }
-    var mark:String {
+    var assetName: String? {
         switch self {
-        case .steam:return "gearshape.2.fill"
-        case .epic:return "bolt.fill"
-        case .gog:return "cube.fill"
-        default:return symbol
+        case .steam: return "brand-steam"
+        case .epic: return "brand-epicgames"
+        case .gog: return "brand-gogdotcom"
+        case .nintendo: return "brand-nintendoswitch"
+        case .psn,.xbox: return nil
         }
     }
-    var emblem:String {mark}
 }
+
+struct PlatformMark: View {
+    let site: LibrarySite
+    let size: CGFloat
+    var body: some View {
+        Group {
+            if let asset = site.assetName {
+                Image(asset).renderingMode(.template).resizable().scaledToFit()
+            } else {
+                Image(systemName:site.symbol).resizable().scaledToFit()
+            }
+        }.frame(width:size,height:size).accessibilityHidden(true)
+    }
+}
+
 extension Candidate {
     func artwork(_ site:LibrarySite,_ shape:ArtShape = .wide)->GameCover {
         GameCover(title:title,source:cover,steam:site == .steam ? Int(appId):nil,shape:shape)
@@ -38,12 +53,21 @@ extension Candidate {
 
 struct PlayerStats {
     let minutes:Int?,earned:Int?,perfect:Int,top:[Candidate]
-    init(_ games:[Candidate]) {
+    init(_ games:[Candidate],site:LibrarySite? = nil) {
         let times=games.compactMap(\.minutes),scores=games.compactMap(\.earned)
         minutes=times.isEmpty ? nil:times.reduce(0,+)
         earned=scores.isEmpty ? nil:scores.reduce(0,+)
         perfect=games.filter{($0.total ?? 0)>0 && $0.total==$0.earned}.count
-        top=Array(games.sorted{($0.minutes ?? -1)>($1.minutes ?? -1)}.prefix(5))
+        // Keep unknown statistics unknown. Prefer usable artwork for the five
+        // actual previews, even when another game has more recorded minutes.
+        func hasArt(_ game:Candidate) -> Bool {
+            !game.cover.isEmpty || (site == .steam && (Int(game.appId) ?? 0) > 0)
+        }
+        top = Array(games.sorted {
+            let a = hasArt($0), b = hasArt($1)
+            if a != b { return a }
+            return ($0.minutes ?? -1) > ($1.minutes ?? -1)
+        }.prefix(5))
     }
 }
 struct PlayerBanner:View {
@@ -52,7 +76,7 @@ struct PlayerBanner:View {
     var compact=false
     init(_ profile:BrowserProfile,compact:Bool=false) {
         self.profile=profile;self.compact=compact
-        stats=PlayerStats(profile.library)
+        stats=PlayerStats(profile.library,site:profile.site)
     }
     private func stat(_ value:String,_ caption:String)->some View {
         VStack(alignment:.leading,spacing:4){
@@ -65,8 +89,10 @@ struct PlayerBanner:View {
             HStack(spacing:12) {
                 AccountBadge(profile:profile).background(.white,in:.circle)
                 VStack(alignment:.leading,spacing:4) {
-                    Text(profile.display).font(.headline).lineLimit(1)
-                    Text(profile.alias).font(.caption.weight(.medium)).opacity(0.82)
+                    Text(profile.bannerTitle).font(.headline).lineLimit(1)
+                    if profile.bannerTitle != profile.alias {
+                        Text(profile.alias).font(.caption.weight(.medium)).opacity(0.82).lineLimit(1)
+                    }
                 }
                 Spacer(minLength:4)
                 Text(profile.site.rawValue).font(.caption.bold()).padding(.horizontal,10).padding(.vertical,6)
@@ -74,7 +100,7 @@ struct PlayerBanner:View {
                 if compact { Image(systemName:"chevron.right").font(.caption.bold()) }
             }
             HStack(spacing:10) {
-                stat(profile.library.count.formatted(),"已读游戏")
+                stat(profile.library.isEmpty && profile.lastRead == nil ? "—" : profile.library.count.formatted(),"已读游戏")
                 stat(stats.minutes.map{(Double($0)/60).formatted(.number.precision(.fractionLength(0...1)))} ?? "—","累计小时")
                 stat(stats.earned.map{String($0)} ?? "—",profile.site == .psn ? "已获奖杯":"已获成就")
             }
@@ -98,10 +124,10 @@ struct PlayerBanner:View {
          .background {
             ZStack {
                 profile.site.ink
-                if let game=stats.top.first {
+                if let game=stats.top.first, !game.cover.isEmpty || (profile.site == .steam && Int(game.appId) != nil) {
                     game.artwork(profile.site,.hero)
                 } else {
-                    Image(systemName:profile.site.emblem).font(.system(size:130,weight:.black)).opacity(0.18).offset(x:90)
+                    PlatformMark(site:profile.site,size:130).opacity(0.18).offset(x:90)
                 }
                 LinearGradient(colors:[profile.site.ink.opacity(0.22),Color(red:0.035,green:0.06,blue:0.13).opacity(0.97)],startPoint:.topTrailing,endPoint:.bottom)
                 LinearGradient(colors:[Color.black.opacity(0.72),.clear],startPoint:.leading,endPoint:.topTrailing)
@@ -114,6 +140,7 @@ struct AccountDeck:View {
     let profiles:[BrowserProfile]
     let open:(BrowserProfile)->Void
     @State private var selected:UUID?
+    @State private var retryArt = Date.distantPast
     @Environment(\.accessibilityReduceMotion) private var reduced
     @ScaledMetric(relativeTo:.body) private var height:CGFloat=232
     var body:some View {
@@ -125,7 +152,7 @@ struct AccountDeck:View {
                         ForEach(profiles) { p in
                             let active=p.id==current?.id
                             Button {withAnimation(reduced ? nil:.easeInOut(duration:0.22)){selected=p.id}} label:{
-                                Label(p.alias,systemImage:p.site.emblem).font(.caption.bold()).padding(.horizontal,12).frame(height:35)
+                                Label { Text(p.alias) } icon: { PlatformMark(site:p.site,size:15) }.font(.caption.bold()).padding(.horizontal,12).frame(height:35)
                                     .foregroundStyle(active ? Color.white:Color.primary)
                                     .background(active ? p.site.ink:Color.secondary.opacity(0.1),in:Capsule())
                             }.id(p.id).accessibilityAddTraits(active ? .isSelected:[])
@@ -135,11 +162,24 @@ struct AccountDeck:View {
             }
             TabView(selection:Binding(get:{current?.id},set:{selected=$0})) {
                 ForEach(profiles) { profile in
-                    Button {open(profile)} label:{PlayerBanner(profile,compact:true)}.buttonStyle(.plain)
+                    Button { open(profile) } label: {
+                        PlayerBanner(profile,compact:true).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("player."+profile.site.rawValue)
                         .tag(Optional(profile.id))
                 }
             }.tabViewStyle(.page(indexDisplayMode:.never)).frame(height:max(height,230))
-        }.buttonStyle(.plain)
+            if let current, !current.library.isEmpty {
+                HStack {
+                    let empty = current.library.filter { $0.cover.isEmpty && !(current.site == .steam && (Int($0.appId) ?? 0)>0) }.count
+                    Text(empty == 0 ? "点卡片查看游戏" : "\(empty) 款缺少封面，可进账号补图")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button { retryArt = Date() } label: {
+                        Label("重试图片",systemImage:"arrow.clockwise").foregroundStyle(Color.accentColor)
+                    }
+                }.font(.caption)
+            }
+        }.buttonStyle(.plain).environment(\.artworkRetry,retryArt)
     }
 }
 
@@ -339,12 +379,12 @@ struct PlatformTile:View {
     var body:some View {
         VStack(alignment:.leading,spacing:6) {
             HStack {
-                Image(systemName:site.emblem).font(.headline).frame(width:32,height:32)
+                PlatformMark(site:site,size:22).frame(width:34,height:34)
                     .foregroundStyle(.white).background(site.ink.gradient,in:.rect(cornerRadius:10))
                 Spacer()
                 Image(systemName:"plus.circle.fill").font(.title3).foregroundStyle(site.ink.opacity(0.84))
             }
-            Text(site.rawValue).font(.headline)
+            Text(site == .nintendo ? "Nintendo Switch" : site.rawValue).font(.headline).minimumScaleFactor(0.8)
             Text(subtitle).font(.caption).foregroundStyle(.secondary)
         }.padding(13).frame(maxWidth:.infinity,alignment:.leading)
         .background(LinearGradient(colors:[site.ink.opacity(0.16),site.ink.opacity(0.035)],startPoint:.topLeading,endPoint:.bottomTrailing))
