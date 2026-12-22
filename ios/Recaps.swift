@@ -112,6 +112,7 @@ struct PlayRecaps: View {
     let year, active, games: Int
     let months: [Int]
     @State private var image: UIImage?
+    @State private var showing = false
     private var artwork: some View {
         VStack(alignment:.leading,spacing:26) {
             Text("PLAYLOG  /  "+String(year)).font(.title3.bold()).foregroundStyle(.mint)
@@ -130,19 +131,28 @@ struct PlayRecaps: View {
     }
     var body: some View {
         Section("年度分享卡") {
-            Text("只含年度汇总数字，生成后先预览。")
-            Button("生成预览") {
+            Button {
                 let renderer = ImageRenderer(content:artwork)
                 renderer.scale = 3
                 image = renderer.uiImage
-            }
-            if let image {
-                let card = Image(uiImage:image)
-                card.resizable().scaledToFit()
-                ShareLink(item:card,preview:SharePreview("游迹年度回顾",image:card))
-            }
+                showing = image != nil
+            } label: { Label("预览年度分享卡",systemImage:"square.and.arrow.up") }
         }
-        .onChange(of:months) { _,_ in image = nil }
+        .sheet(isPresented:$showing) {
+            NavigationStack {
+                if let image {
+                    let card = Image(uiImage:image)
+                    VStack(spacing:20) {
+                        card.resizable().scaledToFit().clipShape(.rect(cornerRadius:18))
+                        ShareLink(item:card,preview:SharePreview("游迹年度回顾",image:card)) {
+                            Label("分享图片",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity)
+                        }.buttonStyle(.borderedProminent)
+                    }.padding(20).navigationTitle("年度分享卡").navigationBarTitleDisplayMode(.inline)
+                      .toolbar {ToolbarItem(placement:.cancellationAction){Button("关闭"){showing=false}}}
+                }
+            }.presentationDetents([.medium,.large]).presentationDragIndicator(.visible)
+        }
+        .onChange(of:months) { _,_ in showing=false;image=nil }
     }
 }
 

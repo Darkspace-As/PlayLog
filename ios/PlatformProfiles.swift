@@ -96,7 +96,9 @@ extension BrowserProfile {
         }
         guard !rows.isEmpty else {throw ProfileReadIssue.empty}
         let owner = site == .steam ? url.pathComponents.dropFirst().prefix(2).joined(separator:"/") : nil
-        return try AccountReading(self,rows:rows,owner:owner,name:name)
+        let expected=try? await browser.callAsyncJavaScript("return globalThis.playlogReadState?.expected ?? null",arguments:[:],in:nil,contentWorld:.defaultClient) as? Int
+        guard browser.url==url,!Task.isCancelled else {throw LedgerError.stale}
+        return try AccountReading(self,rows:rows,owner:owner,name:name,expected:expected)
     }
 }
 enum ProfileReadIssue:Error {case empty,signIn}

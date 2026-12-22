@@ -445,7 +445,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 WeeklySummary(rows:visible,message:message)
                     .padding(.horizontal,16).padding(.vertical,8)
                     .frame(maxWidth:.infinity,alignment:.leading)
-                    .background(layout.heroSurface(palette),in:Rectangle())
+                    .background(layout.heroSurface(palette),in:.rect(cornerRadius:18))
                     .listRowInsets(EdgeInsets(top:4,leading:16,bottom:8,trailing:16))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
         case .resume:
@@ -457,6 +457,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
             }
         case .reports:
+            Section {
                 NavigationLink {
                     PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
                 } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
@@ -466,6 +467,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
                 }
                 NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
+            }
         case .recent:
             Section("最近游玩") {
                 if visible.isEmpty {
@@ -492,7 +494,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     todaySection(.reports)
                     todaySection(.recent)
                 }
-            }.modifier(PlayLogListChrome(squareRows:true)).navigationTitle("今天")
+            }.listStyle(.insetGrouped).scrollContentBackground(.hidden)
+             .background(layout.surface(palette)).navigationTitle("今天")
             .toolbar {
                 ToolbarItem(placement:.topBarLeading) {
                     if let toolScope {
@@ -527,9 +530,28 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 ActivityCalendar(rows:visible,selected:$selected)
                 let span = Calendar.current.dateInterval(of:.day,for:selected)!
                 let matches = visible.filter { $0.date < span.end && Double($0.end) > span.start.timeIntervalSince1970 }
-                Section("当天涉及的完整场次") {
-                    if matches.isEmpty { Text("当天没有游玩").foregroundStyle(.secondary) }
+                Section("当天游玩") {
+                    if matches.isEmpty { Text("当天没有游玩记录").foregroundStyle(.secondary) }
                     history(matches)
+                }
+                let added = rows.filter { $0.deleted != true && $0.kind=="library" && $0.start>0 && $0.start==$0.end && span.contains($0.date) }
+                Section("当天入库 · \(added.count)") {
+                    if added.isEmpty {Text("当天没有已知入库事件").foregroundStyle(.secondary)}
+                    ForEach(added) { row in
+                        HStack(spacing:12) {
+                            GameCover(title:row.title,source:row.cover ?? "",steam:row.platform=="Steam" ? Int(row.appId ?? ""):nil)
+                                .frame(width:76,height:43).clipShape(.rect(cornerRadius:8))
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(row.title).font(.subheadline.bold())
+                                Text(row.platform+" · 入库 · "+row.date.formatted(date:.omitted,time:.shortened))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    let unknown=rows.filter{$0.deleted != true && $0.kind=="library" && $0.start==0}.count
+                    if unknown>0 {Text("\(unknown) 项旧库记录没有入库日期，不追溯虚构日期。").font(.caption).foregroundStyle(.secondary)}
                 }
             }.modifier(PlayLogListChrome()).navigationTitle("足迹")
         }
@@ -583,7 +605,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     }.font(.subheadline)
                 } else if !players.isEmpty {
                     AccountDeck(profiles:players) { playerDestination=$0.id }
-                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)).listRowBackground(Color.clear)
                 } else if !connected {
                     NavigationLink { accountPage() } label: {
                         NewPlayerHero(link:true)

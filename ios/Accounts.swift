@@ -55,6 +55,8 @@ struct LoginSheet: View {
     @State private var address = ""
     @State private var pageURL = ""
     @State private var loadTicket = UUID()
+    @State private var importResult = ""
+    @State private var expectedCount:Int?
     @State private var showItems = false
     @State private var browsingMore = false
     @State private var observed = Set<String>()
@@ -114,14 +116,19 @@ struct LoginSheet: View {
         profile=updated;items=updated.library;selected=updated.checked
         observed=Set(reading.rows.map(\.id));showRetained=false
         observedCovers=reading.rows.filter { !$0.cover.isEmpty }.count
-        error=""
-        if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
+        error="";expectedCount=reading.expected;importResult=""
+        // The player opened this account to import. Save only the currently
+        // observed selection; never include retained rows from an old read.
+        if base==nil && !updated.site.console {
             do {
-                let plan=reading.plan(existing:try LocalJournal.read())
+                let plan=reading.automaticPlan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {throw LedgerError.invalid}
-                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
+                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.rowsForSave())}
                 updated.acknowledge(plan)
-                if save(updated) {profile=updated} else {self.error="游戏已更新，未能保存入库状态。"}
+                if save(updated) {
+                    profile=updated
+                    importResult="已自动入库 \(plan.inserted) 项 · 更新 \(plan.updated) 项"
+                } else {self.error="游戏已更新，未能保存入库状态。"}
             } catch {self.error="已保存预览，游戏库暂时无法更新。"}
         }
     }
@@ -155,7 +162,8 @@ struct LoginSheet: View {
         let visible=items.filter {observed.contains($0.id) != showRetained}
         let ids=Set(visible.map(\.id))
         let all=ids.isSubset(of:selected)
-        return DisclosureGroup("核对游戏 · 已选 \(selected.count) 项",isExpanded:$showItems) {
+        return NavigationLink {
+            List {
             if items.count>observed.count {
                 Picker("查看范围",selection:$showRetained) {
                     Text("本次 \(observed.count)").tag(false)
@@ -177,7 +185,8 @@ struct LoginSheet: View {
                     }
                 }.accessibilityValue(selected.contains(game.id) ? "已选择":"未选择")
             }
-        }
+            }.navigationTitle("高级：核对游戏").navigationBarTitleDisplayMode(.inline)
+        } label: { Text("高级：核对游戏 · \(selected.count) 项") }
     }
 
     @MainActor func send() async {
@@ -191,7 +200,7 @@ struct LoginSheet: View {
             guard let base else {
                 let plan=profile.importPlan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {error="同一游戏有多条记录，请先核对本机游戏库。";return}
-                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
+                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.rowsForSave())}
                 profile.acknowledge(plan)
                 if save(profile) {dismiss()} else {error="游戏已保存，但账号状态写入失败。"}
                 return
@@ -243,7 +252,13 @@ struct LoginSheet: View {
                                 Text("请确认网页中的玩家属于这个账号。切换玩家时请另建账号，以免合并游戏。")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
-                            LabeledContent("本次读取",value:"\(observed.count) 项")
+                            LabeledContent("本次读取",value:"\(observed.count) 项"+(expectedCount.map{" / \($0)"} ?? ""))
+                            if !importResult.isEmpty {
+                                Label(importResult,systemImage:"checkmark.circle.fill").foregroundStyle(.green)
+                            }
+                            if let expectedCount,observed.count<expectedCount {
+                                Text("尚未读全，可继续读取；已保存的游戏不受影响。").foregroundStyle(.orange)
+                            }
                             if items.count>observed.count {
                                 LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
                                 Text("已选数量包含历史勾选，可在下方分开核对。").font(.caption)
@@ -256,14 +271,20 @@ struct LoginSheet: View {
                                 Text("数量偏少时，可返回网页加载更多游戏后再次读取。").font(.caption)
                                 Button("继续浏览网页",action:continueReading)
                             }
-                            Text("请核对账号与游戏，点下方「加入游戏库」才会保存。").font(.caption).foregroundStyle(.secondary)
-                            if store=="Epic" {Text("购买记录可能含 DLC 及其他商品；请确认选中的是游戏。").font(.caption).foregroundStyle(.secondary)}
+                            if importResult.isEmpty {
+                                Text("请确认账号后保存。").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if store=="Epic" {Text("购买记录可能包含 DLC 或其他商品；商品仍保留 Epic 来源。").font(.caption).foregroundStyle(.secondary)}
                             selectionList
                         }
-                    }.onAppear {if store=="Epic" {showItems=true}}
-                    Button("加入游戏库 · "+String(selected.count)) { Task { await send() } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }
+                    if importResult.isEmpty {
+                        Button("加入游戏库 · "+String(selected.count)) { Task { await send() } }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    } else {
+                        Button("完成"){dismiss()}.buttonStyle(.borderedProminent)
+                    }
                 }
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
             }
@@ -481,7 +502,7 @@ struct Accounts: View {
                 guard revision==started,revision != nil else {progress="账号已变更，请重新刷新。";return}
                 let plan=reading.plan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {throw LedgerError.invalid}
-                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.changes)}
+                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.rowsForSave())}
                 updated.acknowledge(plan)
             } catch {
                 guard current() else {return}

@@ -47,3 +47,12 @@ print("P0_LEDGER_OK migration, cold reload, three accounts, identity, stats, sta
 
 }
 try exerciseLedger()
+
+var automated = BrowserProfile(site:.epic,alias:"Sample",id:UUID())
+try automated.receive([Candidate(title:"Old",appId:"old",cover:"")])
+let newReading = try AccountReading(automated,rows:[Candidate(title:"New",appId:"new",cover:"")],owner:nil,name:nil)
+let automaticPlan = newReading.automaticPlan(existing:[])
+precondition(automaticPlan.inserted==1 && automaticPlan.changes.first?.appId=="new")
+precondition(newReading.plan(existing:[]).inserted==0)
+let stamped=automaticPlan.rowsForSave(now:Date(timeIntervalSince1970:1234))
+precondition(stamped.first?.start==1234 && stamped.first?.end==1234 && stamped.first?.countsAsPlay==false)

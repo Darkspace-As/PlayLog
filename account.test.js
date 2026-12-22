@@ -100,3 +100,28 @@ consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
  assert.deepEqual([cards[0].appId,cards[0].title,cards[0].minutes],['620','Portal 2',20])
  console.log('Account access, fallback artwork and linkless Steam library cards passed')
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+;(async()=>{
+ const parse=new AsyncFunction('platform','location','fetch','document',require('fs').readFileSync('ios/AccountRead.js','utf8'))
+ const steam={protocol:'https:',hostname:'steamcommunity.com',pathname:'/id/sample/games/',href:'https://steamcommunity.com/id/sample/games/'}
+ const entries=Array.from({length:600},(_,i)=>({id:String(1000+i),name:'Sample '+i}))
+ let offset=0
+ const scroll={scrollHeight:18000,clientHeight:400,get scrollTop(){return offset},set scrollTop(x){offset=x}}
+ const doc={body:{innerText:'所有游戏 (600)'},scrollingElement:scroll,querySelectorAll(q){
+   if(q==='a[href]')return []
+   const page=Math.min(29,Math.floor(offset/340))
+   return entries.slice(page*20,page*20+20).map(game=>({
+     getAttribute:key=>key==='data-appid'?game.id:null,
+     innerText:'总游玩时间 101.3 小时\n成就 44/67',
+     querySelector:key=>key.includes('game_name')?{textContent:game.name}:null
+   }))
+ }}
+ const rows=JSON.parse(await parse('Steam',steam,assert.fail,doc))
+ assert.equal(rows.length,600)
+ assert.equal(new Set(rows.map(x=>x.appId)).size,600)
+ assert.equal(rows[0].minutes,6078)
+ assert.equal(rows[0].earned,44)
+ assert.equal(rows[0].total,67)
+ assert.equal(offset,0)
+ console.log('Modern virtualized Steam list: 600 synthetic games, durations, achievements')
+})().catch(e=>{console.error(e);process.exitCode=1})

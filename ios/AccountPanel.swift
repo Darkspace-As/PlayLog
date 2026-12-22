@@ -80,7 +80,13 @@ struct AccountPanel:View {
             guard !Task.isCancelled,lookup==owner,profile.externalID==nil,profile.library.isEmpty else {return}
             var copy=profile
             try copy.receive(result.rows,owner:owner,name:result.profile.remoteName)
-            if accept(copy) {message="已保存 \(copy.library.count) 款公开游戏，请核对后加入游戏库。"}
+            if accept(copy) {
+                let plan=result.automaticPlan(existing:try LocalJournal.read())
+                guard plan.conflicts==0 else {message="已保留预览，游戏库有冲突，请核对。";return}
+                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.rowsForSave())}
+                copy.acknowledge(plan)
+                if accept(copy) {message="已读取 \(copy.library.count) 款 · 自动入库 \(plan.inserted) 款"}
+            }
         }catch {
             guard !Task.isCancelled,lookup==owner else {return}
             message="未读取到匹配的公开游戏。请检查资料链接和游戏详情可见性，或使用网页登录。"
@@ -145,6 +151,60 @@ struct AccountPanel:View {
     @State private var manage=false
     @State private var retryArt = Date.distantPast
     @State private var batch=false
+    @State private var matchingArt=false
+    @State private var artMessage=""
+    @State private var artGeneration=0
+    @State private var attemptedRead:Date?
+    @MainActor private func fillEpicArtwork() async {
+        guard base==nil,profile.site == .epic,!web,!matchingArt,
+              let lastRead=profile.lastRead,
+              attemptedRead != lastRead || artGeneration>0 else {return}
+        attemptedRead=lastRead
+        let candidates=profile.library.filter{$0.cover.isEmpty && $0.steamMetadataID==nil && profile.checked.contains($0.id)}
+        guard !candidates.isEmpty else {return}
+        matchingArt=true
+        var solved=0,failures=0
+        defer {matchingArt=false}
+        for (index,candidate) in candidates.enumerated() {
+            guard !Task.isCancelled,!web,profile.lastRead==lastRead else {return}
+            artMessage="自动匹配封面 \(index+1)/\(candidates.count) · 已匹配 \(solved)"
+            do {
+                let result=try await StoreSearch.page(board:"热销",query:candidate.title,region:"us",start:0,language:"english")
+                guard !Task.isCancelled,!web,profile.lastRead==lastRead else {return}
+                failures=0
+                // A unique full-title match only. No fuzzy auto-assignment.
+                if let hit=StoreSearch.exactMatch(candidate.title,hits:result.hits) {
+                    var copy=profile
+                    var games=copy.library
+                    if let i=games.firstIndex(where:{$0.id==candidate.id && $0.title==candidate.title && $0.cover.isEmpty}),
+                       copy.checked.contains(candidate.id) {
+                        games[i].cover="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/\(hit.id)/library_600x900.jpg"
+                        games[i].steamMetadataID=hit.id
+                        copy.games=games
+                        let existing=try LocalJournal.read()
+                        let plan=copy.importPlan(existing:existing,onlyKnown:true,observed:[games[i]])
+                        // Only fill missing artwork on already imported rows. Never
+                        // reapply previously observed playtime or replace chosen art.
+                        guard plan.conflicts==0 else {continue}
+                        let missing=Set(existing.filter{($0.cover ?? "").isEmpty}.map(\.id))
+                        let artwork=plan.artworkOnly.filter{missing.contains($0.id)}
+                        if !artwork.isEmpty {
+                            _=try LocalJournal.save(artwork)
+                            copy.acknowledge(plan,onlyArt:true)
+                        }
+                        guard accept(copy) else {return}
+                        solved+=1
+                    }
+                }
+            }catch{
+                if Task.isCancelled {return}
+                failures+=1
+                if failures>=3 {artMessage="匹配暂时暂停（网络不可用），已匹配 \(solved) 款。可重试。";return}
+            }
+            do {try await Task.sleep(for:.milliseconds(450))}catch{return}
+        }
+        artMessage="已匹配 \(solved) 款；未匹配项目保留原始数据。"
+    }
     @State private var selectingGames=false
     @State private var selectedGame:Candidate?
     @Environment(\.dynamicTypeSize) private var textSize
@@ -230,8 +290,14 @@ struct AccountPanel:View {
                 HStack {
                     Text(profile.readStatus).font(.caption.bold()).foregroundStyle(profile.issue==nil ? Color.secondary : .orange)
                     Spacer()
-                    Button { retryArt = Date() } label: {
+                    Button { retryArt = Date();artGeneration+=1 } label: {
                         Label("重试图片",systemImage:"arrow.clockwise").font(.caption)
+                    }.disabled(matchingArt)
+                }
+                if !artMessage.isEmpty {
+                    HStack(alignment:.top) {
+                        if matchingArt {ProgressView()}
+                        Text(artMessage).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
@@ -261,7 +327,12 @@ struct AccountPanel:View {
     }
     @ViewBuilder private var importSummary:some View {
         if let plan {
-            ImportSummary(plan:plan, selected:profile.checked.count, site:profile.site, review:reviewImport)
+            if !plan.changes.isEmpty || plan.conflicts>0 {
+                ImportSummary(plan:plan,selected:profile.checked.count,site:profile.site,review:reviewImport)
+            } else {
+                Label("已选游戏无需更新",systemImage:"checkmark.circle")
+                    .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("account.synced")
+            }
         } else if compareFailed {
             Button("本机游戏库暂不可读取，点此重试") {comparison+=1}
         } else { ProgressView("正在核对游戏库") }
@@ -296,7 +367,7 @@ struct AccountPanel:View {
                 message="本机游戏库已变化，请重新核对。"
                 return
             }
-            let rows=onlyArt ? current.artworkOnly : current.changes
+            let rows=onlyArt ? current.artworkOnly : current.rowsForSave()
             guard !rows.isEmpty else {return}
             _=try LocalJournal.save(rows)
             var copy=profile;copy.acknowledge(current,onlyArt:onlyArt)
@@ -369,6 +440,9 @@ struct AccountPanel:View {
             Button("取消",role:.cancel){}
         } message:{ Text((plan?.summary ?? "")+"。不删除旧游戏，不改动游玩场次。") }
         .task(id:comparison) {await compareLibrary()}
+        .task(id:[String(web),String(artGeneration),profile.lastRead.map{String($0.timeIntervalSince1970)} ?? ""]) {
+            await fillEpicArtwork()
+        }
         .task(id:lookup) {await checkSteam()}
         .task(id:photo) {
             guard let photo else {return}

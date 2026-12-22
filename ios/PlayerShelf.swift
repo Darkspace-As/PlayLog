@@ -116,7 +116,7 @@ struct PlayerBanner:View {
             }
             HStack(spacing:6) {
                 Circle().fill(profile.issue == nil ? (profile.lastRead==nil ? Color.gray:.mint):.orange).frame(width:7,height:7)
-                Text(profile.status).lineLimit(1)
+                Text(profile.status).fixedSize(horizontal:false,vertical:true)
                 Spacer()
                 if stats.earned != nil {Text("\(stats.perfect) 款全成就")}
             }.font(.caption2)
@@ -142,7 +142,11 @@ struct AccountDeck:View {
     @State private var selected:UUID?
     @State private var retryArt = Date.distantPast
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @ScaledMetric(relativeTo:.body) private var height:CGFloat=232
+    private var retryButton:some View {
+        Button { retryArt = Date() } label: {
+            Label("重试图片",systemImage:"arrow.clockwise").foregroundStyle(Color.accentColor)
+        }.frame(minHeight:44)
+    }
     var body:some View {
         let current=profiles.first(where:{$0.id==selected}) ?? profiles.first
         VStack(alignment:.leading,spacing:10) {
@@ -152,7 +156,7 @@ struct AccountDeck:View {
                         ForEach(profiles) { p in
                             let active=p.id==current?.id
                             Button {withAnimation(reduced ? nil:.easeInOut(duration:0.22)){selected=p.id}} label:{
-                                Label { Text(p.alias) } icon: { PlatformMark(site:p.site,size:15) }.font(.caption.bold()).padding(.horizontal,12).frame(height:35)
+                                Label { Text(p.alias) } icon: { PlatformMark(site:p.site,size:15) }.font(.caption.bold()).fixedSize(horizontal:true,vertical:false).padding(.horizontal,12).padding(.vertical,10)
                                     .foregroundStyle(active ? Color.white:Color.primary)
                                     .background(active ? p.site.ink:Color.secondary.opacity(0.1),in:Capsule())
                             }.id(p.id).accessibilityAddTraits(active ? .isSelected:[])
@@ -160,24 +164,30 @@ struct AccountDeck:View {
                     }
                 }.onChange(of:selected) {_,value in if let value {proxy.scrollTo(value,anchor:.center)}}
             }
-            TabView(selection:Binding(get:{current?.id},set:{selected=$0})) {
-                ForEach(profiles) { profile in
-                    Button { open(profile) } label: {
-                        PlayerBanner(profile,compact:true).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("player."+profile.site.rawValue)
-                        .tag(Optional(profile.id))
-                }
-            }.tabViewStyle(.page(indexDisplayMode:.never)).frame(height:max(height,230))
+            if let current {
+                Button { open(current) } label: {
+                    PlayerBanner(current,compact:true).frame(maxWidth:.infinity).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("player."+current.site.rawValue)
+                .simultaneousGesture(DragGesture(minimumDistance:36).onEnded { value in
+                    guard abs(value.translation.width)>abs(value.translation.height),
+                          let index=profiles.firstIndex(where:{$0.id==current.id}) else {return}
+                    let next=index+(value.translation.width<0 ? 1 : -1)
+                    if profiles.indices.contains(next) { selected=profiles[next].id }
+                })
+            }
             if let current, !current.library.isEmpty {
-                HStack {
-                    let empty = current.library.filter { $0.cover.isEmpty && !(current.site == .steam && (Int($0.appId) ?? 0)>0) }.count
-                    Text(empty == 0 ? "点卡片查看游戏" : "\(empty) 款缺少封面，可进账号补图")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button { retryArt = Date() } label: {
-                        Label("重试图片",systemImage:"arrow.clockwise").foregroundStyle(Color.accentColor)
+                let empty = current.library.filter { $0.cover.isEmpty && !(current.site == .steam && (Int($0.appId) ?? 0)>0) }.count
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:12) {
+                        Text(empty == 0 ? "点卡片查看游戏" : "\(empty) 款缺少封面").fixedSize(horizontal:true,vertical:false)
+                        Spacer(minLength:4)
+                        retryButton.fixedSize()
                     }
-                }.font(.caption)
+                    VStack(alignment:.leading,spacing:6) {
+                        Text(empty == 0 ? "点卡片查看游戏" : "\(empty) 款缺少封面")
+                        retryButton
+                    }
+                }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,4)
             }
         }.buttonStyle(.plain).environment(\.artworkRetry,retryArt)
     }
@@ -262,10 +272,17 @@ struct PlayerGamePage:View {
                     Text(game.trophyLabel).font(.title2.bold())
                     if let total=game.total,total>0 {ProgressView(value:Double(earned),total:Double(total)).tint(.orange)}
                 }
-                if profile.site == .steam,let id=Int(game.appId),id>0 {
-                    NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.title),entries:rows) } label:{
-                        Label("商店、截图与评测",systemImage:"photo.stack").frame(maxWidth:.infinity)
-                    }.buttonStyle(.borderedProminent)
+                if let id=profile.site == .steam ? Int(game.appId):game.steamMetadataID,id>0 {
+                    NavigationLink {
+                        SteamDetail(seed:StoreItem(id:id,name:game.title),entries:rows,catalogPlatform:profile.site.rawValue)
+                    } label:{
+                        HStack {
+                            PlatformMark(site:.steam,size:22)
+                            Text("游戏资料、DLC 与评测").font(.subheadline.bold())
+                            Spacer()
+                            Image(systemName:"chevron.right").font(.caption)
+                        }.padding(14).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
+                    }.buttonStyle(.plain)
                 } else {
                     Button {picker=true} label:{Label("从 Steam 匹配封面",systemImage:"photo.badge.plus")}.buttonStyle(.bordered)
                     Text("仅更换本账号的预览图。确认入库后更新游戏库，不会改变平台或游戏 ID。").font(.caption).foregroundStyle(.secondary)
@@ -277,7 +294,7 @@ struct PlayerGamePage:View {
                     LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
                 }
             }.padding()
-        }.navigationTitle("游戏统计").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline)
          .sheet(isPresented:$picker) {
             CoverMatch(title:game.title) { address in
                 var changed=game;changed.cover=address

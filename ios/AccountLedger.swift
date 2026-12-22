@@ -12,12 +12,15 @@ struct Candidate: Codable, Identifiable, Equatable {
     var minutes: Int?
     var earned: Int?
     var total: Int?
+    // Shared catalogue metadata is not ownership or platform identity.
+    var steamMetadataID: Int?
     var id: String { appId }
     var valid:Bool {
         !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && title.count<=300 &&
         appId.range(of:"^[A-Za-z0-9_.:-]{1,200}$",options:.regularExpression) != nil &&
         (0...100_000_000).contains(minutes ?? 0) && (0...100000).contains(earned ?? 0) &&
         (0...100000).contains(total ?? 0) && (total == nil || (earned ?? 0) <= (total ?? 0)) &&
+        (steamMetadataID == nil || (1...Int(UInt32.max)).contains(steamMetadataID ?? 0)) &&
         cover.count<=2000 && (cover.isEmpty || URL(string:cover)?.scheme=="https")
     }
 }
@@ -38,6 +41,14 @@ struct AccountImport: Equatable {
     var confirmedIDs = Set<String>()
     var artworkOnly: [Session] = []
     var changes: [Session] = []
+    // Keep previews deterministic; stamp only actual new local inserts.
+    func rowsForSave(now:Date=Date()) -> [Session] {
+        let stamp=Int(now.timeIntervalSince1970)
+        return changes.map { row in
+            guard row.rev==0,row.kind=="library",row.start==0,row.end==0 else {return row}
+            var inserted=row;inserted.start=stamp;inserted.end=stamp;return inserted
+        }
+    }
     var summary: String { "新增 \(inserted) 款，更新 \(updated) 款，其中 \(covers) 款更新封面" }
 }
 
@@ -128,6 +139,7 @@ struct BrowserProfile: Codable, Identifiable {
             if let i=positions[game.id] {
                 let old=merged[i]
                 if game.cover.isEmpty || chosenCovers?.contains(game.id)==true {game.cover=old.cover}
+                if game.title==old.title {game.steamMetadataID=old.steamMetadataID}
                 game.minutes=game.minutes ?? old.minutes
                 if game.earned==nil && game.total==nil {game.earned=old.earned;game.total=old.total}
                 merged[i]=game
@@ -220,15 +232,26 @@ struct AccountReading {
     let rows:[Candidate]
     // A display name is a warning signal, not a stable player ID.
     let changedName:Bool
-    init(_ previous:BrowserProfile,rows:[Candidate],owner:String?,name:String?) throws {
+    let expected:Int?
+    init(_ previous:BrowserProfile,rows:[Candidate],owner:String?,name:String?,expected:Int?=nil) throws {
         var copy=previous
         try copy.receive(rows,owner:owner,name:name)
+        self.expected=expected
+        if let expected,expected>rows.count {
+            copy.issue="本次读取 \(rows.count) / \(expected) 项，尚未读全；未显示的记录已保留。"
+        }
         self.profile=copy
         self.rows=rows
         let old=previous.remoteName?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
         let new=name?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
         self.changedName = [.epic,.gog,.nintendo].contains(previous.site) &&
             !previous.library.isEmpty && !old.isEmpty && !new.isEmpty && old != new
+    }
+    /// User-opened login can import observed entries, while background checks
+    /// remain updates-only. Earlier previews are not silently included.
+    func automaticPlan(existing:[Session])->AccountImport {
+        let ids=Set(rows.map(\.id))
+        return profile.importPlan(existing:existing,observed:profile.library.filter{ids.contains($0.id)})
     }
     func updates(existing:[Session])->[Session] {
         plan(existing:existing).changes

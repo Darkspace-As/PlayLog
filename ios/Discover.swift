@@ -417,12 +417,13 @@ struct Discover: View {
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
             }.onChange(of:category) { _,_ in featureIndex=0;hideOwned=false;deals=false }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
-             .searchable(text:$search,prompt:"游戏名、别名或部分关键词")
              .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
-                    Button { Task { await load(delay:false) } } label: { Label("刷新",systemImage:"arrow.clockwise") }.disabled(loading)
+                    NavigationLink {
+                        StoreSearchScreen(entries:entries,base:base,key:key,region:region)
+                    } label: { Label("搜索游戏",systemImage:"magnifyingglass") }.accessibilityIdentifier("discover.search")
                 }
-                ToolbarItem(placement:.topBarLeading) {
+                ToolbarItem(placement:.topBarTrailing) {
                     NavigationLink {
                         PriceWatchShelf(base:base,key:key,entries:entries)
                     } label: { Image(systemName:"bookmark").accessibilityLabel("收藏与降价提醒") }
@@ -461,6 +462,7 @@ struct SteamDetail: View {
     var base: URL? = nil
     var key = ""
     var shopRegion: String? = nil
+    var catalogPlatform:String = "Steam"
     @AppStorage("steamRegion") private var savedRegion = "cn"
     private var region: String { shopRegion ?? savedRegion }
     @Environment(\.scenePhase) private var scene
@@ -743,10 +745,14 @@ struct SteamDetail: View {
     }
     private var externalLinks: some View {
         VStack(alignment:.leading,spacing:0) {
-            Link(destination:URL(string:"https://store.steampowered.com/recommended/morelike/app/\(game.id)/")!) { nextLabel("类似游戏 · Steam","square.stack") }
+            NavigationLink {
+                StoreCollectionScreen(parent:game,expansion:false,entries:entries,base:base,key:key,region:region)
+            } label:{nextLabel("类似游戏","square.stack")}
             if !game.dlc.isEmpty {
                 Divider()
-                Link(destination:URL(string:"https://store.steampowered.com/dlc/\(game.id)/")!) { nextLabel("DLC 与扩展 · \(game.dlc.count) 项","square.on.square") }
+                NavigationLink {
+                    StoreCollectionScreen(parent:game,expansion:true,entries:entries,base:base,key:key,region:region)
+                } label:{nextLabel("DLC 与扩展 · \(game.dlc.count) 项","square.on.square")}
             }
             Divider()
             Link(destination:URL(string:"https://steamdb.info/app/\(game.id)/")!) { nextLabel("SteamDB 更多数据","arrow.up.right") }
@@ -878,6 +884,9 @@ struct SteamDetail: View {
             LazyVStack(alignment:.leading,spacing:visualStyle.gap) {
                 gallery.clipShape(.rect(cornerRadius:visualStyle.radius)).padding(.horizontal,16)
                 VStack(alignment:.leading,spacing:12) {
+                    if catalogPlatform != "Steam" {
+                        Label(catalogPlatform+" 入库 · Steam 公共资料",systemImage:"link").font(.caption).foregroundStyle(.secondary)
+                    }
                     HStack(alignment:.firstTextBaseline) {
                         Text(game.name).font(.title2.bold())
                         Spacer(minLength:4)
@@ -886,7 +895,12 @@ struct SteamDetail: View {
                     HStack {
                         PriceLine(game:game)
                         Spacer()
-                        Link("Steam 商店 ↗",destination:game.link).font(.subheadline.bold())
+                        Link(destination:game.link) {
+                            HStack(spacing:6) {
+                                PlatformMark(site:.steam,size:18)
+                                Image(systemName:"arrow.up.right.square")
+                            }.font(.headline)
+                        }.accessibilityLabel("打开 Steam 商店")
                     }
                     let tags = Array((game.genres+game.capabilities).prefix(6))
                     if !tags.isEmpty {
@@ -954,5 +968,162 @@ struct SteamDetail: View {
             _ = await (a,b,c,d)
             if tab == "我的数据" { await loadPersonal() }
          }
+    }
+}
+
+
+/// Search is a separate route. Unknown years/ratings are not silently treated
+/// as matching a filter; pagination exposes further results.
+struct StoreSearchScreen:View {
+    let entries:[Session]
+    let base:URL?
+    let key:String
+    let region:String
+    @State private var query=""
+    @State private var year=0
+    @State private var genre=""
+    @State private var positive=0
+    @State private var hits=[StoreSearch.Hit]()
+    @State private var next:Int?
+    @State private var loading=false
+    @State private var issue=""
+    @State private var ticket=UUID()
+    @State private var filter=false
+    private var criteria:String { "\(query)|\(year)|\(genre)|\(positive)|\(region)" }
+    private var matching:[StoreSearch.Hit] {
+        hits.filter { (year==0 || $0.year==year) && (positive==0 || ($0.positivePercent ?? -1)>=positive) }
+    }
+    @MainActor private func load(more:Bool=false) async {
+        let active=UUID(),scope=criteria
+        let start=more ? next ?? 0:0
+        ticket=active;loading=true;issue=""
+        if !more {hits=[];next=nil}
+        defer {if ticket==active {loading=false}}
+        do {
+            if !more {try await Task.sleep(for:.milliseconds(350))}
+            let result=try await StoreSearch.page(board:"热销",query:query,region:region,start:start,tag:StoreSearch.genreTags[genre])
+            guard !Task.isCancelled,ticket==active,scope==criteria else {return}
+            var ids=Set(hits.map(\.id))
+            hits += result.hits.filter{ids.insert($0.id).inserted}
+            next=result.next
+        }catch {
+            guard !Task.isCancelled,ticket==active,scope==criteria else {return}
+            issue="暂时无法读取搜索结果"
+        }
+    }
+    var body:some View {
+        List {
+            if year != 0 || !genre.isEmpty || positive != 0 {
+                Section {
+                    Text([year==0 ? "" : String(year),genre,positive==0 ? "" : "好评 ≥ \(positive)%"].filter{!$0.isEmpty}.joined(separator:" · "))
+                        .font(.subheadline)
+                    Text("年份与好评率仅筛选商店已返回的信息，可继续读取下一页。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(matching,id:\.id) { hit in
+                let item=StoreItem(id:hit.id,name:hit.name,image:hit.image,price:hit.price,original:hit.original,discount:hit.discount)
+                NavigationLink {
+                    SteamDetail(seed:item,entries:entries,base:base,key:key,shopRegion:region)
+                } label: {
+                    VStack(alignment:.leading,spacing:4){
+                        DiscoverTile(item:item,row:true,isOwned:entries.contains{$0.platform=="Steam" && $0.appId==String(hit.id)})
+                        if hit.year != nil || hit.positivePercent != nil {
+                            Text([hit.year.map(String.init),hit.positivePercent.map{"好评 \($0)%"}].compactMap{$0}.joined(separator:" · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            if loading {ProgressView("正在搜索")}
+            else if !issue.isEmpty {Button(issue+" · 重试"){Task{await load(more:!hits.isEmpty)}}}
+            else {
+                if matching.isEmpty {Text("当前已读取结果中没有匹配游戏").foregroundStyle(.secondary)}
+                if next != nil {Button("读取下一页"){Task{await load(more:true)}}}
+            }
+        }.navigationTitle("搜索游戏").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+         .searchable(text:$query,prompt:"游戏名称或别名").autocorrectionDisabled()
+         .toolbar {ToolbarItem(placement:.topBarTrailing){
+             Button {filter=true} label:{Label("筛选",systemImage:"line.3.horizontal.decrease.circle")}
+         }}
+         .sheet(isPresented:$filter) {
+             NavigationStack {
+                 Form {
+                     Picker("发行年份",selection:$year) {
+                         Text("不限").tag(0)
+                         ForEach((1980...Calendar.current.component(.year,from:.now)).reversed(),id:\.self){Text(String($0)).tag($0)}
+                     }
+                     Picker("游戏类型",selection:$genre) {
+                         Text("不限").tag("")
+                         ForEach(StoreSearch.genreTags.keys.sorted(),id:\.self){Text($0).tag($0)}
+                     }
+                     Picker("最低好评率",selection:$positive) {
+                         Text("不限").tag(0)
+                         ForEach([50,70,80,90,95],id:\.self){Text("\($0)%").tag($0)}
+                     }
+                     Button("清除筛选"){year=0;genre="";positive=0}
+                 }.navigationTitle("筛选游戏").navigationBarTitleDisplayMode(.inline)
+                  .toolbar{ToolbarItem(placement:.confirmationAction){Button("完成"){filter=false}}}
+             }.presentationDetents([.medium,.large])
+         }
+         .task(id:criteria){await load()}
+    }
+}
+
+struct StoreCollectionScreen:View {
+    let parent:StoreItem
+    let expansion:Bool
+    let entries:[Session]
+    let base:URL?
+    let key:String
+    let region:String
+    @Environment(\.playlogArchive) private var archive
+    @Environment(\.playlogProof) private var proof
+    @State private var games=[StoreItem]()
+    @State private var cursor=0
+    @State private var finished=false
+    @State private var loading=false
+    @State private var issue=""
+    private var title:String {expansion ? "DLC 与扩展":"类似游戏"}
+    private var gateway:SteamStore.Gateway? {base.map{SteamStore.Gateway(base:$0,key:key,archive:archive,proof:proof)}}
+    @MainActor private func load() async {
+        guard !loading,!finished else {return}
+        loading=true;issue=""
+        defer{loading=false}
+        do {
+            if expansion {
+                let ids=Array(Set(parent.dlc.filter{$0>0})).sorted()
+                for id in ids.dropFirst(cursor).prefix(12) {
+                    try Task.checkCancellation()
+                    let item=try await SteamStore.details(id,region:region,gateway:gateway)
+                    try Task.checkCancellation()
+                    games.append(item);cursor+=1
+                }
+                finished=cursor>=ids.count
+            }else{
+                guard let tag=StoreSearch.tag(parent.genres) else {
+                    issue="未获取到可用于匹配的游戏类型";finished=true;return
+                }
+                let page=try await StoreSearch.page(board:"热销",query:"",region:region,start:cursor,tag:tag)
+                try Task.checkCancellation()
+                var seen=Set(games.map(\.id));seen.insert(parent.id)
+                games += page.hits.filter{seen.insert($0.id).inserted}.map{StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
+                if let next=page.next {cursor=next}else{finished=true}
+            }
+        }catch{if !Task.isCancelled{issue="部分数据暂未加载，已保留结果"}}
+    }
+    var body:some View {
+        List {
+            if !expansion {Text("按同类型的 Steam 游戏查找，并非官方推荐。").font(.caption).foregroundStyle(.secondary)}
+            ForEach(games) {game in
+                NavigationLink {
+                    AnyView(SteamDetail(seed:game,entries:entries,base:base,key:key,shopRegion:region))
+                } label:{DiscoverTile(item:game,row:true,isOwned:entries.contains{$0.platform=="Steam" && $0.appId==String(game.id)})}
+            }
+            if loading {ProgressView()}
+            else if !issue.isEmpty {Button(issue){Task{await load()}}.disabled(finished)}
+            else if !finished {Button("加载更多"){Task{await load()}}}
+            else if games.isEmpty {Text("暂无可显示的内容").foregroundStyle(.secondary)}
+        }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+         .task{await load()}
     }
 }
