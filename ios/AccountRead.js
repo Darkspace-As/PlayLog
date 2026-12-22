@@ -12,8 +12,18 @@ const add = (title,id,image) => {
  if (typeof title !== 'string' || !title.trim() || title.trim().length>300 || !['string','number'].includes(typeof id) || !/^[A-Za-z0-9_.:-]{1,200}$/.test(String(id))) throw Error('item identity')
  const appId=String(id)
  let cover=''
- if(image && platform==='GOG'){
-  try{const url=new URL(image,location.href);if(url.protocol==='https:' && url.hostname.endsWith('.gog-statics.com')&&!url.username&&!url.password) {url.search='';url.hash='';if(url.href.length<=2000)cover=url.href}}catch{}
+ if(typeof image==='string' && image && ['GOG','Epic','PSN','Xbox','Switch'].includes(platform)){
+  try{
+   const url=new URL(image,location.href),host=url.hostname
+   const trusted={GOG:['gog-statics.com'],Epic:['epicgames.com','unrealengine.com'],
+     PSN:['psnprofiles.com','playstation.net'],Xbox:['xboxlive.com','xbox.com','microsoft.com'],
+     Switch:['nintendo.com','nintendo.net','nintendo.co.jp']}[platform]
+   if(url.protocol==='https:' && !url.port && !url.username && !url.password && trusted.some(domain=>host.endsWith('.'+domain))){
+    url.search='';url.hash=''
+    if(platform==='GOG'&&!/\.(?:png|jpe?g|webp|avif)$/i.test(url.pathname))url.pathname+='.jpg'
+    if(url.href.length<=2000)cover=url.href
+   }
+  }catch{}
  }
  const old=games.get(appId)
  if(old&&old.title!==title.trim())throw Error('conflicting identity')
@@ -55,7 +65,8 @@ if(consolePage){
   const id=card.getAttribute('data-title-id')||card.getAttribute('data-nsa-id')||card.getAttribute('data-software-id')||
     anchor?.href?.match(/\/(?:trophies|products|store)\/([A-Za-z0-9_-]+)/)?.[1]||card.href?.match(/\/achievements\/(\d+)/)?.[1]
   if(!id||!title||title.length>300||!/^[A-Za-z0-9_.:-]{1,200}$/.test(id))continue
-  add(title,id)
+  const art=card.querySelector('img')
+  add(title,id,art?.currentSrc||art?.src||art?.getAttribute?.('data-src'))
   const text=card.innerText||card.textContent||''
   const count=text.match(/(\d{1,5})\s*(?:\/|of)\s*(\d{1,5})\s*(?:trophies|achievements|奖杯|成就)/i)
   if(platform!=='Switch' && count && +count[1]<=+count[2])Object.assign(games.get(id),{earned:+count[1],total:+count[2]})
@@ -93,7 +104,7 @@ if(consolePage){
    for(const card of document.querySelectorAll('.product-tile[data-product-id], .product-row[data-product-id]')){
     const id=card.getAttribute('data-product-id')
     const title=card.querySelector('.product-tile__title, .product-row__title')?.textContent?.trim()
-    if(title && /^\d+$/.test(id)) add(title,id)
+    if(title && /^\d+$/.test(id)) add(title,id,card.querySelector('img')?.src)
    }
    if(!games.size)throw error
    break
@@ -121,7 +132,12 @@ if(consolePage){
    if(!order||typeof order!=='object')throw Error('format')
    if(/cancel|refund|fail|pending|chargeback|revers/i.test(String(order.orderStatus||order.status)))continue
    if(!Array.isArray(order.items))throw Error('format')
-   for(const item of order.items)add(item.description||item.title,item.catalogItemId||item.offerId)
+   for(const item of order.items){
+    const images=Array.isArray(item.keyImages)?item.keyImages:[]
+    const box=images.find(i=>['DieselGameBoxTall','OfferImageTall'].includes(i?.type))||
+      images.find(i=>['DieselGameBox','OfferImageWide','Thumbnail'].includes(i?.type))
+    add(item.description||item.title,item.catalogItemId||item.offerId,box?.url||item.imageUrl||item.image)
+   }
   }
   token=data.nextPageToken
   if(token==null||token==='')break

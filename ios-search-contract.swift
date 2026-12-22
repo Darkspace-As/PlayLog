@@ -13,3 +13,5 @@ precondition(StoreSearch.score("Portal",query:"hlkn")==0)
 do { _ = try StoreSearch.parse("<html></html>",start:0,total:2);fatalError("invalid page") }
 catch StoreSearch.Issue.format {}
 print("Search contract passed")
+let illustrated=try StoreSearch.parse(#"<a class="search_result_row" data-ds-appid="730" data-discount="40"><img src="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/abc/capsule_sm_120.jpg?t=1"><span class="title">CS2</span></a>"#,start:0,total:1)
+precondition(illustrated.hits[0].image?.contains("/abc/")==true && illustrated.hits[0].discount==40)

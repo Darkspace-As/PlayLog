@@ -4,14 +4,14 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    sources: [Session.swift, PlayDays.swift, Recaps.swift, ToolManifest.swift, ToolShelf.swift, ArtworkCache.swift, PlayerJournal.swift, RecorderStatus.swift, Appearance.swift, MarketData.swift, PendingWrites.swift, Devices.swift, GameIdentity.swift, GameGroups.swift, PriceWatch.swift, NavigationGlyph.swift, SteamAchievements.swift, SteamStore.swift, StoreSearch.swift, Discover.swift, PlayLog.swift, Editor.swift, Archive.swift, Insights.swift, Library.swift, MobileTransfer.swift, FolderSync.swift, MobileSyncPanel.swift, AccountLedger.swift, AccountPanel.swift, PlatformProfiles.swift, Accounts.swift, {path: AccountRead.js, buildPhase: resources}]
+    sources: [Session.swift, PlayDays.swift, Recaps.swift, ToolManifest.swift, ToolShelf.swift, ArtworkCache.swift, PlayerJournal.swift, RecorderStatus.swift, Appearance.swift, MarketData.swift, PendingWrites.swift, Devices.swift, GameIdentity.swift, GameGroups.swift, PriceWatch.swift, NavigationGlyph.swift, SteamAchievements.swift, SteamStore.swift, StoreSearch.swift, Discover.swift, PlayLog.swift, Editor.swift, Archive.swift, Insights.swift, Library.swift, MobileTransfer.swift, FolderSync.swift, MobileSyncPanel.swift, AccountLedger.swift, AccountPanel.swift, PlayerShelf.swift, PlatformProfiles.swift, Accounts.swift, {path: AccountRead.js, buildPhase: resources}]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.playlog
       GENERATE_INFOPLIST_FILE: YES
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       SWIFT_VERSION: "5.0"
       MARKETING_VERSION: "0.4"
-      CURRENT_PROJECT_VERSION: "5"
+      CURRENT_PROJECT_VERSION: "6"
   PlayLogTests:
     type: bundle.unit-test
     platform: iOS

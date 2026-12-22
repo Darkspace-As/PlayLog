@@ -67,3 +67,14 @@ async function consoleLibraries(){
  console.log('Account previews: Steam hours, PSN trophies, Xbox achievements, Switch and host checks passed')
 }
 consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
+;(async()=>{
+ const epic={protocol:'https:',hostname:'www.epicgames.com',pathname:'/account',href:'https://www.epicgames.com/account'}
+ const result=JSON.parse(await read('Epic',epic,async()=>({ok:true,json:()=>({orders:[{items:[
+  {description:'Example',offerId:'x',keyImages:[{type:'OfferImageWide',url:'https://cdn1.epicgames.com/w.jpg'},{type:'DieselGameBoxTall',url:'https://cdn1.epicgames.com/t.jpg?private=1'}]},
+  {description:'Blocked',offerId:'y',imageUrl:'https://example.com/foreign.jpg'}]}]})})))
+ assert.equal(result[0].cover,'https://cdn1.epicgames.com/t.jpg')
+ assert.equal(result[1].cover,'')
+ const gog=JSON.parse(await read('GOG',{...epic,hostname:'www.gog.com',href:'https://www.gog.com/account'},async()=>({ok:true,json:()=>({totalPages:1,products:[{id:1,title:'Known',image:'//images.gog-statics.com/hash'}]})})))
+ assert.equal(gog[0].cover,'https://images.gog-statics.com/hash.jpg')
+ console.log('Epic and GOG art selection and source filtering passed')
+})().catch(e=>{console.error(e);process.exitCode=1})

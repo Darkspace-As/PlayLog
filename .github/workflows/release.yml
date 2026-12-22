@@ -63,3 +63,11 @@ jobs:
           xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -only-testing:PlayLogTests test
+          data=$(xcrun simctl get_app_container "$device" app.darkspace.playlog data)
+          mkdir -p player-previews
+          cp "$data/Documents/PlayLogPreview/"*.png player-previews/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-player-previews
+          path: ios/player-previews/*.png
+          if-no-files-found: error

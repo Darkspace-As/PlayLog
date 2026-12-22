@@ -396,12 +396,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             }
             Button { editing = item } label: {
                 HStack(spacing:layout.gap) {
-                    PublicArtwork(url:item.cover.flatMap { $0.hasPrefix("https://") ? URL(string:$0) : nil }) {
-                        ZStack {
-                            palette.hero.first ?? Color.indigo
-                            Image(systemName:"gamecontroller").foregroundStyle(.white)
-                        }
-                    }.frame(width:layout.historyWidth,height:layout.historyHeight)
+                    GameCover(title:item.title,source:item.cover ?? "",steam:item.platform=="Steam" ? Int(item.appId ?? ""):nil)
+                     .frame(width:layout.historyWidth,height:layout.historyHeight)
                      .clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
                     VStack(alignment:.leading,spacing:4) {
                         Text(item.title).font(.subheadline.bold()).foregroundStyle(.primary)
@@ -510,9 +506,34 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
     }
 
+    @State private var localPlayers:[BrowserProfile]=[]
+    @State private var playerDestination:UUID?
     private var profileTab: some View {
         NavigationStack {
             Form {
+                if !connected && !localPlayers.isEmpty {
+                    Section {
+                        AccountDeck(profiles:localPlayers){playerDestination=$0.id}
+                            .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    }
+                } else if !connected {
+                    Section {
+                        NavigationLink {
+                            Accounts(base:nil,key:key,reload:{loadLocal()})
+                        } label:{
+                            VStack(alignment:.leading,spacing:15) {
+                                Text("连接你的游戏世界").font(.title2.bold())
+                                HStack(spacing:9) {
+                                    ForEach(LibrarySite.allCases,id:\.self) { site in
+                                        Image(systemName:site.emblem).foregroundStyle(.white).frame(width:34,height:34)
+                                            .background(site.ink.gradient,in:.rect(cornerRadius:10))
+                                    }
+                                }
+                                Text("添加账号，查看各平台游戏、时长和成就").font(.caption)
+                            }.padding(.vertical,10)
+                        }
+                    }
+                }
                 Section {
                     NavigationLink {
                         Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
@@ -551,6 +572,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
 
             }.navigationTitle("我的")
+             .onAppear {localPlayers = connected ? [] : ((try? AccountLedger(scope:"local").load().accounts) ?? [])}
+             .navigationDestination(isPresented:Binding(get:{playerDestination != nil},set:{if !$0 {playerDestination=nil}})) {
+                Accounts(base:nil,key:key,reload:{loadLocal()},initialPlayer:playerDestination)
+             }
         }
     }
 

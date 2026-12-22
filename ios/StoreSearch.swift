@@ -1,7 +1,7 @@
 import Foundation
 
 enum StoreSearch {
-    struct Hit: Equatable { let id:Int; let name:String; let price:String? }
+    struct Hit: Equatable { let id:Int; let name:String; let price:String?; var image:String?=nil; var discount:Int=0; var original:String?=nil }
     struct Page { let hits:[Hit]; let next:Int? }
     enum Issue: Error { case format, unavailable }
 
@@ -57,7 +57,15 @@ enum StoreSearch {
                   let title=try first(#"<span[^>]*class=["']title["'][^>]*>(.*?)</span>"#,fragment) else {continue}
             let name=plain(title)
             let price=try first(#"<div[^>]*class=["']discount_final_price["'][^>]*>(.*?)</div>"#,fragment).map(plain)
-            if !name.isEmpty { hits.append(Hit(id:id,name:name,price:price)) }
+            let original=try first(#"<div[^>]*class=["']discount_original_price["'][^>]*>(.*?)</div>"#,fragment).map(plain)
+            let percent=try first(#"data-discount=["']([0-9]{1,3})["']"#,fragment).flatMap(Int.init) ?? 0
+            let src=try first(#"<img\b[^>]*?\b(?:data-)?src=["'](https://[^"']+)["']"#,fragment)
+            var image:String?
+            if let raw=src,let url=URL(string:plain(raw)),url.user==nil,url.password==nil,url.port==nil,
+               url.host?.hasSuffix(".steamstatic.com")==true,url.path.contains("/apps/\(id)/") {
+                image=url.absoluteString
+            }
+            if !name.isEmpty { hits.append(Hit(id:id,name:name,price:price,image:image,discount:min(100,percent),original:original)) }
         }
         guard !hits.isEmpty || total<=start else { throw Issue.format }
         return Page(hits:hits,next:rows>0 && start+rows<total ? start+rows : nil)

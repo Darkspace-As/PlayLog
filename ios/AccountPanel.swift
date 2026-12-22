@@ -29,7 +29,7 @@ struct AccountPanel:View {
     private var needsID:Bool {profile.site == .psn || profile.site == .xbox}
     private var filtered:[Candidate] {
         if search.isEmpty {return profile.library}
-        return profile.library.filter{$0.title.localizedCaseInsensitiveContains(search)}
+        return profile.library.filter{StoreSearch.score($0.title,query:search)>0}
     }
     @discardableResult private func accept(_ value:BrowserProfile) -> Bool {
         guard value.id == profile.id,save(value) else {message="保存失败，请重新进入账号页。";return false}
@@ -139,53 +139,145 @@ struct AccountPanel:View {
             else if profile.site.console { Text("在平台页面打开游戏列表后点读取。网页未显示数据时可从截图核对。仅保存本机记录，不验证账号所有权。") }
         }
     }
-    private func progressLabel(_ game:Candidate,_ earned:Int) -> String {
-        let name=profile.site == .psn ? "奖杯" : "成就"
-        let total=game.total.map { String($0) } ?? "—"
-        return "\(name) \(earned)/\(total)"
-    }
-    private func row(_ game:Candidate) -> some View {
-        HStack {
-            Button {
-                var copy=profile;var selected=copy.checked
-                if !selected.insert(game.id).inserted {selected.remove(game.id)}
-                copy.selectedIDs=selected;accept(copy)
-            } label: {
-                Label(game.title,systemImage:profile.checked.contains(game.id) ? "checkmark.circle.fill":"circle")
-            }.buttonStyle(.borderless)
-            Spacer()
-            VStack(alignment:.trailing) {
-                if let minutes=game.minutes { Text("\(minutes/60) 小时 \(minutes%60) 分") }
-                if let earned=game.earned {
-                    Text(progressLabel(game,earned))
-                }
-            }.font(.caption)
-            if profile.site.console { Button("编辑"){editingGame=game}.buttonStyle(.borderless) }
+    @AppStorage("playerGrid.v6") private var grid=true
+    @State private var ordering="时长"
+    @State private var manage=false
+    @State private var selectingGames=false
+    @State private var selectedGame:Candidate?
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var showingGrid:Bool {grid && !textSize.isAccessibilitySize}
+    private var results:[Candidate] {
+        switch ordering {
+        case "成就":return filtered.sorted{($0.earned ?? -1)>($1.earned ?? -1)}
+        case "名称":return filtered.sorted{$0.title.localizedStandardCompare($1.title) == .orderedAscending}
+        default:return filtered.sorted{($0.minutes ?? -1)>($1.minutes ?? -1)}
         }
     }
-    @ViewBuilder private var games:some View {
-        if !profile.library.isEmpty {
-            Section("本机预览 · \(profile.library.count) 款") {
-                TextField("查找这位玩家的游戏",text:$search)
-                Button(profile.checked.isEmpty ? "全选":"取消全选") {
-                    var copy=profile
-                    copy.selectedIDs=copy.checked.isEmpty ? Set(copy.library.map(\.id)) : []
-                    accept(copy)
+    private func choose(_ game:Candidate) {
+        var copy=profile;var ids=copy.checked
+        if !ids.insert(game.id).inserted {ids.remove(game.id)}
+        copy.selectedIDs=ids;accept(copy)
+    }
+    private var libraryControls:some View {
+        VStack(spacing:13) {
+            HStack {
+                Text("我的游戏").font(.headline)
+                Text("\(filtered.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+                Menu {
+                    Picker("排序",selection:$ordering) {
+                        ForEach(["时长","成就","名称"],id:\.self){Text($0)}
+                    }
+                } label:{Label(ordering,systemImage:"arrow.up.arrow.down").font(.subheadline)}
+                Button {grid.toggle()} label:{
+                    Image(systemName:showingGrid ? "list.bullet":"square.grid.2x2")
+                        .frame(width:40,height:36).background(.quaternary,in:.rect(cornerRadius:9))
+                }.accessibilityLabel(showingGrid ? "切换列表":"切换封面墙")
+            }
+            HStack {
+                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索这个账号的游戏",text:$search).autocorrectionDisabled()
+                if !search.isEmpty {Button {search=""} label:{Image(systemName:"xmark.circle.fill")}}
+            }.padding(10).background(.quaternary,in:.rect(cornerRadius:10))
+            HStack {
+                Button(selectingGames ? "完成选择":"选择入库 · \(profile.checked.count)") {selectingGames.toggle()}
+                Spacer()
+                if selectingGames {
+                    Button("全选当前结果") {
+                        var copy=profile;copy.selectedIDs=copy.checked.union(filtered.map(\.id));accept(copy)
+                    }
+                    Button("清空") {var copy=profile;copy.selectedIDs=[];accept(copy)}
                 }
-                ForEach(filtered) {game in row(game)}
+            }.font(.caption.bold())
+        }.buttonStyle(.borderless)
+    }
+    private var collection:some View {
+        let items=results
+        let longest=profile.library.compactMap(\.minutes).max() ?? 0
+        let columns=Array(repeating:GridItem(.flexible(),spacing:9),count:showingGrid ? 3:1)
+        return LazyVGrid(columns:columns,spacing:showingGrid ? 10:17){
+            ForEach(items) { game in
+                Button {
+                    if selectingGames {choose(game)} else {selectedGame=game}
+                } label:{
+                    AccountGameTile(game:game,site:profile.site,grid:showingGrid,maxMinutes:longest)
+                        .overlay(alignment:.topTrailing) {
+                            if selectingGames {
+                                Image(systemName:profile.checked.contains(game.id) ? "checkmark.circle.fill":"circle")
+                                    .symbolRenderingMode(.palette).foregroundStyle(.white,profile.site.ink)
+                                    .font(.title2).background(.black.opacity(0.55),in:Circle()).padding(5)
+                            }
+                        }.contentShape(Rectangle())
+                }.buttonStyle(.plain).contextMenu {
+                    Button(profile.checked.contains(game.id) ? "取消选择":"选择入库"){choose(game)}
+                    if profile.site.console {Button("编辑"){editingGame=game}}
+                }
+            }
+            if items.isEmpty {Text("没有匹配的游戏").font(.footnote).foregroundStyle(.secondary)}
+        }
+    }
+    private var dashboard:some View {
+        ScrollView {
+            LazyVStack(alignment:.leading,spacing:16) {
+                PlayerBanner(profile)
+                if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
+                if let issue=profile.issue {Label(issue,systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)}
+                HStack {
+                    Button {web=true} label:{Label("更新",systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}
+                        .buttonStyle(.borderedProminent).tint(profile.site.ink)
+                    Button {manage=true} label:{Label("管理",systemImage:"slider.horizontal.3").frame(maxWidth:.infinity)}
+                        .buttonStyle(.bordered)
+                    if profile.site.console {
+                        Button {editingGame=Candidate(title:"",appId:"",cover:"")} label:{Image(systemName:"text.viewfinder")}.accessibilityLabel("截图或补录")
+                    }
+                }
+                if profile.site == .psn {Text("更新会将此 ID 发送给第三方 PSNProfiles。").font(.caption).foregroundStyle(.secondary)}
+                libraryControls
+                collection
+                Text("橙条按本账号最长游玩时长对比。绿色表示已知的成就进度。").font(.caption2).foregroundStyle(.secondary)
+            }.padding(.horizontal,16).padding(.bottom,24)
+        }.safeAreaInset(edge:.bottom) {
+            if base==nil && selectingGames {
+                Button("加入或更新到游戏库 · \(profile.checked.count)") {reviewImport()}
+                    .buttonStyle(.borderedProminent).disabled(profile.checked.isEmpty)
+                    .frame(maxWidth:.infinity).padding(10).background(.ultraThinMaterial)
             }
         }
     }
+    private func reviewImport() {
+        do {
+            changes=profile.additions(existing:try LocalJournal.read()).count
+            if changes==0 {message="已选游戏都已保存，无需重复入库。"} else {confirm=true}
+        } catch {message="本机游戏库暂不可读取。"}
+    }
     var body:some View {
         NavigationStack {
-            List {
-                header.disabled(lookup != nil)
-                publicSteam
-                if !message.isEmpty {Text(message).font(.footnote)}
-                actions.disabled(lookup != nil)
-                games
-            }.navigationTitle("账号详情").navigationBarTitleDisplayMode(.inline)
-             .toolbar {Button("完成"){dismiss()}}
+            Group {
+                if profile.library.isEmpty || manage {
+                    List {
+                        header.disabled(lookup != nil)
+                        publicSteam
+                        if !message.isEmpty {Text(message).font(.footnote)}
+                        actions.disabled(lookup != nil)
+                    }
+                } else { dashboard }
+            }.navigationTitle(manage ? "管理账号":profile.alias).navigationBarTitleDisplayMode(.inline)
+             .toolbar {
+                ToolbarItem(placement:.topBarLeading) {
+                    if manage {Button("返回"){manage=false}}
+                }
+                ToolbarItem(placement:.topBarTrailing) {Button("完成"){dismiss()}}
+             }
+             .navigationDestination(isPresented:Binding(get:{selectedGame != nil},set:{if !$0 {selectedGame=nil}})) {
+                 if let game=selectedGame {
+                     PlayerGamePage(profile:profile,game:game,local:base==nil) { candidate in
+                         var copy=profile
+                         guard var list=copy.games,let index=list.firstIndex(where:{$0.id==candidate.id}) else {return false}
+                         list[index]=candidate;copy.games=list
+                         return accept(copy)
+                     }
+                 }
+             }
         }
         .fullScreenCover(isPresented:$web) {
             LoginSheet(profile:profile,base:base,key:key,save:accept)

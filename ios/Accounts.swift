@@ -153,7 +153,14 @@ struct LoginSheet: View {
                                 ForEach(items) {game in
                                     Button {
                                         if !selected.insert(game.id).inserted {selected.remove(game.id)}
-                                    } label:{Label(game.title,systemImage:selected.contains(game.id) ? "checkmark.circle.fill":"circle")}
+                                    } label:{
+                                        HStack {
+                                            game.artwork(profile.site).frame(width:90,height:46).clipShape(.rect(cornerRadius:7))
+                                            Text(game.title).lineLimit(2)
+                                            Spacer()
+                                            Image(systemName:selected.contains(game.id) ? "checkmark.circle.fill":"circle")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -162,7 +169,16 @@ struct LoginSheet: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
-                if busy { ProgressView() }
+                if busy {
+                    HStack {
+                        ProgressView()
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(sending ? "写入游戏库":"正在读取 "+profile.site.rawValue+" 游戏").font(.subheadline.bold())
+                            Text(sending ? "已选择 "+String(selected.count)+" 项":"读取完成后可核对封面与数量").font(.caption)
+                        }
+                        Spacer()
+                    }.padding().background(.thinMaterial,in:.rect(cornerRadius:15)).padding(.horizontal)
+                }
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
             }
             .navigationTitle(profile.alias+" · "+store).navigationBarTitleDisplayMode(.inline)
@@ -272,26 +288,6 @@ struct Accounts: View {
         if persist(browsers+[profile]) {route=profile}
     }
 
-    @ViewBuilder private var browserRows: some View {
-        if !browsers.isEmpty {
-            Section("保存在此 iPhone") {
-                ForEach(browsers) { item in
-                    Button { startWeb=false;route=item } label: {
-                        HStack(spacing:12) {
-                            AccountBadge(profile:item)
-                            VStack(alignment:.leading,spacing:5) {
-                                Text(item.display).font(.headline).foregroundStyle(.primary)
-                                Text(item.site.rawValue+" · "+item.alias+" · \(item.library.count) 款").font(.subheadline)
-                                Text(item.status).font(.caption).foregroundStyle(item.issue==nil ? Color.secondary:Color.orange)
-                            }
-                            Spacer()
-                            if refreshingID==item.id {ProgressView()} else { Image(systemName:"chevron.right").font(.caption) }
-                        }.padding(.vertical,4)
-                    }.swipeActions { Button("移除",role:.destructive) {forgetting=item} }
-                }
-            }
-        }
-    }
     @State private var progress=""
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     private func readProfiles() {
@@ -345,32 +341,6 @@ struct Accounts: View {
         guard current() else {return}
         progress="更新成功 \(due.count-failures) 个 · 待重试 \(failures) 个"
         await reload();await fetchImports()
-    }
-
-    private var accountSummary:some View {
-        VStack(alignment:.leading,spacing:12) {
-            HStack {
-                Label("账号概览",systemImage:"person.2.fill").font(.headline)
-                Spacer()
-                if refreshingID != nil {Button("停止"){stopRefresh()}.buttonStyle(.borderless)}
-            }
-            HStack {
-                metric("已添加",browsers.count)
-                Spacer()
-                metric("已读取",browsers.filter{$0.lastRead != nil}.count)
-                Spacer()
-                metric("需检查",browsers.filter{$0.issue != nil}.count)
-            }
-            if refreshingID != nil { ProgressView().frame(maxWidth:.infinity) }
-            Text(progress.isEmpty ? "下拉检查已开启自动更新的 Steam 账号。" : progress)
-                .font(.caption).foregroundStyle(.secondary).accessibilityLabel(progress.isEmpty ? "下拉刷新" : progress)
-        }.padding(.vertical,6).animation(reducedMotion ? nil : .easeInOut(duration:0.2),value:progress)
-    }
-    private func metric(_ name:String,_ value:Int) -> some View {
-        VStack(alignment:.leading,spacing:3) {
-            Text(String(value)).font(.title2.bold().monospacedDigit()).contentTransition(.numericText())
-            Text(name).font(.caption).foregroundStyle(.secondary)
-        }.accessibilityElement(children:.combine)
     }
 
     @MainActor func fetchImports() async {
@@ -495,6 +465,8 @@ struct Accounts: View {
     let base: URL?
     let key: String
     let reload: () async -> Void
+    var initialPlayer:UUID?=nil
+    @State private var presented=false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
     @State private var message = ""
@@ -563,8 +535,29 @@ struct Accounts: View {
 
     var body: some View {
         List {
-            if base==nil && !browsers.isEmpty {accountSummary}
-            browserRows
+            if !browsers.isEmpty {
+                Section {
+                    AccountDeck(profiles:browsers) {item in startWeb=false;route=item}
+                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                    if base==nil {
+                        if refreshingID != nil {
+                            HStack {ProgressView();Text(progress);Spacer();Button("停止"){stopRefresh()}}
+                        } else {
+                            Text(progress.isEmpty ? "左右滑动切换账号，下拉更新已开启自动检查的 Steam 玩家。":progress).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                DisclosureGroup("管理全部账号 · "+String(browsers.count)) {
+                    ForEach(browsers) { item in
+                        HStack {
+                            Button {startWeb=false;route=item} label:{
+                                HStack {AccountBadge(profile:item);Text(item.alias);Spacer()}
+                            }.buttonStyle(.plain)
+                            Button("移除",role:.destructive){forgetting=item}.buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
             if !links.isEmpty {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
             }
@@ -586,8 +579,8 @@ struct Accounts: View {
                         else { open(site) }
                     } label: {
                         HStack(spacing:12) {
-                            Image(systemName:site.symbol)
-                                .frame(width:36,height:36).background(.thinMaterial,in:.circle)
+                            Image(systemName:site.emblem).foregroundStyle(.white)
+                                .frame(width:40,height:40).background(site.ink.gradient,in:.rect(cornerRadius:12))
                             VStack(alignment:.leading,spacing:4) {
                                 Text(site.rawValue).bold().foregroundStyle(.primary)
                                 Text(site == .steam && base != nil ? "Steam 官方授权 · 服务器读取游戏库" : site.hint)
@@ -608,6 +601,9 @@ struct Accounts: View {
         }.navigationTitle("游戏账号").toolbar(.hidden,for:.tabBar)
         .task(id:scope) {
             stopRefresh();revision=nil;browsers=[];readProfiles()
+            if !presented,let id=initialPlayer,let item=browsers.first(where:{$0.id==id}) {
+                presented=true;startWeb=false;route=item
+            }
             await fetchImports();await fetchLinks();await refreshPublic()
             while !Task.isCancelled && base==nil {
                 do {try await Task.sleep(for:.seconds(60))} catch {return}
@@ -623,7 +619,7 @@ struct Accounts: View {
         } message: { item in
             Text("停止同步 "+item.uid+"，保留所有已导入游戏和游玩记录。")
         }
-        .sheet(item:$route,onDismiss:{ Task { await reload(); await fetchImports() } }) { item in
+        .fullScreenCover(item:$route,onDismiss:{ Task { await reload(); await fetchImports() } }) { item in
             AccountPanel(profile:item,base:base,key:key,startWeb:startWeb,save:update).id(item.id)
         }
         .alert("移除本机网页登录？",isPresented:Binding(get:{forgetting != nil},set:{if !$0 {forgetting=nil}}),presenting:forgetting) { item in

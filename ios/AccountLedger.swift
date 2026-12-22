@@ -7,7 +7,8 @@ enum LibrarySite: String, Codable, CaseIterable {
 }
 
 struct Candidate: Codable, Identifiable, Equatable {
-    let title, appId, cover: String
+    let title, appId: String
+    var cover: String
     var minutes: Int?
     var earned: Int?
     var total: Int?
@@ -62,6 +63,7 @@ struct BrowserProfile: Codable, Identifiable {
         for var game in rows {
             if let i=positions[game.id] {
                 let old=merged[i]
+                if game.cover.isEmpty {game.cover=old.cover}
                 game.minutes=game.minutes ?? old.minutes
                 if game.earned==nil && game.total==nil {game.earned=old.earned;game.total=old.total}
                 merged[i]=game

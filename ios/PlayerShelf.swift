@@ -1,0 +1,295 @@
+import SwiftUI
+
+extension LibrarySite {
+    var ink:Color {
+        switch self {
+        case .steam:return Color(red:0.05,green:0.49,blue:0.83)
+        case .epic:return Color(red:0.42,green:0.35,blue:0.86)
+        case .gog:return Color(red:0.73,green:0.23,blue:0.83)
+        case .psn:return Color(red:0.12,green:0.29,blue:0.88)
+        case .xbox:return Color(red:0.05,green:0.56,blue:0.32)
+        case .nintendo:return Color(red:0.92,green:0.16,blue:0.22)
+        }
+    }
+    var mark:String {
+        switch self {
+        case .steam:return "gearshape.2.fill"
+        case .epic:return "bolt.fill"
+        case .gog:return "cube.fill"
+        default:return symbol
+        }
+    }
+    var emblem:String {mark}
+}
+extension Candidate {
+    func artwork(_ site:LibrarySite,_ shape:ArtShape = .wide)->GameCover {
+        GameCover(title:title,source:cover,steam:site == .steam ? Int(appId):nil,shape:shape)
+    }
+    var timeLabel:String {
+        guard let minutes else {return "未提供"}
+        if minutes<60 {return "\(minutes) 分"}
+        return (Double(minutes)/60).formatted(.number.precision(.fractionLength(0...1)))+" h"
+    }
+    var trophyLabel:String {
+        guard let earned else {return "—"}
+        return "\(earned) / "+(total.map(String.init) ?? "—")
+    }
+}
+
+struct PlayerStats {
+    let minutes:Int?,earned:Int?,perfect:Int,top:[Candidate]
+    init(_ games:[Candidate]) {
+        let times=games.compactMap(\.minutes),scores=games.compactMap(\.earned)
+        minutes=times.isEmpty ? nil:times.reduce(0,+)
+        earned=scores.isEmpty ? nil:scores.reduce(0,+)
+        perfect=games.filter{($0.total ?? 0)>0 && $0.total==$0.earned}.count
+        top=Array(games.sorted{($0.minutes ?? -1)>($1.minutes ?? -1)}.prefix(5))
+    }
+}
+struct PlayerBanner:View {
+    let profile:BrowserProfile
+    let stats:PlayerStats
+    var compact=false
+    init(_ profile:BrowserProfile,compact:Bool=false) {
+        self.profile=profile;self.compact=compact
+        stats=PlayerStats(profile.library)
+    }
+    private func stat(_ value:String,_ caption:String)->some View {
+        VStack(alignment:.leading,spacing:4){
+            Text(value).font(.title3.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(caption).font(.caption2).opacity(0.77)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:16) {
+            HStack(spacing:12) {
+                AccountBadge(profile:profile).background(.white,in:.circle)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(profile.display).font(.headline).lineLimit(1)
+                    Text(profile.alias).font(.caption.weight(.medium)).opacity(0.82)
+                }
+                Spacer(minLength:4)
+                Text(profile.site.rawValue).font(.caption.bold()).padding(.horizontal,10).padding(.vertical,6)
+                    .background(.white.opacity(0.17),in:Capsule())
+                if compact { Image(systemName:"chevron.right").font(.caption.bold()) }
+            }
+            HStack(spacing:10) {
+                stat(profile.library.count.formatted(),"已读游戏")
+                stat(stats.minutes.map{(Double($0)/60).formatted(.number.precision(.fractionLength(0...1)))} ?? "—","累计小时")
+                stat(stats.earned.map{String($0)} ?? "—",profile.site == .psn ? "已获奖杯":"已获成就")
+            }
+            if !stats.top.isEmpty {
+                HStack(spacing:5) {
+                    ForEach(stats.top) { game in
+                        game.artwork(profile.site).frame(maxWidth:110).frame(height:36).clipShape(.rect(cornerRadius:6))
+                    }
+                }
+            } else {
+                Label("打开账号，读取游戏库",systemImage:"arrow.down.circle").font(.subheadline.weight(.semibold))
+                    .frame(height:36)
+            }
+            HStack(spacing:6) {
+                Circle().fill(profile.issue == nil ? (profile.lastRead==nil ? Color.gray:.mint):.orange).frame(width:7,height:7)
+                Text(profile.status).lineLimit(1)
+                Spacer()
+                if stats.earned != nil {Text("\(stats.perfect) 款全成就")}
+            }.font(.caption2)
+        }.padding(17).foregroundStyle(.white)
+         .background {
+            ZStack {
+                profile.site.ink
+                if let game=stats.top.first {
+                    game.artwork(profile.site,.hero)
+                } else {
+                    Image(systemName:profile.site.emblem).font(.system(size:130,weight:.black)).opacity(0.18).offset(x:90)
+                }
+                LinearGradient(colors:[profile.site.ink.opacity(0.22),Color(red:0.035,green:0.06,blue:0.13).opacity(0.97)],startPoint:.topTrailing,endPoint:.bottom)
+                LinearGradient(colors:[Color.black.opacity(0.72),.clear],startPoint:.leading,endPoint:.topTrailing)
+            }
+         }.clipShape(.rect(cornerRadius:20))
+    }
+}
+
+struct AccountDeck:View {
+    let profiles:[BrowserProfile]
+    let open:(BrowserProfile)->Void
+    @State private var selected:UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @ScaledMetric(relativeTo:.body) private var height:CGFloat=232
+    var body:some View {
+        let current=profiles.first(where:{$0.id==selected}) ?? profiles.first
+        VStack(alignment:.leading,spacing:10) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:8) {
+                        ForEach(profiles) { p in
+                            let active=p.id==current?.id
+                            Button {withAnimation(reduced ? nil:.easeInOut(duration:0.22)){selected=p.id}} label:{
+                                Label(p.alias,systemImage:p.site.emblem).font(.caption.bold()).padding(.horizontal,12).frame(height:35)
+                                    .foregroundStyle(active ? Color.white:Color.primary)
+                                    .background(active ? p.site.ink:Color.secondary.opacity(0.1),in:Capsule())
+                            }.id(p.id).accessibilityAddTraits(active ? .isSelected:[])
+                        }
+                    }
+                }.onChange(of:selected) {_,value in if let value {proxy.scrollTo(value,anchor:.center)}}
+            }
+            TabView(selection:Binding(get:{current?.id},set:{selected=$0})) {
+                ForEach(profiles) { profile in
+                    Button {open(profile)} label:{PlayerBanner(profile,compact:true)}.buttonStyle(.plain)
+                        .tag(Optional(profile.id))
+                }
+            }.tabViewStyle(.page(indexDisplayMode:.never)).frame(height:max(height,230))
+        }.buttonStyle(.plain)
+    }
+}
+
+struct AccountGameTile:View {
+    let game:Candidate
+    let site:LibrarySite
+    let grid:Bool
+    let maxMinutes:Int
+    var body:some View {
+        if grid {
+            Color.clear.aspectRatio(0.72,contentMode:.fit).overlay {game.artwork(site,.poster)}
+                .overlay(alignment:.bottomLeading) {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(game.title).lineLimit(2).font(.caption.bold())
+                        if game.minutes != nil {Text(game.timeLabel).font(.caption2.monospacedDigit())}
+                        bar
+                    }.foregroundStyle(.white).padding(8).padding(.top,24)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .background(LinearGradient(colors:[.clear,.black.opacity(0.94)],startPoint:.top,endPoint:.bottom))
+                }.clipShape(.rect(cornerRadius:11))
+        } else {
+            HStack(spacing:12) {
+                game.artwork(site).frame(width:109,height:61).clipShape(.rect(cornerRadius:8))
+                VStack(alignment:.leading,spacing:7) {
+                    Text(game.title).font(.subheadline.bold()).lineLimit(2)
+                    HStack {
+                        Text(game.timeLabel)
+                        Spacer()
+                        if game.earned != nil {Label(game.trophyLabel,systemImage:"trophy.fill")}
+                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    bar
+                }
+            }
+        }
+    }
+    @ViewBuilder private var bar:some View {
+        if let minutes=game.minutes,maxMinutes>0 {
+            ProgressView(value:Double(minutes),total:Double(maxMinutes)).tint(.orange)
+                .accessibilityLabel("相对本账号最长游戏时长")
+        } else if let total=game.total,total>0,let earned=game.earned {
+            ProgressView(value:Double(earned),total:Double(total)).tint(.mint).accessibilityLabel("成就进度")
+        }
+    }
+}
+
+struct PlayerGamePage:View {
+    let profile:BrowserProfile
+    let game:Candidate
+    let rows:[Session]
+    let update:(Candidate)->Bool
+    @State private var art:String
+    @State private var picker=false
+    init(profile:BrowserProfile,game:Candidate,local:Bool,update:@escaping (Candidate)->Bool) {
+        self.profile=profile;self.game=game;self.update=update
+        _art=State(initialValue:game.cover)
+        rows=(local ? ((try? LocalJournal.read()) ?? []):[]).filter{
+            $0.countsAsPlay && $0.platform==profile.site.rawValue && $0.account==profile.alias &&
+            ($0.appId?.isEmpty != false ? StoreSearch.normalize($0.title)==StoreSearch.normalize(game.title):$0.appId==game.id)
+        }.sorted{$0.end>$1.end}
+    }
+    var body:some View {
+        ScrollView {
+            GameCover(title:game.title,source:art,steam:profile.site == .steam ? Int(game.appId):nil,shape:.hero)
+                .aspectRatio(1.78,contentMode:.fit)
+                .overlay(alignment:.bottomLeading){
+                    VStack(alignment:.leading,spacing:6) {
+                        Text(game.title).font(.title2.bold())
+                        Text(profile.alias+"   /   "+profile.display).font(.caption)
+                    }.foregroundStyle(.white).frame(maxWidth:.infinity,alignment:.leading).padding().padding(.top,48)
+                        .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
+                }
+            VStack(alignment:.leading,spacing:18) {
+                HStack {
+                    metric(game.timeLabel,"平台时长")
+                    metric(duration(rows),"本机记录")
+                    metric("\(rows.count)","游玩场次")
+                }
+                if let earned=game.earned {
+                    Label(profile.site == .psn ? "奖杯进度":"成就进度",systemImage:"trophy.fill").font(.headline)
+                    Text(game.trophyLabel).font(.title2.bold())
+                    if let total=game.total,total>0 {ProgressView(value:Double(earned),total:Double(total)).tint(.orange)}
+                }
+                if profile.site == .steam,let id=Int(game.appId),id>0 {
+                    NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.title),entries:rows) } label:{
+                        Label("商店、截图与评测",systemImage:"photo.stack").frame(maxWidth:.infinity)
+                    }.buttonStyle(.borderedProminent)
+                } else {
+                    Button {picker=true} label:{Label("从 Steam 匹配封面",systemImage:"photo.badge.plus")}.buttonStyle(.bordered)
+                    Text("仅更换本账号的预览图。确认入库后更新游戏库，不会改变平台或游戏 ID。").font(.caption).foregroundStyle(.secondary)
+                }
+                Divider()
+                Text("最近游玩").font(.headline)
+                if rows.isEmpty { Text("这个账号还没有记录本机场次。").foregroundStyle(.secondary) }
+                ForEach(rows.prefix(30)) { row in
+                    LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
+                }
+            }.padding()
+        }.navigationTitle("游戏统计").navigationBarTitleDisplayMode(.inline)
+         .sheet(isPresented:$picker) {
+            CoverMatch(title:game.title) { address in
+                var changed=game;changed.cover=address
+                if update(changed) {art=address;picker=false}
+            }
+         }
+    }
+    private func metric(_ amount:String,_ label:String)->some View {
+        VStack(spacing:6) {
+            Text(amount).font(.headline).minimumScaleFactor(0.65).lineLimit(1)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth:.infinity)
+    }
+}
+private struct CoverMatch:View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var query:String
+    let pick:(String)->Void
+    @State private var items:[StoreItem]=[]
+    @State private var message=""
+    @State private var busy=false
+    init(title:String,pick:@escaping (String)->Void) {_query=State(initialValue:title);self.pick=pick}
+    var body:some View {
+        NavigationStack {
+            List {
+                TextField("搜索游戏名",text:$query)
+                Text("搜索会把上面的关键词发给 Steam。点选匹配的游戏图片，不发送账号资料。").font(.caption)
+                Button("搜索封面") {
+                    let term=query
+                    busy=true;items=[];message=""
+                    Task {
+                        defer {busy=false}
+                        do {
+                            let results=try await SteamStore.browse(term)
+                            guard term==query else {return}
+                            items=results["搜索"] ?? []
+                            if items.isEmpty {message="没有找到，请试试英文名。"}
+                        } catch {message="商店暂不可用，请稍后重试。"}
+                    }
+                }.disabled(busy || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                if busy {ProgressView()}
+                if !message.isEmpty {Text(message)}
+                ForEach(items) { item in
+                    Button {pick(item.header)} label:{
+                        HStack {
+                            GameCover(title:item.name,source:item.header,steam:item.id).frame(width:116,height:56).clipShape(.rect(cornerRadius:7))
+                            Text(item.name)
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }.navigationTitle("匹配封面").navigationBarTitleDisplayMode(.inline)
+                .toolbar {Button("取消"){dismiss()}}
+        }
+    }
+}

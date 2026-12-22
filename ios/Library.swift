@@ -86,20 +86,11 @@ private struct Artwork: View {
     let game: ShelfGame
     let portrait: Bool
     var fallback: URL? = nil
-    private var placeholder: some View {
-        let hue = Double(game.id.utf8.reduce(0){ ($0*31+Int($1))%360 })/360
-        return ZStack {
-            LinearGradient(colors:[Color(hue:hue,saturation:0.54,brightness:0.66),Color(red:0.06,green:0.1,blue:0.16)],startPoint:.topLeading,endPoint:.bottomTrailing)
-            Image(systemName:"mountain.2.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.16))
-            Text(String(game.title.prefix(2))).font(.headline.bold()).foregroundStyle(.white)
-        }
-    }
-    var body: some View {
-        Rectangle().fill(.clear).aspectRatio(portrait ? 0.72 : 1.82,contentMode:.fit)
-            .overlay {
-                PublicArtwork(url:game.cover,fallback:fallback) {placeholder}
-
-            }.clipped()
+    var body:some View {
+        let first=(game.versions+game.sessions).first{$0.platform=="Steam" && Int($0.appId ?? "") != nil}
+        GameCover(title:game.title,source:game.cover?.absoluteString ?? "",steam:Int(first?.appId ?? ""),
+                  shape:portrait ? .poster:.wide,extra:fallback)
+            .aspectRatio(portrait ? 0.72 : 1.82,contentMode:.fit)
     }
 }
 
