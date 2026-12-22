@@ -39,14 +39,29 @@ def find(label, tap=True):
                 a, b, c, d = map(int, re.findall(r'\d+', node.get('bounds')))
                 shell('input', 'tap', (a + c) // 2, (b + d) // 2)
             return
+    print(shell('logcat', '-d', '-b', 'crash', '-t', '80'))
     raise RuntimeError((label, last[:32]))
 
 
 def launch():
-    shell('am', 'start', '-W', '-n', package + '/.MainActivity')
-    time.sleep(6)
-    find('快速记录', False)
+    # Let the launcher finish its transition after a forced stop. Starting
+    # the next task during that transition can leave Home above the app.
+    shell('input', 'keyevent', 'KEYCODE_HOME')
     time.sleep(4)
+    for attempt in range(2):
+        print(shell('am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+                    '-c', 'android.intent.category.LAUNCHER', '-n', package + '/.MainActivity'))
+        time.sleep(6)
+        crashes = shell('logcat', '-b', 'crash', '-d')
+        if package in crashes:
+            raise RuntimeError(crashes[-4000:])
+        focus = [s for s in shell('dumpsys','window','windows').splitlines()
+                 if 'mCurrentFocus' in s or 'mFocusedApp' in s]
+        print('Foreground', focus)
+        if any(package in line for line in focus):
+            break
+    find('快速记录', False)
+    time.sleep(3)
 
 
 adb('install', '-r', sys.argv[1])
@@ -63,7 +78,16 @@ if 'mInputShown=true' in shell('dumpsys', 'input_method'):
     shell('input', 'keyevent', 'KEYCODE_BACK')
 find('保存')
 time.sleep(3)
-shell('am', 'force-stop', package)
+find('最近游玩')
+find('OrbitTest', False)
+find('关闭')
+shell('am', 'force-stop', '--user', 'current', package)
+for attempt in range(15):
+    if not any(row.strip().endswith(' '+package) for row in shell('ps','-A').splitlines()):
+        break
+    time.sleep(1)
+else:
+    raise RuntimeError('Original app process did not stop')
 launch()
 find('最近游玩')
 find('OrbitTest', False)
