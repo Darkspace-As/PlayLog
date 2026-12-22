@@ -221,100 +221,152 @@ struct LoginSheet: View {
         } catch { self.error = base == nil ? "本机保存失败，请稍后重试。" : "未确认同步结果。可安全重试，原有游戏及记录不会被清空。" }
     }
 
-    var body: some View {
+    private var webContent:some View {
+        VStack {
+            HStack {
+                PlatformMark(site:profile.site,size:16).foregroundStyle(profile.site.ink)
+                Text(store).bold()
+                Text(address).lineLimit(1).foregroundStyle(.secondary)
+            }.font(.caption)
+            if let other=LibrarySite.allCases.first(where:{$0 != profile.site && $0.accepts(browser.url)}) {
+                Text("当前页面属于 "+other.rawValue+"，不能读入 "+store+"。请返回该平台游戏库。")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            StoreBrowser(browser:browser,error:$error)
+            Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
+            if profile.page != nil {
+                HStack {
+                    Button(profile.site.console ? "返回平台主页" : "返回 "+store+" 游戏库") {visitLibrary()}.disabled(busy)
+                    Button(busy ? "读取中…" : "读取游戏") {Task{await read()}}
+                        .disabled(!accountPage || busy)
+                }.buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var importedCountText:String {
+        let count="\(observed.count) 项"
+        guard let expectedCount else {return count}
+        return count+" / \(expectedCount)"
+    }
+    @ViewBuilder private var readSummary:some View {
+        LabeledContent("账号",value:alias)
+        if let name=profile.remoteName {LabeledContent("页面昵称",value:name)}
+        if profile.site == .epic || profile.site == .gog {
+            Text("请确认网页中的玩家属于这个账号。切换玩家时请另建账号，以免合并游戏。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        LabeledContent("本次读取",value:importedCountText)
+        if !importResult.isEmpty {
+            Label(importResult,systemImage:"checkmark.circle.fill").foregroundStyle(.green)
+        }
+        if let expectedCount,observed.count<expectedCount {
+            Text("尚未读全，可继续读取；已保存的游戏不受影响。").foregroundStyle(.orange)
+        }
+        if items.count>observed.count {
+            LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
+            Text("已选数量包含历史勾选，可在下方分开核对。").font(.caption)
+        }
+    }
+    @ViewBuilder private var readingActions:some View {
+        LabeledContent("本次含封面地址",value:"\(observedCovers) / \(observed.count) 项")
+        if profile.site == .epic {
+            Text("按订单商品 ID 去重。未返回的封面沿用已保存的图片。").font(.caption).foregroundStyle(.secondary)
+        }else{
+            Text("数量偏少时，可返回网页加载更多游戏后再次读取。").font(.caption)
+            Button("继续浏览网页",action:continueReading)
+        }
+        if importResult.isEmpty {
+            Text("请确认账号后保存。").font(.caption).foregroundStyle(.secondary)
+        }
+        if profile.site == .epic {
+            Text("已识别的 DLC 与其他商品保存在账号的独立列表。无法分类的订单保留 Epic 原始来源。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        selectionList
+    }
+    private var resultContent:some View {
+        VStack {
+            List {
+                Section {
+                    readSummary
+                    readingActions
+                }
+            }
+            if importResult.isEmpty {
+                Button("加入游戏库 · "+String(selected.count)) {Task{await send()}}
+                    .buttonStyle(.borderedProminent)
+                    .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }else{
+                Button("完成"){dismiss()}.buttonStyle(.borderedProminent)
+            }
+        }
+    }
+    private var progressText:String {
+        if sending {return "已核对 \(selected.count) 项"}
+        if readPage>0 {return "第 \(readPage) 页 · 已读取 \(readCount) 项"}
+        return "正在读取游戏条目"
+    }
+    @ViewBuilder private var busyOverlay:some View {
+        if busy {
+            ZStack {
+                Color.black.opacity(0.35).ignoresSafeArea()
+                VStack(alignment:.leading,spacing:15) {
+                    HStack {ProgressView();Text("更新 "+store+" 账号").font(.headline)}
+                    Divider()
+                    Label("已进入平台页面",systemImage:"checkmark.circle.fill")
+                    Label(progressText,systemImage:sending ? "checkmark.circle.fill":"arrow.triangle.2.circlepath")
+                    Label(sending ? "正在写入游戏库":"等待读取完成后保存预览",systemImage:sending ? "tray.and.arrow.down":"clock").foregroundStyle(.secondary)
+                    ProgressView().progressViewStyle(.linear)
+                }.font(.subheadline).padding(22).frame(maxWidth:320)
+                 .background(.regularMaterial,in:.rect(cornerRadius:22)).padding()
+            }
+        }
+    }
+    private var sheetContent:some View {
+        VStack {
+            if items.isEmpty {webContent}else{resultContent}
+            if !error.isEmpty {Text(error).font(.footnote).foregroundStyle(.red)}
+        }.overlay{busyOverlay}
+    }
+
+    @MainActor private func monitorReadProgress() async {
+        guard busy,!sending else {return}
+        while !Task.isCancelled && busy && accountPage {
+            do {try await Task.sleep(for:.milliseconds(400))} catch {return}
+            guard busy,!sending,accountPage else {return}
+            let status="return [globalThis.playlogReadState?.page ?? 0,globalThis.playlogReadState?.count ?? 0]"
+            if let pair=try? await browser.callAsyncJavaScript(status,arguments:[:],in:nil,contentWorld:.defaultClient) as? [Int],pair.count==2 {
+                readPage=pair[0];readCount=pair[1]
+            }
+        }
+    }
+    private func observeURL(_ url:URL?) {
+        address=url?.host ?? ""
+        let next=url?.absoluteString ?? ""
+        if pageURL != next {pageURL=next;loadTicket=UUID()}
+    }
+    private func observeLoading(_ loading:Bool) {
+        if !browsingMore && !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
+            Task {await read(automatic:true)}
+        }
+    }
+    @MainActor private func readWhenReady() async {
+        // A SPA can arrive at the account page before its session is ready.
+        guard accountPage,!browsingMore,profile.site != .nintendo else {return}
+        if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
+        let ticket=loadTicket
+        for _ in 0..<2 {
+            do {try await Task.sleep(for:.seconds(2))} catch {return}
+            guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty else {return}
+            if !busy {await read(automatic:true)}
+        }
+        if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,identityReview==nil,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
+    }
+    var body:some View {
         NavigationStack {
-            VStack {
-                if items.isEmpty {
-                    HStack {
-                        PlatformMark(site:profile.site,size:16).foregroundStyle(profile.site.ink)
-                        Text(store).bold()
-                        Text(address).lineLimit(1).foregroundStyle(.secondary)
-                    }.font(.caption)
-                    if let other = LibrarySite.allCases.first(where:{ $0 != profile.site && $0.accepts(browser.url) }) {
-                        Text("当前页面属于 "+other.rawValue+"，不能读入 "+store+"。请返回该平台游戏库。")
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-                    StoreBrowser(browser:browser,error:$error)
-                    Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
-                    if profile.page != nil {
-                        HStack {
-                            Button(profile.site.console ? "返回平台主页" : "返回 "+store+" 游戏库") { visitLibrary() }.disabled(busy)
-                            Button(busy ? "读取中…" : "读取游戏") { Task { await read() } }
-                                .disabled(!accountPage || busy)
-                        }.buttonStyle(.bordered)
-                    }
-                } else {
-                    List {
-                        Section {
-                            LabeledContent("账号",value:alias)
-                            if let name=profile.remoteName {LabeledContent("页面昵称",value:name)}
-                            if profile.site == .epic || profile.site == .gog {
-                                Text("请确认网页中的玩家属于这个账号。切换玩家时请另建账号，以免合并游戏。")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                            LabeledContent("本次读取",value:"\(observed.count) 项"+(expectedCount.map{" / \($0)"} ?? ""))
-                            if !importResult.isEmpty {
-                                Label(importResult,systemImage:"checkmark.circle.fill").foregroundStyle(.green)
-                            }
-                            if let expectedCount,observed.count<expectedCount {
-                                Text("尚未读全，可继续读取；已保存的游戏不受影响。").foregroundStyle(.orange)
-                            }
-                            if items.count>observed.count {
-                                LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
-                                Text("已选数量包含历史勾选，可在下方分开核对。").font(.caption)
-                            }
-                            LabeledContent("本次含封面地址",value:"\(observedCovers) / \(observed.count) 项")
-                            if profile.site == .epic {
-                                Text("按订单商品 ID 去重。未返回的封面沿用已保存的图片。").font(.caption).foregroundStyle(.secondary)
-                            }
-                            if profile.site != .epic {
-                                Text("数量偏少时，可返回网页加载更多游戏后再次读取。").font(.caption)
-                                Button("继续浏览网页",action:continueReading)
-                            }
-                            if importResult.isEmpty {
-                                Text("请确认账号后保存。").font(.caption).foregroundStyle(.secondary)
-                            }
-                            if store=="Epic" {Text("已识别的 DLC 与其他商品保存在账号的独立列表。无法分类的订单保留 Epic 原始来源。").font(.caption).foregroundStyle(.secondary)}
-                            selectionList
-                        }
-                    }
-                    if importResult.isEmpty {
-                        Button("加入游戏库 · "+String(selected.count)) { Task { await send() } }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                    } else {
-                        Button("完成"){dismiss()}.buttonStyle(.borderedProminent)
-                    }
-                }
-                if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
-            }
-            .overlay {
-                if busy {
-                    ZStack {
-                        Color.black.opacity(0.35).ignoresSafeArea()
-                        VStack(alignment:.leading,spacing:15) {
-                            HStack {ProgressView();Text("更新 "+store+" 账号").font(.headline)}
-                            Divider()
-                            Label("已进入平台页面",systemImage:"checkmark.circle.fill")
-                            Label(sending ? "已核对 \(selected.count) 项" : readPage>0 ? "第 \(readPage) 页 · 已读取 \(readCount) 项":"正在读取游戏条目",systemImage:sending ? "checkmark.circle.fill":"arrow.triangle.2.circlepath")
-                            Label(sending ? "正在写入游戏库":"等待读取完成后保存预览",systemImage:sending ? "tray.and.arrow.down":"clock").foregroundStyle(.secondary)
-                            ProgressView().progressViewStyle(.linear)
-                        }.font(.subheadline).padding(22).frame(maxWidth:320)
-                          .background(.regularMaterial,in:.rect(cornerRadius:22)).padding()
-                    }
-                }
-            }
-            .task(id:busy) {
-                guard busy,!sending else {return}
-                while !Task.isCancelled && busy && accountPage {
-                    do {try await Task.sleep(for:.milliseconds(400))} catch {return}
-                    guard busy,!sending,accountPage else {return}
-                    let status="return [globalThis.playlogReadState?.page ?? 0,globalThis.playlogReadState?.count ?? 0]"
-                    if let pair=try? await browser.callAsyncJavaScript(status,arguments:[:],in:nil,contentWorld:.defaultClient) as? [Int],pair.count==2 {
-                        readPage=pair[0];readCount=pair[1]
-                    }
-                }
-            }
+            sheetContent
+            .task(id:busy) {await monitorReadProgress()}
             .navigationTitle(profile.alias+" · "+store).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("关闭") { loadTicket=UUID();dismiss() }.disabled(sending) }
@@ -324,28 +376,9 @@ struct LoginSheet: View {
                     }
                 }
             }
-            .onReceive(browser.publisher(for:\.url)) {
-                address=$0?.host ?? ""
-                let next=$0?.absoluteString ?? ""
-                if pageURL != next {pageURL=next;loadTicket=UUID()}
-            }
-            .onReceive(browser.publisher(for:\.isLoading,options:[.new])) { loading in
-                if !browsingMore && !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
-                    Task { await read(automatic:true) }
-                }
-            }
-            .task(id:pageURL) {
-                // A SPA can arrive at the account page before its session is ready.
-                guard accountPage,!browsingMore,profile.site != .nintendo else {return}
-                if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
-                let ticket=loadTicket
-                for _ in 0..<2 {
-                    do {try await Task.sleep(for:.seconds(2))} catch {return}
-                    guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty else {return}
-                    if !busy {await read(automatic:true)}
-                }
-                if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,identityReview==nil,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
-            }
+            .onReceive(browser.publisher(for:\.url)) {observeURL($0)}
+            .onReceive(browser.publisher(for:\.isLoading,options:[.new])) {observeLoading($0)}
+            .task(id:pageURL) {await readWhenReady()}
             .onAppear {
                 alias = profile.alias
                 if browser.url == nil { visitLibrary() }

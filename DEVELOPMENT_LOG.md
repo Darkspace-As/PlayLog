@@ -1,5 +1,11 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-22 · GitHub runner 已恢复，进入实际编译修复
+
+- 用户主动将仓库公开。GitHub Actions 标准托管 runner 再次成功获分配；51064928900 第 2 次尝试的 Swift Session、Search、Ledger 契约及 Android 文件夹具生成全部成功。
+- 首个实际 Xcode 编译失败：Accounts.swift:224:25，SwiftUI LoginSheet.body 类型推断超时。拆分网页阶段、读取汇总、确认动作、进度弹层及异步观察逻辑，保留既有登录与入库行为，重新触发审阅构建。
+- 7397a14 的 Chromium 实际验证已通过；Android APK 已构建，模拟器进行中。最终需要核对最新候选和 main，未验证的 IPA 不对外宣称完成。
+
 ## 2026-12-22 · Build 8 · 独立 runner 排障与静态修复
 
 - 不依赖网页登录，直接通过连接器复核 PR #4 的 7397a14。51054350119 第 2 次尝试的 157668254213 仍失败：runner_id=0、steps=[]、无产物。提交 Checks 列表显示两个错误注释，但当前连接器拒绝读取 annotations 正文；不能猜测其具体文字。
