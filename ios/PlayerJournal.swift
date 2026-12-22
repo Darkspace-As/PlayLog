@@ -126,7 +126,13 @@ struct CachedAchievement: Decodable, Identifiable {
     var canMergeLocal:Bool {configured && base==nil && !busy}
     func applyTransfer(_ value:PersonalBundle) throws {
         guard canMergeLocal,validBundle(value) else {throw TransferFailure.busy}
-        persistState(value.profiles,SmartShelfSnapshot(revision:shelves.revision+1,items:value.shelves))
+        guard shelves.revision<Int.max else {throw TransferFailure.invalid}
+        let lists=SmartShelfSnapshot(revision:shelves.revision+1,items:value.shelves)
+        let data=try JSONEncoder().encode(PersonalCache(profiles:value.profiles,shelves:lists))
+        let storageKey="playlog.personal.v2."+scope
+        UserDefaults.standard.set(data,forKey:storageKey)
+        guard UserDefaults.standard.data(forKey:storageKey)==data else {throw TransferFailure.offline}
+        profiles=value.profiles;shelves=lists
     }
     private var bundle: PersonalBundle { PersonalBundle(profiles:profiles,shelves:shelves.items) }
     private func persistState(_ rows:[PersonalProfile],_ lists:SmartShelfSnapshot) {

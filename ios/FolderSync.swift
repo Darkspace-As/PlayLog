@@ -86,6 +86,45 @@ enum TransferFolder {
     }
 }
 
+/// Before changing multiple stores, retain the exact accepted source. A replay
+/// is a fresh merge against current data, never a replacement of the archive.
+struct PendingReception:Codable {
+    let packet:MobileTransfer
+    let folderID:String?
+    let paired:Bool
+}
+
+struct ReceptionStore {
+    var url:URL = URL.applicationSupportDirectory.appendingPathComponent("mobile-reception.v1.json")
+    func read() throws -> PendingReception? {
+        let bytes:Data
+        do {bytes=try Data(contentsOf:url)}
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {return nil}
+        guard bytes.count<=MobileTransfer.limit+2048 else {throw TransferFailure.large}
+        let item=try JSONDecoder().decode(PendingReception.self,from:bytes)
+        _=try MobileTransfer.decode(item.packet.encode())
+        if item.paired && item.folderID==nil {throw TransferFailure.invalid}
+        return item
+    }
+    func begin(_ item:PendingReception) throws {
+        if let prior=try read() {
+            guard try prior.packet.encode()==item.packet.encode() else {throw TransferFailure.unfinished}
+            return
+        }
+        _=try MobileTransfer.decode(item.packet.encode())
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
+        let bytes=try encoder.encode(item)
+        guard bytes.count<=MobileTransfer.limit+2048 else {throw TransferFailure.large}
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try bytes.write(to:url,options:[.atomic,.completeFileProtection])
+    }
+    func complete() throws {
+        do {try FileManager.default.removeItem(at:url)}
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+}
+
 @MainActor final class FolderSync:ObservableObject {
     @Published var peers:[MobileTransfer]=[]
     @Published var status=""
@@ -93,6 +132,27 @@ enum TransferFolder {
     @Published var last:Date?
     @Published var enabled=UserDefaults.standard.data(forKey:"playlog.folder") != nil
     @Published var changed=0
+    private let reception=ReceptionStore()
+    @Published private(set) var needsRecovery=FileManager.default.fileExists(atPath:ReceptionStore().url.path)
+    private var folderID:String? {UserDefaults.standard.string(forKey:"playlog.folder.id")}
+    func recovery() throws -> PendingReception? {
+        do {
+            let item=try reception.read()
+            needsRecovery=item != nil
+            return item
+        } catch {
+            needsRecovery=true
+            throw error
+        }
+    }
+    func canResumePair(_ item:PendingReception)->Bool {
+        item.paired && enabled && folderID != nil && folderID==item.folderID
+    }
+    func finishRecovery() throws {
+        try reception.complete()
+        needsRecovery=false
+        status="已保留当前本机内容。目录和原始备份未更改。"
+    }
     @Published private(set) var conflicts=UserDefaults.standard.stringArray(forKey:"mobile.conflicts.v1") ?? []
     func clearHistory() {
         conflicts=[];UserDefaults.standard.removeObject(forKey:"mobile.conflicts.v1")
@@ -140,6 +200,10 @@ enum TransferFolder {
     }
     func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Review) {
         guard personal.canMergeLocal else { throw TransferFailure.busy }
+        guard !useBaseline || peer.device != MobileTransfer.deviceID else { throw TransferFailure.invalid }
+        if let pending=try recovery() {
+            guard try pending.packet.encode()==peer.encode() else {throw TransferFailure.unfinished}
+        }
         guard personal.validBundle(peer.personal) else {throw TransferFailure.invalid}
         let book=try AccountLedger(scope:"local").load()
         let now=try MobileTransfer.current()
@@ -166,16 +230,23 @@ enum TransferFolder {
         } else {
             guard pair && paired(peer.device) else {throw TransferFailure.stalePreview}
         }
+        if pair {guard enabled,folderID != nil else {throw TransferFailure.permission}}
+        try reception.begin(PendingReception(packet:peer,folderID:pair ? folderID:nil,paired:pair))
+        needsRecovery=true
+        // Refresh the UI even when an earlier store was written and a later
+        // write fails. On restart re-preview the retained packet to finish.
+        defer {changed+=1}
         if merge.changedAccounts>0 {_=try AccountLedger(scope:"local").commit(merge.profiles,at:current.revision)}
         if !merge.events.isEmpty {_=try LocalJournal.save(merge.events)}
         if merge.changedPersonal>0 {try personal.applyTransfer(merge.personal)}
-        if merge.changedAccounts+merge.changedPersonal+merge.events.count>0 {changed+=1}
         if pair {
+            guard enabled,folderID != nil else {throw TransferFailure.permission}
             try peer.encode().write(to:baseline(peer.device),options:[.atomic,.completeFileProtection])
             UserDefaults.standard.set(true,forKey:prefix+peer.device.uuidString)
         }
-        // Retain a bounded history instead of erasing a warning on the next empty pass.
         remember(merge.conflicts.map{peer.label+" · "+$0})
+        try reception.complete()
+        needsRecovery=false
         return merge.summary
     }
 
@@ -184,6 +255,10 @@ enum TransferFolder {
         working=true;defer {working=false}
         let token=generation
         do {
+            guard try recovery()==nil else {
+                status="上次接收未完成。请先核对恢复；不会自动发送中间数据。"
+                return
+            }
             let packet=try MobileTransfer.current()
             guard personal.validBundle(packet.personal) else {throw TransferFailure.invalid}
             let previous=UserDefaults.standard.data(forKey:prefix+"outgoing")
@@ -197,11 +272,15 @@ enum TransferFolder {
             var failures=bad
             for peer in peers where paired(peer.device) {
                 do {_=try receive(peer,personal:personal,pair:true)}
-                catch {failures+=1;remember([peer.label+" · 未完成合并，请保留源文件后重试"])}
+                catch {
+                    failures+=1;remember([peer.label+" · 未完成合并，请核对恢复"])
+                    if needsRecovery {break}
+                }
             }
             last=Date()
             status="本机文件已写入 · 其他设备 \(peers.count) 台"
             if failures>0 {status+=" · \(failures) 个文件待下载或合并"}
+            if needsRecovery {status+=" · 请先核对恢复"}
             if !conflicts.isEmpty {status+=" · 待查看提示 \(conflicts.count) 项"}
         } catch {if token==generation {status="同步未完成。"+error.localizedDescription}}
     }
