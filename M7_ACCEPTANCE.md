@@ -1,5 +1,7 @@
 # M6–M7 实施和验收记录
 
+> **2026-12-22 · 发布结果**　[PR #1](https://github.com/Darkspace-As/PlayLog/pull/1) 已合入 main。[v0.4.0-rc.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) 基于 5e1a8b2，三个 Python/Web 包与本地 SHA-256 一致。iOS 请取 main 的 d729b16 或后续版本，标签源码未含编译修复。[模拟器 Release 编译](https://github.com/Darkspace-As/PlayLog/actions/runs/50944312162) 和 Swift 契约通过。尚无签名 IPA，下一步为真机、真实浏览器及桌面 GUI 验收。下文旧状态仅作历史记录。
+
 2026-12-22 · Web 壳 v30 · 0.4 源码候选 · [工作计划](COMPONENT_PLAN.md) · [发布检查](RELEASE_CHECKLIST.md)
 
 ## 已执行

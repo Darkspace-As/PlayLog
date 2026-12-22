@@ -7,7 +7,7 @@
 </div>
 
 > **v0.4.0-rc.1 · 测试候选**　[下载预发布包](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) · [核对验收范围](M7_ACCEPTANCE.md)  
-> Web 和桌面包使用 Python 3.12。iOS 提供 SwiftUI 源码，尚无签名安装包。开发者请使用 main 分支的最新源码。
+> Web 和桌面包使用 Python 3.12。iOS 提供 SwiftUI 源码，尚无签名安装包。iOS 请使用 main 分支，标签源码缺少后续修复。[模拟器 Release 编译已通过](https://github.com/Darkspace-As/PlayLog/actions/runs/50944312162)。
 
 <table>
 <tr><td width="33%" align="center"><img src="Accounts.svg" width="210" alt="游迹游戏账号选择界面设计稿"><br><sub>账号页设计稿</sub></td>

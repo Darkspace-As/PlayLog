@@ -226,3 +226,7 @@ PR #1 合入 main（5e1a8b2）。[首次流水线](https://github.com/Darkspace-
 第二次 Xcode 构建发现错误状态被 catch 隐式变量遮蔽、PlayReport 缺少主题色及视图类型推断超时。显式写回模型，拆分授权设备、发现榜单、回顾候选和补录标题，并修正 Section 标题写法。重新运行模拟器 Release 编译。
 
 第三次编译仅剩 Discover 推荐网格推断超时。拆出榜单结果、推荐与网格，保持前四项、动态字号单列和原有排序。114 Python、29 Node 及集成、进程与性能检查通过。
+
+**2026-12-22 · 发布结果**　[PR #1](https://github.com/Darkspace-As/PlayLog/pull/1) 已合入 main。[v0.4.0-rc.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) 基于 5e1a8b2，三个 Python/Web 包与本地 SHA-256 一致。iOS 请取 main 的 d729b16 或后续版本，标签源码未含编译修复。[模拟器 Release 编译](https://github.com/Darkspace-As/PlayLog/actions/runs/50944312162) 和 Swift 契约通过。尚无签名 IPA，下一步为真机、真实浏览器及桌面 GUI 验收。下文旧状态仅作历史记录。
+
+最后一次 python verify_source.py --integration --recorder --performance 返回 0。未更改既有标签和附件。
