@@ -2,7 +2,7 @@
 
 ## 最新接手点 · P4 受限验收
 
-用户已授权按 P3 报告进入 P4。接续远端 fix/p0-p1-quality 的 5ad6ff8；先查 p4-simulator.yml 的独立编译、单元与导航日志，以及 Chromium。只执行测试编译并处理真实失败，不生成 IPA、APK、portable，不合并、不发版。132 Python、30 Node 与实际 HTTP/记录器/性能已通过；[5a2fb92 的 Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51123497384) 全部通过，修正 GOG 原封面地址的旧 DOM 断言并新增第二页失败数据保护。iOS 070dc57 的 [独立测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 仍待运行。真实六平台账号/设备/签名升级留在 IOS_ACCEPTANCE.md，Issue #2 继续开放。
+用户已授权按 P3 报告进入 P4。接续远端 fix/p0-p1-quality 的 5ad6ff8；先查 p4-simulator.yml 的独立编译、单元与导航日志，以及 Chromium。只执行测试编译并处理真实失败，不生成 IPA、APK、portable，不合并、不发版。132 Python、30 Node 与实际 HTTP/记录器/性能已通过；[5a2fb92 的 Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51123497384) 全部通过，修正 GOG 原封面地址的旧 DOM 断言并新增第二页失败数据保护。[扩展真实浏览器](https://github.com/Darkspace-As/PlayLog/actions/runs/51124929249)（00f7f6a）八色深浅、模糊开关及全部回归通过。iOS 070dc57 的 [独立测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 仍待运行。真实六平台账号/设备/签名升级留在 IOS_ACCEPTANCE.md，Issue #2 继续开放。
 
 ## 最新接手点 · P3 核心源码收尾
 

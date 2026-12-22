@@ -17,7 +17,7 @@ P4 已授权模拟器测试编译及回归，不等同 IPA、正式发布或真�
 
 每项用脱敏汇总记录：APP 源码提交、OS/屏幕、来源数量、读取/入库数量、时长/成就/封面已知数量、错误类别、保留旧库与否、重试结果。真实账户无法访问、系统不提供资料或设备未执行时记为待验；不得填补缺失值。
 
-自动化目前由 [独立 iOS 模拟器任务](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 与 [Chromium 复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51123497384) 执行；后续结果在开发日志和计划更新。真实平台、签名升级、云盘中断仍待验证。
+自动化目前由 [独立 iOS 模拟器任务](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 与 [Chromium 扩展复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51124929249) 执行；后者已通过六平台合成 DOM、三宽六布局、八色深浅及实际模糊开关；iOS 仍排队。后续结果在开发日志和计划更新。真实平台、签名升级、云盘中断仍待验证。
 
 ## P3 收尾 · 实际验收门槛
 

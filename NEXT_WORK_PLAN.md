@@ -10,9 +10,11 @@
 | P4.2 | Steam/Epic/GOG/PSN/Xbox/Switch 合成 DOM、来源失效、身份检查；本人真实账号库数量与时长奖杯 | Chromium 六平台夹具通过；真实账号待本人 |
 | P4.3 | 大库、分页、图片、弱网、真实 Chromium 三宽六布局 | 600 项分页、万条性能、GOG 中途失败恢复及真实 Chromium 通过；设备待验 |
 | P4.4 | 跨端通关、冲突比较、恢复、损坏档案、旧版升级 | 132 Python、30 Node、HTTP 双客户端、恢复通过；原生和实体设备待验 |
-| P4.5 | 六布局八配色、透明模糊层、二三级导航、无障碍 | Web 三宽六布局通过；iOS 模拟器/真机待验 |
+| P4.5 | 六布局八配色、透明模糊层、二三级导航、无障碍 | Chromium 三宽六布局、八配色 × 深浅、模糊开关全部通过；iOS 模拟器/真机待验 |
 | P4.6 | 清理无效操作、审查入口及重复功能 | 仅根据实际证据整改，保留用户数据与已有功能 |
 | P4.7 | 1.0 候选 Build/Release | 另行授权，当前不启动 |
+
+[扩展 Chromium 51124929249](https://github.com/Darkspace-As/PlayLog/actions/runs/51124929249) 在 00f7f6a 成功验证三宽八配色深浅切换、实际模糊开关，保留全部前序回归。
 
 [Chromium 复测 51123497384](https://github.com/Darkspace-As/PlayLog/actions/runs/51123497384) 已全部通过（5a2fb92），包含 320/390/1120px、六布局、真实 Web Locks、Service Worker 离线和 v34→合成 v35 升级保留数据。最新本地回归 132 Python/30 Node。独立 [iOS 51123152845](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 等待 macOS，后续仅测试/文档，不改变该次 iOS 源码。
 
