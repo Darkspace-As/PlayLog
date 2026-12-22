@@ -44,6 +44,26 @@ async function runContention(browser){
   console.log('PASS: real two-page Web Locks, empty-state recording and handoff')
  }finally{await context.close()}
 }
+async function controlledNavigation(page){
+ // Explicitly await the installation promise before navigating. The worker
+ // intentionally never claims an already-open page.
+ const scope=await page.evaluate(async()=>{
+  const registration=await Promise.race([navigator.serviceWorker.ready,
+    new Promise((_,reject)=>setTimeout(()=>reject(Error('service worker not ready')),20000))])
+  const worker=registration.active
+  if(worker.state!=='activated')await new Promise((resolve,reject)=>{
+   worker.addEventListener('statechange',()=>{
+    if(worker.state==='activated')resolve()
+    else if(worker.state==='redundant')reject(Error('worker replaced'))
+   })
+  })
+  return registration.scope
+ })
+ assert.equal(scope,origin+'/')
+ await page.goto('about:blank')
+ await page.goto(scope)
+ assert.equal(await page.evaluate(()=>navigator.serviceWorker.controller?.scriptURL),origin+'/sw.js')
+}
 // Separate context with genuine Service Worker lifecycle and offline reload.
 async function runOfflineShell(browser){
  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'allow'})
@@ -52,8 +72,7 @@ async function runOfflineShell(browser){
   const page=await context.newPage(),errors=[]
   page.on('pageerror',error=>errors.push(error.message))
   await page.goto(origin+'/');await page.locator('#emptyAdd').waitFor()
-  await page.waitForFunction(async()=>(await navigator.serviceWorker.getRegistration())?.active?.state==='activated')
-  await page.reload();await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+  await controlledNavigation(page)
   await page.locator('#emptyAdd').click()
   await page.locator('dialog input[name="title"]').fill('Offline shell fixture')
   await page.locator('dialog button.primary').click()
@@ -93,8 +112,7 @@ async function runGenerationUpgrade(browser){
   // Browser host rules isolate this fixture without intercepting service-worker requests.
   let page=await context.newPage()
   await page.goto(origin+'/');await page.locator('#emptyAdd').waitFor()
-  await page.waitForFunction(async()=>(await navigator.serviceWorker.getRegistration())?.active?.state==='activated')
-  await page.reload();await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+  await controlledNavigation(page)
   await page.locator('#emptyAdd').click()
   await page.locator('dialog input[name="title"]').fill('Upgrade shell fixture')
   await page.locator('dialog button.primary').click()
