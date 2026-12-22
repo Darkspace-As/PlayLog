@@ -69,10 +69,26 @@ jobs:
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
           sdkmanager 'emulator' 'platform-tools' "$image"
-          echo no | avdmanager create avd -n mobile -k "$image" --device pixel_6
-          emulator -avd mobile -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n mobile -k "$image" --device pixel_6 -p "$ANDROID_AVD_HOME/mobile.avd"
+          test -f "$ANDROID_AVD_HOME/mobile.avd/config.ini"
+          if [ ! -f "$ANDROID_AVD_HOME/mobile.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/mobile.avd" > "$ANDROID_AVD_HOME/mobile.ini"
+          fi
+          emulator -list-avds | grep -Fx mobile
+          adb start-server
+          emulator -avd mobile -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
           trap 'adb emu kill || true' EXIT
-          timeout 300 bash -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done' || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          for attempt in $(seq 1 100); do
+            kill -0 "$emulator_pid" || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
           for field in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$field" 0; done
           python3 android/emulator_test.py PlayLog-Android-preview.apk
   publish:
