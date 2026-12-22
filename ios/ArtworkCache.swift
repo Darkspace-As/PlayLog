@@ -37,16 +37,16 @@ final class PublicArtworkSession: NSObject, URLSessionTaskDelegate {
     }
 }
 /// Share in-flight work across the carousel, thumbnails and game detail.
-actor ArtworkPool {
+@MainActor final class ArtworkPool {
     static let shared=ArtworkPool()
     private var jobs=[URL:Task<UIImage,Error>]()
     private let misses=NSCache<NSURL,NSDate>()
-    private nonisolated let memory=NSCache<NSURL,UIImage>()
+    private let memory=NSCache<NSURL,UIImage>()
     init() {
         memory.totalCostLimit=36*1024*1024
         misses.countLimit=512
     }
-    nonisolated func cached(_ url:URL)->UIImage? {memory.object(forKey:url as NSURL)}
+    func cached(_ url:URL)->UIImage? {memory.object(forKey:url as NSURL)}
     func fetch(_ url:URL) async throws -> UIImage {
         if let image=cached(url) {return image}
         if let until=misses.object(forKey:url as NSURL),until.timeIntervalSinceNow>0 {throw SyncProblem.rejected}
@@ -174,7 +174,7 @@ struct GameCover:View {
     var body:some View {
         let paths=GameImages.sources(source,steam:steam,shape:shape,extra:extra)
         Color.clear.overlay {
-            PublicArtwork(url:paths.first,alternatives:Array(paths.dropFirst())) {GamePrint(title:title)}
+            PublicArtwork(url:paths.first,alternatives:Array(paths.dropFirst())) {GamePrint(title:shape == .hero ? "" : title)}
         }.clipped().accessibilityHidden(true)
     }
 }

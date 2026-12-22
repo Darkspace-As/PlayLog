@@ -3,6 +3,12 @@ import SwiftUI
 @testable import PlayLog
 
 final class ArtworkTests:XCTestCase {
+    func testBundledTools() throws {
+        for name in ["week","backlog","dashboard"] {
+            let url=try XCTUnwrap(Bundle.main.url(forResource:name,withExtension:"json"))
+            _ = try ToolManifest.parse(Data(contentsOf:url))
+        }
+    }
     func testImageSelectionAndPreservation() throws {
         let known="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/abc/header.jpg"
         XCTAssertEqual(GameImages.sources(known,steam:730,shape:.wide).first?.absoluteString,known)
@@ -42,6 +48,15 @@ final class ArtworkTests:XCTestCase {
         print("PUBLIC_ARTWORK_PROBE \(loaded)/\(urls.count) first-choice covers decoded")
         let folder=URL.documentsDirectory.appendingPathComponent("PlayLogPreview",isDirectory:true)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let start=VStack(spacing:14) {
+            NewPlayerHero()
+            LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:10) {
+                ForEach(LibrarySite.allCases,id:\.self) {site in PlatformTile(site:site)}
+            }
+        }.padding().frame(width:390).background(Color(uiColor:.systemGroupedBackground)).environment(\.colorScheme,.light)
+        let starter=ImageRenderer(content:start)
+        starter.scale=2
+        try XCTUnwrap(starter.uiImage?.pngData()).write(to:folder.appendingPathComponent("start.png"))
         for grid in [true,false] {
             let surface=VStack(alignment:.leading,spacing:16) {
                 Text("游戏账号").font(.title2.bold())

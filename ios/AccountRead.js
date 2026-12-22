@@ -6,6 +6,7 @@ const consolePage=(platform==='PSN' && location.hostname==='psnprofiles.com' && 
  (platform==='Switch' && ['ec.nintendo.com','accounts.nintendo.com'].includes(location.hostname))
 if(location.protocol!=='https:' || (location.port && location.port!=='443') || (!consolePage && !steamPage && !(path==='/account'||path.startsWith('/account/'))))throw Error('origin')
 const games = new Map()
+const progress=globalThis.playlogReadState={page:1,count:0}
 const deadline=Date.now()+90000
 const MAX_BYTES=4*1024*1024
 const add = (title,id,image) => {
@@ -28,6 +29,7 @@ const add = (title,id,image) => {
  const old=games.get(appId)
  if(old&&old.title!==title.trim())throw Error('conflicting identity')
  games.set(appId,{title:title.trim(),appId,cover:cover||old?.cover||''})
+ progress.count=games.size
  if(games.size>10000)throw Error('limit')
 }
 async function read(path){
@@ -96,6 +98,7 @@ if(consolePage){
  let total=null
  const seenPages=new Set()
  for(let page=1;page<=200;page++){
+  progress.page=page
   let data
   try {data=await read('/account/getFilteredProducts?mediaType=1&page='+page)}
   catch(error){
@@ -125,6 +128,7 @@ if(consolePage){
  let token=''
  const seen=new Set()
  for(let page=0;page<200;page++){
+  progress.page=page+1
   const query=new URLSearchParams({pageSize:'40',sortBy:'DATE',sortDir:'DESC',nextPageToken:token})
   const data=await read('/account/v2/payment/ajaxGetOrderHistory?'+query)
   if(!Array.isArray(data.orders))throw Error('format')

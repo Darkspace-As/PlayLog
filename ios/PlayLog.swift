@@ -521,17 +521,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         NavigationLink {
                             Accounts(base:nil,key:key,reload:{loadLocal()})
                         } label:{
-                            VStack(alignment:.leading,spacing:15) {
-                                Text("连接你的游戏世界").font(.title2.bold())
-                                HStack(spacing:9) {
-                                    ForEach(LibrarySite.allCases,id:\.self) { site in
-                                        Image(systemName:site.emblem).foregroundStyle(.white).frame(width:34,height:34)
-                                            .background(site.ink.gradient,in:.rect(cornerRadius:10))
-                                    }
-                                }
-                                Text("添加账号，查看各平台游戏、时长和成就").font(.caption)
-                            }.padding(.vertical,10)
-                        }
+                            NewPlayerHero(link:true)
+                        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     }
                 }
                 Section {

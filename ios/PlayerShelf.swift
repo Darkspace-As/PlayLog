@@ -293,3 +293,62 @@ private struct CoverMatch:View {
         }
     }
 }
+
+struct NewPlayerHero:View {
+    var link=false
+    var body:some View {
+        HStack(spacing:6) {
+            VStack(alignment:.leading,spacing:10) {
+                Text("PLAYLOG    /    PLAYER").font(.caption2.bold()).tracking(1.4).foregroundStyle(.mint)
+                Text(link ? "开启游戏档案":"添加首个账号").font(.title2.bold())
+                Label(link ? "连接游戏平台":"多账号独立保存",systemImage:link ? "arrow.up.right.circle.fill":"iphone")
+                    .font(.caption.bold()).padding(.vertical,6).padding(.horizontal,10)
+                    .background(.white.opacity(0.13),in:Capsule())
+            }.layoutPriority(1)
+            Spacer(minLength:0)
+            Color.clear.frame(maxWidth:122).frame(height:100).overlay {
+                ZStack {
+                    ForEach([120,164,208],id:\.self){width in
+                        Circle().stroke(.white.opacity(0.17),lineWidth:1).frame(width:CGFloat(width))
+                    }
+                    Image(systemName:"gamecontroller.fill").resizable().scaledToFit()
+                        .foregroundStyle(.white,.cyan).rotationEffect(.degrees(-22))
+                        .shadow(color:.cyan.opacity(0.6),radius:12,y:8)
+                    Image(systemName:"sparkle").foregroundStyle(.mint).offset(x:45,y:31)
+                    Image(systemName:"sparkles").offset(x:-44,y:-42)
+                }
+            }
+        }.foregroundStyle(.white).padding(20)
+        .background(LinearGradient(colors:[Color(red:0.04,green:0.1,blue:0.21),Color(red:0.13,green:0.24,blue:0.50),.indigo],startPoint:.leading,endPoint:.bottomTrailing))
+        .clipShape(.rect(cornerRadius:20))
+    }
+}
+struct PlatformTile:View {
+    let site:LibrarySite
+    var remote=false
+    private var subtitle:String {
+        switch site {
+        case .steam:return remote ? "授权读取":"登录游戏库"
+        case .epic:return "读取购买记录"
+        case .gog:return "读取游戏库"
+        case .nintendo:return "查看购买记录"
+        case .psn:return "输入在线 ID"
+        case .xbox:return "输入玩家代号"
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Image(systemName:site.emblem).font(.headline).frame(width:32,height:32)
+                    .foregroundStyle(.white).background(site.ink.gradient,in:.rect(cornerRadius:10))
+                Spacer()
+                Image(systemName:"plus.circle.fill").font(.title3).foregroundStyle(site.ink.opacity(0.84))
+            }
+            Text(site.rawValue).font(.headline)
+            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+        }.padding(13).frame(maxWidth:.infinity,alignment:.leading)
+        .background(LinearGradient(colors:[site.ink.opacity(0.16),site.ink.opacity(0.035)],startPoint:.topLeading,endPoint:.bottomTrailing))
+        .background(Color(uiColor:.secondarySystemGroupedBackground)).clipShape(.rect(cornerRadius:16))
+        .contentShape(Rectangle())
+    }
+}

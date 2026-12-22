@@ -48,6 +48,8 @@ struct LoginSheet: View {
     @State private var alias = "主账号"
     @State private var busy = false
     @State private var sending = false
+    @State private var readPage=0
+    @State private var readCount=0
     @State private var error = ""
     @State private var address = ""
     @State private var pageURL = ""
@@ -64,7 +66,7 @@ struct LoginSheet: View {
     @MainActor func read(automatic: Bool = false) async {
         guard !busy,accountPage,(items.isEmpty || !automatic) else { return }
         let target=browser.url,ticket=loadTicket
-        busy = true
+        readPage=0;readCount=0;busy = true
         defer { busy = false }
         do {
             var updated=try await profile.preview(in:browser)
@@ -130,7 +132,7 @@ struct LoginSheet: View {
                     Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
                     if profile.page != nil {
                         HStack {
-                            Button(profile.site.console ? "返回平台主页" : "返回游戏库") { visitLibrary() }
+                            Button(profile.site.console ? "返回平台主页" : "返回游戏库") { visitLibrary() }.disabled(busy)
                             Button(busy ? "读取中…" : "读取游戏") { Task { await read() } }
                                 .disabled(!accountPage || busy)
                         }.buttonStyle(.bordered)
@@ -169,17 +171,34 @@ struct LoginSheet: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(selected.isEmpty || alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
-                if busy {
-                    HStack {
-                        ProgressView()
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(sending ? "写入游戏库":"正在读取 "+profile.site.rawValue+" 游戏").font(.subheadline.bold())
-                            Text(sending ? "已选择 "+String(selected.count)+" 项":"读取完成后可核对封面与数量").font(.caption)
-                        }
-                        Spacer()
-                    }.padding().background(.thinMaterial,in:.rect(cornerRadius:15)).padding(.horizontal)
-                }
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
+            }
+            .overlay {
+                if busy {
+                    ZStack {
+                        Color.black.opacity(0.35).ignoresSafeArea()
+                        VStack(alignment:.leading,spacing:15) {
+                            HStack {ProgressView();Text("更新 "+store+" 账号").font(.headline)}
+                            Divider()
+                            Label("已进入平台页面",systemImage:"checkmark.circle.fill")
+                            Label(sending ? "已核对 \(selected.count) 项" : readPage>0 ? "第 \(readPage) 页 · 已读取 \(readCount) 项":"正在读取游戏条目",systemImage:sending ? "checkmark.circle.fill":"arrow.triangle.2.circlepath")
+                            Label(sending ? "正在写入游戏库":"等待读取完成后保存预览",systemImage:sending ? "tray.and.arrow.down":"clock").foregroundStyle(.secondary)
+                            ProgressView().progressViewStyle(.linear)
+                        }.font(.subheadline).padding(22).frame(maxWidth:320)
+                          .background(.regularMaterial,in:.rect(cornerRadius:22)).padding()
+                    }
+                }
+            }
+            .task(id:busy) {
+                guard busy,!sending else {return}
+                while !Task.isCancelled && busy && accountPage {
+                    do {try await Task.sleep(for:.milliseconds(400))} catch {return}
+                    guard busy,!sending,accountPage else {return}
+                    let status="return [globalThis.playlogReadState?.page ?? 0,globalThis.playlogReadState?.count ?? 0]"
+                    if let pair=try? await browser.callAsyncJavaScript(status,arguments:[:],in:nil,contentWorld:.defaultClient) as? [Int],pair.count==2 {
+                        readPage=pair[0];readCount=pair[1]
+                    }
+                }
             }
             .navigationTitle(profile.alias+" · "+store).navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -567,31 +586,28 @@ struct Accounts: View {
                     if importError { Text("暂未确认最新导入状态，请下拉刷新。").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            Section("添加账号") {
+            Section {
+                VStack(spacing:14) {
+                    if browsers.isEmpty && links.isEmpty {NewPlayerHero()}
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:135,maximum:220),spacing:10)],spacing:10) {
+                        ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
+                            Button {
+                                if site == .steam && base != nil { Task { await steam() } }
+                                else { open(site) }
+                            } label: {PlatformTile(site:site,remote:base != nil)}
+                            .buttonStyle(.plain).disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
+                        }
+                    }
+                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+            } header: {
+                if !browsers.isEmpty || !links.isEmpty {Text("添加账号")}
+            }
+            Section {
                 if base==nil {
                     Button { open(.steam,publicOnly:true) } label: {
                         Label("Steam · 用公开资料链接或 ID 添加",systemImage:"link")
-                    }
-                }
-                ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
-                    Button {
-                        if site == .steam && base != nil { Task { await steam() } }
-                        else { open(site) }
-                    } label: {
-                        HStack(spacing:12) {
-                            Image(systemName:site.emblem).foregroundStyle(.white)
-                                .frame(width:40,height:40).background(site.ink.gradient,in:.rect(cornerRadius:12))
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(site.rawValue).bold().foregroundStyle(.primary)
-                                Text(site == .steam && base != nil ? "Steam 官方授权 · 服务器读取游戏库" : site.hint)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName:"plus")
-                        }
-                    }.disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
-                }
-                if base != nil {Text("主机账号暂保存在本机，切回本机档案后添加。").font(.caption)}
+                    }.disabled(revision==nil || importError)
+                } else {Text("主机账号暂保存在本机，切回本机档案后添加。").font(.caption)}
             }
             if !message.isEmpty { Text(message) }
             if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
