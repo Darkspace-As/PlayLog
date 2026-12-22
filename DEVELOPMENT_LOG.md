@@ -1,5 +1,9 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · iOS 整改候选构建
+- 已授权仅构建 iOS 候选安装包，禁止 Release、合并与其他平台。源码基线 bbd90ba，触发提交 fec6687，运行 [51149717522](https://github.com/Darkspace-As/PlayLog/actions/runs/51149717522)。
+- 已完成 Xcode 26.3 / iOS 26 工具链检查、固定 XcodeGen 与 Swift Foundation 契约；模拟器启动中。单元及导航测试通过才生成 unsigned IPA。未宣称编译完成或设备验收通过。详见 Issue #5。
+
 ## 2026-12-23 · iOS 重整 R2–R5 首批源码
 - 接续 R1 1347a3f，增加 Steam 公开页/登录状态分类和有限 SPA 重试，Epic 合规原生图优先回退，发现页隔离缓存/超时/同区榜单回退，补充深层页面导航修饰器。
 - iOS 独立手动验证固定 Xcode 26.3、iOS 26，所有测试通过才生成候选 IPA；只读权限，无自动发布。静态检查通过，Swift 及真机未运行。详见 IOS_REDESIGN_PLAN.md。
