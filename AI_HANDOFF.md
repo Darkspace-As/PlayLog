@@ -1,14 +1,13 @@
 # PlayLog · AI 接手说明
 
-## 最新接手点 · Build 8 / PR #4
+## 最新接手点 · Build 8 暂停构建 / PR #4
 
-用户已授权完成代码、Build、全量验证通过后合并 main 并交付 iOS IPA，且已主动将仓库公开。#2 实机反馈保持打开。以审阅分支 `fix/ios-build7-quality` 最新远端 HEAD 和实际 CI 为准。
+用户最新要求只归并本轮产品改动至默认分支 main 并重写 README，暂不 Build、不发布。先核对实际 main 与 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4)。此授权替代旧「全部验证通过才合并」门槛，但不替代发布/实机验收。#2 保持打开，诊断分支不合并。
 
-- [独立 runner 诊断](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 重试成功；不再重复要求登录或更改计费、权限。诊断分支不合并。
-- [51064928900](https://github.com/Darkspace-As/PlayLog/actions/runs/51064928900) 第二次尝试实际执行了三个 Swift 契约，通过；Xcode 报 Accounts.swift LoginSheet.body 类型推断超时。61e30d6 已拆分视图并保留行为，[iOS 复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 等待结果。
-- [Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985)、[Android APK 与模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 均通过，后续提交仅修改 iOS Accounts.swift 与文档。最新本地 120 Python、30 Node 与集成/记录器/性能通过。
-- 本轮已修订 iOS+Android Build 8、Epic 匹配检查点与前台续跑、保守匹配和平台商店链接、DLC 内部列表、跨端字段校验。重点审阅 BrowserProfile.catalogueCandidates/completeCatalogue/catalogueArtwork、StoreSearch.catalogueMatch、Accounts.refreshEpicCatalogue 及 AccountPanel.fillEpicArtwork。保持本机数据与账号归属，不能用平台元数据冒充拥有、时长、成就。未实现系统后台长期运行。
-- 继续处理实际 Xcode/测试失败，不能跳过验证。完整模拟器和 iPhoneOS IPA 验证成功后才合并，复验 main 候选，核对版本/架构/来源/SHA-256。未签名包需沿用用户原签名方案。历史 Build 7 下载不是本轮交付。
+- Build 8 已实施多级导航、自动入库、Steam 滚动读取、Epic 精确匹配和前台补图续跑、应用内 DLC/类似游戏、平台版本及入库足迹。保留平台和账号身份、旧封面及历史值，未知不当零。没有系统后台长期补图。
+- 本地 120 Python、30 Node、HTTP 集成/记录器/性能通过。[Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985) 与 [Android APK/模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 通过。
+- [iOS 复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 的 Swift 契约、跨端夹具和 Release 模拟器编译通过；iPhone 单元导航测试取消。[独立设备构建](https://github.com/Darkspace-As/PlayLog/actions/runs/51076191133) 取消。未验证 Build 8 IPA、真实账号、实机、签名及升级。
+- 下次用户明确同意 Build 时，先检查两个独立 CI 的实际日志及产物，再执行完整验收。不重做已完成的源码功能，不把历史 Build 7 冒充 Build 8。见 [接续计划](NEXT_WORK_PLAN.md) 与 [实机表](IOS_ACCEPTANCE.md)。
 
 ## 当前审阅 · 真机反馈第二轮
 

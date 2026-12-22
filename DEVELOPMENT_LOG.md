@@ -1,5 +1,11 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-22 · 用户指示暂停构建，归并源码
+
+- 最新指示：将当前产品修改通过 PR #4 归并默认分支 main，重写 README，暂不 Build 或发布。采用合并提交的 `[skip ci]`，避免合并自动启动新构建；不改变全局 Actions 或分支保护设置。
+- 复查 CI：51069052192 的 Swift 契约、传输夹具和 Release 模拟器编译通过，iPhone 单元/导航测试取消；独立设备构建 51076191133 取消，暂无 Build 8 IPA。此前 Chromium、Android、本地回归已通过。
+- README 改为简洁图文入口：实际早期模拟器预览、核心功能、Build 8 变更、历史安装表、平台接入边界及维护链接；旧包明确标为 Build 7。同步接手、计划与设备验收说明。合并不等于发布验收。
+
 ## 2026-12-22 · 独立 iPhoneOS 预览 Build
 
 - 61e30d6 的 [iOS CI 51069052192](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 三个 Swift 契约、Android 传输夹具、Release 模拟器编译均通过；iPhone 单元和导航测试长时间未退出，后续真机包尚未开始。

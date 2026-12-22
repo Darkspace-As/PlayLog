@@ -1,26 +1,21 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
-## Build 8 · 最新构建与验证（2026-12-22）
+## Build 8 · 代码归并与暂停构建（2026-12-22）
 
-**独立 iPhoneOS Build：** Release 模拟器编译已通过，完整测试长时间未退出。独立设备构建工作流 `.github/workflows/ios-device-review.yml` 先生成编译验证预览，不代表模拟器全绿；完整测试通过后才合并 main。
+最新用户授权：将本轮产品源码、CI 和文档通过 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4) 归并默认分支 main，重写 README；暂不启动 Build、发布或继续新增功能。本次合并明确不代表发布验收通过。诊断分支不属于产品修改，不合并。
 
-1. 用户已主动将仓库公开。独立 runner [51064536749](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 第二次尝试两平台均成功；标准托管 runner 恢复。诊断分支不合并。
-2. [实际 iOS 构建 51064928900](https://github.com/Darkspace-As/PlayLog/actions/runs/51064928900) 的三个 Swift 契约和 Android 传输夹具均通过，Xcode 编译暴露 LoginSheet.body 类型推断超时。已在 61e30d6 拆分视图和异步观察逻辑，保持原登录与入库保护；[复测 51069052192](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 等待结果。
-3. [Chromium 51054349985](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985)、[Android 51054349893](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 的 APK 构建和模拟器全部通过（7397a14；后续仅 iOS Accounts.swift 与文档修改）。61e30d6 本地全量回归通过。待 iOS 模拟器与设备 IPA 通过后，核对来源/版本/arm64/SHA256，合并 main 并复验统一候选。未签名 IPA 需用户沿用既有签名安装方式。
-
-## 当前执行 · Build 8（2026-12-22，PR #4）
-
-本次获授权完成整改、Build、所有验证通过后合并 main，再提供 iOS 安装包。审阅分支 fix/ios-build7-quality；main 不提前合并。
-
-| 顺序 | 交付及门槛 | 状态 |
+| 顺序 | 交付 | 实际状态 |
 |---|---|---|
-| P0-1 | 小屏/iPad、大字体、统一圆角；我的、今天、明细二三级导航和分享/时间弹层 | 源码完成；待模拟器/实机 |
-| P0-2 | Steam 全量读取/时长成就、选择账号后自动入库、Epic 精确匹配、应用内 DLC/类似游戏与搜索筛选 | 源码完成；600 游戏合成列表及 JS 契约通过；真实账号待验 |
-| P0-3 | 平台版本独立、入库足迹、匹配续跑、跨端文件保留元数据、不覆盖原封面 | 源码完成；Swift 契约已运行通过，iOS 完整复测中 |
-| P1 | Epic 链接仅使用平台返回值；账号页前台自动补图分批保存、失败暂停恢复、未匹配 24 小时冷却 | 源码完成；真实覆盖率待验，系统后台任务未实现 |
-| 发布门槛 | iOS/Android Build 8 同步、Python/Node、Chromium、Swift 契约、iPhone 模拟器、arm64 IPA、Android 模拟器；全绿后合并并复验 main | 本地回归、Chromium、Android 通过；iOS 编译修复后复测中 |
+| P0-1 | 小屏/iPad、大字体、统一圆角；我的、今天、明细二三级导航和分享/时间弹层 | 源码完成；待设备验证 |
+| P0-2 | Steam 读取与自动入库、Epic 精确匹配、应用内 DLC/类似游戏、搜索筛选 | 源码完成；600 游戏合成列表与 JS 契约通过；真实账号待验 |
+| P0-3 | 平台版本独立、入库足迹、匹配续跑、跨端字段保真 | 源码完成；Swift 契约通过，完整 iOS 测试待补 |
+| P1 | 明确 Epic 链接；账号页前台分批自动补图、失败暂停恢复及冷却 | 源码完成；真实覆盖率待验，系统后台任务未实现 |
+| 自动化 | Python 120、Node 30、Chromium、Android APK 与模拟器、Swift 契约、iOS Release 模拟器编译 | 已通过 |
+| 暂缓 | iPhone 完整单元及导航测试、独立 arm64 IPA、main 统一候选、物理设备及真实平台 | 前两项任务取消；依用户要求暂停 |
 
-两次远端尝试（[旧 iOS](https://github.com/Darkspace-As/PlayLog/actions/runs/51049692847)、[固定 macOS 15 后](https://github.com/Darkspace-As/PlayLog/actions/runs/51053062010)）均在 runner_id=0、steps=[] 时失败；[同提交 Ubuntu Android](https://github.com/Darkspace-As/PlayLog/actions/runs/51053062131) 也如此。不是已观察到的 Swift 编译报错；查看 Actions 页面原始诊断，额度、账单、仓库策略或平台故障均尚未证实。恢复后对 PR #4 最新提交重跑全部 CI，查看失败日志并修复；不跳过验证或凭旧包当作新包。最终 iOS 未签名 IPA 仍需用户既有签名方式安装，固定签名与正式发布另行核验。
+**证据：** [Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985) 与 [Android](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 通过；后续仅 iOS 与 CI/文档更新。61e30d6 的 [iOS 复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 已通过 Swift 契约、Android 场次夹具与 Release 模拟器编译；单元与导航步骤长时间运行后取消。独立 [iPhoneOS Build](https://github.com/Darkspace-As/PlayLog/actions/runs/51076191133) 也取消，未生成已验证 IPA。保留 Build 7 历史下载和 #2 设备反馈。
+
+**下次接续：** 用户再次授权 Build 后，从实际 main HEAD 开始。先分别执行 iPhoneOS 设备构建和模拟器测试，查清运行超时；核对 Build 8、arm64、来源、SHA-256，再进行 main 候选、真实账号、真机及签名升级。不将合并或旧包当作发布通过。
 
 ## 当前 · 真机反馈第二轮（审阅分支）
 

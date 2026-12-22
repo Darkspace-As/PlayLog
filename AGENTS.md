@@ -1,8 +1,8 @@
 # PlayLog 开发协作说明 / Agent guide
 
-## 当前授权 · Build 8（PR #4，不提前合并）
+## 当前授权 · Build 8（PR #4，暂停 Build）
 
-用户当前授权继续整改、排除 Build 失败、所有验证通过后合并 main、交付最新 iOS 安装包。工作分支 fix/ios-build7-quality；main 保持未合并直至实际 CI 通过。读 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[交接](AI_HANDOFF.md)、[验收](IOS_ACCEPTANCE.md)。当前 iOS 与 Ubuntu CI 在执行前失败（runner_id=0, steps=[]），优先排查 GitHub Actions 的分配诊断；不要用旧版本产物或跳过失败测试。历史段落只作追溯。
+用户最新明确要求归并全部本轮产品修改到默认分支 main、重写 README，完成即暂停；不再启动 Build、发布或新增功能。此次在完整 iOS 测试尚未通过的情况下允许源码合并，但不能宣称已验证发布。用 `[skip ci]` 合并提交避免自动启动新构建，不修改全局 Actions/保护规则。诊断分支不合并。接手先读 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[交接](AI_HANDOFF.md)、[验收](IOS_ACCEPTANCE.md)，核对 main 实际 HEAD 与 PR 状态。历史授权仅供追溯；需要用户再次授权才能 Build。
 
 ## 当前主分支 · 2026-12-22
 
