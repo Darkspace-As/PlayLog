@@ -42,6 +42,20 @@ final class ProfileTests:XCTestCase {
         XCTAssertEqual(PendingDifference.between(row,remote).map(\.id),["笔记","删除"])
     }
 
+    func testRejectedPendingMutationDoesNotSavePartialChanges() throws {
+        let scope = "fixture-" + UUID().uuidString
+        let row = Session(id:"fixture",title:"Game",platform:"Steam",device:"PC",start:1,end:20,rev:1)
+        defer { _ = try? PendingJournal.update(scope) { $0.removeAll() } }
+        _ = try PendingJournal.update(scope) { $0.append(row) }
+        let before = try Data(contentsOf:PendingJournal.url)
+        XCTAssertThrowsError(try PendingJournal.update(scope) { rows in
+            rows.removeAll()
+            throw SyncProblem.conflict
+        })
+        XCTAssertEqual(try PendingJournal.read(scope),[row])
+        XCTAssertEqual(try Data(contentsOf:PendingJournal.url),before)
+    }
+
     @MainActor func testCorruptPersonalCacheIsNotReplaced() async throws {
         let base=try XCTUnwrap(URL(string:"https://example.invalid"))
         let archive=UUID().uuidString
@@ -53,6 +67,7 @@ final class ProfileTests:XCTestCase {
         let model=PlayerJournalModel()
         model.configure(base,key:"fixture",archive:archive)
         XCTAssertFalse(model.cacheReadable)
+        XCTAssertFalse(model.error.isEmpty)
         let row=Session(id:"fixture",title:"Game",platform:"Steam",device:"PC",start:1,end:20,rev:1)
         let saved=await model.save(PersonalProfile(identity:PersonalIdentity(row)))
         XCTAssertFalse(saved)

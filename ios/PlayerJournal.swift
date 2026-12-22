@@ -167,7 +167,7 @@ struct CachedAchievement: Decodable, Identifiable {
             profiles=cache.profiles;shelves=cache.shelves;cacheReadable=true
         } catch {
             profiles=[];shelves=SmartShelfSnapshot();cacheReadable=false
-            error="个人档案无法读取，原数据保留；已暂停写入。"
+            self.error="个人档案无法读取，原数据保留；已暂停写入。"
         }
     }
     func profile(_ id: PersonalIdentity) -> PersonalProfile {

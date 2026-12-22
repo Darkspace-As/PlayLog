@@ -4,6 +4,7 @@
 
 用户批准苹果端优先；上次 P4 iOS 任务取消、无编译步骤。独立 iOS 发布流程先设备编译、校验 bundle/版本/arm64/ZIP/SHA256，上传 IPA，随后原生测试，成功才发布预发行。版本号由 8 升为 9，bundle ID 与资料格式保持。其他端不构建，真实设备和账号仍待验收。
 - 本地首轮发现旧跨平台汇总器强制 iOS 与 Android 构建号相同；改为分别记录构建号，仍保留归档/数量/哈希/来源核验，不提升 Android 版本。
+- 实际 Mac [51129414924](https://github.com/Darkspace-As/PlayLog/actions/runs/51129414924) 已执行 iPhoneOS Release 编译，失败于 PendingJournal.update 的非 throwing 闭包和 PlayerJournal catch 中 error 遮蔽；改为 throwing 闭包（抛出不保存半成品）及 self.error，新增原生回归。
 
 ## 2026-12-23 · P4.5 全部配色和模糊实际渲染回归
 

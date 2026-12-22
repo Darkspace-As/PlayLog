@@ -168,10 +168,10 @@ enum PendingJournal {
         try JSONEncoder().encode(queues).write(to:url,options:[.atomic,.completeFileProtection])
         return rows
     }
-    static func update(_ host:String,_ change:(inout [Session]) -> Void) throws -> [Session] {
+    static func update(_ host:String,_ change:(inout [Session]) throws -> Void) throws -> [Session] {
         var queues = try all()
         var rows = queues[host] ?? []
-        change(&rows)
+        try change(&rows)
         queues[host] = rows.isEmpty ? nil : rows
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try JSONEncoder().encode(queues).write(to:url,options:[.atomic,.completeFileProtection])
