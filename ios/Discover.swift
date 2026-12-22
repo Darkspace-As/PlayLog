@@ -91,6 +91,52 @@ struct Discover: View {
             }
         }.buttonStyle(.plain)
     }
+    @ViewBuilder private var resultsList: some View {
+        let results = groups[query.isEmpty ? board : "搜索"] ?? []
+        if results.isEmpty && !loading && error.isEmpty { Text("没有找到游戏").foregroundStyle(.secondary) }
+        ForEach(Array(results.enumerated()),id:\.offset) { index,game in
+            HStack(spacing:8) {
+                if query.isEmpty { Text(String(index+1)).monospacedDigit().foregroundStyle(.secondary) }
+                tile(game,compact:true)
+            }
+        }
+    }
+
+    @ViewBuilder private var recommendations: some View {
+        if let lead = groups["热销"]?.first {
+            NavigationLink { SteamDetail(seed:lead,entries:entries,base:base,key:key) } label: {
+                StoreArt(address:lead.header,ratio:1.85)
+                    .overlay(alignment:.bottomLeading) {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text("STEAM  /  热销精选").font(.caption2.bold())
+                            Text(lead.name).font(.title3.bold()).lineLimit(2)
+                        }.foregroundStyle(.white).padding(14).frame(maxWidth:.infinity,alignment:.leading)
+                         .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
+                    }.clipShape(.rect(cornerRadius:visualStyle.radius))
+            }.buttonStyle(.plain)
+        }
+        ForEach(["特惠","新品","热销","即将推出"], id: \.self) { name in
+            if let items = groups[name], !items.isEmpty {
+                recommendationGrid(name, items: items)
+            }
+        }
+    }
+
+    @ViewBuilder private func recommendationGrid(_ name: String, items: [StoreItem]) -> some View {
+        let single = visualStyle.verticalDiscover || textSize.isAccessibilitySize
+        let columns = Array(repeating: GridItem(.flexible()), count: single ? 1 : 2)
+        HStack {
+            Text(name).font(.headline)
+            Spacer()
+            Button("更多 ›") { board = name; category = "榜单" }.font(.subheadline)
+        }
+        LazyVGrid(columns: columns, alignment: .leading, spacing: visualStyle.gap) {
+            ForEach(0..<min(4, items.count), id: \.self) { index in
+                tile(items[index], compact: false)
+            }
+        }
+    }
+
     @ViewBuilder private var followedBoard: some View {
         Text("按收藏游戏最近一次 Steam 在线数据排序，不代表全站排行。").font(.caption).foregroundStyle(.secondary)
         if base == nil {
@@ -150,40 +196,10 @@ struct Discover: View {
                         if query.isEmpty && board == "关注在线" {
                             followedBoard
                         }else{
-                        let results = groups[query.isEmpty ? board : "搜索"] ?? []
-                        if results.isEmpty && !loading && error.isEmpty { Text("没有找到游戏").foregroundStyle(.secondary) }
-                        ForEach(Array(results.enumerated()),id:\.offset) { index,game in
-                            HStack(spacing:8) {
-                                if query.isEmpty { Text(String(index+1)).monospacedDigit().foregroundStyle(.secondary) }
-                                tile(game,compact:true)
-                            }
-                        }
+                            resultsList
                         }
                     } else {
-                        if let lead = groups["热销"]?.first {
-                            NavigationLink { SteamDetail(seed:lead,entries:entries,base:base,key:key) } label: {
-                                StoreArt(address:lead.header,ratio:1.85)
-                                    .overlay(alignment:.bottomLeading) {
-                                        VStack(alignment:.leading,spacing:4) {
-                                            Text("STEAM  /  热销精选").font(.caption2.bold())
-                                            Text(lead.name).font(.title3.bold()).lineLimit(2)
-                                        }.foregroundStyle(.white).padding(14).frame(maxWidth:.infinity,alignment:.leading)
-                                         .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
-                                    }.clipShape(.rect(cornerRadius:visualStyle.radius))
-                            }.buttonStyle(.plain)
-                        }
-                        ForEach(["特惠","新品","热销","即将推出"],id:\.self) { key in
-                            if let items = groups[key],!items.isEmpty {
-                                HStack {
-                                    Text(key).font(.headline)
-                                    Spacer()
-                                    Button("更多 ›") { board = key;category = "榜单" }.font(.subheadline)
-                                }
-                                LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:visualStyle.verticalDiscover || textSize.isAccessibilitySize ? 1 : 2),alignment:.leading,spacing:visualStyle.gap) {
-                                    ForEach(Array(items.prefix(4).enumerated()),id:\.offset) { _,game in tile(game,compact:false) }
-                                }
-                            }
-                        }
+                        recommendations
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
             }.background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)

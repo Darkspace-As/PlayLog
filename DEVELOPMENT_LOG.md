@@ -224,3 +224,5 @@
 PR #1 合入 main（5e1a8b2）。[首次流水线](https://github.com/Darkspace-As/PlayLog/actions/runs/50943239294) 已发布三个 Python/Web 包和 SHA256SUMS。iOS 在 Library.swift:361 跨行拼接处报错，修正运算符空格并独立重跑模拟器编译，保留现有发布附件。
 
 第二次 Xcode 构建发现错误状态被 catch 隐式变量遮蔽、PlayReport 缺少主题色及视图类型推断超时。显式写回模型，拆分授权设备、发现榜单、回顾候选和补录标题，并修正 Section 标题写法。重新运行模拟器 Release 编译。
+
+第三次编译仅剩 Discover 推荐网格推断超时。拆出榜单结果、推荐与网格，保持前四项、动态字号单列和原有排序。114 Python、29 Node 及集成、进程与性能检查通过。
