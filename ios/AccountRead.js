@@ -1,7 +1,10 @@
 // Executed only in an explicitly opened login sheet, on an approved account page.
 const path=location.pathname.replace(/^\/[a-z]{2}(-[A-Za-z]{2})?\//,'/')
 const steamPage=platform==='Steam' && location.hostname==='steamcommunity.com' && /^\/(profiles|id)\/[^/]+\/games\/?$/.test(location.pathname)
-if (location.protocol !== 'https:' || (!steamPage && !(path==='/account'||path.startsWith('/account/')))) throw Error('origin')
+const consolePage=(platform==='PSN' && location.hostname==='psnprofiles.com' && /^\/[^/]+\/?$/.test(location.pathname)) ||
+ (platform==='Xbox' && location.hostname==='www.xbox.com' && path.startsWith('/play/user/')) ||
+ (platform==='Switch' && ['ec.nintendo.com','accounts.nintendo.com'].includes(location.hostname))
+if(location.protocol!=='https:' || (location.port && location.port!=='443') || (!consolePage && !steamPage && !(path==='/account'||path.startsWith('/account/'))))throw Error('origin')
 const games = new Map()
 const deadline=Date.now()+90000
 const MAX_BYTES=4*1024*1024
@@ -36,7 +39,29 @@ async function read(path){
   return await response.json()
  }finally{clearTimeout(timer)}
 }
-if(steamPage){
+function minutes(text){
+ const match=(text||'').replaceAll(',','').match(/([0-9]+(?:[.][0-9]+)?)\s*(?:小时|時間|hours?|hrs?)(?![a-z])/i)
+ if(match && +match[1]<1000000)return Math.round(+match[1]*60)
+}
+if(consolePage){
+ // Only visible game rows. Never collect order numbers, email or payment details.
+ const selector=platform==='PSN' ? '#gamesTable tr, .game-row' : platform==='Xbox' ?
+    '[data-testid="game-achievements"], a[href*="/achievements/"], [data-title-id]' :
+    '[data-nsa-id], [data-software-id], .purchase-history-item, .transaction-item'
+ for(const card of document.querySelectorAll(selector)){
+  if(card.hidden||card.getAttribute('aria-hidden')==='true')continue
+  const anchor=card.querySelector('a[href*="/trophies/"], a[href*="/products/"], a[href*="/store/"]')
+  const title=(card.querySelector('.title, .game-title, .product-name, [data-testid="game-title"], h3')?.textContent||anchor?.textContent||card.querySelector('img')?.alt||'').trim()
+  const id=card.getAttribute('data-title-id')||card.getAttribute('data-nsa-id')||card.getAttribute('data-software-id')||
+    anchor?.href?.match(/\/(?:trophies|products|store)\/([A-Za-z0-9_-]+)/)?.[1]||card.href?.match(/\/achievements\/(\d+)/)?.[1]
+  if(!id||!title||title.length>300||!/^[A-Za-z0-9_.:-]{1,200}$/.test(id))continue
+  add(title,id)
+  const text=card.innerText||''
+  const count=text.match(/(\d{1,5})\s*(?:\/|of)\s*(\d{1,5})\s*(?:trophies|achievements|奖杯|成就)/i)
+  if(platform!=='Switch' && count && +count[1]<=+count[2])Object.assign(games.get(id),{earned:+count[1],total:+count[2]})
+  if(platform==='Switch')games.get(id).minutes=minutes(text)
+ }
+}else if(steamPage){
  // Read only game cards rendered on the library page. No cookies or login fields.
  for(const link of document.querySelectorAll('a[href]')){
   let url
@@ -51,6 +76,8 @@ if(steamPage){
   const name=(!title||/^(store page|商店页面|商店|visit store page)$/i.test(title))?fallback:title
   if(name && name.length<=300){
    add(name,match[1])
+   const time=card?.querySelector('.hours_played, .gameListRowItemHours, [data-testid="playtime"]')?.textContent
+   games.get(match[1]).minutes=minutes(time)
    games.get(match[1]).cover='https://cdn.cloudflare.steamstatic.com/steam/apps/'+match[1]+'/library_600x900.jpg'
   }
  }

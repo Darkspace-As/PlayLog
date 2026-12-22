@@ -1,85 +1,120 @@
 import SwiftUI
 import WebKit
 
-enum LibrarySite: String, Codable, CaseIterable {
-    case steam = "Steam", epic = "Epic", gog = "GOG", nintendo = "Switch"
+extension LibrarySite {
     var address: String {
         switch self {
         case .steam: return "https://steamcommunity.com/my/games/?tab=all"
         case .epic: return "https://www.epicgames.com/account/transactions/purchases"
         case .gog: return "https://www.gog.com/account"
         case .nintendo: return "https://accounts.nintendo.com/"
+        case .xbox: return "https://www.xbox.com/play/user/"
+        case .psn: return "https://psnprofiles.com/"
         }
     }
     var hint: String {
         switch self {
-        case .steam: return "本机导入当前页面显示的游戏，可分别登录多个账号"
-        case .epic: return "核对购买与领取记录，排除不需要的 DLC"
-        case .gog: return "读取个人游戏库，确认后加入本机或同步档案"
-        case .nintendo: return "Nintendo 官方账号页 · 暂无游戏库导入"
+        case .steam: return "独立登录 · 可见游戏与累计时长"
+        case .epic: return "购买与领取记录 · 可排除 DLC"
+        case .gog: return "个人游戏库 · 分页读取"
+        case .nintendo: return "Nintendo 网页 · 购买记录与游玩时间"
+        case .xbox: return "玩家代号 · 游戏与成就"
+        case .psn: return "PlayStation 在线 ID · 游戏与奖杯"
+        }
+    }
+    var symbol:String {
+        switch self {
+        case .psn: return "playstation.logo"
+        case .xbox: return "xbox.logo"
+        case .nintendo: return "gamecontroller.fill"
+        default: return "person.crop.circle.fill"
         }
     }
     func accepts(_ url: URL?) -> Bool {
-        guard let url, url.scheme == "https", let host = url.host, url.port == nil || url.port == 443 else { return false }
-        let path = url.path.replacingOccurrences(of:"^/[a-z]{2}(-[A-Za-z]{2})?/",with:"/",options:.regularExpression)
+        guard let url, url.scheme=="https", let host=url.host,url.port==nil || url.port==443 else {return false}
+        let path=url.path.replacingOccurrences(of:"^/[a-z]{2}(-[A-Za-z]{2})?/",with:"/",options:.regularExpression)
         switch self {
         case .steam:
-            return host == "steamcommunity.com" && url.path.range(of:"^/(profiles|id)/[^/]+/games/?$",options:.regularExpression) != nil
-        case .epic, .gog:
-            let hosts = self == .epic ? ["accounts.epicgames.com","www.epicgames.com"] : ["www.gog.com","gog.com"]
-            return hosts.contains(host) && (path == "/account" || path.hasPrefix("/account/"))
-        case .nintendo: return false
+            return host=="steamcommunity.com" && url.path.range(of:"^/(profiles|id)/[A-Za-z0-9_-]+/games/?$",options:.regularExpression) != nil
+        case .epic,.gog:
+            let hosts=self == .epic ? ["accounts.epicgames.com","www.epicgames.com"] : ["www.gog.com","gog.com"]
+            return hosts.contains(host) && (path=="/account" || path.hasPrefix("/account/"))
+        case .nintendo: return ["accounts.nintendo.com","ec.nintendo.com"].contains(host)
+        case .psn: return host=="psnprofiles.com" && url.pathComponents.count==2
+        case .xbox: return host=="www.xbox.com" && path.hasPrefix("/play/user/")
         }
     }
 }
 
-struct BrowserProfile: Codable, Identifiable {
-    let site: LibrarySite
-    let alias: String
-    let id: UUID
-    var lastRead: Date?
-    var count: Int?
+extension BrowserProfile {
+    var page:URL? {
+        if site == .psn || site == .xbox {
+            guard let externalID,!externalID.isEmpty,externalID != ".",externalID != "..",
+                  let player=externalID.addingPercentEncoding(withAllowedCharacters:.alphanumerics) else {return nil}
+            return URL(string:site.address+player)
+        }
+        return URL(string:site.address)
+    }
     @MainActor func makeBrowser() -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier:id)
+        let config=WKWebViewConfiguration()
+        config.websiteDataStore=WKWebsiteDataStore(forIdentifier:id)
         return WKWebView(frame:.zero,configuration:config)
+    }
+
+    @MainActor func preview(in browser:WKWebView) async throws -> BrowserProfile {
+        guard let url=browser.url,site.accepts(url),
+              let file=Bundle.main.url(forResource:"AccountRead",withExtension:"js") else {throw LedgerError.invalid}
+        let js=try String(contentsOf:file,encoding:.utf8)
+        let result=try await browser.callAsyncJavaScript(js,arguments:["platform":site.rawValue],in:nil,contentWorld:.defaultClient)
+        guard let text=result as? String,text.utf8.count<=16_000_000 else {throw LedgerError.invalid}
+        let rows=try JSONDecoder().decode([Candidate].self,from:Data(text.utf8))
+        let nameScript = """
+        const el=document.querySelector('.profile_small_header_name a, .actual_persona_name, .profile_header .persona_name, .menu-username, [data-testid="display-name"]');
+        return (el?.textContent || '').trim().slice(0,64)
+        """
+        let name=try? await browser.callAsyncJavaScript(nameScript,arguments:[:],in:nil,contentWorld:.defaultClient) as? String
+        guard browser.url==url,!Task.isCancelled else {throw LedgerError.stale}
+        if site == .psn || site == .xbox {
+            guard url.lastPathComponent.lowercased()==externalID?.lowercased() else {throw LedgerError.identity}
+        }
+        guard !rows.isEmpty else {throw ProfileReadIssue.empty}
+        let owner = site == .steam ? url.pathComponents.dropFirst().prefix(2).joined(separator:"/") : nil
+        var updated=self
+        try updated.receive(rows,owner:owner,name:name)
+        return updated
+    }
+}
+enum ProfileReadIssue:Error {case empty}
+
+struct AccountBadge:View {
+    let profile:BrowserProfile
+    var body:some View {
+        Group {
+            if let data=profile.portrait,let image=UIImage(data:data) {
+                Image(uiImage:image).resizable().scaledToFill()
+            } else {
+                Image(systemName:profile.site.symbol).font(.title).foregroundStyle(Color.accentColor)
+            }
+        }.frame(width:48,height:48).background(.thinMaterial,in:.circle).clipShape(.circle)
     }
 }
 
-struct ConsoleIDs: View {
-    let scope: String
-    let playStation: Bool
-    @State private var value = ""
-    @State private var saved = false
-    private var storageKey:String { (playStation ? "psn.id." : "xbox.id.")+scope }
-    private var player:String { value.trimmingCharacters(in:.whitespacesAndNewlines) }
-    private var profile:URL? {
-        guard !player.isEmpty,player.count<=64,player != ".",player != ".." else {return nil}
-        let host = playStation ? "https://psnprofiles.com/" : "https://www.xbox.com/play/user/"
-        guard let encoded=player.addingPercentEncoding(withAllowedCharacters:.alphanumerics) else {return nil}
-        return URL(string:host+encoded)
-    }
-    var body: some View {
-        Form {
-            Section(playStation ? "PSN 在线 ID" : "Xbox 玩家代号") {
-                TextField(playStation ? "输入在线 ID" : "输入玩家代号",text:$value)
-                Button("保存到本机") {
-                    UserDefaults.standard.set(player,forKey:storageKey)
-                    saved=true
-                }.disabled(player.count>64)
-                if saved { Text(player.isEmpty ? "已清除" : "ID 已保存在本机").foregroundStyle(.secondary) }
-            }
-            Section {
-                if let profile {
-                    Link(destination:profile) {
-                        Label(playStation ? "在 PSNProfiles 查看公开奖杯" : "在 Xbox 查看玩家档案",systemImage:"arrow.up.right.square")
-                    }
-                } else {Text("填写玩家 ID 后可打开公开档案。")}
-            } footer: {
-                Text(playStation ? "仅在点开链接时将 ID 传给第三方 PSNProfiles。对方可能尚未收录该档案。未验证身份，也不会同步奖杯。" : "未验证身份，成就可见性由 Xbox 隐私设置决定。清空后保存可移除 ID。")
-            }
-        }.navigationTitle(playStation ? "PlayStation" : "Xbox").textInputAutocapitalization(.never).autocorrectionDisabled()
-         .onChange(of:value) { saved=false }
-         .onAppear {value=UserDefaults.standard.string(forKey:storageKey) ?? ""}
+extension BrowserProfile {
+    // Opt-in refresh uses the public page only, separate from the player's login.
+    @MainActor func publicSteamPreview(owner:String) async throws -> Self {
+        guard site == .steam, owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil,
+              let url=URL(string:"https://steamcommunity.com/"+owner+"/games/?tab=all") else {throw LedgerError.invalid}
+        let configuration=WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let view=WKWebView(frame:CGRect(x:0,y:0,width:390,height:840),configuration:configuration)
+        defer {view.stopLoading()}
+        view.load(URLRequest(url:url,timeoutInterval:12))
+        for index in 0..<8 {
+            try await Task.sleep(for:.seconds(2))
+            guard !view.isLoading,site.accepts(view.url) else {continue}
+            do {return try await preview(in:view)}
+            catch ProfileReadIssue.empty where index<7 {continue}
+        }
+        throw ProfileReadIssue.empty
     }
 }

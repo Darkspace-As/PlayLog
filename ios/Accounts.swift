@@ -2,11 +2,6 @@ import SwiftUI
 import WebKit
 import CryptoKit
 
-struct Candidate: Codable, Identifiable {
-    let title, appId, cover: String
-    var id: String { appId }
-}
-
 struct StoreBrowser: UIViewRepresentable {
     let browser: WKWebView
     @Binding var error: String
@@ -37,15 +32,15 @@ struct StoreBrowser: UIViewRepresentable {
 struct LoginSheet: View {
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
-    let profile: BrowserProfile
-    let didRead: (Int) -> Void
+    @State private var profile:BrowserProfile
+    let save:(BrowserProfile)->Bool
     private var store: String { profile.site.rawValue }
     let base: URL?
     let key: String
     @Environment(\.dismiss) private var dismiss
     @State private var browser: WKWebView
-    init(profile:BrowserProfile,base:URL?,key:String,didRead:@escaping (Int)->Void) {
-        self.profile=profile; self.base=base; self.key=key; self.didRead=didRead
+    init(profile:BrowserProfile,base:URL?,key:String,save:@escaping (BrowserProfile)->Bool) {
+        _profile=State(initialValue:profile); self.base=base;self.key=key;self.save=save
         _browser=State(initialValue:profile.makeBrowser())
     }
     @State private var items = [Candidate]()
@@ -63,7 +58,7 @@ struct LoginSheet: View {
     private var accountPage: Bool { profile.site.accepts(browser.url) }
     private func visitLibrary() {
         error="";browsingMore=false
-        if let url=URL(string:profile.site.address) { browser.load(URLRequest(url:url)) }
+        if let url=profile.page { browser.load(URLRequest(url:url)) }
     }
 
     @MainActor func read(automatic: Bool = false) async {
@@ -72,27 +67,26 @@ struct LoginSheet: View {
         busy = true
         defer { busy = false }
         do {
-            guard let file = Bundle.main.url(forResource:"AccountRead",withExtension:"js") else { throw SyncProblem.rejected }
-            let js = try String(contentsOf:file,encoding:.utf8)
-            let result = try await browser.callAsyncJavaScript(js,arguments:["platform":store],in:nil,contentWorld:.defaultClient)
-            guard let string = result as? String else { throw SyncProblem.rejected }
-            let list = try JSONDecoder().decode([Candidate].self,from:Data(string.utf8))
-            guard list.count<=10000,browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else { throw SyncProblem.rejected }
-            if list.isEmpty {
-                if profile.site != .steam {
-                    didRead(0)
-                    error="平台返回空列表，请核对账号。既有游戏不会被清空。"
-                } else if !automatic {
-                    error="未找到游戏卡片。请进入全部游戏，等待加载后重试。"
-                }
-                return
+            var updated=try await profile.preview(in:browser)
+            guard browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else {return}
+            if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
+                let changes=updated.additions(existing:try LocalJournal.read(),onlyKnown:true)
+                if !changes.isEmpty {_ = try LocalJournal.save(changes);updated.lastImport=Date()}
             }
-            didRead(list.count)
-            items = list
-            selected = Set(list.map(\.id))
-            error = ""
+            guard save(updated) else {self.error="无法保存账号预览，请重试。";return}
+            profile=updated;items=updated.library;selected=updated.checked
+            error=""
         } catch {
-            if !automatic && !Task.isCancelled && loadTicket==ticket { self.error = "未读取到列表。请确认已登录并进入账号页，或稍后重试。原档案未改动。" }
+            guard !Task.isCancelled,loadTicket==ticket else {return}
+            let message:String
+            switch error {
+            case LedgerError.identity: message="与此前的玩家 ID 不同，请使用另一个账号入口。"
+            case ProfileReadIssue.empty: message="未识别到可读取的游戏，请确认已进入游戏列表。保留上次结果。"
+            default: message="网页尚未就绪或需要重新登录。未覆盖已保存的游戏。"
+            }
+            profile.lastAttempt=Date();profile.issue=message
+            if !save(profile) {self.error="账号状态写入失败。"}
+            else if !automatic || profile.site.console || error is LedgerError {self.error=message}
         }
     }
 
@@ -101,29 +95,17 @@ struct LoginSheet: View {
         busy = true;sending = true
         defer { busy = false;sending = false }
         let account = alias.trimmingCharacters(in:.whitespacesAndNewlines)
-        let batch: [[String:Any]] = items.filter { selected.contains($0.id) }.map { game in
-            let bytes = Data([store,account,game.appId].joined(separator:"\u{0}").utf8)
-            let id = SHA256.hash(data:bytes).map { String(format:"%02x",$0) }.joined()
-            return ["id":"lib-"+id,"title":game.title,"platform":store,"account":account,
-                    "appId":game.appId,"cover":game.cover,"kind":"library","device":"导入","start":0,"end":0,"rev":0]
-        }
+        profile.selectedIDs=selected
+        guard save(profile) else {error="账号状态写入失败";return}
         do {
             guard let base else {
-                let data = try JSONSerialization.data(withJSONObject:batch)
-                let incoming=try JSONDecoder().decode([Session].self,from:data)
-                let existing=try LocalJournal.read()
-                let clean=incoming.map { row -> Session in
-                    if let old=existing.first(where:{$0.kind=="library" && $0.platform==row.platform && $0.account==row.account && $0.appId==row.appId}) {
-                        var value=old;value.title=row.title
-                        if let cover=row.cover,!cover.isEmpty {value.cover=cover}
-                        return value
-                    }
-                    return row
-                }
-                _ = try LocalJournal.save(clean)
-                dismiss()
+                let changes=profile.additions(existing:try LocalJournal.read())
+                if !changes.isEmpty {_ = try LocalJournal.save(changes)}
+                profile.lastImport=Date()
+                if save(profile) {dismiss()} else {error="游戏已保存，但账号状态写入失败。"}
                 return
             }
+            guard profile.site == .epic || profile.site == .gog else {throw LedgerError.invalid}
             var req = URLRequest(url:base.appending(path:"library/snapshot"),timeoutInterval:60)
             req.httpMethod = "POST"
             req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
@@ -135,7 +117,7 @@ struct LoginSheet: View {
             try Archive.protectVerified(&req,archive,proof)
             let (_,response) = try await URLSession.shared.data(for:req)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
-            dismiss()
+            profile.lastImport=Date();_ = save(profile);dismiss()
         } catch { self.error = base == nil ? "本机保存失败，请稍后重试。" : "未确认同步结果。可安全重试，原有游戏及记录不会被清空。" }
     }
 
@@ -146,9 +128,9 @@ struct LoginSheet: View {
                     Text(address).font(.caption).foregroundStyle(.secondary)
                     StoreBrowser(browser:browser,error:$error)
                     Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
-                    if profile.site != .nintendo {
+                    if profile.page != nil {
                         HStack {
-                            Button("返回游戏库") { visitLibrary() }
+                            Button(profile.site.console ? "返回平台主页" : "返回游戏库") { visitLibrary() }
                             Button(busy ? "读取中…" : "读取游戏") { Task { await read() } }
                                 .disabled(!accountPage || busy)
                         }.buttonStyle(.bordered)
@@ -159,7 +141,8 @@ struct LoginSheet: View {
                             LabeledContent("账号",value:alias)
                             if profile.site == .steam { Text("仅导入页面已显示的条目。若数量偏少，返回网页向下滚动后再次读取。").font(.caption)
                                 Button("继续浏览网页") { browsingMore=true;items=[]; selected=[] } }
-                            LabeledContent("已读取",value:"\(items.count) 项")
+                            LabeledContent("本次读取",value:"\(profile.count ?? 0) 项")
+                            Text("历史预览合计 \(items.count) 项，部分页面可能只显示已加载的数据。").font(.caption)
                             if profile.site == .gog { Text("网页读取可能只涵盖已载入的游戏，请核对数量后再保存。").font(.caption) }
                             Text("请核对账号与游戏，点下方「加入游戏库」才会保存。").font(.caption).foregroundStyle(.secondary)
                             if store=="Epic" {Text("购买记录可能含 DLC 及其他商品；请确认选中的是游戏。").font(.caption).foregroundStyle(.secondary)}
@@ -197,13 +180,13 @@ struct LoginSheet: View {
                 if pageURL != next {pageURL=next;loadTicket=UUID()}
             }
             .onReceive(browser.publisher(for:\.isLoading,options:[.new])) { loading in
-                if profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
+                if !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
                     Task { await read(automatic:true) }
                 }
             }
             .task(id:pageURL) {
                 // A SPA can arrive at the account page before its session is ready.
-                guard accountPage,!browsingMore else {return}
+                guard accountPage,!profile.site.console,!browsingMore else {return}
                 let ticket=loadTicket
                 for _ in 0..<2 {
                     do {try await Task.sleep(for:.seconds(2))} catch {return}
@@ -217,7 +200,10 @@ struct LoginSheet: View {
                 if browser.url == nil { visitLibrary() }
             }
         }.interactiveDismissDisabled(sending)
-         .onDisappear { loadTicket=UUID();browser.stopLoading() }
+         .onDisappear {
+            loadTicket=UUID();browser.stopLoading()
+            if !items.isEmpty && !sending && profile.selectedIDs != selected {profile.selectedIDs=selected;_ = save(profile)}
+         }
     }
 }
 
@@ -245,35 +231,85 @@ struct Accounts: View {
     @State private var browsers: [BrowserProfile] = []
     @State private var forgetting: BrowserProfile?
     private var scope: String { base == nil ? "local" : (archive ?? "unverified") }
-    private var profileKey: String { "site.profiles.v1."+scope }
-    private func persist() {
-        if let data=try? JSONEncoder().encode(browsers) { UserDefaults.standard.set(data,forKey:profileKey) }
+    private var ledger:AccountLedger {AccountLedger(scope:scope)}
+    @State private var revision:Int?
+    @State private var refreshingID:UUID?
+    @State private var refreshToken=UUID()
+    @State private var startWeb=false
+    @discardableResult private func persist(_ profiles:[BrowserProfile]) -> Bool {
+        guard let revision else {return false}
+        do {
+            self.revision=try ledger.commit(profiles,at:revision)
+            browsers=profiles
+            return true
+        } catch {message="账号文件无法更新或已发生变化，请重新进入。保留已有数据。";return false}
+    }
+    private func update(_ item:BrowserProfile) -> Bool {
+        guard let index=browsers.firstIndex(where:{$0.id==item.id}) else {return false}
+        var changed=browsers
+        changed[index]=item
+        return persist(changed)
     }
     private func open(_ site:LibrarySite,alias:String?=nil) {
-        guard base == nil || archive != nil else { message="请先确认当前档案";return }
-        if let alias,let saved=browsers.first(where:{$0.site == site && $0.alias == alias}) {
+        guard base == nil || archive != nil else {message="请先确认当前档案";return}
+        startWeb = !site.console
+        if let alias,let saved=browsers.first(where:{$0.site==site && $0.alias==alias}) {
             route=saved;return
         }
         let used=Set(imported.filter{$0.platform==site.rawValue}.map(\.account)+browsers.filter{$0.site==site}.map(\.alias))
         var index=1
-        while used.contains(site.rawValue+String(index)) { index+=1 }
-        let profile=BrowserProfile(site:site,alias:alias ?? site.rawValue+String(index),id:UUID())
-        browsers.append(profile);persist();route=profile
+        while used.contains(site.rawValue+String(index)) {index+=1}
+        var profile=BrowserProfile(site:site,alias:alias ?? site.rawValue+String(index),id:UUID())
+        if base==nil,let rows=try? LocalJournal.read() {
+            let matches=rows.filter{$0.kind=="library" && $0.platform==site.rawValue && $0.account==profile.alias}
+            profile.games=matches.compactMap { row in
+                guard let appId=row.appId else {return nil}
+                let entry=Candidate(title:row.title,appId:appId,cover:row.cover ?? "",minutes:row.minutes)
+                return entry.valid ? entry:nil
+            }
+        }
+        if persist(browsers+[profile]) {route=profile}
     }
+
     @ViewBuilder private var browserRows: some View {
         if !browsers.isEmpty {
-            Section("本机账号") {
+            Section("保存在此 iPhone") {
                 ForEach(browsers) { item in
-                    Button { route=item } label: {
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(item.site.rawValue+" · "+item.alias).foregroundStyle(.primary)
-                            if let date=item.lastRead, let count=item.count {
-                                Text("上次读取 \(count) 项 · "+date.formatted()).font(.caption).foregroundStyle(.secondary)
-                            } else { Text(item.site == .nintendo ? "继续访问 Nintendo 账号" : "继续网页登录 · 未确认游戏库").font(.caption).foregroundStyle(.secondary) }
-                        }
-                    }.swipeActions { Button("移除",role:.destructive) { forgetting=item } }
+                    Button { startWeb=false;route=item } label: {
+                        HStack(spacing:12) {
+                            AccountBadge(profile:item)
+                            VStack(alignment:.leading,spacing:5) {
+                                Text(item.display).font(.headline).foregroundStyle(.primary)
+                                Text(item.site.rawValue+" · "+item.alias+" · \(item.library.count) 款").font(.subheadline)
+                                Text(item.status).font(.caption).foregroundStyle(item.issue==nil ? Color.secondary:Color.orange)
+                            }
+                            Spacer()
+                            if refreshingID==item.id {ProgressView()} else { Image(systemName:"chevron.right").font(.caption) }
+                        }.padding(.vertical,4)
+                    }.swipeActions { Button("移除",role:.destructive) {forgetting=item} }
                 }
             }
+        }
+    }
+    @MainActor private func refreshPublic() async {
+        guard base==nil,route==nil,refreshingID==nil else {return}
+        let token=UUID();refreshToken=token
+        defer { if token==refreshToken {refreshingID=nil} }
+        for initial in browsers where initial.site == .steam && initial.automatic==true {
+            guard !Task.isCancelled,refreshToken==token,route==nil else {return}
+            guard let owner=initial.externalID,initial.lastAttempt.map({Date().timeIntervalSince($0)>1800}) ?? true else {continue}
+            refreshingID=initial.id
+            var updated=initial
+            do {
+                updated=try await initial.publicSteamPreview(owner:owner)
+                guard !Task.isCancelled,refreshToken==token,route==nil else {return}
+                let changes=updated.additions(existing:try LocalJournal.read(),onlyKnown:true)
+                if !changes.isEmpty {_=try LocalJournal.save(changes);updated.lastImport=Date()}
+            } catch {
+                guard !Task.isCancelled,refreshToken==token,route==nil else {return}
+                updated=initial;updated.issue="公开页刷新失败，保留上次数据";updated.lastAttempt=Date()
+            }
+            if update(updated) {await reload()}
         }
     }
 
@@ -467,6 +503,7 @@ struct Accounts: View {
 
     var body: some View {
         List {
+            browserRows
             if !links.isEmpty {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
             }
@@ -476,15 +513,14 @@ struct Accounts: View {
                     if importError { Text("暂未确认最新导入状态，请下拉刷新。").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            browserRows
             Section("添加账号") {
-                ForEach(LibrarySite.allCases,id:\.self) { site in
+                ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
                     Button {
                         if site == .steam && base != nil { Task { await steam() } }
                         else { open(site) }
                     } label: {
                         HStack(spacing:12) {
-                            Image(systemName:site == .nintendo ? "gamecontroller" : "person.badge.plus")
+                            Image(systemName:site.symbol)
                                 .frame(width:36,height:36).background(.thinMaterial,in:.circle)
                             VStack(alignment:.leading,spacing:4) {
                                 Text(site.rawValue).bold().foregroundStyle(.primary)
@@ -494,21 +530,25 @@ struct Accounts: View {
                             Spacer()
                             Image(systemName:"plus")
                         }
-                    }.disabled(importError || (site == .steam && !attempt.isEmpty))
+                    }.disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
                 }
-                NavigationLink { ConsoleIDs(scope:scope,playStation:true) } label: { Label("PlayStation · PSN ID",systemImage:"playstation.logo") }
-                NavigationLink { ConsoleIDs(scope:scope,playStation:false) } label: { Label("Xbox · 玩家代号",systemImage:"xbox.logo") }
+                if base != nil {Text("主机账号暂保存在本机，切回本机档案后添加。").font(.caption)}
             }
             if !message.isEmpty { Text(message) }
             if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
             Section {
-                Text("每次添加都会建立独立网页登录空间。再次打开请点已有账号。读取后需确认加入游戏库，左滑可移除网页登录。Steam 本机导入不含时长或成就。").font(.footnote)
+                Text("每个账号独立保存预览和更新状态。打开卡片可离线查看、更新或入库。网页授权可能过期，列表只包含已读取的内容。").font(.footnote)
             }
         }.navigationTitle("游戏账号").toolbar(.hidden,for:.tabBar)
-        .task(id:profileKey) {
-            browsers=(try? JSONDecoder().decode([BrowserProfile].self,from:UserDefaults.standard.data(forKey:profileKey) ?? Data())) ?? []
-            await fetchImports();await fetchLinks()
+        .task(id:scope) {
+            refreshToken=UUID();refreshingID=nil;revision=nil;browsers=[]
+            do {
+                let book=try ledger.load()
+                browsers=book.accounts;revision=book.revision
+            } catch {message="本机账号暂不可读取。已暂停写入，请解锁后重新进入。"}
+            await fetchImports();await fetchLinks();await refreshPublic()
         }
+        .onChange(of:route?.id) { _,_ in refreshToken=UUID();refreshingID=nil }
         .refreshable { await fetchLinks(); await fetchImports(); await reload() }
         .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in
             Button("解绑",role:.destructive) { Task { await manage(item,"unlink") } }
@@ -517,21 +557,17 @@ struct Accounts: View {
             Text("停止同步 "+item.uid+"，保留所有已导入游戏和游玩记录。")
         }
         .sheet(item:$route,onDismiss:{ Task { await reload(); await fetchImports() } }) { item in
-            LoginSheet(profile:item,base:base,key:key) { count in
-                if let i=browsers.firstIndex(where:{$0.id==item.id}) {
-                    browsers[i].count=count;browsers[i].lastRead=Date();persist()
-                }
-            }.id(item.id)
+            AccountPanel(profile:item,base:base,key:key,startWeb:startWeb,save:update).id(item.id)
         }
         .alert("移除本机网页登录？",isPresented:Binding(get:{forgetting != nil},set:{if !$0 {forgetting=nil}}),presenting:forgetting) { item in
             Button("移除",role:.destructive) {
                 WKWebsiteDataStore.remove(forIdentifier:item.id) { failure in
-                    if failure == nil { browsers.removeAll{$0.id==item.id};persist() }
+                    if failure == nil { _ = persist(browsers.filter{$0.id != item.id}) }
                     else { message="未能清除网页登录，请关闭网页后重试。" }
                 }
             }
             Button("取消",role:.cancel) {}
-        } message: { _ in Text("清除该账号的网页数据，保留已导入的游戏和游玩记录。") }
+        } message: { _ in Text("将清除该账号的网页数据、昵称、头像及账号预览。已入库的游戏和游玩记录会保留。") }
         .task(id:attempt) {
             while !attempt.isEmpty && !Task.isCancelled {
                 await checkLogin()
@@ -539,7 +575,7 @@ struct Accounts: View {
             }
         }
         .onChange(of:scene) { _,phase in
-            if phase == .active && !attempt.isEmpty { Task { await checkLogin() } }
+            if phase == .active { Task { if !attempt.isEmpty {await checkLogin()} else {await refreshPublic()} } }
         }
     }
 }

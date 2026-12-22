@@ -1,0 +1,251 @@
+import SwiftUI
+import PhotosUI
+import Vision
+import CryptoKit
+
+struct AccountPanel:View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var profile:BrowserProfile
+    let base:URL?
+    let key:String
+    let save:(BrowserProfile)->Bool
+    @State private var web:Bool
+    @State private var nickname:String
+    @State private var player:String
+    @State private var photo:PhotosPickerItem?
+    @State private var message=""
+    @State private var editingGame:Candidate?
+    @State private var search=""
+    @State private var confirm=false
+    @State private var changes=0
+
+    init(profile:BrowserProfile,base:URL?,key:String,startWeb:Bool,save:@escaping (BrowserProfile)->Bool) {
+        self.base=base;self.key=key;self.save=save
+        _profile=State(initialValue:profile)
+        _nickname=State(initialValue:profile.nickname ?? "")
+        _player=State(initialValue:profile.externalID ?? "")
+        _web=State(initialValue:startWeb)
+    }
+    private var needsID:Bool {profile.site == .psn || profile.site == .xbox}
+    private var filtered:[Candidate] {
+        profile.library.filter{search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)}
+    }
+    @discardableResult private func accept(_ value:BrowserProfile) -> Bool {
+        guard value.id == profile.id,save(value) else {message="保存失败，请重新进入账号页。";return false}
+        profile=value
+        return true
+    }
+    private func details() {
+        var copy=profile
+        copy.nickname=String(nickname.trimmingCharacters(in:.whitespacesAndNewlines).prefix(40))
+        if needsID && copy.externalID==nil {
+            let id=player.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !id.isEmpty,id.count<=64,!id.contains("/"),id != ".",id != ".." else {message="请输入有效的玩家 ID";return}
+            copy.externalID=id
+        }
+        if accept(copy) {message="资料已保存到此 iPhone。"}
+    }
+    private var header:some View {
+        Section {
+            HStack(spacing:14) {
+                PhotosPicker(selection:$photo,matching:.images) {
+                    VStack {AccountBadge(profile:profile);Text("换头像").font(.caption)}
+                }.buttonStyle(.borderless)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(profile.display).font(.headline)
+                    Text(profile.site.rawValue+" · "+profile.alias).font(.subheadline).foregroundStyle(.secondary)
+                    Text(profile.status).font(.caption).foregroundStyle(profile.issue==nil ? Color.secondary : .orange)
+                }
+            }
+            if let owner=profile.externalID {LabeledContent("玩家标识",value:owner)}
+            if needsID && profile.externalID==nil {
+                TextField(profile.site == .psn ? "PSN 在线 ID" : "Xbox 玩家代号",text:$player)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            TextField("为这个账号起个昵称",text:$nickname)
+            Button("保存资料") {details()}
+            if profile.portrait != nil {
+                Button("恢复默认头像") {var copy=profile;copy.portrait=nil;accept(copy)}
+            }
+        } footer: {
+            Text("昵称和头像只用于本机显示，不改变游戏归属。不同玩家请分别添加账号。")
+        }
+    }
+    private var actions:some View {
+        Section {
+            if let date=profile.lastRead {LabeledContent("最近读取",value:date.formatted())}
+            if let date=profile.lastImport {LabeledContent("最近入库",value:date.formatted())}
+            Button {web=true} label:{
+                Label(profile.site == .psn ? "打开 PSNProfiles 公开奖杯页" : "打开网页并更新",systemImage:"arrow.clockwise")
+            }.disabled(profile.page==nil)
+            if profile.site == .steam && base==nil && profile.externalID != nil {
+                Toggle("自动更新公开游戏",isOn:Binding(get:{profile.automatic ?? false},set:{ enabled in
+                    var copy=profile;copy.automatic=enabled;accept(copy)
+                }))
+                Text("进入账号页或回到前台时检查，每半小时最多一次。仅自动更新已入库条目，新游戏等待确认。").font(.caption).foregroundStyle(.secondary)
+            }
+            if profile.site.console && base==nil {
+                Button {editingGame=Candidate(title:"",appId:"",cover:"")} label:{
+                    Label("从截图识别或手动补充",systemImage:"text.viewfinder")
+                }.disabled(needsID && profile.externalID==nil)
+            }
+            if base==nil && !profile.library.isEmpty {
+                Button("将已选的 \(profile.checked.count) 款加入或更新到本机游戏库") {
+                    do {
+                        changes=profile.additions(existing:try LocalJournal.read()).count
+                        if changes==0 {message="已选游戏都已保存，无需重复入库。"} else {confirm=true}
+                    } catch {message="本机游戏库暂不可读取。"}
+                }.disabled(profile.checked.isEmpty)
+            }
+        } footer: {
+            if profile.site == .psn {Text("打开网页时，玩家 ID 会发送给第三方 PSNProfiles。仅可读取其公开展示的数据。")}
+            else if profile.site.console { Text("在平台页面打开游戏列表后点读取。网页未显示数据时可从截图核对。仅保存本机记录，不验证账号所有权。") }
+        }
+    }
+    @ViewBuilder private var games:some View {
+        if !profile.library.isEmpty {
+            Section("本机预览 · \(profile.library.count) 款") {
+                TextField("查找这位玩家的游戏",text:$search)
+                Button(profile.checked.isEmpty ? "全选":"取消全选") {
+                    var copy=profile
+                    copy.selectedIDs=copy.checked.isEmpty ? Set(copy.library.map(\.id)) : []
+                    accept(copy)
+                }
+                ForEach(filtered) {game in
+                    HStack {
+                        Button {
+                            var copy=profile;var selected=copy.checked
+                            if !selected.insert(game.id).inserted {selected.remove(game.id)}
+                            copy.selectedIDs=selected;accept(copy)
+                        } label: {
+                            Label(game.title,systemImage:profile.checked.contains(game.id) ? "checkmark.circle.fill":"circle")
+                        }.buttonStyle(.borderless)
+                        Spacer()
+                        VStack(alignment:.trailing) {
+                            if let minutes=game.minutes { Text("\(minutes/60) 小时 \(minutes%60) 分") }
+                            if let earned=game.earned {Text((profile.site == .psn ? "奖杯 ":"成就 ")+String(earned)+"/"+(game.total.map(String.init) ?? "—"))}
+                        }.font(.caption)
+                        if profile.site.console { Button("编辑"){editingGame=game}.buttonStyle(.borderless) }
+                    }
+                }
+            }
+        }
+    }
+    var body:some View {
+        NavigationStack {
+            List {
+                header
+                if !message.isEmpty {Text(message).font(.footnote)}
+                actions
+                games
+            }.navigationTitle("账号详情").navigationBarTitleDisplayMode(.inline)
+             .toolbar {Button("完成"){dismiss()}}
+        }
+        .fullScreenCover(isPresented:$web) {
+            LoginSheet(profile:profile,base:base,key:key,save:accept)
+        }
+        .sheet(item:$editingGame) { game in
+            ConsoleEntry(game:game,site:profile.site) { entry in
+                var copy=profile
+                do { try copy.receive([entry]);return accept(copy) }
+                catch {return false}
+            }
+        }
+        .alert("写入 \(changes) 款游戏？",isPresented:$confirm) {
+            Button("保存到本机") {
+                do {
+                    let rows=profile.additions(existing:try LocalJournal.read())
+                    if !rows.isEmpty {_=try LocalJournal.save(rows)}
+                    var copy=profile;copy.lastImport=Date()
+                    if accept(copy) {message="已保存 \(rows.count) 款，其他账号没有改动。"}
+                } catch {message="写入游戏库失败，账号预览已保留。"}
+            }
+            Button("取消",role:.cancel){}
+        } message:{ Text("仅更新该账号的同一款游戏，不移除旧记录。") }
+        .task(id:photo) {
+            guard let photo else {return}
+            do {
+                guard let data=try await photo.loadTransferable(type:Data.self),data.count<=20_000_000,
+                      let image=UIImage(data:data),!Task.isCancelled else {throw LedgerError.invalid}
+                let size=CGSize(width:96,height:96)
+                let picture=UIGraphicsImageRenderer(size:size).image { _ in image.draw(in:CGRect(origin:.zero,size:size)) }
+                var copy=profile;copy.portrait=picture.jpegData(compressionQuality:0.8)
+                accept(copy)
+            } catch {message="请换用小于 20 MB 的照片。"}
+        }
+    }
+}
+
+private struct ConsoleEntry:View {
+    @Environment(\.dismiss) private var dismiss
+    let game:Candidate
+    let site:LibrarySite
+    let submit:(Candidate)->Bool
+    @State private var title=""
+    @State private var minutes=""
+    @State private var earned=""
+    @State private var total=""
+    @State private var image:PhotosPickerItem?
+    @State private var lines:[String]=[]
+    @State private var error=""
+    @State private var scanning=false
+
+    private static func recognize(_ data:Data) async throws -> [String] {
+        let request=VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages=["zh-Hans","en-US","ja-JP"]
+        try VNImageRequestHandler(data:data,options:[:]).perform([request])
+        return (request.results ?? []).prefix(100).compactMap{$0.topCandidates(1).first?.string}
+    }
+    private func save() {
+        let name=title.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !name.isEmpty, [minutes,earned,total].allSatisfy({$0.isEmpty || Int($0) != nil}) else {error="请核对游戏名和数字";return}
+        let digest=SHA256.hash(data:Data(name.lowercased().utf8)).map{String(format:"%02x",$0)}.joined()
+        let updated=Candidate(title:name,appId:game.id.isEmpty ? "manual-"+digest:game.id,cover:game.cover,
+                              minutes:Int(minutes),earned:Int(earned),total:Int(total))
+        guard updated.valid,submit(updated) else { error="无法保存，请检查数据和已解锁数量。";return }
+        dismiss()
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    PhotosPicker(selection:$image,matching:.images) {Label("选取游戏或成就截图",systemImage:"photo")}
+                    if scanning {ProgressView()}
+                    ForEach(Array(lines.enumerated()),id:\.offset) { _,line in
+                        Button(line) {
+                            if let range=line.range(of:#"\d+\s*/\s*\d+"#,options:.regularExpression),site != .nintendo {
+                                let parts=line[range].replacingOccurrences(of:" ",with:"").split(separator:"/")
+                                earned=String(parts[0]);total=String(parts[1])
+                            } else {title=line}
+                        }
+                    }
+                } footer:{Text("截图只在本机识别。点游戏名或 12/30 形式的进度填入下方，核对后保存。")}
+                Section("核对数据") {
+                    TextField("游戏名称",text:$title)
+                    TextField("累计分钟（可选）",text:$minutes).keyboardType(.numberPad)
+                    if site != .nintendo {
+                        TextField(site == .psn ? "已获得奖杯":"已解锁成就",text:$earned).keyboardType(.numberPad)
+                        TextField("总数",text:$total).keyboardType(.numberPad)
+                    }
+                    if !error.isEmpty {Text(error).foregroundStyle(.orange)}
+                }
+            }.navigationTitle(site.rawValue).toolbar {
+                ToolbarItem(placement:.cancellationAction) {Button("取消"){dismiss()}}
+                ToolbarItem(placement:.confirmationAction) {Button("保存"){save()}}
+            }.onAppear {
+                title=game.title;minutes=game.minutes.map(String.init) ?? ""
+                earned=game.earned.map(String.init) ?? "";total=game.total.map(String.init) ?? ""
+            }.task(id:image) {
+                guard let image else {return}
+                scanning=true;defer {scanning=false}
+                do {
+                    guard let data=try await image.loadTransferable(type:Data.self),data.count<=20_000_000 else {throw LedgerError.invalid}
+                    let result=try await Self.recognize(data)
+                    guard !Task.isCancelled else {return}
+                    lines=result;error=result.isEmpty ? "未识别到文字，可手动填写。" : ""
+                } catch {self.error="图片无法读取，请换一张截图。"}
+            }
+        }
+    }
+}
