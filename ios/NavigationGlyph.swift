@@ -82,3 +82,28 @@ enum NavigationGlyph: String, CaseIterable {
         Label { Text(title) } icon: { Image(uiImage:image) }
     }
 }
+
+extension NavigationGlyph {
+    static let standard: [Self] = [.today,.discover,.footprint,.library,.profile]
+    static func ordered(_ value:String) -> [Self] {
+        let tabs = value.split(separator:",").compactMap { Self(rawValue:String($0)) }
+        return tabs.count == allCases.count && Set(tabs) == Set(allCases) ? tabs : standard
+    }
+}
+
+struct BottomBarSettings: View {
+    @AppStorage("playlogTabOrder") private var raw = ""
+    var body: some View {
+        List {
+            Section {
+                ForEach(NavigationGlyph.ordered(raw),id:\.self) { glyph in glyph.label }
+                .onMove { offsets, destination in
+                    var order = NavigationGlyph.ordered(raw)
+                    order.move(fromOffsets:offsets,toOffset:destination)
+                    raw = order.map(\.rawValue).joined(separator:",")
+                }
+            } footer: { Text("拖动右侧把手调整位置。五个入口都将保留。") }
+            Button("恢复默认顺序") { raw = "" }
+        }.environment(\.editMode,.constant(.active)).navigationTitle("底部导航")
+    }
+}

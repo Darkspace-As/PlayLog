@@ -438,164 +438,205 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
     }
 
-    var body: some View {
-        TabView {
-            NavigationStack {
-                List {
-                    if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)) }
-                    WeeklySummary(rows:visible,message:message)
-                        .listRowBackground(Rectangle().fill(layout.heroSurface(palette)))
-                    if let toolScope {
-                        ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
-                    }
-                    if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
-                        RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
-                                            confirmed:Set(confirmedRows.map(\.id)))
-                    }
-                    if connected && !pendingRows.isEmpty {
-                        NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
-                    }
+    private var todayTab: some View {
+        NavigationStack {
+            List {
+                if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)) }
+                WeeklySummary(rows:visible,message:message)
+                    .listRowBackground(Rectangle().fill(layout.heroSurface(palette)))
+                if let toolScope {
+                    ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
+                }
+                if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
+                    RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
+                                        confirmed:Set(confirmedRows.map(\.id)))
+                }
+                if connected && !pendingRows.isEmpty {
+                    NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
+                }
+                NavigationLink {
+                    PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
+                } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
+                if let toolScope {
                     NavigationLink {
-                        PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
-                    } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
+                        PlayRecaps(rows:rows.filter { $0.deleted != true },record:{createEntry($0)}).id(toolScope)
+                    } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
+                    if let last = visible.first(where: { $0.countsAsPlay }) {
+                        Button("继续上一次 · "+last.title) {
+                            var seed = last
+                            let aliases = Set(rows.filter { $0.deleted != true && PersonalIdentity($0) == PersonalIdentity(last) }.compactMap(\.account))
+                            if aliases.count > 1 { seed.account = nil }
+                            createEntry(seed)
+                        }
+                    }
+                }
+                NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
+                if visible.isEmpty {
+                    ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
+                }
+                Section("最近游玩") { history(Array(visible.prefix(8))) }
+            }.modifier(PlayLogListChrome()).navigationTitle("今天")
+            .toolbar {
+                Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
+                    .disabled(busy && !connected)
+            }.refreshable { await refresh(); await refreshPresence() }
+        }
+    }
+
+    private var discoverTab: some View {
+        Discover(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key)
+            .id(ActivityScope(base:connected ? URL(string:host) : nil,key:key,archive:archiveChanged ? nil : archiveId))
+    }
+
+    private var libraryTab: some View {
+        NavigationStack {
+            GameShelf(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key,record:{ createEntry($0) }) { editing = $0 }
+        }
+    }
+
+    private var footprintTab: some View {
+        NavigationStack {
+            List {
+                ActivityCalendar(rows:visible,selected:$selected)
+                let span = Calendar.current.dateInterval(of:.day,for:selected)!
+                let matches = visible.filter { $0.date < span.end && Double($0.end) > span.start.timeIntervalSince1970 }
+                Section("当天涉及的完整场次") {
+                    if matches.isEmpty { Text("当天没有游玩").foregroundStyle(.secondary) }
+                    history(matches)
+                }
+            }.modifier(PlayLogListChrome()).navigationTitle("足迹")
+        }
+    }
+
+    private var profileTab: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    NavigationLink {
+                        Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
+                            if connected { await refresh() } else { loadLocal() }
+                        })
+                    } label: { Label("游戏账号",systemImage:"person.2.fill") }
+                    NavigationLink { PersonalAchievementCenter(rows:rows.filter { $0.deleted != true }) } label: { Label("成就与里程碑",systemImage:"trophy") }
+                    NavigationLink {
+                        PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
+                    } label: { Label("收藏与降价提醒",systemImage:"bookmark") }
+                }
+                Section {
+                    NavigationLink { syncSettings } label: { Label("同步与备份",systemImage:"arrow.triangle.2.circlepath.icloud") }
                     if let toolScope {
                         NavigationLink {
-                            PlayRecaps(rows:rows.filter { $0.deleted != true },record:{createEntry($0)}).id(toolScope)
-                        } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
-                        if let last = visible.first(where: { $0.countsAsPlay }) {
-                            Button("继续上一次 · "+last.title) {
-                                var seed = last
-                                let aliases = Set(rows.filter { $0.deleted != true && PersonalIdentity($0) == PersonalIdentity(last) }.compactMap(\.account))
-                                if aliases.count > 1 { seed.account = nil }
-                                createEntry(seed)
+                            ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:false).id(toolScope)
+                        } label: { Label("小程序",systemImage:"square.grid.2x2") }
+                    } else { Text("小程序已暂停，请先确认档案连接。") }
+                    NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
+                }
+                Section {
+                    NavigationLink {
+                        List {
+                            Section("按设备") {
+                                ForEach(Set(visible.map(\.device)).sorted(),id:\.self) { name in
+                                    LabeledContent(name,value:duration(visible.filter{$0.device == name}))
+                                }
                             }
-                        }
-                    }
-                    NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
-                    if visible.isEmpty {
-                        ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
-                    }
-                    Section("最近游玩") { history(Array(visible.prefix(8))) }
-                }.modifier(PlayLogListChrome()).navigationTitle("今天")
-                .toolbar {
-                    Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
-                        .disabled(busy && !connected)
-                }.refreshable { await refresh(); await refreshPresence() }
-            }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.today.label }
-            Discover(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key)
-                .id(ActivityScope(base:connected ? URL(string:host) : nil,key:key,archive:archiveChanged ? nil : archiveId))
-                .modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.discover.label }
-            NavigationStack {
-                GameShelf(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key,record:{ createEntry($0) }) { editing = $0 }
-            }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.library.label }
-            NavigationStack {
-                List {
-                    ActivityCalendar(rows:visible,selected:$selected)
-                    let span = Calendar.current.dateInterval(of:.day,for:selected)!
-                    let matches = visible.filter { $0.date < span.end && Double($0.end) > span.start.timeIntervalSince1970 }
-                    Section("当天涉及的完整场次") {
-                        if matches.isEmpty { Text("当天没有游玩").foregroundStyle(.secondary) }
-                        history(matches)
-                    }
-                }.modifier(PlayLogListChrome()).navigationTitle("足迹")
-            }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.footprint.label }
-            NavigationStack {
-                Form {
-                    Section {
-                        NavigationLink {
-                            Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
-                                if connected { await refresh() } else { loadLocal() }
-                            })
-                        } label: { Label("游戏账号",systemImage:"person.2.fill") }
-                        NavigationLink { PersonalAchievementCenter(rows:rows.filter { $0.deleted != true }) } label: { Label("成就与里程碑",systemImage:"trophy") }
-                        NavigationLink {
-                            PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
-                        } label: { Label("收藏与降价提醒",systemImage:"bookmark") }
-                        LabeledContent("当前档案",value:archiveChanged ? "同步暂停" : (connected ? "多端同步" : "本机"))
-                        if archiveChanged { Text(message).font(.caption).foregroundStyle(.orange) }
-                        if connected && (localArchiveCount > 0 || localPersonalCount > 0) {
-                            Button {
-                                showLocalMerge = true
-                            } label: {
-                                HStack {
-                                    Label("合并本机档案",systemImage:"icloud.and.arrow.up")
-                                    Spacer()
-                                    if mergingLocal { ProgressView() }
-                                    else { Text("\(localArchiveCount+localPersonalCount) 项").font(.subheadline).foregroundStyle(.secondary) }
+                            Section("按平台") {
+                                ForEach(Set(visible.map(\.platform)).sorted(),id:\.self) { name in
+                                    LabeledContent(name,value:duration(visible.filter{$0.platform == name}))
                                 }
-                            }.disabled(busy || mergingLocal || archiveChanged)
-                        }
-                        if connected && !localMergeNote.isEmpty {
-                            Text(localMergeNote).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Section {
-                        NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
-                        if let toolScope {
-                            NavigationLink {
-                                ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:false).id(toolScope)
-                            } label: { Label("小程序",systemImage:"square.grid.2x2") }
-                        } else { Text("小程序已暂停，请先确认档案连接。") }
-                        NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
-                        NavigationLink {
-                            Form {
-                                Section {
-                                    TextField("https://",text:$host).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                    SecureField("同步密钥",text:$key)
-                                    Toggle("记住连接并缓存档案",isOn:$remember)
-                                } header: { Text("多端同步") } footer: {
-                                    Text("连接后显示服务器档案。离线记录只同步到原档案；更换档案后不会误传。切回本机不会删除待同步记录。")
-                                }.disabled(connected || busy)
-                                Text(message).foregroundStyle(archiveChanged ? Color.orange : Color.primary)
-                                if archiveChanged && historyChanged {
-                                    Text("原档案仍在本机。若历史已回退，需安全恢复服务器；原档案恢复正常后也可直接重试。").font(.caption)
-                                    if let recoveryText { ShareLink(item:recoveryText) { Label("分享保留档案",systemImage:"square.and.arrow.up") } }
-                                } else if archiveChanged {
-                                    Button("连接新档案") { showArchiveSwitch = true }.disabled(busy || mergingLocal)
-                                }
-                                if connected && !pendingRows.isEmpty {
-                                    NavigationLink { queueView } label: { Label("待同步记录",systemImage:"arrow.triangle.2.circlepath") }
-                                }
-                                if connected && otherPending > 0 {
-                                    Section("保留的旧记录") {
-                                        Text("\(otherPending) 条属于旧档案或旧版队列，未上传。").font(.caption)
-                                        if legacyPending > 0 && !archiveChanged {
-                                            Button("恢复旧版待同步记录") { showLegacyRecovery = true }.disabled(busy)
-                                        }
-                                    }
-                                }
-                                if connected,!archiveChanged,let base = URL(string:host) {
-                                    NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
-                                }
-                                Button(connected ? "刷新" : "连接") { Task { await refresh() } }
-                                    .disabled(busy || mergingLocal || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
-                                if connected {
-                                    Button("切回本机",role:.destructive) {
-                                        Archive.clear(); connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;historyProof=nil;historyChanged=false;localMergeNote="";loadLocal()
-                                    }.disabled(busy || mergingLocal)
-                                }
-                            }.navigationTitle("高级设置").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-                        } label: { Label("高级设置",systemImage:"gearshape") }
-                    }
-                    Section {
-                        NavigationLink {
-                            List {
-                                Section("按设备") {
-                                    ForEach(Set(visible.map(\.device)).sorted(),id:\.self) { name in
-                                        LabeledContent(name,value:duration(visible.filter{$0.device == name}))
-                                    }
-                                }
-                                Section("按平台") {
-                                    ForEach(Set(visible.map(\.platform)).sorted(),id:\.self) { name in
-                                        LabeledContent(name,value:duration(visible.filter{$0.platform == name}))
-                                    }
-                                }
-                            }.navigationTitle("设备与平台").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-                        } label: { Label("设备与平台统计",systemImage:"chart.pie") }
-                    }
+                            }
+                        }.navigationTitle("设备与平台").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+                    } label: { Label("设备与平台统计",systemImage:"chart.pie") }
+                }
 
-                }.navigationTitle("我的")
-            }.modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { NavigationGlyph.profile.label }
+            }.navigationTitle("我的")
+        }
+    }
+
+
+    private var syncSettings: some View {
+        Form {
+            Section("档案位置") {
+                LabeledContent("当前档案",value:archiveChanged ? "同步暂停" : (connected ? "个人服务器" : "本机"))
+                if archiveChanged { Text(message).font(.caption).foregroundStyle(.orange) }
+                if connected && (localArchiveCount > 0 || localPersonalCount > 0) {
+                    Button {
+                        showLocalMerge = true
+                    } label: {
+                        HStack {
+                            Label("合并本机档案",systemImage:"icloud.and.arrow.up")
+                            Spacer()
+                            if mergingLocal { ProgressView() }
+                            else { Text("\(localArchiveCount+localPersonalCount) 项").font(.subheadline).foregroundStyle(.secondary) }
+                        }
+                    }.disabled(busy || mergingLocal || archiveChanged)
+                }
+                if connected && !localMergeNote.isEmpty {
+                    Text(localMergeNote).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
+                NavigationLink { JournalBackupView(reload:{ loadLocal() }) } label: {
+                    Label("本机游戏库与场次",systemImage:"internaldrive")
+                }.disabled(connected || busy)
+            } header: { Text("文件备份与恢复") } footer: {
+                Text("导出时在“文件”中选择我的 iPhone、iCloud 云盘或已接入的网盘。文件备份需手动更新。本机游戏库恢复前请切回本机。")
+            }
+            Section {
+                TextField("https://",text:$host).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("同步密钥",text:$key)
+                Toggle("记住连接并缓存档案",isOn:$remember)
+            } header: { Text("个人服务器同步") } footer: {
+                Text("连接后显示服务器档案。离线记录只同步到原档案；更换档案后不会误传。切回本机不会删除待同步记录。")
+            }.disabled(connected || busy)
+            Text(message).foregroundStyle(archiveChanged ? Color.orange : Color.primary)
+            if archiveChanged && historyChanged {
+                Text("原档案仍在本机。若历史已回退，需安全恢复服务器；原档案恢复正常后也可直接重试。").font(.caption)
+                if let recoveryText { ShareLink(item:recoveryText) { Label("分享保留档案",systemImage:"square.and.arrow.up") } }
+            } else if archiveChanged {
+                Button("连接新档案") { showArchiveSwitch = true }.disabled(busy || mergingLocal)
+            }
+            if connected && !pendingRows.isEmpty {
+                NavigationLink { queueView } label: { Label("待同步记录",systemImage:"arrow.triangle.2.circlepath") }
+            }
+            if connected && otherPending > 0 {
+                Section("保留的旧记录") {
+                    Text("\(otherPending) 条属于旧档案或旧版队列，未上传。").font(.caption)
+                    if legacyPending > 0 && !archiveChanged {
+                        Button("恢复旧版待同步记录") { showLegacyRecovery = true }.disabled(busy)
+                    }
+                }
+            }
+            if connected,!archiveChanged,let base = URL(string:host) {
+                NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
+            }
+            Button(connected ? "刷新" : "连接") { Task { await refresh() } }
+                .disabled(busy || mergingLocal || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
+            if connected {
+                Button("切回本机",role:.destructive) {
+                    Archive.clear(); connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;historyProof=nil;historyChanged=false;localMergeNote="";loadLocal()
+                }.disabled(busy || mergingLocal)
+            }
+        }.navigationTitle("同步与备份").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    @AppStorage("playlogTabOrder") private var tabOrder = ""
+    @State private var activeTab: NavigationGlyph = .today
+    @ViewBuilder private func page(_ tab:NavigationGlyph) -> some View {
+        switch tab {
+        case .today: todayTab
+        case .discover: discoverTab
+        case .footprint: footprintTab
+        case .library: libraryTab
+        case .profile: profileTab
+        }
+    }
+
+    var body: some View {
+        TabView(selection:$activeTab) {
+            ForEach(NavigationGlyph.ordered(tabOrder),id:\.self) { tab in
+                page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { tab.label }.tag(tab)
+            }
         }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }

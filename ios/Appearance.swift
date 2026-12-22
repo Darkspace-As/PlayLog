@@ -221,6 +221,10 @@ struct AppearanceSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
+                NavigationLink { BottomBarSettings() } label: {
+                    HStack { Label("底部导航顺序",systemImage:"arrow.up.arrow.down");Spacer(); Image(systemName:"chevron.right") }
+                        .padding().background(.thinMaterial,in:.rect(cornerRadius:14))
+                }
                 Text("界面风格").font(.headline)
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:type.isAccessibilitySize ? 1 : 2),spacing:10) {
                     ForEach(PlayLogLayout.allCases) { value in

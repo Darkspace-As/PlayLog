@@ -540,3 +540,72 @@ struct SmartShelvesView: View {
         } message:{ _ in Text("游戏记录、个人收藏及标签不会被删除。")}
     }
 }
+
+struct JournalBackupView: View {
+    private struct BundleV1: Codable {
+        let format: String
+        let rows: [Session]
+    }
+    let reload: () -> Void
+    @State private var document = PersonalBackupDocument()
+    @State private var exporting = false
+    @State private var importing = false
+    @State private var confirm = false
+    @State private var pending: [Session] = []
+    @State private var message = ""
+
+    private func preview(_ url:URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size<=32_000_000 else { throw SyncProblem.rejected }
+        let data=try Data(contentsOf:url)
+        guard data.count<=32_000_000 else { throw SyncProblem.rejected }
+        let bundle=try JSONDecoder().decode(BundleV1.self,from:data)
+        guard bundle.format=="playlog-local-v1", Set(bundle.rows.map(\.id)).count==bundle.rows.count else { throw SyncProblem.rejected }
+        let ids=Set(try LocalJournal.read().map(\.id))
+        var newRows=[Session]()
+        for var row in bundle.rows {
+            guard row.validHistoryEvent, row.deleted != true, !row.title.isEmpty, !row.platform.isEmpty,
+                  row.end < 253402300800, (row.minutes ?? 0) >= 0, (row.minutes ?? 0) < 4_000_000_000,
+                  row.kind=="library" || row.end>row.start else { throw SyncProblem.rejected }
+            if !ids.contains(row.id) { row.rev=0;newRows.append(row) }
+        }
+        pending=newRows
+        if pending.isEmpty {message="没有需要新增的记录。"} else {confirm=true}
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Button("导出本机游戏和场次") {
+                    do {
+                        let payload=BundleV1(format:"playlog-local-v1",rows:try LocalJournal.read())
+                        let data=try JSONEncoder().encode(payload)
+                        guard data.count<=32_000_000 else { message="备份超过 32 MB，无法导出";return }
+                        document=PersonalBackupDocument(data:data);exporting=true
+                    } catch { message="无法读取本机档案。" }
+                }
+                Button("从文件恢复") { importing=true }
+            } footer: { Text("只新增缺失的记录，不覆盖同 ID 的内容。评分、智能列表等请另做个人档案备份。文件含游玩记录及账号别名，请妥善保管。") }
+            if !message.isEmpty { Text(message) }
+        }.navigationTitle("本机游戏库与场次")
+         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"PlayLog-local") { result in
+            switch result { case .success: message="已导出"; case .failure: message="未完成导出" }
+         }
+         .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
+            do { try preview(result.get()) } catch { message="无法识别备份或文件超过 32 MB。未更改本机记录。" }
+         }
+         .alert("新增 \(pending.count) 条本机记录？",isPresented:$confirm) {
+            Button("恢复") {
+                do {
+                    let current=Set(try LocalJournal.read().map(\.id))
+                    let rows=pending.filter{!current.contains($0.id)}
+                    _ = try LocalJournal.save(rows)
+                    message="新增 \(rows.count) 条记录";reload()
+                } catch {message="恢复失败，请检查本机档案。"}
+                pending=[]
+            }
+            Button("取消",role:.cancel) { pending=[] }
+         }
+    }
+}
