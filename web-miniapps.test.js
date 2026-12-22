@@ -38,6 +38,7 @@ run(`
 match(/3 分钟/);match(/2 \/ 7 天/);absent(/Private|Desk/)
 const snapshot=run('JSON.stringify(state)')
 run('reads=0');act('pin');match(/miniStats/);assert.equal(run('reads'),1)
+match(/data-mini="open"/)
 const pinned=store[layout]
 act('open');act('pin');assert.equal(store[layout],pinned)
 act('open');act('disable');absent(/miniStats/);match(/未启用 · 已授权/)

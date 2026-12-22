@@ -41,7 +41,7 @@ function todayPage(list,games){
   memories:()=>memoryPanel(list),
   month:()=>monthPanel(list,today),
   market:()=>marketPanel(),
-  myWeek:()=>miniPanel(summary),
+  myWeek:()=>miniPanel(summary,true),
   reports:links
  }
  // Reuse one read-only snapshot for changes to this draft only. A normal draw
