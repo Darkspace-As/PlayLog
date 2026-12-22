@@ -2,6 +2,10 @@ name: PlayLog iOS unified validation
 on:
   workflow_dispatch:
   workflow_call:
+  # Explicitly approved candidate trigger: only this workflow file on this branch.
+  push:
+    branches: ['fix/ios-unified-experience']
+    paths: ['.github/workflows/ios-unified-validation.yml']
 permissions:
   contents: read
 concurrency:
