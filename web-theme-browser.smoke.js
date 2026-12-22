@@ -48,11 +48,11 @@ async function runContention(browser){
 async function runOfflineShell(browser){
  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'allow'})
  try{
-  await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort())
+  // Browser host rules isolate this fixture without intercepting service-worker requests.
   const page=await context.newPage(),errors=[]
   page.on('pageerror',error=>errors.push(error.message))
   await page.goto(origin+'/');await page.locator('#emptyAdd').waitFor()
-  await page.waitForFunction(async()=>!!(await navigator.serviceWorker.getRegistration())?.active)
+  await page.waitForFunction(async()=>(await navigator.serviceWorker.getRegistration())?.active?.state==='activated')
   await page.reload();await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
   await page.locator('#emptyAdd').click()
   await page.locator('dialog input[name="title"]').fill('Offline shell fixture')
@@ -90,10 +90,10 @@ async function runOfflineShell(browser){
 async function runGenerationUpgrade(browser){
  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'allow'})
  try{
-  await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort())
+  // Browser host rules isolate this fixture without intercepting service-worker requests.
   let page=await context.newPage()
   await page.goto(origin+'/');await page.locator('#emptyAdd').waitFor()
-  await page.waitForFunction(async()=>!!(await navigator.serviceWorker.getRegistration())?.active)
+  await page.waitForFunction(async()=>(await navigator.serviceWorker.getRegistration())?.active?.state==='activated')
   await page.reload();await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
   await page.locator('#emptyAdd').click()
   await page.locator('dialog input[name="title"]').fill('Upgrade shell fixture')
@@ -126,7 +126,7 @@ async function runGenerationUpgrade(browser){
 }
 async function run(){
  const installed=chromium.executablePath()
- const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||(fs.existsSync(installed)?installed:'/usr/bin/chromium'),headless:true,args:['--no-sandbox']})
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||(fs.existsSync(installed)?installed:'/usr/bin/chromium'),headless:true,args:['--no-sandbox','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE [::1]']})
  try{
   for(const width of [320,390,1120]){
    const context=await browser.newContext({viewport:{width,height:860},colorScheme:'light',serviceWorkers:'block'})
