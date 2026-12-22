@@ -1,14 +1,14 @@
 # PlayLog · AI 接手说明
 
-## 最新排障 · 独立 runner 测试
+## 最新接手点 · Build 8 / PR #4
 
-不要重复要求登录或改动应用源码来解决 2 秒的远端失败。连接器已读取 commit Checks，ios-simulator 有两条注释，但 annotations 正文端点不支持。[诊断运行](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 仅 echo，macOS 15 和 Ubuntu 24.04 同为 runner_id=0、steps=[]，证实启动失败与项目构建无关。诊断分支 ci/runner-diagnostic 不合并。注意 Accounts.refreshEpicCatalogue 的 profile 绑定已修复；Swift 编译与完整 CI 仍待恢复。先核实实际 GitHub Actions 分配/账户限制，不猜测、不擅改计费；main 保持未合并。
+用户已授权完成代码、Build、全量验证通过后合并 main 并交付 iOS IPA，且已主动将仓库公开。#2 实机反馈保持打开。以审阅分支 `fix/ios-build7-quality` 最新远端 HEAD 和实际 CI 为准。
 
-## 当前接手点 · Build 8 / PR #4
-
-以 fix/ios-build7-quality 最新远端 HEAD 为准，用户已授权完成代码、Build、全量验证通过后合并 main 并交付 iOS IPA。#2 实机反馈保持打开。
-本轮已修订 iOS+Android Build 8、Epic 匹配检查点与前台续跑、保守匹配和平台商店链接、DLC 内部列表、跨端字段校验。重点审阅 BrowserProfile.catalogueCandidates/completeCatalogue/catalogueArtwork、StoreSearch.catalogueMatch、Accounts.refreshEpicCatalogue 及 AccountPanel.fillEpicArtwork。保持本机数据与账号归属，不能用平台元数据冒充拥有、时长、成就。未实现系统后台长期运行。
-CI 51049692847、51053062010、51053062131 runner_id=0、steps=[]；固定 macOS 15 后仍未启动，而且 Ubuntu 同样失败。优先恢复 GitHub Actions runner 分配，查看页面配置/原始诊断，不将其描述成 Swift 编译错误。恢复后按 NEXT_WORK_PLAN 的门槛验证最新 HEAD，Swift 契约、模拟器、Chromium、Android 及 IPA 全绿才合并，核对 main 产物版本/架构/来源/SHA-256 后交付。未签名包需沿用用户原签名方案。历史 Build 7 下载不是本轮交付。
+- [独立 runner 诊断](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 重试成功；不再重复要求登录或更改计费、权限。诊断分支不合并。
+- [51064928900](https://github.com/Darkspace-As/PlayLog/actions/runs/51064928900) 第二次尝试实际执行了三个 Swift 契约，通过；Xcode 报 Accounts.swift LoginSheet.body 类型推断超时。61e30d6 已拆分视图并保留行为，[iOS 复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 等待结果。
+- [Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985)、[Android APK 与模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 均通过，后续提交仅修改 iOS Accounts.swift 与文档。最新本地 120 Python、30 Node 与集成/记录器/性能通过。
+- 本轮已修订 iOS+Android Build 8、Epic 匹配检查点与前台续跑、保守匹配和平台商店链接、DLC 内部列表、跨端字段校验。重点审阅 BrowserProfile.catalogueCandidates/completeCatalogue/catalogueArtwork、StoreSearch.catalogueMatch、Accounts.refreshEpicCatalogue 及 AccountPanel.fillEpicArtwork。保持本机数据与账号归属，不能用平台元数据冒充拥有、时长、成就。未实现系统后台长期运行。
+- 继续处理实际 Xcode/测试失败，不能跳过验证。完整模拟器和 iPhoneOS IPA 验证成功后才合并，复验 main 候选，核对版本/架构/来源/SHA-256。未签名包需沿用用户原签名方案。历史 Build 7 下载不是本轮交付。
 
 ## 当前审阅 · 真机反馈第二轮
 

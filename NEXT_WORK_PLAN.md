@@ -1,10 +1,10 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
-## Build 8 · 最新构建解除阻塞步骤（21:00 后）
+## Build 8 · 最新构建与验证（2026-12-22）
 
-1. 已完成独立 runner 验证：[最小 echo 工作流](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 的 macOS/Ubuntu 均在执行前失败。继续定位 GitHub 账户使用量/计费上限、runner 分配及 Actions 错误注释；无需再次连接 GitHub，也不变更仓库隐私或未经批准的计费设置。
-2. 已静态修复 Accounts.refreshEpicCatalogue 的 profile 作用域缺陷；保持原定 P0/P1 功能和数据保护。实际 Swift 编译验证仍待执行。
-3. 待最小 echo 能运行，重跑最新 PR 的 iOS、Chromium、Android 及其他候选检查；实际全绿后合并 main、核验 IPA 来源/版本/arm64/SHA256。诊断分支仅用于排障，不合并至 main。
+1. 用户已主动将仓库公开。独立 runner [51064536749](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 第二次尝试两平台均成功；标准托管 runner 恢复。诊断分支不合并。
+2. [实际 iOS 构建 51064928900](https://github.com/Darkspace-As/PlayLog/actions/runs/51064928900) 的三个 Swift 契约和 Android 传输夹具均通过，Xcode 编译暴露 LoginSheet.body 类型推断超时。已在 61e30d6 拆分视图和异步观察逻辑，保持原登录与入库保护；[复测 51069052192](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 等待结果。
+3. [Chromium 51054349985](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985)、[Android 51054349893](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 的 APK 构建和模拟器全部通过（7397a14；后续仅 iOS Accounts.swift 与文档修改）。61e30d6 本地全量回归通过。待 iOS 模拟器与设备 IPA 通过后，核对来源/版本/arm64/SHA256，合并 main 并复验统一候选。未签名 IPA 需用户沿用既有签名安装方式。
 
 ## 当前执行 · Build 8（2026-12-22，PR #4）
 
@@ -14,9 +14,9 @@
 |---|---|---|
 | P0-1 | 小屏/iPad、大字体、统一圆角；我的、今天、明细二三级导航和分享/时间弹层 | 源码完成；待模拟器/实机 |
 | P0-2 | Steam 全量读取/时长成就、选择账号后自动入库、Epic 精确匹配、应用内 DLC/类似游戏与搜索筛选 | 源码完成；600 游戏合成列表及 JS 契约通过；真实账号待验 |
-| P0-3 | 平台版本独立、入库足迹、匹配续跑、跨端文件保留元数据、不覆盖原封面 | 源码完成；新增 Swift 契约待运行 |
+| P0-3 | 平台版本独立、入库足迹、匹配续跑、跨端文件保留元数据、不覆盖原封面 | 源码完成；Swift 契约已运行通过，iOS 完整复测中 |
 | P1 | Epic 链接仅使用平台返回值；账号页前台自动补图分批保存、失败暂停恢复、未匹配 24 小时冷却 | 源码完成；真实覆盖率待验，系统后台任务未实现 |
-| 发布门槛 | iOS/Android Build 8 同步、Python/Node、Chromium、Swift 契约、iPhone 模拟器、arm64 IPA、Android 模拟器；全绿后合并并复验 main | 本地回归通过；GitHub runner 分配阻塞 |
+| 发布门槛 | iOS/Android Build 8 同步、Python/Node、Chromium、Swift 契约、iPhone 模拟器、arm64 IPA、Android 模拟器；全绿后合并并复验 main | 本地回归、Chromium、Android 通过；iOS 编译修复后复测中 |
 
 两次远端尝试（[旧 iOS](https://github.com/Darkspace-As/PlayLog/actions/runs/51049692847)、[固定 macOS 15 后](https://github.com/Darkspace-As/PlayLog/actions/runs/51053062010)）均在 runner_id=0、steps=[] 时失败；[同提交 Ubuntu Android](https://github.com/Darkspace-As/PlayLog/actions/runs/51053062131) 也如此。不是已观察到的 Swift 编译报错；查看 Actions 页面原始诊断，额度、账单、仓库策略或平台故障均尚未证实。恢复后对 PR #4 最新提交重跑全部 CI，查看失败日志并修复；不跳过验证或凭旧包当作新包。最终 iOS 未签名 IPA 仍需用户既有签名方式安装，固定签名与正式发布另行核验。
 

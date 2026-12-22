@@ -4,7 +4,7 @@
 
 - 用户主动将仓库公开。GitHub Actions 标准托管 runner 再次成功获分配；51064928900 第 2 次尝试的 Swift Session、Search、Ledger 契约及 Android 文件夹具生成全部成功。
 - 首个实际 Xcode 编译失败：Accounts.swift:224:25，SwiftUI LoginSheet.body 类型推断超时。拆分网页阶段、读取汇总、确认动作、进度弹层及异步观察逻辑，保留既有登录与入库行为，重新触发审阅构建。
-- 7397a14 的 Chromium 实际验证已通过；Android APK 已构建，模拟器进行中。最终需要核对最新候选和 main，未验证的 IPA 不对外宣称完成。
+- 7397a14 的 [Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985) 与 [Android APK 和模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 已全部通过；61e30d6 的本地 120 Python、30 Node 与集成/记录器/性能再次通过，后续仅 iOS 与文档修改。最终需要核对最新候选和 main，未验证的 IPA 不对外宣称完成。
 
 ## 2026-12-22 · Build 8 · 独立 runner 排障与静态修复
 
