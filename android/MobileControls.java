@@ -214,11 +214,40 @@ final class MobileControls {
         });
     }
     private Uri tree(){String value=prefs.getString("tree",null);return value==null?null:Uri.parse(value);}
+    private void localAccount(){
+        LinearLayout form=column();
+        String[] sites={"Steam","Epic","GOG","PSN","Xbox","Switch"};
+        Spinner site=new Spinner(app);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(app,android.R.layout.simple_spinner_item,sites);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        site.setAdapter(adapter);form.addView(site);
+        EditText alias=field(form,"账号别名","");
+        EditText nickname=field(form,"展示昵称（可选）","");
+        TextView hint=new TextView(app);
+        hint.setText("仅创建本机档案，不代表已经登录平台。");
+        form.addView(hint);
+        AlertDialog entry=dialog("添加本机账号").setView(form).setNegativeButton("取消",null)
+            .setPositiveButton("保存账号",null).show();
+        entry.getButton(-1).setOnClickListener(v->{
+            String name=alias.getText().toString().trim(),display=nickname.getText().toString().trim();
+            if(name.isEmpty()||name.length()>128||display.length()>200){notice("请填写有效的账号别名");return;}
+            try{
+                JSONObject args=new JSONObject().put("site",site.getSelectedItem().toString())
+                    .put("alias",name).put("nickname",display);
+                entry.getButton(-1).setEnabled(false);
+                call("createAccount",args,value->{
+                    entry.getButton(-1).setEnabled(true);
+                    if(value!=null&&value.optBoolean("ok")){entry.dismiss();notice("已创建本机账号");}
+                    else notice("未保存。请检查别名是否重复及本机档案状态。");
+                });
+            }catch(JSONException e){notice("请核对账号信息");}
+        });
+    }
     private void folder(){
         if(busy){notice("正在检查目录，请稍候");return;}
         boolean enabled=tree()!=null;
-        String[] options=enabled?new String[]{"立即同步","接收其他设备","本机账号与手动导入导出","停止并撤销文件夹授权"}:
-            new String[]{"选择私有文件夹","本机账号与手动导入导出"};
+        String[] options=enabled?new String[]{"立即同步","接收其他设备","本机账号与手动导入导出","添加本机账号","停止并撤销文件夹授权"}:
+            new String[]{"选择私有文件夹","本机账号与手动导入导出","添加本机账号"};
         dialog(enabled?"同步中 · "+status:"设备同步 · 未开启").setItems(options,(d,i)->{
             if(!enabled&&i==0){
                 dialog("开启前台同步？").setMessage("打开应用时每分钟检查一次。账号资料、游戏、场次和个人档案将明文写入所选目录，不含网页登录。接收其他设备内容前会请你确认。仅选择你自己的专用目录。")
@@ -229,7 +258,8 @@ final class MobileControls {
                     }).setNegativeButton("取消",null).show();
             }else if(enabled&&i==0)sync(true);
             else if(enabled&&i==1)inbox();
-            else if(enabled&&i==3){
+            else if((enabled&&i==3)||(!enabled&&i==2))localAccount();
+            else if(enabled&&i==4){
                 Uri prior=tree();
                 prefs.edit().remove("tree").remove("status").apply();peers=new String[0];status="等待首次检查";
                 try{app.getContentResolver().releasePersistableUriPermission(prior,FolderStore.FLAGS);}

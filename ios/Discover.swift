@@ -101,6 +101,9 @@ struct Discover: View {
     @State private var groups = [String:[StoreItem]]()
     @State private var followed = [MarketFollowed]()
     @State private var followIssue = false
+    @State private var followLoading = false
+    @State private var followedScope:[String]?
+    @State private var followRequest:ScopedRequest?
     @State private var loading = false
     @State private var error = ""
     @State private var ticket = UUID()
@@ -113,7 +116,10 @@ struct Discover: View {
     private var paged:Bool { !query.isEmpty || category=="榜单" }
     private var following:Bool { query.isEmpty && category=="榜单" && board=="关注在线" }
     private var section:String { query.isEmpty ? board : "搜索" }
-    private var requestKey:[String] { [region,query,category,board,direct ? "direct":"default",archive ?? "local"] }
+    private var serverScope:[String] { [base?.absoluteString ?? "local",archive ?? "local"] }
+    private var requestKey:[String] { [region,query,category,board,direct ? "direct":"default"]+serverScope }
+    private var visibleFollowed:[MarketFollowed] {followedScope==serverScope ? followed:[]}
+
     private func ranked(_ input:[StoreItem],term:String) -> [StoreItem] {
         var seen=Set<Int>()
         var games=input.filter{seen.insert($0.id).inserted}
@@ -175,9 +181,20 @@ struct Discover: View {
         }
     }
     @MainActor private func loadFollowed() async {
-        guard let base else { return }
-        do { followed = try await MarketService.followed(base:base,key:key,archive:archive,proof:proof);followIssue=false }
-        catch { if !Task.isCancelled { followIssue=true } }
+        guard let base,following else { return }
+        let request=ScopedRequest(scope:requestKey)
+        followRequest=request
+        if followedScope != serverScope {followed=[];followedScope=serverScope}
+        followLoading=true;followIssue=false
+        defer {if followRequest==request {followLoading=false}}
+        do {
+            let result=try await MarketService.followed(base:base,key:key,archive:archive,proof:proof)
+            guard request.accepts(followRequest,scope:requestKey),!Task.isCancelled else {return}
+            followed=result;followIssue=false
+        } catch {
+            guard request.accepts(followRequest,scope:requestKey),!Task.isCancelled else {return}
+            followIssue=true
+        }
     }
     @State private var hideOwned=false
     @State private var deals=false
@@ -336,8 +353,11 @@ struct Discover: View {
         if base == nil {
             ContentUnavailableView("尚未连接服务器",systemImage:"chart.line.uptrend.xyaxis",description:Text("连接个人服务器后可持续采集收藏游戏的在线人数。"))
         } else {
-            if followIssue { Button("暂时无法读取 · 重试") { Task { await loadFollowed() } } }
-            ForEach(followed) { row in
+            if followLoading {ProgressView("读取关注游戏").frame(maxWidth:.infinity)}
+            if followIssue && followedScope==serverScope {
+                Button("暂时无法读取 · 重试") { Task { await loadFollowed() } }.disabled(followLoading)
+            }
+            ForEach(visibleFollowed) { row in
                 NavigationLink {
                     SteamDetail(seed:StoreItem(id:row.appid,name:row.name,image:row.image),entries:entries,base:base,key:key)
                 } label: {
@@ -352,7 +372,7 @@ struct Discover: View {
                     }
                 }.buttonStyle(.plain)
             }
-            if followed.isEmpty && !followIssue { Text("尚无关注游戏").font(.subheadline).foregroundStyle(.secondary) }
+            if visibleFollowed.isEmpty && !followIssue && !followLoading && followedScope==serverScope { Text("尚无关注游戏").font(.subheadline).foregroundStyle(.secondary) }
         }
         Link("Steam 官方全站在线排行 ↗",destination:URL(string:"https://store.steampowered.com/charts/mostplayed")!)
     }
@@ -421,6 +441,8 @@ struct Discover: View {
              }
              .task(id:requestKey) {
                 groups=[:];pages=PageWindow();lastUpdate=nil;fallback=false;featureIndex=0
+                followRequest=nil;followLoading=false
+                if followedScope != serverScope {followed=[];followIssue=false;followedScope=nil}
                 await load(delay:true)
              }
              .refreshable { await load(delay:false) }

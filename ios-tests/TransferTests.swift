@@ -113,5 +113,9 @@ extension TransferTests {
         let book=AccountLedger.Book(version:1,revision:0,accounts:[])
         let merged=try TransferMerge(packet,current:current,book:book,previous:nil)
         XCTAssertTrue(merged.events.contains{$0.id==row.id && $0.cover==row.cover && $0.account==row.account})
+        let local=merged.profiles.filter{$0.alias=="Steam2"}
+        XCTAssertEqual(Set(local.map(\.site)),Set([.steam,.gog]))
+        XCTAssertTrue(local.allSatisfy{$0.externalID==nil && $0.lastRead==nil && $0.library.isEmpty})
+
     }
 }

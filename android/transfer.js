@@ -50,12 +50,24 @@ const MobileTransfer = (() => {
  const libraryKey=r=>r.kind==='library'&&r.appId?JSON.stringify([r.platform,r.account||'',r.appId]):null
  function plan(source,current){
   const p=validate(source),data={...current.data},accounts=[...(current.mobileAccounts||[])],blocked=new Set()
-  let conflicts=0,added=0
+  let conflicts=0,added=0,updatedAccounts=0,newGames=0
   for(const a of p.accounts){
    const same=accounts.find(b=>b.uid===a.uid||accountKey(b)===accountKey(a))
    if(!same)accounts.push(a)
    else if(same.uid!==a.uid||accountKey(same)!==accountKey(a)||same.externalID!==a.externalID){blocked.add(accountKey(a));conflicts++}
-   else if(JSON.stringify(same.games)!==JSON.stringify(a.games))conflicts++
+   else {
+    // An unpaired Android reception is additive: merge only previously unseen
+    // goods into the verified account UID. Never replace existing fields or
+    // reselect/deselect an existing game on the basis of another snapshot.
+    const existing=new Map(same.games.map(g=>[g.appId,g]))
+    const added=a.games.filter(g=>!existing.has(g.appId))
+    if(a.games.some(g=>existing.has(g.appId)&&JSON.stringify(existing.get(g.appId))!==JSON.stringify(g)))conflicts++
+    if(added.length){
+     const selected=new Set(a.selected)
+     const merged=account({...same,games:[...same.games,...added],selected:[...same.selected,...added.filter(g=>selected.has(g.appId)).map(g=>g.appId)]})
+     accounts[accounts.indexOf(same)]=merged;updatedAccounts++;newGames+=added.length
+    }
+   }
   }
   const known=new Set(Object.values(data).map(libraryKey).filter(Boolean))
   for(const r of p.rows){
@@ -76,21 +88,48 @@ const MobileTransfer = (() => {
   for(const v of p.personal.shelves)if(!shelves.some(s=>s.id===v.id||normalizedGameValue(s.name)===normalizedGameValue(v.name)))shelves.push(v)
   requireValid(accounts.length<=200&&Object.keys(data).length<=100000&&profiles.length<=10000&&shelves.length<=50)
   const next={...current,data,mobileAccounts:accounts,personalProfiles:profiles,personalShelves:{items:shelves,revision:old.revision+Number(shelves.length!==old.items.length)}}
-  return {next,summary:'新增账号 '+(accounts.length-(current.mobileAccounts||[]).length)+' · 游戏与场次 '+added+' · 个人档案 '+(profiles.length-(current.personalProfiles||[]).length)+' · 列表 '+(shelves.length-old.items.length)+' · 账号或记录冲突 '+conflicts}
+  return {next,summary:'新增账号 '+(accounts.length-(current.mobileAccounts||[]).length)+' · 补充账号 '+updatedAccounts+'（'+newGames+' 款新预览） · 游戏与场次 '+added+' · 个人档案 '+(profiles.length-(current.personalProfiles||[]).length)+' · 列表 '+(shelves.length-old.items.length)+' · 账号或记录冲突 '+conflicts}
  }
  function snapshot(){
   const device=localStorage.mobileDevice||crypto.randomUUID().toUpperCase()
   localStorage.mobileDevice=device
   return validate({format:'playlog-mobile',version:1,device,accounts:state.mobileAccounts||[],rows:Object.values(state.data).filter(r=>!r.deleted),personal:personalBundle()})
  }
+ const platforms=['Steam','Epic','GOG','PSN','Xbox','Switch']
+ function newLocalAccount(current,args){
+  requireValid(platforms.includes(args.site)&&typeof args.alias==='string'&&typeof args.nickname==='string')
+  const alias=args.alias.trim(),nickname=args.nickname.trim(),accounts=current.mobileAccounts||[]
+  requireValid(bounded(alias,128,true)&&bounded(nickname,200)&&accounts.length<200)
+  // The randomly generated portable identity identifies a local profile, NOT a verified platform player.
+  requireValid(!accounts.some(a=>a.site===args.site&&normalizedGameValue(a.alias)===normalizedGameValue(alias)))
+  const uid=(crypto.randomUUID()+crypto.randomUUID()).replaceAll('-','')
+  const created=account({uid,site:args.site,alias,...(nickname?{nickname}:{}),games:[],selected:[]})
+  return {...current,mobileAccounts:[...accounts,created]}
+ }
+ const previewSize=20
+ function previewRows(a,offset=0){
+  if(!a||!Number.isSafeInteger(offset)||offset<0||offset>=Math.max(1,a.games.length))return ''
+  const shown=a.games.slice(offset,offset+previewSize)
+  const badge=g=>[g.minutes!=null?g.minutes+' 分钟':'',g.earned!=null?g.earned+'/'+(g.total??'—')+' 已解锁':''].filter(Boolean).join(' · ')||'暂无可读取的进度'
+  const button=(text,to)=>'<button type="button" data-mobile-account="'+esc(a.uid)+'" data-mobile-offset="'+to+'">'+text+'</button>'
+  return (shown.map(g=>'<div class="row">'+art({title:g.title,platform:a.site,account:a.alias,appId:g.appId,cover:g.cover})+'<div><strong>'+esc(g.title)+'</strong><small>'+esc(badge(g))+'</small></div></div>').join('')||'<p>尚无账号预览，可通过跨设备文件接收游戏。</p>')+
+   (a.games.length>previewSize?'<footer><small>'+String(offset+1)+'–'+Math.min(offset+previewSize,a.games.length)+' / '+a.games.length+'</small>'+
+    (offset>0?button('上一页',Math.max(0,offset-previewSize)):'')+(offset+previewSize<a.games.length?button('下一页',offset+previewSize):'')+'</footer>':'')
+ }
  function panel(){
   const accounts=state.mobileAccounts||[]
   return '<button class="backLink" data-profile-pane="home">‹ 我的</button><h1>跨设备同步</h1>'+
-   '<div class="prefBlock"><h2>本机与云盘文件</h2><p>选择 iPhone 或另一台 Android 导出的 JSON 文件，核对后添加缺失内容。同名账号或已有记录保留本机版本。</p>'+
+   '<div class="prefBlock"><h2>本机与云盘文件</h2><p>选择其他设备导出的 JSON，预览后仅补充缺失的账号、游戏和记录；本机已有值优先。</p>'+
    '<label>从文件接收<input id="mobileRead" type="file" accept=".json,application/json"></label><button class="primary" id="mobileSave">导出跨设备文件</button>'+
    '<p>含私人资料，请保存到自己的文件夹。网页登录不会随文件转移。</p></div><h2>本机账号 · '+accounts.length+'</h2>'+
+   '<details class="prefBlock"><summary>添加本机账号</summary><form id="mobileAccountForm">'+
+   '<label>平台<select name="site">'+platforms.map(site=>'<option>'+site+'</option>').join('')+'</select></label>'+
+   '<label>账号别名<input name="alias" maxlength="128" required placeholder="例如 Steam2"></label>'+
+   '<label>展示昵称（可选）<input name="nickname" maxlength="200"></label>'+
+   '<p>只用于本机归档和记录，不登录或读取平台数据。</p><button class="primary" type="submit">保存账号</button></form></details>'+
    accounts.map(a=>'<details class="prefBlock"><summary>'+esc(a.nickname||a.remoteName||a.alias)+' · '+esc(a.site)+' · '+a.games.length+' 款</summary>'+
-    a.games.map(g=>'<div class="row"><strong>'+esc(g.title)+'</strong><small>'+(g.minutes!=null?g.minutes+' 分钟 ':'')+(g.earned!=null?g.earned+'/'+(g.total??'—')+' 已解锁':'')+'</small></div>').join('')+'</details>').join('')
+    '<small>账号别名：'+esc(a.alias)+' · '+(a.lastRead!=null?'来源文件中的预览':'本机档案 · 未验证登录')+'</small>'+
+    '<div data-mobile-preview="'+esc(a.uid)+'">'+previewRows(a)+'</div></details>').join('')
  }
  // Cache the index for one archive revision. A native dialog requests only
  // one bounded page; the bridge never returns the entire catalogue.
@@ -144,6 +183,7 @@ const MobileTransfer = (() => {
     return {ok:true}
    }
    if(op==='games')return games(state,args.query??'',args.offset??0)
+   if(op==='createAccount'){commitState(newLocalAccount(state,args));try{draw()}catch{};return {ok:true}}
    if(op==='add'){
     const minutes=Number(args.minutes),end=now()
     const entry=row({id:crypto.randomUUID(),title:args.title.trim(),platform:args.platform.trim(),
@@ -177,9 +217,28 @@ const MobileTransfer = (() => {
   }catch{return null}
   return null
  }
- return {plan,panel,snapshot,nativeAction}
+ return {plan,panel,snapshot,nativeAction,previewRows}
 })()
 if(typeof document!=='undefined'){
+ document.addEventListener('submit',e=>{
+  if(e.target.id!=='mobileAccountForm')return
+  e.preventDefault()
+  if(profilePane!=='mobile'||activeArchive)return
+  const f=new FormData(e.target)
+  const result=MobileTransfer.nativeAction('createAccount',{site:f.get('site'),alias:f.get('alias'),nickname:f.get('nickname')||''})
+  if(!result?.ok)alert('未保存。请检查平台、别名是否重复、未完成编辑和本机空间。')
+ })
+ document.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-mobile-account]')
+  if(!b||profilePane!=='mobile'||activeArchive)return
+  const a=(state.mobileAccounts||[]).find(item=>item.uid===b.dataset.mobileAccount)
+  const target=b.closest('[data-mobile-preview]')
+  if(a&&target&&target.dataset.mobilePreview===a.uid){
+   const html=MobileTransfer.previewRows(a,Number(b.dataset.mobileOffset))
+   if(html)target.innerHTML=html
+  }
+ })
+
  document.addEventListener('change',async e=>{
   if(e.target.id!=='mobileRead')return
   const file=e.target.files?.[0];e.target.value=''

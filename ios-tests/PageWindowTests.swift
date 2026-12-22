@@ -30,4 +30,15 @@ final class PageWindowTests: XCTestCase {
         XCTAssertNil(pages.next)
         XCTAssertFalse(pages.paused)
     }
+
+    func testLateRequestCannotReplaceAnotherArchiveOrGame() {
+        let first=ScopedRequest(scope:["server-a","archive-a","steam-player-a","620"])
+        let later=ScopedRequest(scope:first.scope)
+        XCTAssertTrue(first.accepts(first,scope:first.scope))
+        XCTAssertFalse(first.accepts(later,scope:first.scope))
+        XCTAssertFalse(first.accepts(first,scope:["server-a","archive-b","steam-player-a","620"]))
+        XCTAssertFalse(first.accepts(first,scope:["server-b","archive-a","steam-player-a","620"]))
+        XCTAssertFalse(first.accepts(first,scope:["server-a","archive-a","steam-player-b","620"]))
+        XCTAssertFalse(first.accepts(nil,scope:first.scope))
+    }
 }

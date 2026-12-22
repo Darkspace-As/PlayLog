@@ -48,6 +48,22 @@
       "selected": [
         "730"
       ]
+    },
+    {
+      "uid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "site": "Steam",
+      "alias": "Steam2",
+      "nickname": "Second player",
+      "games": [],
+      "selected": []
+    },
+    {
+      "uid": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "site": "GOG",
+      "alias": "Steam2",
+      "nickname": "Second player",
+      "games": [],
+      "selected": []
     }
   ],
   "personal": {
