@@ -1,0 +1,17 @@
+name: Runner allocation diagnostic
+on:
+  push:
+    branches: [ci/runner-diagnostic]
+    paths: ['.github/workflows/runner-diagnostic.yml']
+permissions: {}
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 2
+    steps:
+      - run: echo "macOS runner started"
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Linux runner started"
