@@ -105,7 +105,7 @@ struct Discover: View {
     @State private var error = ""
     @State private var ticket = UUID()
     private var query:String { search.trimmingCharacters(in:.whitespacesAndNewlines) }
-    @State private var nextPage:Int?
+    @State private var pages = PageWindow<Int>()
     @State private var fallback=false
     @State private var lastUpdate:Date?
     @State private var direct=false
@@ -128,9 +128,9 @@ struct Discover: View {
     }
 
     @MainActor private func load(delay:Bool,more:Bool=false) async {
-        if more && (loading || nextPage==nil) {return}
+        if more && (loading || pages.paused || pages.next == nil) {return}
         let request=UUID(), scope=requestKey
-        let start=more ? nextPage ?? 0 : 0
+        let start=more ? pages.next ?? 0 : 0
         let term=query, shop=region, key=section
         ticket=request; loading=true;error="";retryMore=more
         defer { if ticket==request {loading=false} }
@@ -146,8 +146,15 @@ struct Discover: View {
                     let incoming=page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
                     let previous=more ? (groups[key] ?? []) : []
                     let combined=ranked(previous+incoming,term:term)
+                    let oldIDs = Set(previous.map(\.id))
+                    let ownedIDs = Set(owned)
+                    let growth = combined.contains {
+                        !oldIDs.contains($0.id) && (!hideOwned || !ownedIDs.contains($0.id)) && (!deals || $0.discount > 0)
+                    }
+                    if !more { pages = PageWindow() }
+                    pages.receive(start,next:page.next.flatMap { $0 > start ? $0 : nil },
+                                  added:combined.count-previous.count,visibleGrowth:growth)
                     groups[key]=combined
-                    nextPage=more && combined.count==previous.count ? nil : page.next
                     fallback=false;lastUpdate=Date()
                     return
                 } catch {
@@ -160,7 +167,7 @@ struct Discover: View {
             if paged && !((groups[key] ?? []).isEmpty) && (base==nil || direct) {
                 self.error="分页暂不可用，已保留原结果";return
             }
-            groups=fetched;nextPage=nil;fallback=paged;lastUpdate=Date()
+            groups=fetched;pages=PageWindow();fallback=paged;lastUpdate=Date()
         } catch {
             guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
             if !term.isEmpty && groups[key]==nil { groups[key]=ranked([],term:term) }
@@ -230,11 +237,25 @@ struct Discover: View {
             }
         }
     }
+    @ViewBuilder private var automaticPage: some View {
+        if let offset = pages.next, !pages.paused, !loading, error.isEmpty {
+            let token = ticket
+            let scope = requestKey
+            Color.clear.frame(height:1).id(token).onAppear {
+                Task { @MainActor in
+                    guard token == ticket, scope == requestKey, pages.canRequest(offset),
+                          error.isEmpty, !loading else { return }
+                    await load(delay:false,more:true)
+                }
+            }.accessibilityHidden(true)
+        }
+    }
     @ViewBuilder private var resultsList: some View {
         let games = groups[query.isEmpty ? board : "搜索"] ?? []
         let ids=Set(owned)
         let results=games.filter{(!hideOwned || !ids.contains($0.id)) && (!deals || $0.discount>0)}
         filterBar
+            .onChange(of:[hideOwned,deals]) { _,_ in pages.filtersChanged() }
         HStack {
             Text(query.isEmpty ? board+"榜" : "相关游戏").font(.headline)
             Text("\(results.count) 款").font(.caption).foregroundStyle(.secondary)
@@ -246,17 +267,26 @@ struct Discover: View {
                 Button("当前为服务器精选，直接从 Steam 读取更多") {direct=true}.font(.footnote)
             } else { Text("分页暂不可用，显示商店精选或搜索建议。").font(.caption).foregroundStyle(.secondary) }
         }
-        if results.isEmpty && !loading && error.isEmpty { Text(games.isEmpty ? "没有找到游戏":"本页没有符合筛选的内容，可重置或继续加载。").foregroundStyle(.secondary) }
-        ForEach(Array(results.enumerated()),id:\.offset) { index,game in
+        if results.isEmpty && !loading && error.isEmpty && pages.next == nil {
+            Text(games.isEmpty ? "没有找到游戏":"没有符合筛选条件的游戏").foregroundStyle(.secondary)
+        }
+        ForEach(Array(results.enumerated()),id:\.element.id) { index,game in
             HStack(spacing:8) {
                 if query.isEmpty { Text(String(index+1)).font(.headline.monospacedDigit()).frame(minWidth:28).foregroundStyle(index<3 ? accent : Color.secondary) }
                 tile(game,compact:true)
+            }.overlay {
+                if index == max(0,results.count-4) { automaticPage }
             }
         }
-        if nextPage != nil {
-            Button { Task { await load(delay:false,more:true) } } label: {
-                Label(loading ? "正在加载" : "加载更多",systemImage:"chevron.down").frame(maxWidth:.infinity)
-            }.buttonStyle(.bordered).disabled(loading)
+        if !error.isEmpty && retryMore {
+            Button(error+" · 重试") { Task { await load(delay:false,more:true) } }
+                .frame(maxWidth:.infinity)
+        } else if loading && retryMore {
+            ProgressView("正在读取下一页").frame(maxWidth:.infinity)
+        } else if pages.paused {
+            Button("连续两页没有匹配项，重置筛选") { hideOwned=false; deals=false }
+        } else if pages.next != nil {
+            automaticPage
         } else if !results.isEmpty && !fallback && !loading && error.isEmpty {
             Text("已显示全部结果").font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity)
         }
@@ -337,9 +367,9 @@ struct Discover: View {
                             Text("榜单").tag("榜单")
                         }.pickerStyle(.segmented)
                     }
-                    if loading { ProgressView().frame(maxWidth:.infinity) }
-                    if !error.isEmpty {
-                        Button(error+" · 重试") { Task { await load(delay:false,more:retryMore) } }
+                    if loading && !retryMore { ProgressView().frame(maxWidth:.infinity) }
+                    if !error.isEmpty && !retryMore {
+                        Button(error+" · 重试") { Task { await load(delay:false) } }
                     }
                     if !query.isEmpty || category == "榜单" {
                         if query.isEmpty {
@@ -390,7 +420,7 @@ struct Discover: View {
                 }
              }
              .task(id:requestKey) {
-                groups=[:];nextPage=nil;lastUpdate=nil;fallback=false;featureIndex=0
+                groups=[:];pages=PageWindow();lastUpdate=nil;fallback=false;featureIndex=0
                 await load(delay:true)
              }
              .refreshable { await load(delay:false) }
@@ -431,7 +461,8 @@ struct SteamDetail: View {
     @State private var language = "all"
     @State private var order = 0
     @State private var page = OpinionPage()
-    @State private var more = false
+    @State private var reviewPages = PageWindow<String>()
+    @State private var retryReviews = false
     @State private var reading = false
     @State private var issue = ""
     @State private var updated: Date?
@@ -506,11 +537,27 @@ struct SteamDetail: View {
         } catch { if !Task.isCancelled { failed = true } }
     }
 
+    @ViewBuilder private var automaticReviews: some View {
+        if let cursor = reviewPages.next, !reading, issue.isEmpty {
+            let token = ticket
+            let filter = selection
+            Color.clear.frame(height:1).id(token).onAppear {
+                Task { @MainActor in
+                    guard tab == "评测", token == ticket, filter == selection, issue.isEmpty,
+                          !reading, reviewPages.canRequest(cursor) else { return }
+                    await loadReviews(append:true)
+                }
+            }.accessibilityHidden(true)
+        }
+    }
+
     @MainActor private func loadReviews(append:Bool = false) async {
+        guard !append || (!reading && reviewPages.next != nil) else { return }
+        retryReviews = append
         let current = UUID()
         ticket = current
         let filter = selection
-        let cursor = append ? page.cursor ?? "*" : "*"
+        let cursor = append ? reviewPages.next ?? "*" : "*"
         reading = true
         issue = ""
         defer { if ticket == current { reading = false } }
@@ -529,9 +576,10 @@ struct SteamDetail: View {
                 updated = result.checked
                 expanded.removeAll()
             }
-            more = !unique.isEmpty && result.cursor != nil && result.cursor != cursor && result.cursor != ""
+            if !append { reviewPages = PageWindow() }
+            reviewPages.receive(cursor,next:result.cursor.flatMap { $0.isEmpty ? nil : $0 },added:unique.count)
         } catch {
-            guard ticket == current,!Task.isCancelled else { return }
+            guard ticket == current, selection == filter, !Task.isCancelled else { return }
             issue = (error as? SteamStore.Failure) == .throttled ? "Steam 请求较多，请稍后再试" : "评测暂时无法加载"
         }
     }
@@ -843,12 +891,16 @@ struct SteamDetail: View {
                     if tab == "评测" { summary }
                 }.padding(.horizontal)
                 if tab == "评测" {
-                    ForEach(page.entries) { row in review(row).padding(.horizontal) }
+                    ForEach(Array(page.entries.enumerated()),id:\.element.id) { index,row in
+                        review(row).padding(.horizontal).overlay {
+                            if index == max(0,page.entries.count-3) { automaticReviews }
+                        }
+                    }
                     Group {
                         if reading { ProgressView() }
-                        else if !issue.isEmpty { Button(issue+" · 重试") { Task { await loadReviews() } } }
+                        else if !issue.isEmpty { Button(issue+" · 重试") { Task { await loadReviews(append:retryReviews) } } }
                         else if page.entries.isEmpty { Text("当前条件下暂无评测").foregroundStyle(.secondary) }
-                        else if more { Button("查看更多评测") { Task { await loadReviews(append:true) } } }
+                        else if reviewPages.next != nil { automaticReviews }
                     }.frame(maxWidth:.infinity)
                 }
             }.padding(.top,8).padding(.bottom,30)
@@ -870,7 +922,7 @@ struct SteamDetail: View {
                 do { try await Task.sleep(for:.seconds(90)) } catch { break }
             }
          }
-         .task(id:selection) { page = OpinionPage();updated = nil;more = false;await loadReviews() }
+         .task(id:selection) { page = OpinionPage();updated = nil;reviewPages = PageWindow();await loadReviews() }
          .task(id:tab) { if tab == "我的数据" { await loadPersonal() } }
          .refreshable {
             async let a: Void = loadReviews()
