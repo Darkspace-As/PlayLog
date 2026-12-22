@@ -17,6 +17,9 @@ grep -q "entry('mobile'" "$tmp/assets/profile.js"
 node --check "$tmp/assets/profile.js"
 node --check "$tmp/assets/transfer.js"
 node android/transfer.test.js
+mkdir -p "$tmp/recovery-test"
+javac --release 8 -d "$tmp/recovery-test" android/FolderRecovery.java android/tests/FolderRecoveryTest.java
+java -cp "$tmp/recovery-test" app.darkspace.playlog.preview.FolderRecoveryTest
 # Only the APK copy uses the system document picker instead of blob downloads.
 python3 - "$tmp/assets/app.js" <<'PY'
 from pathlib import Path

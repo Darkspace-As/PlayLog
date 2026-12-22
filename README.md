@@ -16,6 +16,8 @@
 | 确认多平台数据 | 我的 → 游戏账号 → 对应玩家 → 核对入库。已有游戏可以只更新封面 |
 | 调整首页 | 今天 → 左上角首页组件。支持显隐和拖动排序，每个档案单独保存 |
 | 查看本周统计 | 我的 → 小程序 → 我的七天，安装后启用、授权并固定到首页 |
+| 恢复中断的同步 | iPhone 跨设备同步 → 重新核对恢复；Android 在原目录中读取上一次写入状态 |
+| Android 选择游戏 | 快速记录 → 从游戏库选择。搜索后保留所选平台、账号与商品 ID |
 
 [五张 iOS 组件预览（测试数据，ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/50995617074/artifacts/17521405353) · [开发计划](NEXT_WORK_PLAN.md) · [更新日志](DEVELOPMENT_LOG.md) · [账号与图片](IOS_ACCOUNTS.md) · [实机验收](IOS_ACCEPTANCE.md)
 

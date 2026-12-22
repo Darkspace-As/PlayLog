@@ -1,6 +1,5 @@
 name: PlayLog mobile preview
 on:
-  workflow_call:
   push:
     branches: [main, 'release/0.4.0-rc.2']
     paths: ['.github/workflows/mobile.yml', 'android/**', 'ios/**', 'web/**', 'RELEASE_NOTES.md']
@@ -9,25 +8,8 @@ permissions:
   contents: read
 jobs:
   android:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-      - run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - run: bash android/build.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android
-          path: dist/PlayLog-Android-preview.apk
-          if-no-files-found: error
+    uses: ./.github/workflows/android-review.yml
   iphone:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.4.0-rc.2' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -55,46 +37,6 @@ jobs:
           name: iphone
           path: ios/PlayLog-iOS-unsigned.ipa
           if-no-files-found: error
-  android-smoke:
-    needs: android
-    runs-on: ubuntu-24.04
-    timeout-minutes: 16
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: android
-      - name: Run release APK on disposable Android 35 emulator
-        run: |
-          set -eo pipefail
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          image='system-images;android-35;google_apis;x86_64'
-          sdkmanager 'emulator' 'platform-tools' "$image"
-          export ANDROID_USER_HOME="$HOME/.android"
-          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n mobile -k "$image" --device pixel_6 -p "$ANDROID_AVD_HOME/mobile.avd"
-          test -f "$ANDROID_AVD_HOME/mobile.avd/config.ini"
-          if [ ! -f "$ANDROID_AVD_HOME/mobile.ini" ]; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/mobile.avd" > "$ANDROID_AVD_HOME/mobile.ini"
-          fi
-          emulator -list-avds | grep -Fx mobile
-          adb start-server
-          emulator -avd mobile -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          emulator_pid=$!
-          trap 'adb emu kill || true' EXIT
-          for attempt in $(seq 1 100); do
-            kill -0 "$emulator_pid" || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
-            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then break; fi
-            sleep 3
-          done
-          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
-          for field in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$field" 0; done
-          python3 android/emulator_test.py PlayLog-Android-preview.apk
   verify:
     if: github.ref == 'refs/heads/release/0.4.0-rc.2'
     uses: ./.github/workflows/release.yml
@@ -102,7 +44,7 @@ jobs:
     if: github.ref == 'refs/heads/release/0.4.0-rc.2'
     uses: ./.github/workflows/browser.yml
   publish:
-    needs: [android, iphone, android-smoke, verify, browser]
+    needs: [android, iphone, verify, browser]
     if: github.event_name == 'push' && github.ref == 'refs/heads/release/0.4.0-rc.2' && startsWith(github.event.head_commit.message, 'Publish PlayLog v0.4.0-rc.2 ')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
