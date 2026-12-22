@@ -48,32 +48,38 @@ struct BrowserProfile: Codable, Identifiable {
 
 struct ConsoleIDs: View {
     let scope: String
-    @State private var psn = ""
-    @State private var xbox = ""
+    let playStation: Bool
+    @State private var value = ""
     @State private var saved = false
+    private var storageKey:String { (playStation ? "psn.id." : "xbox.id.")+scope }
+    private var player:String { value.trimmingCharacters(in:.whitespacesAndNewlines) }
+    private var profile:URL? {
+        guard !player.isEmpty,player.count<=64,player != ".",player != ".." else {return nil}
+        let host = playStation ? "https://psnprofiles.com/" : "https://www.xbox.com/play/user/"
+        guard let encoded=player.addingPercentEncoding(withAllowedCharacters:.alphanumerics) else {return nil}
+        return URL(string:host+encoded)
+    }
     var body: some View {
         Form {
-            Section("PlayStation") {
-                TextField("PSN 在线 ID",text:$psn)
-                Link("PlayStation 账号",destination:URL(string:"https://www.playstation.com/")!)
-            }
-            Section("Xbox") {
-                TextField("Xbox 玩家代号",text:$xbox)
-                Link("Xbox 档案",destination:URL(string:"https://www.xbox.com/play/user/"+(xbox.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? ""))!)
+            Section(playStation ? "PSN 在线 ID" : "Xbox 玩家代号") {
+                TextField(playStation ? "输入在线 ID" : "输入玩家代号",text:$value)
+                Button("保存到本机") {
+                    UserDefaults.standard.set(player,forKey:storageKey)
+                    saved=true
+                }.disabled(player.count>64)
+                if saved { Text(player.isEmpty ? "已清除" : "ID 已保存在本机").foregroundStyle(.secondary) }
             }
             Section {
-                Button("保存到本机") {
-                    UserDefaults.standard.set([psn,xbox],forKey:"console.ids."+scope)
-                    saved = true
-                }.disabled(psn.count > 64 || xbox.count > 64)
-                if saved { Text("已保存 ID").foregroundStyle(.secondary) }
-            } footer: { Text("仅作本机标记。未验证身份，也不会自动读取 PS 奖杯或 Xbox 成就。清空后保存可删除。") }
-        }.navigationTitle("主机玩家 ID").textInputAutocapitalization(.never).autocorrectionDisabled()
-         .onChange(of:psn) { saved=false }.onChange(of:xbox) { saved=false }
-         .onAppear {
-            if let ids=UserDefaults.standard.stringArray(forKey:"console.ids."+scope),ids.count==2 {
-                psn=ids[0];xbox=ids[1]
+                if let profile {
+                    Link(destination:profile) {
+                        Label(playStation ? "在 PSNProfiles 查看公开奖杯" : "在 Xbox 查看玩家档案",systemImage:"arrow.up.right.square")
+                    }
+                } else {Text("填写玩家 ID 后可打开公开档案。")}
+            } footer: {
+                Text(playStation ? "仅在点开链接时将 ID 传给第三方 PSNProfiles。对方可能尚未收录该档案。未验证身份，也不会同步奖杯。" : "未验证身份，成就可见性由 Xbox 隐私设置决定。清空后保存可移除 ID。")
             }
-         }
+        }.navigationTitle(playStation ? "PlayStation" : "Xbox").textInputAutocapitalization(.never).autocorrectionDisabled()
+         .onChange(of:value) { saved=false }
+         .onAppear {value=UserDefaults.standard.string(forKey:storageKey) ?? ""}
     }
 }

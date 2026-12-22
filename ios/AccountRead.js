@@ -44,16 +44,33 @@ if(steamPage){
   if(url.origin!=='https://store.steampowered.com')continue
   const match=url.pathname.match(/^\/app\/([1-9]\d{0,9})(?:\/|$)/)
   if(!match||games.has(match[1]))continue
-  const title=(link.querySelector('img')?.alt||link.textContent||link.title||'').trim()
-  const fallback=decodeURIComponent(url.pathname.split('/')[3]||'').replaceAll('_',' ')
+  const card=link.closest?.('.gameListRow, .gameListRowItem, [data-appid]')
+  const title=(card?.querySelector('.gameListRowItemName, .game_name')?.textContent||link.querySelector('img')?.alt||link.textContent||link.title||'').trim()
+  let fallback=''
+  try {fallback=decodeURIComponent(url.pathname.split('/')[3]||'').replaceAll('_',' ')}catch{}
   const name=(!title||/^(store page|商店页面|商店|visit store page)$/i.test(title))?fallback:title
-  if(name && name.length<=300)add(name,match[1])
+  if(name && name.length<=300){
+   add(name,match[1])
+   games.get(match[1]).cover='https://cdn.cloudflare.steamstatic.com/steam/apps/'+match[1]+'/library_600x900.jpg'
+  }
  }
 }else if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
  let total=null
  const seenPages=new Set()
  for(let page=1;page<=200;page++){
-  const data=await read('/account/getFilteredProducts?mediaType=1&page='+page)
+  let data
+  try {data=await read('/account/getFilteredProducts?mediaType=1&page='+page)}
+  catch(error){
+   // Preview visible library cards only when the first library request is unavailable.
+   if(page!==1 || typeof document==='undefined'||!/^\/account(?:\/games)?\/?$/.test(path))throw error
+   for(const card of document.querySelectorAll('.product-tile[data-product-id], .product-row[data-product-id]')){
+    const id=card.getAttribute('data-product-id')
+    const title=card.querySelector('.product-tile__title, .product-row__title')?.textContent?.trim()
+    if(title && /^\d+$/.test(id)) add(title,id)
+   }
+   if(!games.size)throw error
+   break
+  }
   if(page===1 && Number(data.totalPages)===0 && data.products?.length===0)break
   const pages=Number(data.totalPages)
   if(!Array.isArray(data.products)||!Number.isInteger(pages)||pages<1||pages>200||(total!==null&&total!==pages))throw Error('format')

@@ -9,7 +9,28 @@ struct Candidate: Codable, Identifiable {
 
 struct StoreBrowser: UIViewRepresentable {
     let browser: WKWebView
-    func makeUIView(context:Context) -> WKWebView { browser }
+    @Binding var error: String
+    final class Delegate:NSObject, WKNavigationDelegate, WKUIDelegate {
+        let error:Binding<String>
+        init(_ error:Binding<String>) {self.error=error}
+        func webView(_ webView:WKWebView,createWebViewWith configuration:WKWebViewConfiguration,
+                     for action:WKNavigationAction,windowFeatures:WKWindowFeatures) -> WKWebView? {
+            if action.targetFrame == nil, action.request.url?.scheme=="https" {webView.load(action.request)}
+            return nil
+        }
+        func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError failure:Error) {
+            if (failure as NSError).code != NSURLErrorCancelled {error.wrappedValue="网页登录未加载，请检查网络后刷新。"}
+        }
+        func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
+            error.wrappedValue="网页已中断，请刷新后继续。"
+        }
+    }
+    func makeCoordinator() -> Delegate { Delegate($error) }
+    func makeUIView(context:Context) -> WKWebView {
+        browser.navigationDelegate=context.coordinator
+        browser.uiDelegate=context.coordinator
+        return browser
+    }
     func updateUIView(_ view:WKWebView,context:Context) {}
 }
 
@@ -37,9 +58,11 @@ struct LoginSheet: View {
     @State private var pageURL = ""
     @State private var loadTicket = UUID()
     @State private var showItems = false
+    @State private var browsingMore = false
 
     private var accountPage: Bool { profile.site.accepts(browser.url) }
     private func visitLibrary() {
+        error="";browsingMore=false
         if let url=URL(string:profile.site.address) { browser.load(URLRequest(url:url)) }
     }
 
@@ -56,7 +79,12 @@ struct LoginSheet: View {
             let list = try JSONDecoder().decode([Candidate].self,from:Data(string.utf8))
             guard list.count<=10000,browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else { throw SyncProblem.rejected }
             if list.isEmpty {
-                if !automatic {error = "未找到可同步的游戏。游戏库可能为空，或当前登录尚未完成。"}
+                if profile.site != .steam {
+                    didRead(0)
+                    error="平台返回空列表，请核对账号。既有游戏不会被清空。"
+                } else if !automatic {
+                    error="未找到游戏卡片。请进入全部游戏，等待加载后重试。"
+                }
                 return
             }
             didRead(list.count)
@@ -116,7 +144,7 @@ struct LoginSheet: View {
             VStack {
                 if items.isEmpty {
                     Text(address).font(.caption).foregroundStyle(.secondary)
-                    StoreBrowser(browser:browser)
+                    StoreBrowser(browser:browser,error:$error)
                     Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
                     if profile.site != .nintendo {
                         HStack {
@@ -130,9 +158,10 @@ struct LoginSheet: View {
                         Section {
                             LabeledContent("账号",value:alias)
                             if profile.site == .steam { Text("仅导入页面已显示的条目。若数量偏少，返回网页向下滚动后再次读取。").font(.caption)
-                                Button("继续浏览网页") { items=[]; selected=[] } }
+                                Button("继续浏览网页") { browsingMore=true;items=[]; selected=[] } }
                             LabeledContent("已读取",value:"\(items.count) 项")
-                            Text("确认本次登录的账号正确，即可同步。").font(.caption).foregroundStyle(.secondary)
+                            if profile.site == .gog { Text("网页读取可能只涵盖已载入的游戏，请核对数量后再保存。").font(.caption) }
+                            Text("请核对账号与游戏，点下方「加入游戏库」才会保存。").font(.caption).foregroundStyle(.secondary)
                             if store=="Epic" {Text("购买记录可能含 DLC 及其他商品；请确认选中的是游戏。").font(.caption).foregroundStyle(.secondary)}
                             DisclosureGroup("核对游戏（已选择 \(selected.count) 项）",isExpanded:$showItems) {
                                 Button(selected.isEmpty ? "全选":"取消全选") {
@@ -153,8 +182,15 @@ struct LoginSheet: View {
                 if busy { ProgressView() }
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
             }
-            .navigationTitle(store+" 登录").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("关闭") { loadTicket=UUID();dismiss() }.disabled(sending) }
+            .navigationTitle(profile.alias+" · "+store).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("关闭") { loadTicket=UUID();dismiss() }.disabled(sending) }
+                ToolbarItem(placement:.primaryAction) {
+                    if items.isEmpty {
+                        Button { visitLibrary() } label: { Label("刷新账号页",systemImage:"arrow.clockwise") }.disabled(busy)
+                    }
+                }
+            }
             .onReceive(browser.publisher(for:\.url)) {
                 address=$0?.host ?? ""
                 let next=$0?.absoluteString ?? ""
@@ -167,14 +203,14 @@ struct LoginSheet: View {
             }
             .task(id:pageURL) {
                 // A SPA can arrive at the account page before its session is ready.
-                guard accountPage,profile.site != .steam else {return}
+                guard accountPage,!browsingMore else {return}
                 let ticket=loadTicket
                 for _ in 0..<2 {
                     do {try await Task.sleep(for:.seconds(2))} catch {return}
-                    guard !Task.isCancelled,loadTicket==ticket,accountPage,items.isEmpty else {return}
+                    guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty else {return}
                     if !busy {await read(automatic:true)}
                 }
-                if loadTicket==ticket,items.isEmpty,!busy,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
+                if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
             }
             .onAppear {
                 alias = profile.alias
@@ -233,7 +269,7 @@ struct Accounts: View {
                             Text(item.site.rawValue+" · "+item.alias).foregroundStyle(.primary)
                             if let date=item.lastRead, let count=item.count {
                                 Text("上次读取 \(count) 项 · "+date.formatted()).font(.caption).foregroundStyle(.secondary)
-                            } else { Text("继续网页登录 · 未确认游戏库").font(.caption).foregroundStyle(.secondary) }
+                            } else { Text(item.site == .nintendo ? "继续访问 Nintendo 账号" : "继续网页登录 · 未确认游戏库").font(.caption).foregroundStyle(.secondary) }
                         }
                     }.swipeActions { Button("移除",role:.destructive) { forgetting=item } }
                 }
@@ -269,7 +305,7 @@ struct Accounts: View {
             HStack {
                 Text(item.platform).font(.headline)
                 Spacer()
-                if item.source == "web-login" || item.source == "local" {
+                if (item.source == "web-login" || item.source == "local") && (item.platform != "Steam" || base == nil) {
                     Button("更新") { if let site=LibrarySite(rawValue:item.platform) { open(site,alias:item.account) } }
                         .font(.subheadline).buttonStyle(.borderless)
                 }
@@ -460,8 +496,8 @@ struct Accounts: View {
                         }
                     }.disabled(importError || (site == .steam && !attempt.isEmpty))
                 }
-                NavigationLink { ConsoleIDs(scope:scope) } label: { Label("PlayStation · PSN ID",systemImage:"playstation.logo") }
-                NavigationLink { ConsoleIDs(scope:scope) } label: { Label("Xbox · 玩家代号",systemImage:"xbox.logo") }
+                NavigationLink { ConsoleIDs(scope:scope,playStation:true) } label: { Label("PlayStation · PSN ID",systemImage:"playstation.logo") }
+                NavigationLink { ConsoleIDs(scope:scope,playStation:false) } label: { Label("Xbox · 玩家代号",systemImage:"xbox.logo") }
             }
             if !message.isEmpty { Text(message) }
             if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
