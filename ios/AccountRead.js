@@ -52,8 +52,19 @@ async function read(path){
  }finally{clearTimeout(timer)}
 }
 function minutes(text){
- const match=(text||'').replaceAll(',','').match(/([0-9]+(?:[.][0-9]+)?)\s*(?:小时|時間|hours?|hrs?)(?![a-z])/i)
- if(match && +match[1]<1000000)return Math.round(+match[1]*60)
+ const value=(text||'').normalize('NFKC').trim()
+ if(/[<>≤≥]|不足|少于|less than/i.test(value))return
+ // A decimal comma is not a thousands separator. Leave ambiguous text unset.
+ const hours=value.match(/(?:^|[^\d.,-])(\d[\d.,]*)\s*(?:小时|時間|hours?|hrs?)(?![a-z])/i)
+ const mins=value.match(/(?:^|[^\d.,-])(\d{1,8})\s*(?:分钟|分鐘|分|minutes?|mins?)(?![a-z])/i)
+ if(!hours)return mins && +mins[1]<=100000000 ? +mins[1] : undefined
+ let n=hours[1]
+ if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(n))n=n.replaceAll(',','')
+ else if(/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(n))n=n.replaceAll('.','').replace(',','.')
+ else if(/^\d+,\d{1,2}$/.test(n))n=n.replace(',','.')
+ if(!/^\d+(\.\d+)?$/.test(n)||+n>=1000000)return
+ const extra=mins && mins.index>hours.index && +mins[1]<60 && Number.isInteger(+n) ? +mins[1] : 0
+ return Math.round(+n*60)+extra
 }
 if(consolePage){
  // Only visible game rows. Never collect order numbers, email or payment details.
@@ -76,23 +87,33 @@ if(consolePage){
  }
 }else if(steamPage){
  // Read only game cards rendered on the library page. No cookies or login fields.
+ const cards=new Map()
  for(const link of document.querySelectorAll('a[href]')){
   let url
   try { url=new URL(link.href) } catch { continue }
   if(url.origin!=='https://store.steampowered.com')continue
   const match=url.pathname.match(/^\/app\/([1-9]\d{0,9})(?:\/|$)/)
-  if(!match||games.has(match[1]))continue
+  if(!match)continue
   const card=link.closest?.('.gameListRow, .gameListRowItem, [data-appid]')
+  const owner=card?.getAttribute?.('data-appid')
+  if(owner && owner!==match[1])continue
   const title=(card?.querySelector('.gameListRowItemName, .game_name')?.textContent||link.querySelector('img')?.alt||link.textContent||link.title||'').trim()
   let fallback=''
   try {fallback=decodeURIComponent(url.pathname.split('/')[3]||'').replaceAll('_',' ')}catch{}
   const name=(!title||/^(store page|商店页面|商店|visit store page)$/i.test(title))?fallback:title
   if(name && name.length<=300){
-   add(name,match[1])
    const time=card?.querySelector('.hours_played, .gameListRowItemHours, [data-testid="playtime"]')?.textContent
-   games.get(match[1]).minutes=minutes(time)
-   games.get(match[1]).cover='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/'+match[1]+'/library_600x900.jpg'
+   const duration=minutes(time)
+   const prior=cards.get(match[1])
+   const quality=(card?4:0)+(duration!=null?2:0)+(name===fallback?0:1)
+   if(!prior||prior.quality<quality)cards.set(match[1],{name,duration,quality})
+   if(cards.size>10000)throw Error('limit')
   }
+ }
+ for(const [id,card] of cards){
+  add(card.name,id)
+  games.get(id).minutes=card.duration
+  games.get(id).cover='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/'+id+'/library_600x900.jpg'
  }
 }else if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
  let total=null
@@ -116,11 +137,14 @@ if(consolePage){
   const pages=Number(data.totalPages)
   if(!Array.isArray(data.products)||!Number.isInteger(pages)||pages<1||pages>200||(total!==null&&total!==pages))throw Error('format')
   total=pages
-  if(page<total&&!data.products.length)throw Error('incomplete page')
+  if(total>1&&!data.products.length)throw Error('incomplete page')
   const signature=JSON.stringify(data.products.map(g=>String(g.id)).sort())
   if(seenPages.has(signature))throw Error('repeated page')
   seenPages.add(signature)
-  for(const game of data.products)add(game.title,game.id,game.image)
+  for(const game of data.products){
+   if(games.has(String(game.id)))throw Error('overlapping pages')
+   add(game.title,game.id,game.image)
+  }
   if(page>=total)break
   if(page===200)throw Error('limit')
  }
@@ -144,7 +168,11 @@ if(consolePage){
    }
   }
   token=data.nextPageToken
-  if(token==null||token==='')break
+  if(page>0&&!data.orders.length)throw Error('pagination')
+  if(token==null||token===''){
+   if(data.hasMore===true)throw Error('pagination')
+   break
+  }
   if(typeof token!=='string'||token.length>4096||!data.orders.length)throw Error('pagination')
   if(seen.has(token)||page===199)throw Error('pagination')
   seen.add(token)

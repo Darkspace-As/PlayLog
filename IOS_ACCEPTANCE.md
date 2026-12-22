@@ -1,5 +1,11 @@
 # iOS 0.4 · 构建 5 验收
 
+## 构建 7 增量核对
+
+1. 只加载部分 Steam 游戏，取消其中一项，继续浏览并读取。核对本次、历史、已选三组数字。自动刷新不得用旧预览回写没出现的游戏。
+2. 用非正式档案的两份备份，先在同步目录外另存，再用有效但变更过的同设备文件替换测试副本。检查 iPhone 暂停写入，目录文件不变。撤销和重新选择专用目录后再试。
+3. 预览后更改本机输入、取消、重复确认，检查只接受本次有效预览。分别核对两台手机的原始数据。下方为构建 5 及更早的历史核对表。
+
 > **2026-12-22 · 移动构建 5**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504373402) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504964502) · [安装](MOBILE.md) · [同步与备份](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iOS 未签名，Android 临时签名。升级前请先导出并核对备份。
 
 ## 构建 5 的实机核对

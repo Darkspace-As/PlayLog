@@ -75,7 +75,7 @@ struct AccountPanel:View {
             let result=try await expected.publicSteamPreview(owner:owner)
             guard !Task.isCancelled,lookup==owner,profile.externalID==nil,profile.library.isEmpty else {return}
             var copy=profile
-            try copy.receive(result.library,owner:owner,name:result.remoteName)
+            try copy.receive(result.rows,owner:owner,name:result.profile.remoteName)
             if accept(copy) {message="已保存 \(copy.library.count) 款公开游戏，请核对后加入游戏库。"}
         }catch {
             guard !Task.isCancelled,lookup==owner else {return}

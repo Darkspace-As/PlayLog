@@ -56,6 +56,8 @@ struct LoginSheet: View {
     @State private var loadTicket = UUID()
     @State private var showItems = false
     @State private var browsingMore = false
+    @State private var observed = Set<String>()
+    @State private var showRetained = false
 
     private var accountPage: Bool { profile.site.accepts(browser.url) }
     private func visitLibrary() {
@@ -69,15 +71,23 @@ struct LoginSheet: View {
         readPage=0;readCount=0;busy = true
         defer { busy = false }
         do {
-            var updated=try await profile.preview(in:browser)
+            let reading=try await profile.preview(in:browser)
+            var updated=reading.profile
             guard browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else {return}
-            if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
-                let changes=updated.additions(existing:try LocalJournal.read(),onlyKnown:true)
-                if !changes.isEmpty {_ = try LocalJournal.save(changes);updated.lastImport=Date()}
-            }
-            guard save(updated) else {self.error="无法保存账号预览，请重试。";return}
+            guard save(updated) else {self.error="无法保存账号预览，请重新进入账号页。";return}
             profile=updated;items=updated.library;selected=updated.checked
+            observed=Set(reading.rows.map(\.id));showRetained=false
             error=""
+            if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
+                do {
+                    let changes=reading.updates(existing:try LocalJournal.read())
+                    if !changes.isEmpty {
+                        _ = try LocalJournal.save(changes)
+                        updated.lastImport=Date()
+                        if save(updated) {profile=updated} else {self.error="游戏已更新，未能保存入库时间。"}
+                    }
+                } catch {self.error="已保存预览，游戏库暂时无法更新。"}
+            }
         } catch {
             guard !Task.isCancelled,loadTicket==ticket else {return}
             let message:String
@@ -89,6 +99,42 @@ struct LoginSheet: View {
             profile.lastAttempt=Date();profile.issue=message
             if !save(profile) {self.error="账号状态写入失败。"}
             else if !automatic || profile.site.console || error is LedgerError {self.error=message}
+        }
+    }
+
+    private func continueReading() {
+        var copy=profile
+        copy.selectedIDs=selected
+        guard save(copy) else {error="暂时无法保存勾选，请重试。";return}
+        profile=copy;browsingMore=true;items=[];selected=[];observed=[]
+    }
+
+    private var selectionList:some View {
+        let visible=items.filter {observed.contains($0.id) != showRetained}
+        let ids=Set(visible.map(\.id))
+        let all=ids.isSubset(of:selected)
+        return DisclosureGroup("核对游戏 · 已选 \(selected.count) 项",isExpanded:$showItems) {
+            if items.count>observed.count {
+                Picker("查看范围",selection:$showRetained) {
+                    Text("本次 \(observed.count)").tag(false)
+                    Text("历史保留 \(items.count-observed.count)").tag(true)
+                }.pickerStyle(.segmented)
+            }
+            Button(all ? "取消选择当前页":"选择当前页") {
+                if all {selected.subtract(ids)} else {selected.formUnion(ids)}
+            }
+            ForEach(visible) { game in
+                Button {
+                    if !selected.insert(game.id).inserted {selected.remove(game.id)}
+                } label:{
+                    HStack {
+                        game.artwork(profile.site).frame(width:90,height:46).clipShape(.rect(cornerRadius:7))
+                        Text(game.title).lineLimit(2)
+                        Spacer()
+                        Image(systemName:selected.contains(game.id) ? "checkmark.circle.fill":"circle")
+                    }
+                }.accessibilityValue(selected.contains(game.id) ? "已选择":"未选择")
+            }
         }
     }
 
@@ -141,30 +187,18 @@ struct LoginSheet: View {
                     List {
                         Section {
                             LabeledContent("账号",value:alias)
-                            if profile.site == .steam { Text("仅导入页面已显示的条目。若数量偏少，返回网页向下滚动后再次读取。").font(.caption)
-                                Button("继续浏览网页") { browsingMore=true;items=[]; selected=[] } }
-                            LabeledContent("本次读取",value:"\(profile.count ?? 0) 项")
-                            Text("历史预览合计 \(items.count) 项，部分页面可能只显示已加载的数据。").font(.caption)
-                            if profile.site == .gog { Text("网页读取可能只涵盖已载入的游戏，请核对数量后再保存。").font(.caption) }
+                            LabeledContent("本次读取",value:"\(observed.count) 项")
+                            if items.count>observed.count {
+                                LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
+                                Text("已选数量包含历史勾选，可在下方分开核对。").font(.caption)
+                            }
+                            if profile.site != .epic {
+                                Text("数量偏少时，可返回网页加载更多游戏后再次读取。").font(.caption)
+                                Button("继续浏览网页",action:continueReading)
+                            }
                             Text("请核对账号与游戏，点下方「加入游戏库」才会保存。").font(.caption).foregroundStyle(.secondary)
                             if store=="Epic" {Text("购买记录可能含 DLC 及其他商品；请确认选中的是游戏。").font(.caption).foregroundStyle(.secondary)}
-                            DisclosureGroup("核对游戏（已选择 \(selected.count) 项）",isExpanded:$showItems) {
-                                Button(selected.isEmpty ? "全选":"取消全选") {
-                                    selected=selected.isEmpty ? Set(items.map(\.id)):Set<String>()
-                                }
-                                ForEach(items) {game in
-                                    Button {
-                                        if !selected.insert(game.id).inserted {selected.remove(game.id)}
-                                    } label:{
-                                        HStack {
-                                            game.artwork(profile.site).frame(width:90,height:46).clipShape(.rect(cornerRadius:7))
-                                            Text(game.title).lineLimit(2)
-                                            Spacer()
-                                            Image(systemName:selected.contains(game.id) ? "checkmark.circle.fill":"circle")
-                                        }
-                                    }
-                                }
-                            }
+                            selectionList
                         }
                     }.onAppear {if store=="Epic" {showItems=true}}
                     Button("加入游戏库 · "+String(selected.count)) { Task { await send() } }
@@ -215,7 +249,7 @@ struct LoginSheet: View {
                 if pageURL != next {pageURL=next;loadTicket=UUID()}
             }
             .onReceive(browser.publisher(for:\.isLoading,options:[.new])) { loading in
-                if !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
+                if !browsingMore && !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
                     Task { await read(automatic:true) }
                 }
             }
@@ -292,12 +326,19 @@ struct Accounts: View {
         if let alias,let saved=browsers.first(where:{$0.site==site && $0.alias==alias}) {
             route=saved;return
         }
-        let used=Set(imported.filter{$0.platform==site.rawValue}.map(\.account)+browsers.filter{$0.site==site}.map(\.alias))
+        var used=Set(imported.filter{$0.platform==site.rawValue}.map(\.account)+browsers.filter{$0.site==site}.map(\.alias))
+        var local=[Session]()
+        if base==nil {
+            do {local=try LocalJournal.read()}
+            catch {message="本机游戏库暂不可读，请解锁后重试。";return}
+            // Removing a login intentionally leaves its history in the journal.
+            used.formUnion(local.filter{$0.platform==site.rawValue}.compactMap(\.account))
+        }
         var index=1
         while used.contains(site.rawValue+String(index)) {index+=1}
         var profile=BrowserProfile(site:site,alias:alias ?? site.rawValue+String(index),id:UUID())
-        if base==nil,let rows=try? LocalJournal.read() {
-            let matches=rows.filter{$0.kind=="library" && $0.platform==site.rawValue && $0.account==profile.alias}
+        if base==nil,alias != nil {
+            let matches=local.filter{$0.kind=="library" && $0.platform==site.rawValue && $0.account==profile.alias}
             profile.games=matches.compactMap { row in
                 guard let appId=row.appId else {return nil}
                 let entry=Candidate(title:row.title,appId:appId,cover:row.cover ?? "",minutes:row.minutes)
@@ -342,11 +383,12 @@ struct Accounts: View {
             progress="正在更新 "+initial.alias+" · \(index+1)/\(due.count)"
             var updated=initial
             do {
-                updated=try await initial.publicSteamPreview(owner:owner)
+                let reading=try await initial.publicSteamPreview(owner:owner)
+                updated=reading.profile
                 guard current() else {return}
                 readProfiles()
                 guard revision==started,revision != nil else {progress="账号已变更，请重新刷新。";return}
-                let changes=updated.additions(existing:try LocalJournal.read(),onlyKnown:true)
+                let changes=reading.updates(existing:try LocalJournal.read())
                 if !changes.isEmpty {_=try LocalJournal.save(changes);updated.lastImport=Date()}
             } catch {
                 guard current() else {return}

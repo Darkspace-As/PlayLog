@@ -160,7 +160,7 @@ final class MobileControls {
             else if(enabled&&i==1)inbox();
             else if(enabled&&i==3){
                 Uri prior=tree();
-                prefs.edit().remove("tree").remove("status").apply();peers=new String[0];
+                prefs.edit().remove("tree").remove("status").apply();peers=new String[0];status="等待首次检查";
                 try{app.getContentResolver().releasePersistableUriPermission(prior,FolderStore.FLAGS);}
                 catch(SecurityException ignored){}
                 notice("已停止。目录中的原文件仍保留。");
@@ -212,12 +212,20 @@ final class MobileControls {
                     JSONObject args=new JSONObject().put("text",text);
                     app.runOnUiThread(()->{
                         busy=false;
-                        if(!active)return;
+                        if(!active||!uri.equals(tree()))return;
                         available("preview",args,value->{
                             String summary=value.optString("summary");
-                            dialog("核对合并内容").setMessage(summary+"\n仅新增，已有项目保留本机版本。").setNegativeButton("取消",null)
+                            String ticket=value.optString("ticket");
+                            if(ticket.isEmpty())return;
+                            String source=value.optString("device").substring(0,8);
+                            dialog("核对设备 "+source).setMessage(summary+"\n仅新增，已有项目保留本机版本。")
+                                .setOnCancelListener(x->call("cancel",new JSONObject(),ignored->{}))
+                                .setNegativeButton("取消",(x,y)->call("cancel",new JSONObject(),ignored->{}))
                                 .setPositiveButton("合并",(x,y)->{
-                                    try{available("receive",args.put("summary",summary),ok->notice("已合并到本机"));}
+                                    if(!uri.equals(tree())){notice("文件夹已更改，请重新预览");return;}
+                                    try{call("receive",new JSONObject().put("ticket",ticket),ok->{
+                                        if(active)notice(ok==null?"未合并，请重新预览并检查可用空间":"已合并到本机");
+                                    });}
                                     catch(JSONException ignored){}
                                 }).show();
                         });

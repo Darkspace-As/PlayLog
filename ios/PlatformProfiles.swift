@@ -31,7 +31,7 @@ extension LibrarySite {
         }
     }
     func accepts(_ url: URL?) -> Bool {
-        guard let url, url.scheme=="https", let host=url.host,url.port==nil || url.port==443 else {return false}
+        guard let url, url.scheme=="https", let host=url.host,url.user==nil,url.password==nil,url.port==nil || url.port==443 else {return false}
         let path=url.path.replacingOccurrences(of:"^/[a-z]{2}(-[A-Za-z]{2})?/",with:"/",options:.regularExpression)
         switch self {
         case .steam:
@@ -61,7 +61,7 @@ extension BrowserProfile {
         return WKWebView(frame:.zero,configuration:config)
     }
 
-    @MainActor func preview(in browser:WKWebView) async throws -> BrowserProfile {
+    @MainActor func preview(in browser:WKWebView) async throws -> AccountReading {
         guard let url=browser.url,site.accepts(url),
               let file=Bundle.main.url(forResource:"AccountRead",withExtension:"js") else {throw LedgerError.invalid}
         let js=try String(contentsOf:file,encoding:.utf8)
@@ -79,9 +79,7 @@ extension BrowserProfile {
         }
         guard !rows.isEmpty else {throw ProfileReadIssue.empty}
         let owner = site == .steam ? url.pathComponents.dropFirst().prefix(2).joined(separator:"/") : nil
-        var updated=self
-        try updated.receive(rows,owner:owner,name:name)
-        return updated
+        return try AccountReading(self,rows:rows,owner:owner,name:name)
     }
 }
 enum ProfileReadIssue:Error {case empty}
@@ -101,7 +99,7 @@ struct AccountBadge:View {
 
 extension BrowserProfile {
     // Opt-in refresh uses the public page only, separate from the player's login.
-    @MainActor func publicSteamPreview(owner:String) async throws -> Self {
+    @MainActor func publicSteamPreview(owner:String) async throws -> AccountReading {
         guard site == .steam, owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil,
               let url=URL(string:"https://steamcommunity.com/"+owner+"/games/?tab=all") else {throw LedgerError.invalid}
         let configuration=WKWebViewConfiguration()

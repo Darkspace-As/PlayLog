@@ -76,14 +76,14 @@ struct BrowserProfile: Codable, Identifiable {
         guard merged.count<=10000 else {throw LedgerError.invalid}
         games=merged;selectedIDs=checkedIDs;lastAttempt=now;lastRead=now;count=rows.count;issue=nil
     }
-    func additions(existing:[Session],onlyKnown:Bool=false) -> [Session] {
+    func additions(existing:[Session],onlyKnown:Bool=false,observed:[Candidate]?=nil) -> [Session] {
         var previous=[String:Session]()
         for row in existing where row.kind=="library" && row.platform==site.rawValue && row.account==alias {
             if let app=row.appId {previous[app]=row}
         }
         let selection=checked
         var changes=[Session]()
-        for game in library where selection.contains(game.id) {
+        for game in (observed ?? library) where selection.contains(game.id) {
             if var row=previous[game.id] {
                 let old=row
                 row.title=game.title
@@ -98,6 +98,22 @@ struct BrowserProfile: Codable, Identifiable {
             }
         }
         return changes
+    }
+}
+
+// Keep the rows actually observed in this request separate from the durable
+// library. Missing games and missing fields must not roll back a newer import.
+struct AccountReading {
+    let profile:BrowserProfile
+    let rows:[Candidate]
+    init(_ previous:BrowserProfile,rows:[Candidate],owner:String?,name:String?) throws {
+        var copy=previous
+        try copy.receive(rows,owner:owner,name:name)
+        self.profile=copy
+        self.rows=rows
+    }
+    func updates(existing:[Session])->[Session] {
+        profile.additions(existing:existing,onlyKnown:true,observed:rows)
     }
 }
 

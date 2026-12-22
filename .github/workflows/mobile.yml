@@ -1,8 +1,8 @@
 name: PlayLog mobile preview
 on:
   push:
-    branches: [main]
-    paths: ['.github/workflows/mobile.yml', 'android/**', 'ios/**', 'web/**']
+    branches: [main, 'release/0.4.0-rc.2']
+    paths: ['.github/workflows/mobile.yml', 'android/**', 'ios/**', 'web/**', 'RELEASE_NOTES.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,6 +43,8 @@ jobs:
           cp -R "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/PlayLog.app" Payload/
           app=Payload/PlayLog.app
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 7
+          test -s "$app/AccountRead.js"
           xcrun lipo "$app/PlayLog" -verify_arch arm64
           zip -qry PlayLog-iOS-unsigned.ipa Payload
           unzip -tq PlayLog-iOS-unsigned.ipa
@@ -91,10 +93,17 @@ jobs:
           test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
           for field in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$field" 0; done
           python3 android/emulator_test.py PlayLog-Android-preview.apk
+  verify:
+    if: github.ref == 'refs/heads/release/0.4.0-rc.2'
+    uses: ./.github/workflows/release.yml
+  browser:
+    if: github.ref == 'refs/heads/release/0.4.0-rc.2'
+    uses: ./.github/workflows/browser.yml
   publish:
-    needs: [android, iphone]
-    if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Publish PlayLog mobile.1')
+    needs: [android, iphone, android-smoke, verify, browser]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/0.4.0-rc.2' && startsWith(github.event.head_commit.message, 'Publish PlayLog v0.4.0-rc.2 ')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -104,12 +113,27 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: '{iphone,android,portable}'
           merge-multiple: true
-      - env:
+      - name: Verify the five release files
+        run: |
+          set -euo pipefail
+          cd dist
+          unzip -tq PlayLog-Android-preview.apk
+          unzip -tq PlayLog-iOS-unsigned.ipa
+          sha256sum --check SHA256SUMS
+          sha256sum PlayLog-Android-preview.apk PlayLog-iOS-unsigned.ipa >> SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 5
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish tested candidate
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd dist
-          sha256sum PlayLog-Android-preview.apk PlayLog-iOS-unsigned.ipa > SHA256SUMS
-          gh release create v0.4.0-mobile.1 PlayLog-Android-preview.apk PlayLog-iOS-unsigned.ipa SHA256SUMS \
-            --target "$GITHUB_SHA" --title 'PlayLog 游迹 · Android 测试 APK / iOS 未签名 IPA' \
-            --notes-file ../MOBILE.md --prerelease --latest=false
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release create v0.4.0-rc.2 dist/PlayLog-Android-preview.apk dist/PlayLog-iOS-unsigned.ipa \
+            dist/PlayLog-0.4.0-rc.2-desktop.zip dist/PlayLog-0.4.0-rc.2-portable.zip \
+            dist/PlayLog-0.4.0-rc.2-web.pyz dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title 'PlayLog 游迹 · v0.4.0-rc.2 · 构建 7' \
+            --notes-file RELEASE_NOTES.md --prerelease --latest=false

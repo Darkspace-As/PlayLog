@@ -6,19 +6,17 @@
   <p><a href="#start">快速开始</a> · <a href="#home">定制首页</a> · <a href="#lab">安装小程序</a> · <a href="miniapps/README.md">开发手册</a> · <a href="RELEASE_NOTES.md">版本说明</a></p>
 </div>
 
-## 手机测试版 · 构建 5
+## 游迹 0.4 · 构建 7 · [预发布 v0.4.0-rc.2](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)
 
-| 平台 | 下载 | 本轮重点 |
+| 平台 | 文件 | 使用前 |
 |---|---|---|
-| iPhone · iOS 17+ | [未签名 IPA 归档](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504373402) | Steam 多账号、公开资料链接、刷新进度、冲突历史 |
-| Android · 9+ | [测试 APK 归档](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504964502) | 原生快速记录、最近五局、文件夹前台同步 |
+| iPhone · iOS 17+ | [未签名 IPA](https://github.com/Darkspace-As/PlayLog/releases/download/v0.4.0-rc.2/PlayLog-iOS-unsigned.ipa) | 需要自行签名，升级保持原签名身份与应用标识 |
+| Android · 9+ | [测试 APK](https://github.com/Darkspace-As/PlayLog/releases/download/v0.4.0-rc.2/PlayLog-Android-preview.apk) | 使用临时签名，先导出核对备份，无法覆盖时保留旧应用 |
+| Web、桌面、自托管 | [全部下载与校验值](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2) | 需要 Python 3.12，先备份数据库与待传记录 |
 
-**先导出并核对备份，再考虑升级。** IPA 需要签名才能安装。APK 每次构建使用临时签名，无法覆盖时请保留旧应用。登录有仓库权限的 GitHub 账号下载归档，解压后使用。
+账号核对页将本次读取与历史保留分开。Steam 自动更新只处理本次实际读取的已选、已入库项目。Android 在确认时使用刚才预览的合并结果。iPhone 检查目录文件改动，遇到外部改写先停止替换。真实账号和双机网盘验收仍在进行。
 
-[安装说明](MOBILE.md) · [账号使用](IOS_ACCOUNTS.md) · [跨设备同步与验证](MOBILE_SYNC.md) · [实机验收](IOS_ACCEPTANCE.md) · [历史移动版](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1)
-
-> **电脑与服务器 · v0.4.0-rc.1**　[下载预发布包](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) · [核对验收范围](M7_ACCEPTANCE.md)  
-> Web 和桌面包使用 Python 3.12。iOS 提供 SwiftUI 源码，尚无签名安装包。iOS 请使用 main 分支，标签源码缺少后续修复。[模拟器 Release 编译已通过](https://github.com/Darkspace-As/PlayLog/actions/runs/50944312162)。
+[安装说明](MOBILE.md) · [账号使用](IOS_ACCOUNTS.md) · [跨设备同步](MOBILE_SYNC.md) · [实机验收](IOS_ACCEPTANCE.md) · [版本说明](RELEASE_NOTES.md)
 
 <table>
 <tr><td width="33%" align="center"><img src="Accounts.svg" width="210" alt="游迹游戏账号选择界面设计稿"><br><sub>账号页设计稿</sub></td>
@@ -37,9 +35,9 @@
 
 | 想做什么 | 选择哪个包 | 需要什么 |
 |---|---|---|
-| 用浏览器记录 | PlayLog-0.4.0-rc.1-web.pyz | Python 3.12 |
-| 让电脑自动计时 | PlayLog-0.4.0-rc.1-desktop.zip | Python 3.12、Tk、psutil |
-| 自托管、备份和迁移 | PlayLog-0.4.0-rc.1-portable.zip | Python 3.12 或 Docker Compose |
+| 用浏览器记录 | PlayLog-0.4.0-rc.2-web.pyz | Python 3.12 |
+| 让电脑自动计时 | PlayLog-0.4.0-rc.2-desktop.zip | Python 3.12、Tk、psutil |
+| 自托管、备份和迁移 | PlayLog-0.4.0-rc.2-portable.zip | Python 3.12 或 Docker Compose |
 | 开发 iPhone 客户端 | [ios/](ios/) | macOS、Xcode、XcodeGen，目标 iOS 17+ |
 
 ### 启动 Web
@@ -61,7 +59,7 @@ export PLAYLOG_KEY
 python3 server.py
 ~~~
 
-使用单文件包时，把命令中的 server.py 换成 PlayLog-0.4.0-rc.1-web.pyz。每次在同一可写目录运行，以便打开原来的数据库。
+使用单文件包时，把命令中的 server.py 换成 PlayLog-0.4.0-rc.2-web.pyz。每次在同一可写目录运行，以便打开原来的数据库。
 
 1. 打开 [本机游迹](http://127.0.0.1:8787)，点「今天 → ＋记录」，保存第一场游玩。
 2. 需要跨设备同步时，在「我的 → 连接与同步」确认服务器和密钥。本机档案与服务器档案分别保留。

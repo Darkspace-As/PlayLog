@@ -7,10 +7,11 @@ const MobileTransfer = (() => {
  function requireValid(ok){if(!ok)throw Error('无法识别的跨设备文件，原数据已保留')}
  function unique(list){return new Set(list).size===list.length}
  function row(raw){
+  requireValid(raw.deleted==null||raw.deleted===false)
   const r=select(raw,'id title platform device start end rev note account achievement cover status kind appId minutes')
   requireValid(typeof r.id==='string' && /^[0-9a-z-]{1,80}$/i.test(r.id) && bounded(r.title,2000,true)&&bounded(r.platform,2000,true)&&bounded(r.device,2000,true))
   requireValid([r.start,r.end,r.rev].every(Number.isSafeInteger) && r.start>=0 && r.end<253402300800 && r.rev>=0)
-  requireValid((!r.kind && r.end>r.start)||(r.kind==='library'&&r.end>=r.start))
+  requireValid((r.kind==null && r.end>r.start)||(r.kind==='library'&&r.end>=r.start))
   for(const field of ['note','account','achievement','cover','status','appId'])requireValid(r[field]==null||bounded(r[field],2000))
   requireValid(!r.cover||r.cover.startsWith('https://'))
   requireValid(r.minutes==null||Number.isSafeInteger(r.minutes)&&r.minutes>=0&&r.minutes<=100000000)
@@ -22,7 +23,8 @@ const MobileTransfer = (() => {
   requireValid(typeof a.uid==='string' && /^[a-f0-9]{64}$/.test(a.uid)&&['Steam','Epic','GOG','PSN','Xbox','Switch'].includes(a.site)&&bounded(a.alias,128,true))
   for(const k of ['nickname','remoteName','externalID'])requireValid(a[k]==null||bounded(a[k],200))
   for(const k of ['lastRead','lastImport'])requireValid(a[k]==null||Number.isFinite(a[k])&&Math.abs(a[k])<253402300800)
-  requireValid(a.portrait==null||bounded(a.portrait,666668)&&/^[a-zA-Z0-9+/]*={0,2}$/.test(a.portrait))
+  requireValid(a.portrait==null||bounded(a.portrait,666668)&&a.portrait.length%4===0&&/^[a-zA-Z0-9+/]*={0,2}$/.test(a.portrait)&&
+   a.portrait.length/4*3-(a.portrait.endsWith('==')?2:a.portrait.endsWith('=')?1:0)<=500000)
   requireValid(Array.isArray(raw.games)&&raw.games.length<=10000&&Array.isArray(raw.selected))
   a.games=raw.games.map(game=>{
    const g=select(game,'title appId cover minutes earned total')
@@ -56,14 +58,18 @@ const MobileTransfer = (() => {
   }
   for(const r of p.rows){
    if(blocked.has(JSON.stringify([r.platform,r.account])))continue
-   if(Object.hasOwn(data,r.id)){if(JSON.stringify(row(data[r.id]))!==JSON.stringify(r))conflicts++;continue}
+   if(Object.hasOwn(data,r.id)){
+    const local=data[r.id]
+    if(local.deleted||JSON.stringify({...row(local),rev:r.rev})!==JSON.stringify(r))conflicts++
+    continue
+   }
    data[r.id]=r;added++
   }
   const profiles=[...(current.personalProfiles||[])],old=current.personalShelves||{items:[],revision:0},shelves=[...old.items]
   const keys=new Set(profiles.map(x=>personalKey(x.identity)))
   for(const v of p.personal.profiles)if(!keys.has(personalKey(v.identity)))profiles.push({...v,revision:crypto.randomUUID().replaceAll('-','')})
   for(const v of p.personal.shelves)if(!shelves.some(s=>s.id===v.id||normalizedGameValue(s.name)===normalizedGameValue(v.name)))shelves.push(v)
-  requireValid(accounts.length<=200&&profiles.length<=10000&&shelves.length<=50)
+  requireValid(accounts.length<=200&&Object.keys(data).length<=100000&&profiles.length<=10000&&shelves.length<=50)
   const next={...current,data,mobileAccounts:accounts,personalProfiles:profiles,personalShelves:{items:shelves,revision:old.revision+Number(shelves.length!==old.items.length)}}
   return {next,summary:'新增账号 '+(accounts.length-(current.mobileAccounts||[]).length)+' · 游戏与场次 '+added+' · 个人档案 '+(profiles.length-(current.personalProfiles||[]).length)+' · 列表 '+(shelves.length-old.items.length)+' · 账号或记录冲突 '+conflicts}
  }
@@ -81,9 +87,14 @@ const MobileTransfer = (() => {
    accounts.map(a=>'<details class="prefBlock"><summary>'+esc(a.nickname||a.remoteName||a.alias)+' · '+esc(a.site)+' · '+a.games.length+' 款</summary>'+
     a.games.map(g=>'<div class="row"><strong>'+esc(g.title)+'</strong><small>'+(g.minutes!=null?g.minutes+' 分钟 ':'')+(g.earned!=null?g.earned+'/'+(g.total??'—')+' 已解锁':'')+'</small></div>').join('')+'</details>').join('')
  }
- // Called only by the locally packaged Android shell. Keep all writes in the archive writer.
+ // A confirmation consumes the exact merge that was previewed. Replaying
+ // counts cannot authorize a different file or an edit over a newer archive.
+ let pending=null
  function nativeAction(op,args={}){
   try{
+   const prior=pending
+   if(op==='preview'||op==='receive'||op==='cancel')pending=null
+   if(op==='cancel')return {ok:true}
    if(activeArchive||archiveReadFailure||archiveImporting||busy)throw Error()
    assertArchiveWriter()
    if(op==='snapshot')return snapshot()
@@ -109,13 +120,17 @@ const MobileTransfer = (() => {
     return {count:rows.length,accounts:(state.mobileAccounts||[]).map(a=>({site:a.site,alias:a.alias})),
      recent:rows.slice(0,5).map(r=>select(r,'title platform account start end'))}
    }
-   if(op==='preview'||op==='receive'){
+   if(op==='preview'){
     const packet=JSON.parse(args.text)
-    requireValid(packet.device!==localStorage.mobileDevice)
     const {next,summary}=plan(packet,state)
-    if(op==='preview')return {summary,device:packet.device}
-    requireValid(summary===args.summary)
-    commitState(next);personalRevision++
+    requireValid(packet.device.toUpperCase()!==localStorage.mobileDevice?.toUpperCase())
+    const ticket=crypto.randomUUID()
+    pending={ticket,next,raw:writerRaw,base:state}
+    return {summary,device:packet.device,ticket}
+   }
+   if(op==='receive'){
+    requireValid(prior&&args.ticket===prior.ticket&&args.text===undefined&&prior.raw===writerRaw&&prior.base===state)
+    commitState(prior.next);personalRevision++
     try{draw()}catch{}
     return {ok:true}
    }

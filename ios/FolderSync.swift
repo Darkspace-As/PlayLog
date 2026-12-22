@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import CryptoKit
 
 struct TransferFile:FileDocument {
     static var readableContentTypes:[UTType] {[.json]}
@@ -13,6 +14,7 @@ struct TransferFile:FileDocument {
 }
 
 enum TransferFolder {
+    static func fingerprint(_ data:Data)->Data {Data(SHA256.hash(data:data))}
     static func read(_ file:URL) throws -> Data {
         let values=try file.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey,.ubiquitousItemDownloadingStatusKey,.ubiquitousItemHasUnresolvedConflictsKey])
         if values.ubiquitousItemHasUnresolvedConflicts==true {throw TransferFailure.conflict}
@@ -32,32 +34,39 @@ enum TransferFolder {
         return data
     }
 
-    static func exchange(_ bookmark:Data,packet:MobileTransfer) throws -> ([MobileTransfer],Int) {
+    static func exchange(_ bookmark:Data,packet:MobileTransfer,previous:Data?) throws -> ([MobileTransfer],Int,Data) {
         var stale=false
         let root=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
         guard !stale,root.startAccessingSecurityScopedResource() else {throw TransferFailure.permission}
         defer {root.stopAccessingSecurityScopedResource()}
-        return try exchange(in:root,packet:packet)
+        return try exchange(in:root,packet:packet,previous:previous)
     }
 
-    static func exchange(in root:URL,packet:MobileTransfer) throws -> ([MobileTransfer],Int) {
+    static func exchange(in root:URL,packet:MobileTransfer,previous:Data?=nil) throws -> ([MobileTransfer],Int,Data) {
         let fm=FileManager.default
         let own=root.appendingPathComponent(packet.fileName)
         let files=try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
         let encoded=try packet.encode()
+        _=try MobileTransfer.decode(encoded)
         var problem:NSError?
         var result:Result<Void,Error> = .failure(TransferFailure.offline)
         NSFileCoordinator().coordinate(writingItemAt:own,options:.forReplacing,error:&problem){url in
             result=Result {
                 if fm.fileExists(atPath:url.path) {
-                    let values=try url.resourceValues(forKeys:[.isSymbolicLinkKey,.fileSizeKey,.ubiquitousItemHasUnresolvedConflictsKey])
-                    guard values.isSymbolicLink != true,values.ubiquitousItemHasUnresolvedConflicts != true,
+                    let values=try url.resourceValues(forKeys:[.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey,.ubiquitousItemHasUnresolvedConflictsKey,.ubiquitousItemDownloadingStatusKey])
+                    if values.ubiquitousItemDownloadingStatus == .notDownloaded {
+                        try fm.startDownloadingUbiquitousItem(at:url)
+                        throw TransferFailure.offline
+                    }
+                    guard values.isRegularFile==true,values.isSymbolicLink != true,values.ubiquitousItemHasUnresolvedConflicts != true,
                           (values.fileSize ?? Int.max)<=MobileTransfer.limit else {throw TransferFailure.conflict}
                     let prior=try Data(contentsOf:url)
                     if prior==encoded {return}
+                    guard let previous,previous==fingerprint(prior) else {throw TransferFailure.changedFile}
                     guard try MobileTransfer.decode(prior).device==packet.device else {throw TransferFailure.conflict}
                 }
                 try encoded.write(to:url,options:.atomic)
+                guard try Data(contentsOf:url)==encoded else {throw TransferFailure.conflict}
             }
         }
         if let problem {throw problem}
@@ -73,7 +82,7 @@ enum TransferFolder {
                 peers.append(peer)
             } catch {skipped+=1}
         }
-        return (peers,skipped)
+        return (peers,skipped,fingerprint(encoded))
     }
 }
 
@@ -105,6 +114,7 @@ enum TransferFolder {
     }
     func stop(){
         generation=UUID()
+        UserDefaults.standard.removeObject(forKey:prefix+"outgoing")
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
             if let id=UUID(uuidString:String(key.suffix(36))) {unpair(id)}
         }
@@ -121,7 +131,14 @@ enum TransferFolder {
         UserDefaults.standard.set(bookmark,forKey:"playlog.folder")
         enabled=true;status="已选择目录，等待首次同步。"
     }
-    func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Int) {
+    struct Review:Equatable {
+        let generation:UUID
+        let revision:Int
+        let local:Data
+        let incoming:Data
+        let baseline:Data?
+    }
+    func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Review) {
         guard personal.canMergeLocal else { throw TransferFailure.busy }
         guard personal.validBundle(peer.personal) else {throw TransferFailure.invalid}
         let book=try AccountLedger(scope:"local").load()
@@ -135,12 +152,21 @@ enum TransferFolder {
         }
         let merge=try TransferMerge(peer,current:now,book:book,previous:old)
         guard personal.validBundle(merge.personal) else {throw TransferFailure.invalid}
-        return (merge,book.revision)
+        let review=Review(generation:generation,revision:book.revision,
+                          local:TransferFolder.fingerprint(try now.encode()),
+                          incoming:TransferFolder.fingerprint(try peer.encode()),
+                          baseline:try old.map {TransferFolder.fingerprint(try $0.encode())})
+        return (merge,review)
     }
 
-    func receive(_ peer:MobileTransfer,personal:PlayerJournalModel,pair:Bool) throws -> String {
-        let (merge,revision)=try plan(peer,personal:personal,useBaseline:pair)
-        if merge.changedAccounts>0 {_=try AccountLedger(scope:"local").commit(merge.profiles,at:revision)}
+    func receive(_ peer:MobileTransfer,personal:PlayerJournalModel,pair:Bool,review:Review?=nil) throws -> String {
+        let (merge,current)=try plan(peer,personal:personal,useBaseline:pair)
+        if let review {
+            guard review==current else {throw TransferFailure.stalePreview}
+        } else {
+            guard pair && paired(peer.device) else {throw TransferFailure.stalePreview}
+        }
+        if merge.changedAccounts>0 {_=try AccountLedger(scope:"local").commit(merge.profiles,at:current.revision)}
         if !merge.events.isEmpty {_=try LocalJournal.save(merge.events)}
         if merge.changedPersonal>0 {try personal.applyTransfer(merge.personal)}
         if merge.changedAccounts+merge.changedPersonal+merge.events.count>0 {changed+=1}
@@ -160,8 +186,13 @@ enum TransferFolder {
         do {
             let packet=try MobileTransfer.current()
             guard personal.validBundle(packet.personal) else {throw TransferFailure.invalid}
-            let (inbox,bad)=try await Task.detached(priority:.utility) {try TransferFolder.exchange(bookmark,packet:packet)}.value
-            guard token==generation,enabled,personal.canMergeLocal,!Task.isCancelled else {return}
+            let previous=UserDefaults.standard.data(forKey:prefix+"outgoing")
+            let (inbox,bad,digest)=try await Task.detached(priority:.utility) {
+                try TransferFolder.exchange(bookmark,packet:packet,previous:previous)
+            }.value
+            guard token==generation,enabled else {return}
+            UserDefaults.standard.set(digest,forKey:prefix+"outgoing")
+            guard personal.canMergeLocal,!Task.isCancelled else {return}
             peers=inbox
             var failures=bad
             for peer in peers where paired(peer.device) {

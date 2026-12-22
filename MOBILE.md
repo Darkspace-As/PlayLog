@@ -1,8 +1,8 @@
-# 游迹 · 手机测试版 · 构建 5
+# 游迹 · 构建 7
 
-> **2026-12-22 · 移动构建 5**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504373402) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504964502) · [安装](MOBILE.md) · [同步与备份](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iOS 未签名，Android 临时签名。升级前请先导出并核对备份。
+[下载 v0.4.0-rc.2](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2) · [同步与备份](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)
 
-
+升级前从旧版手动导出一份跨设备文件，到隔离环境核对账号数、场次和个人档案。保留原应用和备份。iPhone 包需要签名，Android 使用临时签名。
 
 手机优先，旧版 Web、Python 和桌面附件不需要装到手机上。
 

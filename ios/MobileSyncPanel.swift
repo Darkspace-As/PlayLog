@@ -10,20 +10,26 @@ struct MobileSyncPanel:View {
     @State private var confirmFolder=false
     @State private var document=TransferFile()
     @State private var pending:MobileTransfer?
+    @State private var review:FolderSync.Review?
     @State private var fromFolder=false
     @State private var details=""
     @State private var notice=""
 
     private func preview(_ packet:MobileTransfer,fromFolder:Bool) {
         do {
-            let merge=try sync.plan(packet,personal:personal,useBaseline:fromFolder).0
+            let (merge,receipt)=try sync.plan(packet,personal:personal,useBaseline:fromFolder)
+            review=receipt
             details=merge.summary
             if !merge.conflicts.isEmpty {details+="\n"+merge.conflicts.prefix(5).joined(separator:"\n")}
             self.fromFolder=fromFolder;pending=packet
         } catch {notice=error.localizedDescription}
     }
     private func accept(_ packet:MobileTransfer,pair:Bool) {
-        do {notice=try sync.receive(packet,personal:personal,pair:pair)}
+        defer {review=nil}
+        do {
+            guard let review else {throw TransferFailure.stalePreview}
+            notice=try sync.receive(packet,personal:personal,pair:pair,review:review)
+        }
         catch {notice="合并未完成，请重试。"+error.localizedDescription}
     }
     var body:some View {
