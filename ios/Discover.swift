@@ -53,21 +53,66 @@ struct Discover: View {
     @State private var error = ""
     @State private var ticket = UUID()
     private var query:String { search.trimmingCharacters(in:.whitespacesAndNewlines) }
-    @MainActor private func load(delay:Bool) async {
-        let request = UUID()
-        let term = query
-        let shop = region
-        ticket = request
-        loading = true
-        error = ""
-        defer { if ticket == request { loading = false } }
+    @State private var nextPage:Int?
+    @State private var fallback=false
+    @State private var lastUpdate:Date?
+    @State private var direct=false
+    @State private var retryMore=false
+    private var paged:Bool { !query.isEmpty || category=="榜单" }
+    private var following:Bool { query.isEmpty && category=="榜单" && board=="关注在线" }
+    private var section:String { query.isEmpty ? board : "搜索" }
+    private var requestKey:[String] { [region,query,category,board,direct ? "direct":"default",archive ?? "local"] }
+    private func ranked(_ input:[StoreItem],term:String) -> [StoreItem] {
+        var seen=Set<Int>()
+        var games=input.filter{seen.insert($0.id).inserted}
+        guard !term.isEmpty else {return games}
+        for row in entries where row.platform=="Steam" && row.kind=="library" {
+            guard let id=Int(row.appId ?? ""),id>0,!seen.contains(id),StoreSearch.score(row.title,query:term)>0 else {continue}
+            seen.insert(id)
+            games.append(StoreItem(id:id,name:row.title,image:row.cover))
+        }
+        let scored=games.map { ($0, StoreSearch.score($0.name,query:term)) }
+        return scored.sorted{$0.1 > $1.1}.map{$0.0}
+    }
+
+    @MainActor private func load(delay:Bool,more:Bool=false) async {
+        if more && (loading || nextPage==nil) {return}
+        let request=UUID(), scope=requestKey
+        let start=more ? nextPage ?? 0 : 0
+        let term=query, shop=region, key=section
+        ticket=request; loading=true;error="";retryMore=more
+        defer { if ticket==request {loading=false} }
+        if following {await loadFollowed();return}
         do {
-            if delay && !term.isEmpty { try await Task.sleep(for:.milliseconds(450)) }
-            let fetched = try await SteamStore.browse(term,region:shop,gateway:gateway)
-            guard ticket == request,term == query,shop == region,!Task.isCancelled else { return }
-            groups = fetched
+            if delay && !term.isEmpty { try await Task.sleep(for:.milliseconds(350)) }
+            try Task.checkCancellation()
+            guard ticket==request,scope==requestKey else {return}
+            if paged && (base==nil || direct) {
+                do {
+                    let page=try await StoreSearch.page(board:board,query:term,region:shop,start:start)
+                    guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
+                    let incoming=page.hits.map {StoreItem(id:$0.id,name:$0.name,price:$0.price)}
+                    let previous=more ? (groups[key] ?? []) : []
+                    let combined=ranked(previous+incoming,term:term)
+                    groups[key]=combined
+                    nextPage=more && combined.count==previous.count ? nil : page.next
+                    fallback=false;lastUpdate=Date()
+                    return
+                } catch {
+                    if more || Task.isCancelled || ticket != request || scope != requestKey {throw error}
+                }
+            }
+            var fetched=try await SteamStore.browse(StoreSearch.term(term),region:shop,gateway:gateway)
+            guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
+            if !term.isEmpty {fetched[key]=ranked(fetched[key] ?? [],term:term)}
+            if paged && !((groups[key] ?? []).isEmpty) && (base==nil || direct) {
+                self.error="分页暂不可用，已保留原结果";return
+            }
+            groups=fetched;nextPage=nil;fallback=paged;lastUpdate=Date()
         } catch {
-            if ticket == request && !Task.isCancelled { self.error = "暂时无法读取 Steam 商店" }
+            guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
+            if !term.isEmpty && groups[key]==nil { groups[key]=ranked([],term:term) }
+            self.error=more ? "下一页暂不可用" : "商店暂不可用，已有结果保留"
         }
     }
     @MainActor private func loadFollowed() async {
@@ -93,12 +138,30 @@ struct Discover: View {
     }
     @ViewBuilder private var resultsList: some View {
         let results = groups[query.isEmpty ? board : "搜索"] ?? []
+        HStack {
+            Text(query.isEmpty ? board+"榜" : "相关游戏").font(.headline)
+            Text("\(results.count) 款").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if let lastUpdate { Text(lastUpdate,style:.time).font(.caption).foregroundStyle(.secondary) }
+        }
+        if fallback {
+            if base != nil && !direct {
+                Button("当前为服务器精选，直接从 Steam 读取更多") {direct=true}.font(.footnote)
+            } else { Text("分页暂不可用，显示商店精选或搜索建议。").font(.caption).foregroundStyle(.secondary) }
+        }
         if results.isEmpty && !loading && error.isEmpty { Text("没有找到游戏").foregroundStyle(.secondary) }
         ForEach(Array(results.enumerated()),id:\.offset) { index,game in
             HStack(spacing:8) {
-                if query.isEmpty { Text(String(index+1)).monospacedDigit().foregroundStyle(.secondary) }
+                if query.isEmpty { Text(String(index+1)).font(.headline.monospacedDigit()).frame(minWidth:28).foregroundStyle(index<3 ? accent : Color.secondary) }
                 tile(game,compact:true)
             }
+        }
+        if nextPage != nil {
+            Button { Task { await load(delay:false,more:true) } } label: {
+                Label(loading ? "正在加载" : "加载更多",systemImage:"chevron.down").frame(maxWidth:.infinity)
+            }.buttonStyle(.bordered).disabled(loading)
+        } else if !results.isEmpty && !fallback && !loading && error.isEmpty {
+            Text("已显示全部结果").font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity)
         }
     }
 
@@ -175,7 +238,7 @@ struct Discover: View {
                     }
                     if loading { ProgressView().frame(maxWidth:.infinity) }
                     if !error.isEmpty {
-                        Button(error+" · 重试") { Task { await load(delay:false) } }
+                        Button(error+" · 重试") { Task { await load(delay:false,more:retryMore) } }
                     }
                     if !query.isEmpty || category == "榜单" {
                         if query.isEmpty {
@@ -202,9 +265,12 @@ struct Discover: View {
                         recommendations
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
-            }.background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
-             .searchable(text:$search,prompt:"搜索 Steam 游戏")
+            }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
+             .searchable(text:$search,prompt:"游戏名、别名或部分关键词")
              .toolbar {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button { Task { await load(delay:false) } } label: { Label("刷新",systemImage:"arrow.clockwise") }.disabled(loading)
+                }
                 ToolbarItem(placement:.topBarLeading) {
                     NavigationLink {
                         PriceWatchShelf(base:base,key:key,entries:entries)
@@ -222,9 +288,11 @@ struct Discover: View {
                     }
                 }
              }
-             .task(id:region+"|"+query) { groups = [:];await load(delay:true) }
-             .task(id:category+"|"+board) { if category=="榜单" && board=="关注在线" { await loadFollowed() } }
-             .refreshable { if category=="榜单" && board=="关注在线" { await loadFollowed() } else { await load(delay:false) } }
+             .task(id:requestKey) {
+                groups=[:];nextPage=nil;lastUpdate=nil;fallback=false
+                await load(delay:true)
+             }
+             .refreshable { await load(delay:false) }
         }
     }
 }

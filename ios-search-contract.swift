@@ -1,0 +1,15 @@
+let firstPage = """
+<a class="search_result_row" data-ds-appid="730"><span class="title">Counter-Strike 2</span><div class="discount_final_price">免费</div></a>
+<a class="search_result_row" data-ds-appid="40"><span class="title">A &amp; B</span></a>
+"""
+let sample = try StoreSearch.parse(firstPage,start:0,total:30)
+precondition(sample.hits.count==2 && sample.hits.last?.name=="A & B" && sample.next==2)
+let last = try StoreSearch.parse(firstPage,start:28,total:30)
+precondition(last.next==nil)
+precondition(StoreSearch.score("ELDEN RING",query:"老头环")==100)
+precondition(StoreSearch.score("Counter-Strike 2",query:"ＣＳ２")==100)
+precondition(StoreSearch.score("Hollow Knight",query:"hlkn")>0)
+precondition(StoreSearch.score("Portal",query:"hlkn")==0)
+do { _ = try StoreSearch.parse("<html></html>",start:0,total:2);fatalError("invalid page") }
+catch StoreSearch.Issue.format {}
+print("Search contract passed")

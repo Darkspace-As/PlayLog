@@ -44,6 +44,7 @@ jobs:
         with:
           persist-credentials: false
       - run: cat ios/Session.swift ios/PlayDays.swift ios/ToolManifest.swift ios-session-contract.swift ios-tool-contract.swift | swift -
+      - run: cat ios/StoreSearch.swift ios-search-contract.swift | swift -
       - run: brew install xcodegen
       - working-directory: ios
         run: |

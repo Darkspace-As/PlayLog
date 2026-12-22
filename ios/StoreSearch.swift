@@ -1,0 +1,85 @@
+import Foundation
+
+enum StoreSearch {
+    struct Hit: Equatable { let id:Int; let name:String; let price:String? }
+    struct Page { let hits:[Hit]; let next:Int? }
+    enum Issue: Error { case format, unavailable }
+
+    static func normalize(_ value:String) -> String {
+        let folded=value.folding(options:[.caseInsensitive,.widthInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US"))
+        return String(folded.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+    static func term(_ input:String) -> String {
+        let aliases=["老头环":"ELDEN RING","艾尔登法环":"ELDEN RING","大表哥2":"Red Dead Redemption 2",
+            "荒野大镖客2":"Red Dead Redemption 2","黑神话":"Black Myth","黑神话悟空":"Black Myth Wukong",
+            "空洞骑士":"Hollow Knight","星露谷":"Stardew Valley","星露谷物语":"Stardew Valley",
+            "gta5":"Grand Theft Auto V","cs2":"Counter-Strike 2","赛博朋克":"Cyberpunk","2077":"Cyberpunk 2077"]
+        return aliases[normalize(input)] ?? input
+    }
+    static func score(_ name:String,query:String) -> Int {
+        let title=normalize(name)
+        var best=0
+        for q in Set([normalize(query),normalize(term(query))]) where !q.isEmpty {
+            if title==q {return 100}
+            if title.hasPrefix(q) {best=max(best,80)}
+            else if title.contains(q) {best=max(best,65)}
+            else if q.count>=2 && q.count<=64 {
+                var rest=title[...]
+                for char in q {
+                    guard let index=rest.firstIndex(of:char) else {rest=title[...];break}
+                    rest=rest[rest.index(after:index)...]
+                }
+                if rest.count < title.count {best=max(best,35)}
+            }
+        }
+        return best
+    }
+
+    static func parse(_ html:String,start:Int,total:Int) throws -> Page {
+        guard html.utf8.count<=4_000_000, start>=0, total>=0 else { throw Issue.format }
+        func first(_ expression:String,_ value:String) throws -> String? {
+            let regex=try NSRegularExpression(pattern:expression,options:[.dotMatchesLineSeparators,.caseInsensitive])
+            guard let m=regex.firstMatch(in:value,range:NSRange(value.startIndex...,in:value)),
+                  let range=Range(m.range(at:1),in:value) else {return nil}
+            return String(value[range])
+        }
+        func plain(_ text:String) -> String {
+            text.replacingOccurrences(of:"<[^>]*>",with:"",options:.regularExpression)
+                .replacingOccurrences(of:"&amp;",with:"&").replacingOccurrences(of:"&#39;",with:"'")
+                .replacingOccurrences(of:"&quot;",with:"\"").replacingOccurrences(of:"&nbsp;",with:" ")
+                .trimmingCharacters(in:.whitespacesAndNewlines)
+        }
+        var rows=0, hits=[Hit]()
+        for fragment in html.components(separatedBy:"</a>") where fragment.contains("search_result_row") {
+            rows+=1
+            guard let raw=try first(#"data-ds-appid\s*=\s*["']([0-9]+)["']"#,fragment),
+                  let id=Int(raw), id>0, id<=Int(UInt32.max),
+                  let title=try first(#"<span[^>]*class=["']title["'][^>]*>(.*?)</span>"#,fragment) else {continue}
+            let name=plain(title)
+            let price=try first(#"<div[^>]*class=["']discount_final_price["'][^>]*>(.*?)</div>"#,fragment).map(plain)
+            if !name.isEmpty { hits.append(Hit(id:id,name:name,price:price)) }
+        }
+        guard !hits.isEmpty || total<=start else { throw Issue.format }
+        return Page(hits:hits,next:rows>0 && start+rows<total ? start+rows : nil)
+    }
+
+    static func page(board:String,query:String,region:String,start:Int) async throws -> Page {
+        var parts=URLComponents(string:"https://store.steampowered.com/search/results/")!
+        var params=["cc":region,"l":"schinese","start":String(start),"count":"25","infinite":"1","category1":"998","query":""]
+        if !query.isEmpty {params["term"]=term(query)}
+        else {
+            params["filter"]=["热销":"topsellers","特惠":"specials","新品":"popularnew","即将推出":"comingsoon"][board]
+            if board=="特惠" {params["specials"]="1"}
+        }
+        parts.queryItems=params.map{URLQueryItem(name:$0.key,value:$0.value)}
+        parts.percentEncodedQuery=parts.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
+        guard let url=parts.url else { throw Issue.format }
+        var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
+        request.httpShouldHandleCookies=false
+        let (data,response)=try await URLSession.shared.data(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode==200, data.count<=5_000_000,
+              let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+              let html=obj["results_html"] as? String, let total=obj["total_count"] as? Int else {throw Issue.unavailable}
+        return try parse(html,start:start,total:total)
+    }
+}
