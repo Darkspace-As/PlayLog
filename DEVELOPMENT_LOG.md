@@ -241,3 +241,8 @@ PR #1 合入 main（5e1a8b2）。[首次流水线](https://github.com/Darkspace-
 iPhoneOS 编译与平台检测通过，修正 lipo 参数顺序。Android SDK 路径已确认，改用 JDK 8 API 编译 lambda，同时使用 Android 平台类路径。
 
 **2026-12-22 · 手机优先**　[移动预发布 v0.4.0-mobile.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1) 已基于 853b804 发布。[工作流](https://github.com/Darkspace-As/PlayLog/actions/runs/50945890224) 验证 Android 本地 WebView APK 的临时 v3 签名、入口与资源，以及 iPhoneOS 未签名 IPA 的 arm64 与归档。下一步按优先级验证 Android 真机离线新增、重启与导出恢复，确定长期签名，再用 Apple 开发团队签名验证 iPhone 真机及 TestFlight。未经验证不得宣称真机通过。详见 [安装说明](MOBILE.md)。
+
+### 2026-12-22 · iOS 实机反馈优先
+先修错误平台路由、账号隔离与保存、Steam 本机导入，再处理主机平台入口、同步备份、底栏顺序、发现分页与相关性。Android/Web/电脑本轮不做功能改动。未经真实登录验证不得宣称平台打通。
+
+第一批将登录路由与独立 WebKit 持久化空间绑定，修正非 Epic 回退 GOG 的错误、本机隐藏 Steam 和地区路径识别。Steam 本机只解析游戏页可见商店链接，Switch 仅官方页，PSN/Xbox 仅本机 ID。新增账号解析夹具。等待 Xcode 与实际平台验证。

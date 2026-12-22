@@ -16,16 +16,17 @@ struct StoreBrowser: UIViewRepresentable {
 struct LoginSheet: View {
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
-    let store: String
-    let initialAlias: String
+    let profile: BrowserProfile
+    let didRead: (Int) -> Void
+    private var store: String { profile.site.rawValue }
     let base: URL?
     let key: String
     @Environment(\.dismiss) private var dismiss
-    @State private var browser: WKWebView = {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        return WKWebView(frame:.zero,configuration:config)
-    }()
+    @State private var browser: WKWebView
+    init(profile:BrowserProfile,base:URL?,key:String,didRead:@escaping (Int)->Void) {
+        self.profile=profile; self.base=base; self.key=key; self.didRead=didRead
+        _browser=State(initialValue:profile.makeBrowser())
+    }
     @State private var items = [Candidate]()
     @State private var selected = Set<String>()
     @State private var alias = "主账号"
@@ -37,13 +38,13 @@ struct LoginSheet: View {
     @State private var loadTicket = UUID()
     @State private var showItems = false
 
-    private var accountPage: Bool {
-        guard let url = browser.url,url.scheme == "https",let host = url.host,(url.path == "/account" || url.path.hasPrefix("/account/")) else { return false }
-        return store == "Epic" ? ["accounts.epicgames.com","www.epicgames.com"].contains(host) : ["www.gog.com","gog.com"].contains(host)
+    private var accountPage: Bool { profile.site.accepts(browser.url) }
+    private func visitLibrary() {
+        if let url=URL(string:profile.site.address) { browser.load(URLRequest(url:url)) }
     }
 
     @MainActor func read(automatic: Bool = false) async {
-        guard !busy,accountPage,items.isEmpty else { return }
+        guard !busy,accountPage,(items.isEmpty || !automatic) else { return }
         let target=browser.url,ticket=loadTicket
         busy = true
         defer { busy = false }
@@ -58,6 +59,7 @@ struct LoginSheet: View {
                 if !automatic {error = "未找到可同步的游戏。游戏库可能为空，或当前登录尚未完成。"}
                 return
             }
+            didRead(list.count)
             items = list
             selected = Set(list.map(\.id))
             error = ""
@@ -115,15 +117,20 @@ struct LoginSheet: View {
                 if items.isEmpty {
                     Text(address).font(.caption).foregroundStyle(.secondary)
                     StoreBrowser(browser:browser)
-                    Text("登录成功后自动读取"+(store == "Epic" ? "购买与领取记录" : "游戏库"))
-                        .font(.caption).foregroundStyle(.secondary)
-                    if accountPage && !busy {
-                        Button("重新读取") { Task { await read() } }.buttonStyle(.bordered)
+                    Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
+                    if profile.site != .nintendo {
+                        HStack {
+                            Button("返回游戏库") { visitLibrary() }
+                            Button(busy ? "读取中…" : "读取游戏") { Task { await read() } }
+                                .disabled(!accountPage || busy)
+                        }.buttonStyle(.bordered)
                     }
                 } else {
                     List {
                         Section {
-                            LabeledContent("同步到",value:alias)
+                            LabeledContent("账号",value:alias)
+                            if profile.site == .steam { Text("仅导入页面已显示的条目。若数量偏少，返回网页向下滚动后再次读取。").font(.caption)
+                                Button("继续浏览网页") { items=[]; selected=[] } }
                             LabeledContent("已读取",value:"\(items.count) 项")
                             Text("确认本次登录的账号正确，即可同步。").font(.caption).foregroundStyle(.secondary)
                             if store=="Epic" {Text("购买记录可能含 DLC 及其他商品；请确认选中的是游戏。").font(.caption).foregroundStyle(.secondary)}
@@ -147,7 +154,6 @@ struct LoginSheet: View {
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
             }
             .navigationTitle(store+" 登录").navigationBarTitleDisplayMode(.inline)
-            .disabled(busy)
             .toolbar { Button("关闭") { loadTicket=UUID();dismiss() }.disabled(sending) }
             .onReceive(browser.publisher(for:\.url)) {
                 address=$0?.host ?? ""
@@ -155,13 +161,13 @@ struct LoginSheet: View {
                 if pageURL != next {pageURL=next;loadTicket=UUID()}
             }
             .onReceive(browser.publisher(for:\.isLoading,options:[.new])) { loading in
-                if !loading && accountPage && items.isEmpty && !busy {
+                if profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
                     Task { await read(automatic:true) }
                 }
             }
             .task(id:pageURL) {
                 // A SPA can arrive at the account page before its session is ready.
-                guard accountPage else {return}
+                guard accountPage,profile.site != .steam else {return}
                 let ticket=loadTicket
                 for _ in 0..<2 {
                     do {try await Task.sleep(for:.seconds(2))} catch {return}
@@ -171,9 +177,8 @@ struct LoginSheet: View {
                 if loadTicket==ticket,items.isEmpty,!busy,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
             }
             .onAppear {
-                alias = initialAlias
-                let path = store == "Epic" ? "https://accounts.epicgames.com/account/transactions/purchases" : "https://www.gog.com/account"
-                browser.load(URLRequest(url:URL(string:path)!))
+                alias = profile.alias
+                if browser.url == nil { visitLibrary() }
             }
         }.interactiveDismissDisabled(sending)
          .onDisappear { loadTicket=UUID();browser.stopLoading() }
@@ -200,12 +205,46 @@ struct Accounts: View {
     @State private var links = [SteamLink]()
     @State private var imported = [ImportedLibrary]()
     @State private var importError = false
-    @State private var loginAlias = "主账号"
+    @State private var route: BrowserProfile?
+    @State private var browsers: [BrowserProfile] = []
+    @State private var forgetting: BrowserProfile?
+    private var scope: String { base == nil ? "local" : (archive ?? "unverified") }
+    private var profileKey: String { "site.profiles.v1."+scope }
+    private func persist() {
+        if let data=try? JSONEncoder().encode(browsers) { UserDefaults.standard.set(data,forKey:profileKey) }
+    }
+    private func open(_ site:LibrarySite,alias:String?=nil) {
+        guard base == nil || archive != nil else { message="请先确认当前档案";return }
+        if let alias,let saved=browsers.first(where:{$0.site == site && $0.alias == alias}) {
+            route=saved;return
+        }
+        let used=Set(imported.filter{$0.platform==site.rawValue}.map(\.account)+browsers.filter{$0.site==site}.map(\.alias))
+        var index=1
+        while used.contains(site.rawValue+String(index)) { index+=1 }
+        let profile=BrowserProfile(site:site,alias:alias ?? site.rawValue+String(index),id:UUID())
+        browsers.append(profile);persist();route=profile
+    }
+    @ViewBuilder private var browserRows: some View {
+        if !browsers.isEmpty {
+            Section("本机账号") {
+                ForEach(browsers) { item in
+                    Button { route=item } label: {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(item.site.rawValue+" · "+item.alias).foregroundStyle(.primary)
+                            if let date=item.lastRead, let count=item.count {
+                                Text("上次读取 \(count) 项 · "+date.formatted()).font(.caption).foregroundStyle(.secondary)
+                            } else { Text("继续网页登录 · 未确认游戏库").font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }.swipeActions { Button("移除",role:.destructive) { forgetting=item } }
+                }
+            }
+        }
+    }
 
     @MainActor func fetchImports() async {
         guard let base else {
             do {
-                let local = try LocalJournal.read().filter { $0.kind == "library" && ["Epic","GOG"].contains($0.platform) }
+                let local = try LocalJournal.read().filter { $0.kind == "library" && ["Epic","GOG","Steam"].contains($0.platform) }
                 let grouped = Dictionary(grouping:local) { [$0.platform,$0.account ?? "主账号"] }
                 imported = grouped.map { pair in
                     ImportedLibrary(platform:pair.key[0],account:pair.key[1],source:"local",synced:0,games:pair.value.count)
@@ -231,7 +270,7 @@ struct Accounts: View {
                 Text(item.platform).font(.headline)
                 Spacer()
                 if item.source == "web-login" || item.source == "local" {
-                    Button("更新") { loginAlias = item.account; store = item.platform; show = true }
+                    Button("更新") { if let site=LibrarySite(rawValue:item.platform) { open(site,alias:item.account) } }
                         .font(.subheadline).buttonStyle(.borderless)
                 }
             }
@@ -242,7 +281,7 @@ struct Accounts: View {
                 Text("上次导入 "+Date(timeIntervalSince1970:Double(item.synced)).formatted())
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text(item.source == "heroic" ? "在电脑端更新 · 非持续授权" : "需重新登录更新 · 非持续授权")
+            Text(item.source == "heroic" ? "在电脑端更新 · 非持续授权" : "更新时沿用本机网页登录，过期后需重新登录")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(.vertical,4)
     }
@@ -326,8 +365,6 @@ struct Accounts: View {
     let reload: () async -> Void
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
-    @State private var store = ""
-    @State private var show = false
     @State private var message = ""
     @State private var attempt = ""
     @State private var checkingLogin = false
@@ -403,48 +440,39 @@ struct Accounts: View {
                     if importError { Text("暂未确认最新导入状态，请下拉刷新。").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            Section("选择平台") {
-                ForEach(base == nil ? ["Epic","GOG"] : ["Steam","Epic","GOG"],id:\.self) { name in
+            browserRows
+            Section("添加账号") {
+                ForEach(LibrarySite.allCases,id:\.self) { site in
                     Button {
-                        if name == "Steam" { Task { await steam() } }
-                        else {
-                            Task {
-                                await fetchImports()
-                                guard !importError else { message = "暂时无法确认已有账号，请稍后再试。"; return }
-                                let used = Set(imported.filter { $0.platform == name }.map(\.account))
-                                var number = 1
-                                var candidate = "主账号"
-                                while used.contains(candidate) { number += 1; candidate = "账号 "+String(number) }
-                                loginAlias = candidate; store = name; show = true
-                            }
-                        }
+                        if site == .steam && base != nil { Task { await steam() } }
+                        else { open(site) }
                     } label: {
-                        HStack(spacing:14) {
-                            Text(String(name.prefix(1))).font(.title2.bold()).foregroundStyle(.white)
-                                .frame(width:46,height:46).background(name == "Epic" ? Color.black : name == "Steam" ? Color.blue : Color.purple,in:.rect(cornerRadius:13))
-                            VStack(alignment:.leading) {
-                                Text(name).bold().foregroundStyle(.primary)
-                                Text(name == "Steam" ? "游戏库与可见时长" : name == "Epic" ? "购买与领取记录 · 试验" : "游戏库 · 试验").font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing:12) {
+                            Image(systemName:site == .nintendo ? "gamecontroller" : "person.badge.plus")
+                                .frame(width:36,height:36).background(.thinMaterial,in:.circle)
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(site.rawValue).bold().foregroundStyle(.primary)
+                                Text(site == .steam && base != nil ? "Steam 官方授权 · 服务器读取游戏库" : site.hint)
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(name == "Steam" && !links.isEmpty ? "添加账号" : "登录").font(.subheadline.bold())
+                            Image(systemName:"plus")
                         }
-                    }
+                    }.disabled(importError || (site == .steam && !attempt.isEmpty))
                 }
-                if base == nil { LabeledContent("Steam",value:"需开启多端同步") }
-            }
-            Section("其他平台") {
-                LabeledContent("Amazon Games",value:"电脑端 Heroic 游戏库")
-                Text("在电脑端 Heroic 登录并同步游戏库后，游戏会出现在档案中。记录器可尝试识别已安装游戏并自动记录后续游玩。").font(.caption).foregroundStyle(.secondary)
-                LabeledContent("Xbox / PSN",value:"暂不支持直接登录")
+                NavigationLink { ConsoleIDs(scope:scope) } label: { Label("PlayStation · PSN ID",systemImage:"playstation.logo") }
+                NavigationLink { ConsoleIDs(scope:scope) } label: { Label("Xbox · 玩家代号",systemImage:"xbox.logo") }
             }
             if !message.isEmpty { Text(message) }
             if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
-            Section("同步说明") {
-                Text("Epic 和 GOG 暂使用官方临时网页登录，关闭后不保留登录状态。每次更新请确认使用同一平台账号，只保存确认的游戏。")
+            Section {
+                Text("每次添加都会建立独立网页登录空间。再次打开请点已有账号。读取后需确认加入游戏库，左滑可移除网页登录。Steam 本机导入不含时长或成就。").font(.footnote)
             }
         }.navigationTitle("游戏账号").toolbar(.hidden,for:.tabBar)
-        .task { await fetchLinks(); await fetchImports() }
+        .task(id:profileKey) {
+            browsers=(try? JSONDecoder().decode([BrowserProfile].self,from:UserDefaults.standard.data(forKey:profileKey) ?? Data())) ?? []
+            await fetchImports();await fetchLinks()
+        }
         .refreshable { await fetchLinks(); await fetchImports(); await reload() }
         .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in
             Button("解绑",role:.destructive) { Task { await manage(item,"unlink") } }
@@ -452,9 +480,22 @@ struct Accounts: View {
         } message: { item in
             Text("停止同步 "+item.uid+"，保留所有已导入游戏和游玩记录。")
         }
-        .sheet(isPresented:$show,onDismiss:{ Task { await reload(); await fetchImports() } }) {
-            LoginSheet(store:store,initialAlias:loginAlias,base:base,key:key)
+        .sheet(item:$route,onDismiss:{ Task { await reload(); await fetchImports() } }) { item in
+            LoginSheet(profile:item,base:base,key:key) { count in
+                if let i=browsers.firstIndex(where:{$0.id==item.id}) {
+                    browsers[i].count=count;browsers[i].lastRead=Date();persist()
+                }
+            }.id(item.id)
         }
+        .alert("移除本机网页登录？",isPresented:Binding(get:{forgetting != nil},set:{if !$0 {forgetting=nil}}),presenting:forgetting) { item in
+            Button("移除",role:.destructive) {
+                WKWebsiteDataStore.remove(forIdentifier:item.id) { failure in
+                    if failure == nil { browsers.removeAll{$0.id==item.id};persist() }
+                    else { message="未能清除网页登录，请关闭网页后重试。" }
+                }
+            }
+            Button("取消",role:.cancel) {}
+        } message: { _ in Text("清除该账号的网页数据，保留已导入的游戏和游玩记录。") }
         .task(id:attempt) {
             while !attempt.isEmpty && !Task.isCancelled {
                 await checkLogin()

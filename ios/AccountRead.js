@@ -1,5 +1,7 @@
 // Executed only in an explicitly opened login sheet, on an approved account page.
-if (location.protocol !== 'https:' || !(location.pathname==='/account'||location.pathname.startsWith('/account/'))) throw Error('origin')
+const path=location.pathname.replace(/^\/[a-z]{2}(-[A-Za-z]{2})?\//,'/')
+const steamPage=platform==='Steam' && location.hostname==='steamcommunity.com' && /^\/(profiles|id)\/[^/]+\/games\/?$/.test(location.pathname)
+if (location.protocol !== 'https:' || (!steamPage && !(path==='/account'||path.startsWith('/account/')))) throw Error('origin')
 const games = new Map()
 const deadline=Date.now()+90000
 const MAX_BYTES=4*1024*1024
@@ -34,11 +36,25 @@ async function read(path){
   return await response.json()
  }finally{clearTimeout(timer)}
 }
-if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
+if(steamPage){
+ // Read only game cards rendered on the library page. No cookies or login fields.
+ for(const link of document.querySelectorAll('a[href]')){
+  let url
+  try { url=new URL(link.href) } catch { continue }
+  if(url.origin!=='https://store.steampowered.com')continue
+  const match=url.pathname.match(/^\/app\/([1-9]\d{0,9})(?:\/|$)/)
+  if(!match||games.has(match[1]))continue
+  const title=(link.querySelector('img')?.alt||link.textContent||link.title||'').trim()
+  const fallback=decodeURIComponent(url.pathname.split('/')[3]||'').replaceAll('_',' ')
+  const name=(!title||/^(store page|商店页面|商店|visit store page)$/i.test(title))?fallback:title
+  if(name && name.length<=300)add(name,match[1])
+ }
+}else if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
  let total=null
  const seenPages=new Set()
  for(let page=1;page<=200;page++){
   const data=await read('/account/getFilteredProducts?mediaType=1&page='+page)
+  if(page===1 && Number(data.totalPages)===0 && data.products?.length===0)break
   const pages=Number(data.totalPages)
   if(!Array.isArray(data.products)||!Number.isInteger(pages)||pages<1||pages>200||(total!==null&&total!==pages))throw Error('format')
   total=pages

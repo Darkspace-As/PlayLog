@@ -9,7 +9,7 @@ struct EntryEditor: View {
     @State private var deleting = false
     @State private var failure = ""
     @State private var conflict = false
-    private let platforms = ["Epic","GOG","Amazon Games","Steam","Xbox","PSN","本地"]
+    private let platforms = ["Epic","GOG","Amazon Games","Steam","Xbox","PSN","Switch","本地"]
 
     private func date(_ field: WritableKeyPath<Session, Int>) -> Binding<Date> {
         Binding(get: { Date(timeIntervalSince1970: Double(entry[keyPath:field])) },
