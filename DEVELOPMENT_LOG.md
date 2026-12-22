@@ -1,5 +1,13 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-22 · P2 源码精修与模拟器测试路径
+
+- 基线远端 fix/p0-p1-quality 18c285e，main f5d275a。重排外观三级页面，主题配色和显示/材质独立，原 AppStorage 偏好和六布局八配色保持；顶部、底部固定操作区遵守模糊开关与降低透明度，无新版本数据迁移。
+- 库筛选进入原生二级，区分空库与筛选空结果，品牌标识复用于库/足迹；账号卡适配大字体。商店列表展示实际返回的 Steam 好评和年份，限制 review-summary 元素，去重折扣标识；DLC 离开页面停止继续发起旧请求。
+- 日历统计以合并时段扫过日期边界（跨 DST）；首页/七天/年度快照在 worker 构建，拒绝旧输入；排行和库排序复用每个游戏的已知时长。图像按 384/768/1200 像素需求下采样，缓存按 URL+分辨率标识，保留公开缓存规则与错误回退。
+- 本地 `python3 verify_source.py --integration --recorder --performance` 退出 0，122 Python/30 Node/记录器/HTTP 等通过；Android transfer 和静态清单重验通过，YAML 解析/Git diff 检查通过。新增 Swift DST/统计/缓存键及第三层 UI 导航测试未执行。无 Xcode/Swift 且 Chromium 二进制缺失，未做实机或公网上游账号验收。
+- 为避免旧 iOS 长时间组合测试以及手动 dispatch 连带 portable 打包，release.yml 针对 fix/p0-p1-quality 使用独立受限时长 build-for-testing、unit、navigation 步骤和两个 XCResult；该分支排除 portable、预览包和设备 IPA。未触发工作流；需用户单独授权测试编译。不更新版本号、不合并、不发版。
+
 ## 2026-12-22 · P0/P1 源码整改
 
 - 基线 main f5d275a，审阅分支 fix/p0-p1-quality。修复直角卡片、原生七天入口、空库也可选游戏、公共 Steam 搜索、自动分页、返回路径、废弃任务取消、图片回退、Switch 登录与导入来源无效按钮；原品牌资源、主题及用户存档保持。

@@ -43,6 +43,53 @@ struct TodayLayout: Codable, Equatable {
     }
 }
 
+/// One immutable input per archive revision; expensive grouping leaves the
+/// main actor and a late result is not shown for a different journal.
+struct HomeOverviewInput:Equatable {
+    let rows:[Session]
+    let links:[GameGroup]
+    let day:Date
+    let calendar:Calendar
+    func result()->HomeOverviewResult {
+        let live=rows.filter{$0.deleted != true}
+        let week=daily(live,count:7,ending:day,calendar:calendar)
+        let identity=GameIdentity(live,links:links)
+        let count=Set(live.map{identity.key($0)}).count
+        return HomeOverviewResult(today:week.last?.seconds ?? 0,active:week.filter{$0.seconds>0}.count,games:count)
+    }
+}
+struct HomeOverviewResult:Equatable {
+    let today:Int,active:Int,games:Int
+}
+struct HomeOverview:View {
+    @Environment(\.playlogLayout) private var layout
+    @Environment(\.dynamicTypeSize) private var type
+    let input:HomeOverviewInput
+    @State private var source:HomeOverviewInput?
+    @State private var result:HomeOverviewResult?
+    var body:some View {
+        let value=source==input ? result:nil
+        let metrics=[("今天",value.map{shortTime($0.today)} ?? "—"),
+                     ("近七天活跃",value.map{"\($0.active) 天"} ?? "—"),
+                     ("游戏库",value.map{"\($0.games) 款"} ?? "—")]
+        LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:type.isAccessibilitySize ? 1:3),spacing:8) {
+            ForEach(Array(metrics.enumerated()),id:\.offset) { _,metric in
+                VStack(alignment:.leading,spacing:5) {
+                    Text(metric.0).font(.caption).foregroundStyle(.secondary)
+                    Text(metric.1).font(.headline).monospacedDigit().fixedSize(horizontal:false,vertical:true)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                 .padding(12).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:layout.radius))
+            }
+        }.task(id:input) {
+            let target=input
+            let worker=Task.detached(priority:.userInitiated){target.result()}
+            let computed=await withTaskCancellationHandler(operation:{await worker.value},onCancel:{worker.cancel()})
+            guard !Task.isCancelled,target==input else {return}
+            source=target;result=computed
+        }
+    }
+}
+
 struct TodaySections<Content:View>:View {
     @AppStorage private var saved:Data
     @Environment(\.playlogLayout) private var layout

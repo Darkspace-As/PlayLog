@@ -108,6 +108,33 @@ final class NavigationUITests: XCTestCase {
             XCTAssertTrue(profile.waitForExistence(timeout:5))
         }
     }
+    @MainActor func testAppearanceThirdLevelAndLibraryFilters() {
+        let app=launch()
+        let profile=app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        tap(app,"profile.appearance")
+        expectPage(app,"外观与主题")
+        tap(app,"appearance.colors")
+        expectPage(app,"配色与显示")
+        for (id,title) in [("appearance.palette","主题配色"),("appearance.mode","显示模式"),("appearance.material","液态模糊")] {
+            tap(app,id)
+            expectPage(app,title)
+            back(app)
+            expectPage(app,"配色与显示")
+        }
+        back(app)
+        expectPage(app,"外观与主题")
+        back(app)
+        let library=app.tabBars.buttons["游戏库"]
+        XCTAssertTrue(library.waitForExistence(timeout:5))
+        library.tap()
+        tap(app,"library.filters")
+        expectPage(app,"筛选游戏")
+        back(app)
+        XCTAssertTrue(library.waitForExistence(timeout:5))
+    }
+
     @MainActor func testTimeEditorIsPresentedSeparately() {
         let app=launch()
         app.tabBars.buttons["今天"].tap()

@@ -9,6 +9,9 @@ struct StoreItem: Identifiable {
     var currency: String? = nil
     var original: String? = nil
     var discount = 0
+    // Present only on a public search result that actually supplies a review summary.
+    var searchPositivePercent:Int? = nil
+    var searchYear:Int? = nil
     var description = ""
     var fullDescription = ""
     var genres = [String]()

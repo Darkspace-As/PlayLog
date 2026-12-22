@@ -1,5 +1,9 @@
 # PlayLog 开发协作说明 / Agent guide
 
+## 当前授权 · P2 源码精修
+
+用户确认继续按计划，接续审阅分支 fix/p0-p1-quality 的 18c285e（实际接手先核对远端）。暂不启动 Build/Release/合并；单独询问是否允许测试编译。release.yml 对该分支手动运行只执行模拟器测试编译与两类测试，排除 portable 和设备 IPA。不触发工作流，使用 [skip ci]。#2 保持打开，保护原数据、六布局八配色，参考 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[验收](IOS_ACCEPTANCE.md)。
+
 ## 当前授权 · P0/P1 源码审阅
 
 2026-12-22 用户授权完成 P0/P1，从 main f5d275a 开始，审阅分支 fix/p0-p1-quality；仍暂不 Build、Release 或合并。使用 [skip ci] 避免自动构建；保留 #2 待真机。先核对 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[交接](AI_HANDOFF.md)、[验收](IOS_ACCEPTANCE.md)。旧授权只作历史记录。

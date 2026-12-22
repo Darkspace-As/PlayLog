@@ -11,6 +11,9 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(NavigationGlyph.ordered("profile,profile"),NavigationGlyph.standard)
         XCTAssertEqual(PlayLogLayout.allCases.count,6)
         XCTAssertEqual(PlayLogPalette.allCases.count,8)
+        XCTAssertTrue(PlayLogChromeSurface.usesMaterial(true,reduceTransparency:false))
+        XCTAssertFalse(PlayLogChromeSurface.usesMaterial(true,reduceTransparency:true))
+        XCTAssertFalse(PlayLogChromeSurface.usesMaterial(false,reduceTransparency:false))
     }
 
     func testAllBundledToolsCanBeInstalledOpenedAndRevoked() throws {

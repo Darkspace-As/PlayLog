@@ -40,6 +40,31 @@ final class TodayTests:XCTestCase {
         XCTAssertTrue(ResumeGames([row]).games.isEmpty)
     }
 
+    func testCalendarSweepAndReportRankingPreserveRealData() throws {
+        var calendar=Calendar(identifier:.gregorian)
+        calendar.timeZone=TimeZone(secondsFromGMT:0)!
+        let day=try XCTUnwrap(calendar.date(from:DateComponents(year:2024,month:2,day:29)))
+        let midnight=Int(day.timeIntervalSince1970)
+        let a=Session(id:"a",title:"Game",platform:"Steam",device:"PC",start:midnight-60,end:midnight+120,rev:1,appId:"10")
+        let b=Session(id:"b",title:"Game",platform:"Steam",device:"PC",start:midnight+60,end:midnight+180,rev:1,appId:"10")
+        var deleted=a;deleted.id="gone";deleted.deleted=true
+        var library=a;library.id="lib";library.kind="library";library.start=0;library.end=0
+        let rows=[a,b,deleted,library]
+        XCTAssertEqual(daily(rows,count:2,ending:day,calendar:calendar).map(\.seconds),[60,180])
+        let overview=HomeOverviewInput(rows:rows,links:[],day:day,calendar:calendar).result()
+        XCTAssertEqual(overview,HomeOverviewResult(today:180,active:2,games:1))
+        let report=UsageReportInput(rows:rows,identityRows:rows,links:[],range:7,focus:day,platform:"",anchor:day,calendar:calendar).result()
+        XCTAssertEqual(report.subset.first?.seconds,180)
+        XCTAssertEqual(report.sessions,2)
+        XCTAssertEqual(report.ranking.first?.seconds,180)
+        let annual=AnnualReportInput(rows:rows,identityRows:rows,links:[],profiles:[],year:2024,calendar:calendar).result()
+        XCTAssertEqual(annual.days.count,366)
+        XCTAssertEqual(annual.seconds,240)
+        XCTAssertEqual(annual.months[1],240)
+        XCTAssertEqual(annual.sessions,2)
+        XCTAssertEqual(annual.ranking.count,1)
+    }
+
     func testLargeShelfOnWorker() async {
         let entries=(1...10000).map {i in
             Session(id:String(i),title:"Game \(i)",platform:"Epic",device:"导入",start:0,end:0,rev:1,

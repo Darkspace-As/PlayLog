@@ -92,7 +92,7 @@ struct SteamAchievements: View {
                 LazyVStack(alignment:.leading,spacing:12) {
                     ForEach(items) { row in
                         HStack(alignment:.top,spacing:12) {
-                            PublicArtwork(url:row.icon.hasPrefix("https://") ? URL(string:row.icon) : nil) {
+                            PublicArtwork(url:row.icon.hasPrefix("https://") ? URL(string:row.icon) : nil,resolution:.thumbnail) {
                                 Image(systemName:row.unlocked ? "trophy.fill" : "lock.fill")
                                     .foregroundStyle(row.unlocked ? Color.orange : Color.secondary)
                             }.frame(width:48,height:48)

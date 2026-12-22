@@ -14,39 +14,47 @@ private struct StoreArt: View {
 
 private struct PriceLine: View {
     let game:StoreItem
-    var body: some View {
-        HStack(spacing:5) {
-            if let price = game.price {
-                Text(price).bold()
-                if let original = game.original { Text(original).strikethrough().foregroundStyle(.secondary) }
-                if game.discount > 0 {
-                    Text("−\(game.discount)%").bold().foregroundStyle(.white).padding(.horizontal,5).padding(.vertical,2)
-                        .background(Color(red:0.02,green:0.44,blue:0.32),in:.rect(cornerRadius:4))
-                }
-            } else { Text("查看商店").foregroundStyle(.secondary) }
-        }.font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+    @ViewBuilder private var prices:some View {
+        if let price=game.price {
+            Text(price).fontWeight(.semibold)
+            if let original=game.original,original != price {
+                Text(original).strikethrough().foregroundStyle(.secondary)
+            }
+            if game.discount>0 {
+                Text("−\(game.discount)%").fontWeight(.semibold).foregroundStyle(.white)
+                    .padding(.horizontal,5).padding(.vertical,2)
+                    .background(Color(red:0.02,green:0.44,blue:0.32),in:.rect(cornerRadius:4))
+            }
+        }else{Text("查看商店").foregroundStyle(.secondary)}
+    }
+    var body:some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:5){prices}.fixedSize(horizontal:true,vertical:false)
+            VStack(alignment:.leading,spacing:4){prices}
+        }.font(.caption)
     }
 }
 
 struct DiscoverTile:View {
     @Environment(\.playlogAccent) private var accent
+    @Environment(\.dynamicTypeSize) private var type
     let item:StoreItem
     let row:Bool
     let isOwned:Bool
     var body:some View {
-        let layout=row ? AnyLayout(HStackLayout(spacing:12)):AnyLayout(VStackLayout(alignment:.leading,spacing:8))
+        let compact=row && !type.isAccessibilitySize
+        let layout=compact ? AnyLayout(HStackLayout(alignment:.top,spacing:12)):AnyLayout(VStackLayout(alignment:.leading,spacing:8))
         layout {
-            GameCover(title:item.name,source:item.header,steam:item.id)
-                .aspectRatio(2.0,contentMode:.fit).frame(width:row ? 112:nil)
-                .overlay(alignment:.topLeading) {
-                    if item.discount>0 {
-                        Text("−\(item.discount)%").font(.caption2.bold()).foregroundStyle(.white)
-                            .padding(.horizontal,6).padding(.vertical,4).background(Color(red:0,green:0.46,blue:0.29),in:.rect(bottomTrailingRadius:7))
-                    }
-                }.clipShape(.rect(cornerRadius:9))
+            GameCover(title:item.name,source:item.header,steam:item.id,resolution:compact ? .thumbnail:.display)
+                .aspectRatio(2.14,contentMode:.fit).frame(width:compact ? 112:nil)
+                .clipShape(.rect(cornerRadius:9))
             VStack(alignment:.leading,spacing:5) {
-                Text(item.name).font(.subheadline.bold()).lineLimit(row ? 2:1)
+                Text(item.name).font(.subheadline.bold()).lineLimit(type.isAccessibilitySize ? nil:2)
                 PriceLine(game:item)
+                if item.searchPositivePercent != nil || item.searchYear != nil {
+                    Text([item.searchPositivePercent.map{"Steam 好评 \($0)%"},item.searchYear.map{"\($0) 年"}].compactMap{$0}.joined(separator:" · "))
+                        .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                }
                 if isOwned {
                     Label("已入库",systemImage:"checkmark.circle.fill").font(.caption2.bold()).foregroundStyle(accent)
                 } else if !item.genres.isEmpty {
@@ -148,7 +156,7 @@ struct Discover: View {
                 do {
                     let page=try await StoreSearch.page(board:board,query:term,region:shop,start:start)
                     guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
-                    let incoming=page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
+                    let incoming=page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount,searchPositivePercent:$0.positivePercent,searchYear:$0.year)}
                     let previous=more ? (groups[key] ?? []) : []
                     let combined=ranked(previous+incoming,term:term)
                     let oldIDs = Set(previous.map(\.id))
@@ -1081,17 +1089,11 @@ struct StoreSearchScreen:View {
                 }
             }
             ForEach(matching,id:\.id) { hit in
-                let item=StoreItem(id:hit.id,name:hit.name,image:hit.image,price:hit.price,original:hit.original,discount:hit.discount)
+                let item=StoreItem(id:hit.id,name:hit.name,image:hit.image,price:hit.price,original:hit.original,discount:hit.discount,searchPositivePercent:hit.positivePercent,searchYear:hit.year)
                 NavigationLink {
                     SteamDetail(seed:item,entries:entries,base:base,key:key,shopRegion:region)
                 } label: {
-                    VStack(alignment:.leading,spacing:4){
-                        DiscoverTile(item:item,row:true,isOwned:ownedIDs.contains(String(hit.id)))
-                        if hit.year != nil || hit.positivePercent != nil {
-                            Text([hit.year.map(String.init),hit.positivePercent.map{"好评 \($0)%"}].compactMap{$0}.joined(separator:" · "))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+                    DiscoverTile(item:item,row:true,isOwned:ownedIDs.contains(String(hit.id)))
                 }
             }
             if loading {ProgressView("正在搜索")}
@@ -1163,6 +1165,7 @@ struct StoreCollectionScreen:View {
             if expansion {
                 let ids=Array(Set(parent.dlc.filter{$0>0 && $0 != parent.id})).sorted()
                 for id in ids.dropFirst(cursor).prefix(12) {
+                    guard ticket==active else {return}
                     try Task.checkCancellation()
                     do {
                         let item=try await SteamStore.details(id,region:region,gateway:gateway)
@@ -1183,7 +1186,7 @@ struct StoreCollectionScreen:View {
                 }
                 let page=try await StoreSearch.page(board:"热销",query:"",region:region,start:cursor,tag:tag)
                 try Task.checkCancellation()
-                incoming=page.hits.map{StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
+                incoming=page.hits.map{StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount,searchPositivePercent:$0.positivePercent,searchYear:$0.year)}
                 next=page.next
             }
             guard !Task.isCancelled,ticket==active else {return}

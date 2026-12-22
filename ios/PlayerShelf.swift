@@ -36,9 +36,22 @@ struct PlatformMark: View {
     }
 }
 
+/// Use the bundled brand resource when the platform is known. Manual/imported
+/// platforms retain their original text and a neutral glyph.
+struct PlatformCaption:View {
+    let name:String
+    var body:some View {
+        HStack(spacing:5) {
+            if let site=LibrarySite(rawValue:name) {PlatformMark(site:site,size:13)}
+            else {Image(systemName:"gamecontroller").font(.caption2).accessibilityHidden(true)}
+            Text(name).fixedSize(horizontal:false,vertical:true)
+        }.font(.caption).foregroundStyle(.secondary)
+    }
+}
+
 extension Candidate {
-    func artwork(_ site:LibrarySite,_ shape:ArtShape = .wide)->GameCover {
-        GameCover(title:title,source:cover,steam:site == .steam ? Int(appId):nil,shape:shape)
+    func artwork(_ site:LibrarySite,_ shape:ArtShape = .wide,resolution:ArtworkResolution?=nil)->GameCover {
+        GameCover(title:title,source:cover,steam:site == .steam ? Int(appId):nil,shape:shape,resolution:resolution)
     }
     var timeLabel:String {
         guard let minutes else {return "未提供"}
@@ -75,6 +88,7 @@ struct PlayerStats {
 struct PlayerBanner:View {
     let profile:BrowserProfile
     let stats:PlayerStats
+    @Environment(\.dynamicTypeSize) private var type
     var compact=false
     init(_ profile:BrowserProfile,compact:Bool=false) {
         self.profile=profile;self.compact=compact
@@ -82,7 +96,7 @@ struct PlayerBanner:View {
     }
     private func stat(_ value:String,_ caption:String)->some View {
         VStack(alignment:.leading,spacing:4){
-            Text(value).font(.title3.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.title3.weight(.bold)).monospacedDigit().lineLimit(type.isAccessibilitySize ? nil:1).minimumScaleFactor(0.75)
             Text(caption).font(.caption2).opacity(0.77)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
@@ -91,9 +105,9 @@ struct PlayerBanner:View {
             HStack(spacing:12) {
                 AccountBadge(profile:profile).background(.white,in:.circle)
                 VStack(alignment:.leading,spacing:4) {
-                    Text(profile.bannerTitle).font(.headline).lineLimit(1)
+                    Text(profile.bannerTitle).font(.headline).lineLimit(type.isAccessibilitySize ? nil:2)
                     if profile.bannerTitle != profile.alias {
-                        Text(profile.alias).font(.caption.weight(.medium)).opacity(0.82).lineLimit(1)
+                        Text(profile.alias).font(.caption.weight(.medium)).opacity(0.82).lineLimit(type.isAccessibilitySize ? nil:2)
                     }
                 }
                 Spacer(minLength:4)
@@ -101,7 +115,7 @@ struct PlayerBanner:View {
                     .background(.white.opacity(0.17),in:Capsule())
                 if compact { Image(systemName:"chevron.right").font(.caption.bold()) }
             }
-            HStack(spacing:10) {
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:type.isAccessibilitySize ? 1:3),alignment:.leading,spacing:12) {
                 stat(profile.library.isEmpty && profile.lastRead == nil ? "—" : profile.library.count.formatted(),profile.site == .epic ? "已读商品":"已读游戏")
                 stat(stats.minutes.map{(Double($0)/60).formatted(.number.precision(.fractionLength(0...1)))} ?? "—",stats.timeKnown < stats.count ? "已知小时":"累计小时")
                 stat(stats.earned.map{String($0)} ?? "—",profile.site == .psn ? "已知奖杯":"已知成就")
@@ -113,7 +127,7 @@ struct PlayerBanner:View {
             if !stats.top.isEmpty {
                 HStack(spacing:5) {
                     ForEach(stats.top) { game in
-                        game.artwork(profile.site).frame(maxWidth:110).frame(height:36).clipShape(.rect(cornerRadius:6))
+                        game.artwork(profile.site,resolution:.thumbnail).frame(maxWidth:110).frame(height:36).clipShape(.rect(cornerRadius:6))
                     }
                 }
             } else {
@@ -162,7 +176,7 @@ struct AccountDeck:View {
                         ForEach(profiles) { p in
                             let active=p.id==current?.id
                             Button {withAnimation(reduced ? nil:.easeInOut(duration:0.22)){selected=p.id}} label:{
-                                Label { Text(p.alias) } icon: { PlatformMark(site:p.site,size:15) }.font(.caption.bold()).fixedSize(horizontal:true,vertical:false).padding(.horizontal,12).padding(.vertical,10)
+                                Label { Text(p.alias) } icon: { PlatformMark(site:p.site,size:15) }.font(.caption.bold()).fixedSize(horizontal:true,vertical:false).padding(.horizontal,12).frame(minHeight:44)
                                     .foregroundStyle(active ? Color.white:Color.primary)
                                     .background(active ? p.site.ink:Color.secondary.opacity(0.1),in:Capsule())
                             }.id(p.id).accessibilityAddTraits(active ? .isSelected:[])
@@ -218,7 +232,7 @@ struct AccountGameTile:View {
                 }.clipShape(.rect(cornerRadius:11))
         } else {
             HStack(spacing:12) {
-                game.artwork(site).frame(width:109,height:61).clipShape(.rect(cornerRadius:8))
+                game.artwork(site,resolution:.thumbnail).frame(width:109,height:61).clipShape(.rect(cornerRadius:8))
                 VStack(alignment:.leading,spacing:7) {
                     Text(game.title).font(.subheadline.bold()).lineLimit(2)
                     HStack {
@@ -537,7 +551,7 @@ struct CoverBatch:View {
                 VStack(spacing:6) {
                     Button("保存勾选的 \(selected.count) 张封面"){apply()}.buttonStyle(.borderedProminent).disabled(running || selected.isEmpty)
                     Text("只更新本账号预览，确认入库后同步到本机游戏库。").font(.caption2)
-                }.padding(10).frame(maxWidth:.infinity).background(.regularMaterial)
+                }.padding(10).frame(maxWidth:.infinity).modifier(PlayLogActionSurface())
             }
             .task(id:running){await lookup()}
         }

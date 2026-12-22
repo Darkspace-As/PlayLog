@@ -14,6 +14,14 @@ final class ArtworkTests:XCTestCase {
         XCTAssertThrowsError(try SteamStore.deckReport(valid,id:124))
         XCTAssertThrowsError(try SteamStore.deckReport(["success":1,"results":["appid":123,"resolved_category":9]],id:123))
     }
+    func testArtworkResolutionKeepsCacheIdentitiesSeparate() throws {
+        let url=try XCTUnwrap(URL(string:"https://images.gog-statics.com/asset.jpg"))
+        let thumb=ArtworkKey(url:url,resolution:.thumbnail)
+        let hero=ArtworkKey(url:url,resolution:.hero)
+        XCTAssertNotEqual(thumb,hero)
+        XCTAssertNotEqual(thumb.cacheKey,hero.cacheKey)
+        XCTAssertLessThan(ArtworkResolution.thumbnail.rawValue,ArtworkResolution.hero.rawValue)
+    }
     func testOfflineArtworkOnlyReusesPermittedPublicImages() throws {
         let cache=URLCache(memoryCapacity:1024*1024,diskCapacity:0,diskPath:nil)
         let url=try XCTUnwrap(URL(string:"https://images.gog-statics.com/first.jpg"))

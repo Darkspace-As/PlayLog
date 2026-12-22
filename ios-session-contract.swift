@@ -39,3 +39,26 @@ precondition(!changed.validHistoryEvent)
 let decoded = try JSONDecoder().decode(Session.self,from:JSONEncoder().encode(accepted))
 precondition(decoded == accepted)
 print("PASS: Swift Session receipt and portable event contract (not an iOS build)")
+
+
+// Calendar sweep: clip cross-midnight sessions, union overlaps, ignore library
+// and tombstones, and respect DST days rather than assuming 86,400 seconds.
+var sweepCalendar=Calendar(identifier:.gregorian)
+sweepCalendar.timeZone=TimeZone(identifier:"America/New_York")!
+let spring=sweepCalendar.date(from:DateComponents(year:2024,month:3,day:10))!
+let before=sweepCalendar.date(byAdding:.day,value:-1,to:spring)!
+let after=sweepCalendar.date(byAdding:.day,value:1,to:spring)!
+let midnight=Int(spring.timeIntervalSince1970),endDST=Int(after.timeIntervalSince1970)
+func samplePlay(_ id:String,_ start:Int,_ end:Int)->Session {
+    Session(id:id,title:"Test",platform:"Steam",device:"PC",start:start,end:end,rev:1)
+}
+var tombstone=samplePlay("deleted",midnight-500,midnight+500);tombstone.deleted=true
+var library=samplePlay("library",midnight-1000,endDST+1000);library.kind="library"
+let sweepRows=[samplePlay("b",midnight+50,endDST+60),samplePlay("a",midnight-60,midnight+100),tombstone,library]
+let sweep=daily(sweepRows,count:3,ending:after,calendar:sweepCalendar)
+precondition(sweep.map(\.seconds)==[60,23*3600,60])
+precondition(sweep.first?.id==before)
+let fall=sweepCalendar.date(from:DateComponents(year:2024,month:11,day:3))!
+let nextFall=sweepCalendar.date(byAdding:.day,value:1,to:fall)!
+precondition(daily([samplePlay("fall",Int(fall.timeIntervalSince1970),Int(nextFall.timeIntervalSince1970))],count:1,ending:fall,calendar:sweepCalendar).first?.seconds==25*3600)
+print("PASS: daily interval sweep, overlap and DST bounds")

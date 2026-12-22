@@ -36,7 +36,7 @@ final class PublicArtworkSession: NSObject, URLSessionTaskDelegate {
         guard !["no-store","no-cache","must-revalidate","private"].contains(where:{policy.contains($0)}) else {return nil}
         return stored
     }
-    func image(_ url:URL, reload:Bool = false) async throws -> UIImage {
+    func image(_ url:URL, resolution:ArtworkResolution = .display, reload:Bool = false) async throws -> UIImage {
         guard Self.allows(url) else {throw SyncProblem.rejected}
         let policy: URLRequest.CachePolicy = reload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
         let request=URLRequest(url:url,cachePolicy:policy)
@@ -50,39 +50,48 @@ final class PublicArtworkSession: NSObject, URLSessionTaskDelegate {
             response=copy.response
         }
         guard let http=response as? HTTPURLResponse,http.statusCode==200,
-              http.mimeType?.hasPrefix("image/")==true,data.count<=8*1024*1024,
+              let final=http.url,Self.allows(final),http.mimeType?.hasPrefix("image/")==true,data.count<=8*1024*1024,
               let source=CGImageSourceCreateWithData(data as CFData,nil),
-              let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:1200] as CFDictionary) else {throw SyncProblem.rejected}
+              let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:resolution.rawValue] as CFDictionary) else {throw SyncProblem.rejected}
         return UIImage(cgImage:image)
     }
+}
+/// Small cards decode fewer pixels; a cached thumbnail never substitutes for
+/// a requested large image. The underlying bounded HTTP cache stays shared.
+enum ArtworkResolution:Int,Hashable {case thumbnail=384,display=768,hero=1200}
+struct ArtworkKey:Hashable {
+    let url:URL
+    let resolution:ArtworkResolution
+    var cacheKey:NSString {("\(resolution.rawValue)|"+url.absoluteString) as NSString}
 }
 /// Share in-flight work across the carousel, thumbnails and game detail.
 @MainActor final class ArtworkPool {
     static let shared=ArtworkPool()
-    private var jobs=[URL:Task<UIImage,Error>]()
+    private var jobs=[ArtworkKey:Task<UIImage,Error>]()
     private let misses=NSCache<NSURL,NSDate>()
-    private let memory=NSCache<NSURL,UIImage>()
+    private let memory=NSCache<NSString,UIImage>()
     init() {
         memory.totalCostLimit=36*1024*1024
         misses.countLimit=512
     }
-    func cached(_ url:URL)->UIImage? {memory.object(forKey:url as NSURL)}
+    func cached(_ url:URL,resolution:ArtworkResolution = .display)->UIImage? {memory.object(forKey:ArtworkKey(url:url,resolution:resolution).cacheKey)}
     static func mayAttempt(failed:Date, retry:Date, now:Date) -> Bool {
         retry > failed || now.timeIntervalSince(failed) >= 45
     }
 
-    func fetch(_ url:URL, retry:Date = .distantPast) async throws -> UIImage {
-        if let image=cached(url) {return image}
-        if let job=jobs[url] {return try await job.value}
+    func fetch(_ url:URL, retry:Date = .distantPast, resolution:ArtworkResolution = .display) async throws -> UIImage {
+        let key=ArtworkKey(url:url,resolution:resolution)
+        if let image=cached(url,resolution:resolution) {return image}
+        if let job=jobs[key] {return try await job.value}
         let failed = misses.object(forKey:url as NSURL) as Date?
         if let failed, !Self.mayAttempt(failed:failed,retry:retry,now:Date()) { throw SyncProblem.rejected }
-        let task=Task {try await PublicArtworkSession.shared.image(url,reload:failed != nil)}
-        jobs[url]=task
-        defer {jobs[url]=nil}
+        let task=Task {try await PublicArtworkSession.shared.image(url,resolution:resolution,reload:failed != nil)}
+        jobs[key]=task
+        defer {jobs[key]=nil}
         do {
             let image=try await task.value
             misses.removeObject(forKey:url as NSURL)
-            memory.setObject(image,forKey:url as NSURL,cost:Int(image.size.width*image.size.height)*4)
+            memory.setObject(image,forKey:key.cacheKey,cost:image.cgImage.map{$0.bytesPerRow*$0.height} ?? Int(image.size.width*image.size.height)*4)
             return image
         } catch {
             misses.setObject(Date() as NSDate,forKey:url as NSURL)
@@ -149,6 +158,7 @@ extension EnvironmentValues {
 private struct ArtworkRequest: Hashable {
     let paths: [URL]
     let retry: Date
+    let resolution:ArtworkResolution
 }
 
 struct PublicArtwork<Placeholder:View>: View {
@@ -157,8 +167,9 @@ struct PublicArtwork<Placeholder:View>: View {
     var fallback:URL?=nil
     var fit:Bool=false
     var alternatives:[URL]=[]
+    var resolution:ArtworkResolution = .display
     @ViewBuilder var placeholder:()->Placeholder
-    @State private var loaded:(URL,UIImage)?
+    @State private var loaded:(URL,ArtworkResolution,UIImage)?
     private var paths:[URL] {
         ([url].compactMap{$0}+alternatives+[fallback].compactMap{$0}).filter{$0.scheme=="https" && $0.user==nil && $0.password==nil}
     }
@@ -168,8 +179,8 @@ struct PublicArtwork<Placeholder:View>: View {
     var body:some View {
         let choices=paths
         Group {
-            if let loaded,choices.contains(loaded.0) {rendered(loaded.1)}
-            else if let ready=choices.lazy.compactMap({ ArtworkPool.shared.cached($0) }).first {rendered(ready)}
+            if let loaded,choices.contains(loaded.0),loaded.1==resolution {rendered(loaded.2)}
+            else if let ready=choices.lazy.compactMap({ ArtworkPool.shared.cached($0,resolution:resolution) }).first {rendered(ready)}
             else if let first=choices.first,!choices.contains(where:PublicArtworkSession.allows) {
                 AsyncImage(url:first) { phase in
                     if let image=phase.image {image.resizable().aspectRatio(contentMode:fit ? .fit:.fill)}
@@ -177,14 +188,14 @@ struct PublicArtwork<Placeholder:View>: View {
                 }
                 .id(retry)
             } else {placeholder()}
-        }.task(id:ArtworkRequest(paths:choices,retry:retry)) {
-            if loaded?.0 == choices.first, loaded != nil { return }
-            if retry == .distantPast, let loaded,choices.contains(loaded.0) {return}
-            if let loaded, !choices.contains(loaded.0) { self.loaded = nil }
+        }.task(id:ArtworkRequest(paths:choices,retry:retry,resolution:resolution)) {
+            if let loaded,loaded.0 == choices.first,loaded.1==resolution {return}
+            if retry == .distantPast, let loaded,choices.contains(loaded.0),loaded.1==resolution {return}
+            if let loaded, !choices.contains(loaded.0) || loaded.1 != resolution {self.loaded=nil}
             for candidate in choices where PublicArtworkSession.allows(candidate) {
                 guard !Task.isCancelled else {return}
-                if let picture=try? await ArtworkPool.shared.fetch(candidate,retry:retry),!Task.isCancelled {
-                    loaded=(candidate,picture);return
+                if let picture=try? await ArtworkPool.shared.fetch(candidate,retry:retry,resolution:resolution),!Task.isCancelled {
+                    loaded=(candidate,resolution,picture);return
                 }
             }
         }
@@ -226,10 +237,11 @@ struct GameCover:View {
     var steam:Int?=nil
     var shape:ArtShape = .wide
     var extra:URL?=nil
+    var resolution:ArtworkResolution?=nil
     var body:some View {
         let paths=GameImages.sources(source,steam:steam,shape:shape,extra:extra)
         Color.clear.overlay {
-            PublicArtwork(url:paths.first,alternatives:Array(paths.dropFirst())) {GamePrint(title:shape == .hero ? "" : title)}
+            PublicArtwork(url:paths.first,alternatives:Array(paths.dropFirst()),resolution:resolution ?? (shape == .hero ? .hero:.display)) {GamePrint(title:shape == .hero ? "" : title)}
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 }

@@ -185,14 +185,45 @@ extension EnvironmentValues {
     }
 }
 
+private struct PlayLogGlassKey:EnvironmentKey {static let defaultValue=true}
+extension EnvironmentValues {
+    var playlogGlass:Bool {
+        get {self[PlayLogGlassKey.self]}
+        set {self[PlayLogGlassKey.self]=newValue}
+    }
+}
+/// Use the same readable surface on toolbars and bottom actions. The existing
+/// boolean preference remains authoritative, including Reduce Transparency.
+enum PlayLogChromeSurface {
+    static func usesMaterial(_ enabled:Bool,reduceTransparency:Bool)->Bool {
+        enabled && !reduceTransparency
+    }
+    static func style(_ enabled:Bool,reduceTransparency:Bool,layout:PlayLogLayout)->AnyShapeStyle {
+        guard usesMaterial(enabled,reduceTransparency:reduceTransparency) else {
+            return AnyShapeStyle(Color(uiColor:.systemBackground))
+        }
+        let material:Material=layout == .cinema ? .ultraThin:layout == .focus ? .thin:.regular
+        return AnyShapeStyle(material)
+    }
+}
+struct PlayLogActionSurface:ViewModifier {
+    @Environment(\.playlogGlass) private var glass
+    @Environment(\.accessibilityReduceTransparency) private var reduce
+    @Environment(\.playlogLayout) private var layout
+    func body(content:Content)->some View {
+        content
+            .background(PlayLogChromeSurface.style(glass,reduceTransparency:reduce,layout:layout))
+            .overlay(alignment:.top){Divider().accessibilityHidden(true)}
+    }
+}
+
 struct PlayLogChrome: ViewModifier {
     let glass: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.playlogLayout) private var layout
-    private var material:Material { layout == .cinema ? .ultraThin : layout == .focus ? .thin : .regular }
     func body(content:Content) -> some View {
         content
-            .toolbarBackground(glass && !reduceTransparency ? AnyShapeStyle(material) : AnyShapeStyle(Color(uiColor:.systemBackground)),for:.navigationBar,.tabBar)
+            .toolbarBackground(PlayLogChromeSurface.style(glass,reduceTransparency:reduceTransparency,layout:layout),for:.navigationBar,.tabBar)
             .toolbarBackground(.visible,for:.navigationBar,.tabBar)
     }
 }
@@ -230,8 +261,8 @@ struct AppearanceSettings: View {
                 }.accessibilityIdentifier("appearance.colors")
             }
             Section {
-                NavigationLink { shelfSettings } label: { Label("游戏库布局",systemImage:"square.grid.2x2") }
-                NavigationLink { BottomBarSettings() } label: { Label("底部导航顺序",systemImage:"arrow.up.arrow.down") }
+                NavigationLink { shelfSettings } label: { Label("游戏库布局",systemImage:"square.grid.2x2") }.accessibilityIdentifier("appearance.shelf")
+                NavigationLink { BottomBarSettings() } label: { Label("底部导航顺序",systemImage:"arrow.up.arrow.down") }.accessibilityIdentifier("appearance.tabs")
             }
         }.navigationTitle("外观与主题").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
@@ -239,7 +270,6 @@ struct AppearanceSettings: View {
     private var layoutSettings: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
-                Text("界面风格").font(.headline)
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:type.isAccessibilitySize ? 1 : 2),spacing:10) {
                     ForEach(PlayLogLayout.allCases) { value in
                         Button { layoutKey=value.rawValue } label: {
@@ -256,57 +286,107 @@ struct AppearanceSettings: View {
                              .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(layout == value ? current.accent : .clear,lineWidth:1.5))
                         }.buttonStyle(.plain)
                          .accessibilityAddTraits(layout == value ? .isSelected : [])
+                         .accessibilityIdentifier("appearance.layout."+value.rawValue)
                     }
                 }
             }.padding(18)
         }.navigationTitle("界面风格").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 
+    private var preview:some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("主题示例").font(.caption)
+            Text("12 小时 30 分").font(.title.bold()).monospacedDigit()
+            HStack(alignment:.bottom,spacing:8) {
+                ForEach(Array([24,45,18,64,34,27,55].enumerated()),id:\.offset) { index,height in
+                    VStack(spacing:5) {
+                        RoundedRectangle(cornerRadius:layout.dashboard ? 3 : 7)
+                            .fill(layout.neutralHero ? current.accent.opacity(index==6 ? 1 : 0.38) : Color.white.opacity(index==6 ? 1 : 0.38))
+                            .frame(height:CGFloat(height))
+                        Text(["一","二","三","四","五","六","日"][index]).font(.caption2)
+                    }.frame(maxWidth:.infinity)
+                }
+            }.accessibilityHidden(true)
+        }.foregroundStyle(layout.heroInk).padding(16)
+         .background(layout.heroSurface(current),in:Rectangle())
+         .accessibilityLabel("主题示例，非实际游玩数据")
+    }
+
     private var colorSettings: some View {
+        List {
+            preview.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            Section {
+                NavigationLink { paletteSettings } label: {
+                    LabeledContent { Text(current.title) } label: { Label("主题配色",systemImage:"paintpalette") }
+                }.accessibilityIdentifier("appearance.palette")
+                NavigationLink { modeSettings } label: {
+                    LabeledContent { Text((PlayLogMode(rawValue:mode) ?? .system).title) } label: {Label("显示模式",systemImage:"sun.max")}
+                }.accessibilityIdentifier("appearance.mode")
+                NavigationLink { materialSettings } label: {
+                    LabeledContent { Text(glass ? "开启":"关闭") } label: {Label("液态模糊",systemImage:"rectangle.on.rectangle.angled")}
+                }.accessibilityIdentifier("appearance.material")
+            }
+        }.navigationTitle("配色与显示").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var paletteSettings:some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:20) {
-                VStack(alignment:.leading,spacing:15) {
-                    Text("主题预览 · 近七天").font(.caption)
-                    Text("12 小时 30 分").font(.title.bold())
-                    HStack(alignment:.bottom,spacing:8) {
-                        ForEach(Array([24,45,18,64,34,27,55].enumerated()),id:\.offset) { index,height in
-                            VStack(spacing:5) {
-                                RoundedRectangle(cornerRadius:layout.dashboard ? 3 : 7).fill(layout.neutralHero ? current.accent.opacity(index==6 ? 1 : 0.38) : Color.white.opacity(index==6 ? 1 : 0.38)).frame(height:CGFloat(height))
-                                Text(["一","二","三","四","五","六","日"][index]).font(.caption2)
-                            }.frame(maxWidth:.infinity)
-                        }
-                    }
-                }.foregroundStyle(layout.heroInk).padding(20)
-                 .background(layout.heroSurface(current),in:Rectangle())
-                 .accessibilityLabel("主题示例")
-                Text("显示模式").font(.headline)
-                Picker("显示模式",selection:$mode) {
-                    ForEach(PlayLogMode.allCases) { value in Text(value.title).tag(value.rawValue) }
-                }.pickerStyle(.segmented)
-                Text("主题配色").font(.headline)
-                LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:type.isAccessibilitySize ? 1 : 2),spacing:10) {
+            VStack(alignment:.leading,spacing:16) {
+                preview
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:type.isAccessibilitySize ? 1:2),spacing:10) {
                     ForEach(PlayLogPalette.allCases) { value in
-                        Button { palette = value.rawValue } label: {
-                            HStack(spacing:10) {
-                                Circle().fill(value.accent).frame(width:28,height:28)
-                                Text(value.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                                Spacer(minLength:0)
-                                if palette == value.rawValue { Image(systemName:"checkmark.circle.fill").foregroundStyle(value.accent) }
-                            }.padding(14).frame(minHeight:58)
-                             .background(Color.secondary.opacity(0.07),in:.rect(cornerRadius:14))
-                             .overlay(RoundedRectangle(cornerRadius:14).stroke(palette == value.rawValue ? value.accent : Color.clear,lineWidth:1.5))
+                        Button { palette=value.rawValue } label:{
+                            VStack(alignment:.leading,spacing:10) {
+                                RoundedRectangle(cornerRadius:7).fill(LinearGradient(colors:value.hero,startPoint:.leading,endPoint:.trailing))
+                                    .frame(height:44).overlay(alignment:.bottomLeading) {
+                                        Circle().fill(value.accent).frame(width:16,height:16).overlay(Circle().strokeBorder(.white.opacity(0.85),lineWidth:1)).padding(7)
+                                    }
+                                HStack {
+                                    Text(value.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                                    Spacer(minLength:0)
+                                    if palette==value.rawValue {Image(systemName:"checkmark.circle.fill").foregroundStyle(value.accent)}
+                                }
+                            }.padding(10).frame(maxWidth:.infinity,alignment:.leading)
+                             .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:12))
+                             .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(palette==value.rawValue ? value.accent:.clear,lineWidth:1.5))
                         }.buttonStyle(.plain)
-                         .accessibilityAddTraits(palette == value.rawValue ? .isSelected : [])
+                         .accessibilityAddTraits(palette==value.rawValue ? .isSelected:[])
+                         .accessibilityIdentifier("appearance.palette."+value.rawValue)
                     }
                 }
-                Toggle(isOn:$glass) {
-                    VStack(alignment:.leading,spacing:4) {
-                        Text("液态模糊").font(.subheadline.weight(.medium))
-                        Text("顶部栏与底部栏使用系统半透明材质").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.tint(current.accent).padding(14).background(Color.secondary.opacity(0.07),in:.rect(cornerRadius:14))
-            }.padding(18)
-        }.navigationTitle("配色与显示").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+            }.padding(16)
+        }.background(layout.surface(current)).navigationTitle("主题配色").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var modeSettings:some View {
+        Form {
+            Section {
+                Picker("显示模式",selection:$mode) {
+                    ForEach(PlayLogMode.allCases) { value in Text(value.title).tag(value.rawValue) }
+                }.pickerStyle(.inline)
+            }
+            Section {preview.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)}
+        }.navigationTitle("显示模式").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var materialSettings:some View {
+        Form {
+            Section {
+                Toggle("液态模糊",isOn:$glass).accessibilityIdentifier("appearance.glass")
+            } footer: {
+                Text("顶部栏、底部栏及固定操作区采用系统半透明材质。关闭后使用不透明背景；开启辅助功能的降低透明度时也会自动使用不透明背景。")
+            }
+            Section("材质预览") {
+                ZStack(alignment:.bottom) {
+                    LinearGradient(colors:current.hero,startPoint:.topLeading,endPoint:.bottomTrailing)
+                    HStack(spacing:24) {
+                        ForEach([NavigationGlyph.today,.library,.profile],id:\.self){tab in
+                            VStack(spacing:4){Image(systemName:tab.symbol);Text(tab.title).font(.caption2)}
+                        }
+                    }.padding(12).frame(maxWidth:.infinity).modifier(PlayLogActionSurface())
+                }.frame(height:112).clipShape(.rect(cornerRadius:12)).accessibilityHidden(true)
+            }
+        }.navigationTitle("液态模糊").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 
     private var shelfSettings: some View {

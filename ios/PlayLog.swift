@@ -396,13 +396,21 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             }
             Button { editing = item } label: {
                 HStack(spacing:layout.gap) {
-                    GameCover(title:item.title,source:item.cover ?? "",steam:item.platform=="Steam" ? Int(item.appId ?? ""):nil)
+                    GameCover(title:item.title,source:item.cover ?? "",steam:item.platform=="Steam" ? Int(item.appId ?? ""):nil,resolution:.thumbnail)
                      .frame(width:layout.historyWidth,height:layout.historyHeight)
                      .clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
                     VStack(alignment:.leading,spacing:4) {
                         Text(item.title).font(.subheadline.bold()).foregroundStyle(.primary)
-                        Text(item.platform + " · " + item.date.formatted(date:.abbreviated,time:.shortened))
-                            .font(.caption).foregroundStyle(.secondary)
+                        ViewThatFits(in:.horizontal) {
+                            HStack(spacing:5) {
+                                PlatformCaption(name:item.platform)
+                                Text(item.date.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)
+                            }.fixedSize(horizontal:true,vertical:false)
+                            VStack(alignment:.leading,spacing:3) {
+                                PlatformCaption(name:item.platform)
+                                Text(item.date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
                         if layout == .stream,let note=item.note,!note.isEmpty {
                             Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                         }
@@ -419,21 +427,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
     }
     private var overviewMetrics:some View {
-        let week = daily(visible,count:7)
-        let active = week.filter { $0.seconds > 0 }.count
-        let gameCount = GameIdentity(rows.filter { $0.deleted != true },links:versionGroups.snapshot.groups)
-            .groups(rows.filter { $0.deleted != true }).count
-        let metrics = [("今天",duration(visible,since:Int(Calendar.current.startOfDay(for:.now).timeIntervalSince1970))),("近七天活跃","\(active) 天"),("游戏库","\(gameCount) 款")]
-        return LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:7),count:textSize.isAccessibilitySize ? 1 : 3),spacing:7) {
-            ForEach(Array(metrics.enumerated()),id:\.offset) { _,metric in
-                let (label,value)=metric
-                VStack(alignment:.leading,spacing:5) {
-                    Text(label).font(.caption).foregroundStyle(.secondary)
-                    Text(value).font(.subheadline.bold()).monospacedDigit().minimumScaleFactor(0.76).lineLimit(1)
-                }.frame(maxWidth:.infinity,alignment:.leading)
-                 .padding(10).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:layout.radius))
-            }
-        }
+        let calendar=Calendar.current
+        return HomeOverview(input:HomeOverviewInput(rows:rows,links:versionGroups.snapshot.groups,
+            day:calendar.startOfDay(for:.now),calendar:calendar))
     }
 
     @ViewBuilder private func todaySection(_ module:TodayModule)->some View {
@@ -471,7 +467,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         case .recent:
             Section("最近游玩") {
                 if visible.isEmpty {
-                    Text("还没有游玩记录。点右上角加号开始记录。").foregroundStyle(.secondary)
+                    Button {createEntry()} label:{Label("记录第一场游戏",systemImage:"plus.circle").font(.subheadline)}
                 } else {history(Array(visible.prefix(8)))}
             }
         }
@@ -494,8 +490,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     todaySection(.reports)
                     todaySection(.recent)
                 }
-            }.listStyle(.insetGrouped).scrollContentBackground(.hidden)
-             .background(layout.surface(palette)).navigationTitle("今天")
+            }.modifier(PlayLogListChrome()).navigationTitle("今天")
             .toolbar {
                 ToolbarItem(placement:.topBarLeading) {
                     if let toolScope {
@@ -528,7 +523,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         NavigationStack {
             List {
                 ActivityCalendar(rows:visible,selected:$selected)
-                let span = Calendar.current.dateInterval(of:.day,for:selected)!
+                let calendar=Calendar.current
+                let start=calendar.startOfDay(for:selected)
+                let span=calendar.dateInterval(of:.day,for:selected) ?? DateInterval(start:start,end:start)
                 let matches = visible.filter { $0.date < span.end && Double($0.end) > span.start.timeIntervalSince1970 }
                 Section("当天游玩") {
                     if matches.isEmpty { Text("当天没有游玩记录").foregroundStyle(.secondary) }
@@ -539,7 +536,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     if added.isEmpty {Text("当天没有已知入库事件").foregroundStyle(.secondary)}
                     ForEach(added) { row in
                         HStack(spacing:12) {
-                            GameCover(title:row.title,source:row.cover ?? "",steam:row.platform=="Steam" ? Int(row.appId ?? ""):nil)
+                            GameCover(title:row.title,source:row.cover ?? "",steam:row.platform=="Steam" ? Int(row.appId ?? ""):nil,resolution:.thumbnail)
                                 .frame(width:76,height:43).clipShape(.rect(cornerRadius:8))
                             VStack(alignment:.leading,spacing:4) {
                                 Text(row.title).font(.subheadline.bold())
@@ -774,7 +771,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             ForEach(NavigationGlyph.ordered(tabOrder),id:\.self) { tab in
                 page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { Label(tab.title,systemImage:tab.symbol) }.tag(tab)
             }
-        }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).preferredColorScheme(themeMode.scheme)
+        }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).environment(\.playlogGlass,appearanceGlass).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}

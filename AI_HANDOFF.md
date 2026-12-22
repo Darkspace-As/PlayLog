@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## 最新接手点 · P2 源码精修
+
+接续远端 fix/p0-p1-quality 18c285e 并更新审阅分支；先核对实际 HEAD。P2 源码实现首页/七天/年度任务隔离、日区间扫过、排行预计算、外观三级导航、共享半透明材质、库筛选、账号/商店自适应、图像分辨率缓存和评价字段。122 Python、30 Node、HTTP/记录器/性能、Android transfer、静态清单、YAML/Git 检查通过。iOS 和 Chromium 未执行。仅在用户明确允许后，手动 dispatch 已存在 release.yml 到 fix/p0-p1-quality；该分支只编译模拟器测试目标，测试与结果分离，禁止 portable/IPA，不合并、不 Release。#2 继续打开。详见 [计划](NEXT_WORK_PLAN.md)、[验收](IOS_ACCEPTANCE.md)、[规范](UI_SPEC.md)。
+
 ## 最新接手点 · P0/P1 源码审阅
 
 用户已授权 P0/P1 开发，仍未授权新 Build/Release。从 main f5d275a 派生 fix/p0-p1-quality，先核对远端实际提交与 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[验收](IOS_ACCEPTANCE.md)。本轮公共 Steam 搜索/详情分页、DLC/Deck、七天、选库、图片、Epic 覆盖与导航源码已整改；122 Python、30 Node、进程/HTTP/性能与 Android transfer 通过。无 Swift/Xcode 且 Chromium 二进制缺失，新增原生测试待运行。不能拿既往 Build 8 自动化结果作为本轮结果。保护真实账号、签名与历史数据；不自动启动 CI、合并或发布，#2 未关闭。

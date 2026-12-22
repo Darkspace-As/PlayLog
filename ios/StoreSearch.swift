@@ -92,7 +92,10 @@ enum StoreSearch {
             }
             let release=try first(#"<div[^>]*class=["'][^"']*search_released[^"']*["'][^>]*>(.*?)</div>"#,fragment)
             let year=try release.flatMap { try first(#"\b((?:19|20)\d{2})\b"#,plain($0)) }.flatMap(Int.init)
-            let review=try first(#"data-tooltip-html=["'][^"']*?(\d{1,3})\s*%"#,fragment).flatMap(Int.init)
+            // Other store tooltips can contain discounts or unrelated percentages.
+            // Only read the actual review-summary element, otherwise leave unknown.
+            let reviewElement=try first(#"(<span\b[^>]*class=["'][^"']*\bsearch_review_summary\b[^"']*["'][^>]*>)"#,fragment)
+            let review=try reviewElement.flatMap{try first(#"data-tooltip-html=["'][^"']*?(\d{1,3})\s*%"#,$0)}.flatMap(Int.init)
             if !name.isEmpty {
                 hits.append(Hit(id:id,name:name,price:price,image:image,discount:min(100,percent),original:original,
                     year:year,positivePercent:review.flatMap{(0...100).contains($0) ? $0:nil}))
