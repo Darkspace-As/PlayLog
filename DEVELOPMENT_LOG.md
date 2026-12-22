@@ -6,6 +6,7 @@
 - 本地首轮发现旧跨平台汇总器强制 iOS 与 Android 构建号相同；改为分别记录构建号，仍保留归档/数量/哈希/来源核验，不提升 Android 版本。
 - 实际 Mac [51129414924](https://github.com/Darkspace-As/PlayLog/actions/runs/51129414924) 已执行 iPhoneOS Release 编译，失败于 PendingJournal.update 的非 throwing 闭包和 PlayerJournal catch 中 error 遮蔽；改为 throwing 闭包（抛出不保存半成品）及 self.error，新增原生回归。
 - [51129996947 首次尝试](https://github.com/Darkspace-As/PlayLog/actions/runs/51129996947/attempts/1) 页面明确标注 hosted runner 多次未分配、macOS arm64 容量受限及 GitHub internal server error，未运行编译；先重试，再改用官方 macos-15-intel 队列，设备 SDK 显式 ARCHS=arm64，仍验证 iphoneos/arm64/哈希，模拟器使用宿主架构，不跳过测试。
+- Intel [51137332867](https://github.com/Darkspace-As/PlayLog/actions/runs/51137332867) 成功分配、检出及检查 Xcode，但 Homebrew XcodeGen 安装持续数分钟无步骤完成；改为缺失时直接下载官方固定 2.46.0 预编译包，核对独立公开 SHA-256 后才运行，限定安装耗时。
 
 ## 2026-12-23 · P4.5 全部配色和模糊实际渲染回归
 
