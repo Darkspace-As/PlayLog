@@ -10,11 +10,11 @@ function sameEventReceipt(sent,received){
  return fields.every(k=>(sent[k]??(k==='deleted'?false:''))===(received[k]??(k==='deleted'?false:'')))
 }
 async function sync(){
- if(!canWriteArchive()||archiveReadFailure||busy||groupSaving||archiveImporting||!localStorage.key)return
+ if(!canWriteArchive()||archiveReadFailure||busy||groupSaving||archiveImporting||!archiveCredential())return
  busy=true;paintProfileSync()
  const signal=deadlineSignal()
- const credential=localStorage.key,headers={Authorization:'Bearer '+credential,'Content-Type':'application/json'}
- const current=()=>canWriteArchive()&&!archiveReadFailure&&credential===localStorage.key
+ const credential=archiveCredential(),headers={Authorization:'Bearer '+credential,'Content-Type':'application/json'}
+ const current=()=>canWriteArchive()&&!archiveReadFailure&&credential===archiveCredential()
  try{
   const verified=await readArchiveIdentity(credential,signal)
   if(!current())return

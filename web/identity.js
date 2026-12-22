@@ -35,7 +35,7 @@ function platformMinutes(rows,index){
  // A merged archive can include multiple accounts. Never sum unverified overlaps.
  return values.length?Math.max(...values):null
 }
-function currentGameGroups(){return typeof state!=='undefined'?(typeof localStorage!=='undefined'&&!localStorage.key?state.localGroups?.groups:state.groups?.groups)||[]:[]}
+function currentGameGroups(){return typeof state!=='undefined'?(typeof localStorage!=='undefined'&&!archiveCredential()?state.localGroups?.groups:state.groups?.groups)||[]:[]}
 
 function steamActivityIndex(accounts){
  const index=new Map()

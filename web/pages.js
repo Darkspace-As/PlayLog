@@ -22,7 +22,7 @@ function todayPage(list,games){
  const recorder=()=>'<div id="liveRecorder">'+recorderMarkup()+'</div>'
  const links=()=>'<div class="homeLinks"><button id="openReport">游玩统计 ›</button><button data-tab="7">年度游戏报告 ›</button></div>'
  const heading='<div class="pageHeading"><h1>今天</h1><small>'+today.getFullYear()+'年'+dateLabel(today)+' · 周'+'日一二三四五六'[today.getDay()]+'</small></div>'
- const welcome=list.length?'':'<div class="pageEmpty prefBlock"><h2>开始记录你的游玩</h2><p>'+(games.size?'游戏库已有 '+games.size+' 款游戏，尚无实际游玩记录。':'还没有游玩记录。')+'</p><div class="actionRow"><button class="primary" id="emptyAdd">记录第一场游玩</button>'+(localStorage.key?'':'<button data-tab="3">连接与导入 ›</button>')+'</div></div>'+(games.size?'<button class="row" data-tab="1"><div>游戏库<small>已入库 '+games.size+' 款</small></div>›</button>':'')
+ const welcome=list.length?'':'<div class="pageEmpty prefBlock"><h2>开始记录你的游玩</h2><p>'+(games.size?'游戏库已有 '+games.size+' 款游戏，尚无实际游玩记录。':'还没有游玩记录。')+'</p><div class="actionRow"><button class="primary" id="emptyAdd">记录第一场游玩</button>'+(archiveCredential()?'':'<button data-tab="3">连接与导入 ›</button>')+'</div></div>'+(games.size?'<button class="row" data-tab="1"><div>游戏库<small>已入库 '+games.size+' 款</small></div>›</button>':'')
  let snapshot
  const summary=()=>snapshot??=todaySummary(list,today)
  const metrics=summary=>dashboard?'<div class="dashboardMetrics"><div><small>今日时长</small><strong>'+fmt(summary.today)+'</strong></div><div><small>近七天活跃</small><strong>'+summary.active+' 天</strong></div><div><small>游戏库</small><strong>'+games.size+' 款</strong></div></div>':'<div class="todayLead"><small>今日已记录</small><strong>'+fmt(summary.today)+'</strong></div>'
@@ -81,9 +81,9 @@ function platformSnapshot(row,activity){
 function gameDetailPage(members,identity,activity){
  const sessions=members.filter(row=>row.kind!=='library'),versions=members.filter(row=>row.kind==='library'),platforms=[...new Set(members.map(row=>row.platform))]
  const eligible=[...new Map(versions.filter(x=>x.platform==='Steam'&&/^[0-9]{17}$/.test(x.account||'')&&/^[1-9][0-9]{0,9}$/.test(x.appId||'')).map(row=>[row.account+'/'+row.appId,row])).values()]
- const achievements=localStorage.key&&eligible.length?'<details id="gameAchievements"><summary>Steam 成就</summary><label>账号与游戏版本<select id="achievementAccount">'+eligible.map(x=>'<option value="'+esc(x.account+'/'+x.appId)+'">'+esc('Steam · '+x.account.slice(-6)+' · '+x.title+' · '+x.appId)+'</option>').join('')+'</select></label><div id="achievementEntries" aria-live="polite"></div></details>':''
+ const achievements=archiveCredential()&&eligible.length?'<details id="gameAchievements"><summary>Steam 成就</summary><label>账号与游戏版本<select id="achievementAccount">'+eligible.map(x=>'<option value="'+esc(x.account+'/'+x.appId)+'">'+esc('Steam · '+x.account.slice(-6)+' · '+x.title+' · '+x.appId)+'</option>').join('')+'</select></label><div id="achievementEntries" aria-live="polite"></div></details>':''
  const storeProducts=[...new Map(members.filter(row=>row.platform==='Steam'&&/^[1-9][0-9]{0,9}$/.test(identity.appID(row))).map(row=>[identity.appID(row),row])).entries()]
- const storeLinks=localStorage.key?storeProducts.map(([id,row])=>'<button data-open-store="'+id+'">Steam 商店 · '+esc(row.title+' · '+id)+' ›</button>').join(''):''
+ const storeLinks=archiveCredential()?storeProducts.map(([id,row])=>'<button data-open-store="'+id+'">Steam 商店 · '+esc(row.title+' · '+id)+' ›</button>').join(''):''
  const minutes=platformMinutes(members,activity),known=knownPlatformMinutes(members,activity),cover=members.find(row=>row.cover)||members[0]
  return '<button class="detailBack" data-tab="1">‹ 游戏库</button><div class="gameDetailIntro">'+art(cover)+'<div><h1>'+esc(identity.title(members))+'</h1><p>'+esc(platforms.join(' / '))+'</p></div></div>'+
  '<div class="gameDetailMetrics"><div><small>PlayLog 实际记录</small><strong>'+(sessions.length?fmt(total(sessions)):'暂无记录')+'</strong><small>'+sessions.length+' 场 · 重叠只计一次</small></div><div><small>平台累计'+(known.length>1?'（最长）':'')+'</small><strong>'+(minutes===null?'未提供':fmt(minutes*60))+'</strong><small>不与实际记录相加</small></div></div>'+
@@ -209,7 +209,7 @@ function homeWidgets(cards,welcome,summary,backlog){
  for(const item of d.items){
   if(!item.visible||!catalog.has(item.id))continue
   const html=item.id.startsWith('local.')?toolPanel(tools.find(r=>toolSlot(r.app.id)===item.id),summary,true,backlog):cards[item.id.slice(8)](item.size)
-  if(html&&(item.id!=='builtin.recorder'||localStorage.key))hasContent=true
+  if(html&&(item.id!=='builtin.recorder'||archiveCredential()))hasContent=true
   if(html)content+='<div class="homeCard '+item.size+'">'+html+'</div>'
  }
  return controls+welcome+'<div class="homeGrid"'+(homeDraft?' inert':'')+'>'+content+'</div>'+

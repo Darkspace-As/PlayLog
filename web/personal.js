@@ -109,8 +109,8 @@ async function savePersonalForm(form){
  const message=()=>form.querySelector('#personalMessage')
  let value
  try{value=personalDraft(form)}catch(e){message().textContent=e.message;return}
- const scope=activeArchive,credential=localStorage.key
- const current=()=>canWriteArchive()&&scope===activeArchive&&credential===localStorage.key
+ const scope=activeArchive,credential=archiveCredential()
+ const current=()=>canWriteArchive()&&scope===activeArchive&&credential===archiveCredential()
  const update=p=>{commitState({...state,personalProfiles:[...(state.personalProfiles||[]).filter(x=>personalKey(x.identity)!==personalKey(p.identity)),p]});personalRevision++}
  if(profileFor(value.identity).revision!==value.revision){message().textContent='档案已更新，草稿保留。点击重新读取后编辑。';return}
  personalSaving=true
@@ -151,22 +151,22 @@ function metadataMarkup(data){
 function metadataPanel(members){
  const selected=chosenPersonalVersion(members)?.[1]
  const row=selected&&selected.platform!=='Steam'&&selected.appId?selected:members.find(x=>x.platform!=='Steam'&&x.appId)
- if(!row||!localStorage.key)return ''
+ if(!row||!archiveCredential())return ''
  const key=personalKey(personalIdentity(row))
  return '<details id="personalMetadata" data-key="'+esc(key)+'"><summary>游戏详细资料 · ' +esc(versionLabel(row))+'</summary><div id="metadataContent">'+(personalMetadata.has(key)?metadataMarkup(personalMetadata.get(key)):'<p>读取游戏资料…</p>')+'</div></details>'
 }
 async function loadMetadata(panel){
  const key=panel.dataset.key,host=panel.querySelector('#metadataContent')
- if(!host||!localStorage.key)return
- const [platform,kind,appId]=JSON.parse(key),scope=activeArchive,secret=localStorage.key
+ if(!host||!archiveCredential())return
+ const [platform,kind,appId]=JSON.parse(key),scope=activeArchive,secret=archiveCredential()
  try{
   const r=await archiveFetch('/personal/metadata?'+new URLSearchParams({platform,appId}),{headers:protectedHeaders(secret)})
-  if(scope!==activeArchive||secret!==localStorage.key)return
+  if(scope!==activeArchive||secret!==archiveCredential())return
   if(await failedGuard(r))return
   if(r.status===404){host.innerHTML=metadataMarkup(null);return}
   if(!r.ok)throw Error()
   const data=await r.json()
-  if(scope!==activeArchive||secret!==localStorage.key)return
+  if(scope!==activeArchive||secret!==archiveCredential())return
   personalMetadata.set(key,data)
   if(personalMetadata.size>200)personalMetadata.delete(personalMetadata.keys().next().value)
   host.innerHTML=metadataMarkup(data)
@@ -255,8 +255,8 @@ function savedShelvesPage(){
 }
 async function saveShelves(items){
  if(personalSaving)return false
- const old=shelfState(),scope=activeArchive,key=localStorage.key
- const current=()=>scope===activeArchive&&key===localStorage.key
+ const old=shelfState(),scope=activeArchive,key=archiveCredential()
+ const current=()=>scope===activeArchive&&key===archiveCredential()
  personalSaving=true
  try{
   if(key){

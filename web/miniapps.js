@@ -8,7 +8,7 @@ function readMini(){
  const closed={key,enabled:false,granted:false,ready:false}
  let raw
  try{
-  if(archiveMismatch||historyMismatch||(localStorage.key&&!activeArchive))return {...closed,error:'档案连接待确认，已暂停读取。'}
+  if(archiveMismatch||historyMismatch||(archiveCredential()&&!activeArchive))return {...closed,error:'档案连接待确认，已暂停读取。'}
   raw=localStorage[key]
   if(raw===undefined)return closed
   const value=JSON.parse(raw)

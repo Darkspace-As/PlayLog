@@ -22,7 +22,7 @@ function validateTool(raw){
 function readTools(){
  const key=toolKey()
  try{
-  if(archiveMismatch||historyMismatch||(localStorage.key&&!activeArchive))throw Error()
+  if(archiveMismatch||historyMismatch||(archiveCredential()&&!activeArchive))throw Error()
   const raw=localStorage[key]
   if(raw===undefined)return {key,entries:[]}
   const {schema,entries}=JSON.parse(raw)

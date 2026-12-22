@@ -8,7 +8,8 @@ const env=vm.createContext({
  esc:s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),protectedHeaders:()=>({}),fmt:()=>'',fetch:(path,options)=>new Promise(resolve=>requests.push({path,options,resolve}))
 })
 const run=s=>vm.runInContext(s,env)
-run(fs.readFileSync('web/discover.js','utf8'))
+env.archiveCredential=()=>env.localStorage.key
+ run(fs.readFileSync('web/discover.js','utf8'))
 const tick=()=>new Promise(r=>setImmediate(r))
 const reply=(request,data,status=200)=>request.resolve({ok:status===200,status,json:async()=>data})
 const game=(name,price)=>({id:12,name,price})

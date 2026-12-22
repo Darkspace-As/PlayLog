@@ -64,9 +64,9 @@ function protectedHeaders(key,extra={}){
 // Never persist credentials in view state or diagnostics. The epoch rejects
 // an old request even if a user reconnects to the same archive and key.
 let connectionEpoch=0
-function captureConnection(){return {key:localStorage.key,archive:activeArchive,epoch:connectionEpoch}}
+function captureConnection(){return {key:archiveCredential(),archive:activeArchive,epoch:connectionEpoch}}
 function connectionCurrent(scope){
- return canWriteArchive()&&!archiveReadFailure&&!archiveMismatch&&scope.key===localStorage.key&&scope.archive===activeArchive&&scope.epoch===connectionEpoch
+ return canWriteArchive()&&!archiveReadFailure&&!archiveMismatch&&scope.key===archiveCredential()&&scope.archive===activeArchive&&scope.epoch===connectionEpoch
 }
 function assertConnection(scope){if(!connectionCurrent(scope))throw Error('连接已变更')}
 async function scopedHistoryGuard(response,scope){
@@ -198,7 +198,7 @@ function initializeArchive(){
  try{
   if(localStorage.playlog!==undefined){
    const old=parseArchive(localStorage.playlog,'playlog')
-   const independent=!localStorage.key&&!old.cursor&&!Object.values(old.data).some(x=>x.rev>0)
+   const independent=!archiveCredential()&&!old.cursor&&!Object.values(old.data).some(x=>x.rev>0)
    if(independent&&localStorage.playlogLocal===undefined)localStorage.playlogLocal=localStorage.playlog
    else{
     if(localStorage.playlogRecovery!==undefined&&localStorage.playlogRecovery!==localStorage.playlog)throw new ArchiveReadError('playlog')
@@ -208,7 +208,22 @@ function initializeArchive(){
   localStorage.playlogScoped='1'
  }catch(e){archiveReadFailure=e instanceof ArchiveReadError?e:new ArchiveReadError('playlog')}
 }
- activeArchive=localStorage.key&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
+ activeArchive=archiveCredential()&&/^[a-f0-9]{32}$/.test(localStorage.playlogActiveArchive||'')?localStorage.playlogActiveArchive:''
  try{rememberArchiveRaw();if(!archiveReadFailure)state=readArchive(activeArchive)}catch(e){archiveReadFailure=e instanceof ArchiveReadError?e:new ArchiveReadError(archiveKey(activeArchive))}
  if(state.conflict){state.conflicts??={};state.conflicts[state.conflict]=409;delete state.conflict}
+}
+
+// Storage.key is a browser method. Keep the existing storage key and never
+// treat a native function as a configured connection. Tests also use plain maps.
+function archiveCredential(){
+ const value=typeof localStorage.getItem==='function'?localStorage.getItem('key'):localStorage.key
+ return typeof value==='string'?value:undefined
+}
+function storeArchiveCredential(value){
+ if(typeof localStorage.setItem==='function')localStorage.setItem('key',value)
+ else localStorage.key=value
+}
+function forgetArchiveCredential(){
+ if(typeof localStorage.removeItem==='function')localStorage.removeItem('key')
+ else delete localStorage.key
 }

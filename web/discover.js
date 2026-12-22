@@ -3,7 +3,7 @@ const shopRegions={cn:'中国大陆',hk:'中国香港',tw:'中国台湾',jp:'日
 const initialShopState=()=>({region:shopRegions[localStorage.shopRegion]?localStorage.shopRegion:'cn',mode:'推荐',group:'热销',query:'',searchDraft:'',returnRegion:null,id:null,detail:null,groups:{},loaded:false,watch:null,watchReady:false,followBusy:false,watches:[],watchFilter:'',alerts:null,seenBusy:false,pane:'概览',fromLibrary:null,followed:[],news:null,newsError:'',subpage:'',language:'all',order:'0',kind:'0',reviews:null,rating:null,ratingStale:false,recentStale:false,ratingAttempt:0,reviewError:"",players:null,recent:null,error:'',busy:false})
 const shopState=initialShopState()
 let shopEpoch=0,shopPolling=null,shopScope=null
-function currentShopScope(){return JSON.stringify([localStorage.key||'',typeof activeArchive==='undefined'?'':activeArchive,typeof archiveMismatch==='undefined'?false:archiveMismatch])}
+function currentShopScope(){return JSON.stringify([archiveCredential()||'',typeof activeArchive==='undefined'?'':activeArchive,typeof archiveMismatch==='undefined'?false:archiveMismatch])}
 function ensureShopScope(){
  const scope=currentShopScope()
  if(shopScope!==null&&shopScope!==scope){Object.assign(shopState,initialShopState());shopEpoch++;shopPolling=null}
@@ -13,7 +13,7 @@ const shopRoot=()=>document.querySelector('#discoverPage')
 function shopMoney(amount,currency){return amount==null||!currency?'—':new Intl.NumberFormat('zh-CN',{style:'currency',currency}).format(amount/100)}
 function shopURL(path,params={}){return path+'?'+new URLSearchParams(params)}
 async function shopAPI(path,body){
- const key=localStorage.key,scope=ensureShopScope()
+ const key=archiveCredential(),scope=ensureShopScope()
  if(!key)throw Error('请先连接个人服务器')
  const r=await (typeof archiveFetch==='function'?archiveFetch:fetch)(path,{headers:protectedHeaders(key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
  if(scope!==currentShopScope())throw Error('连接已变更')
@@ -135,7 +135,7 @@ function paintShop(){
  ensureShopScope()
  const s=shopState,field=root.querySelector?.('#shopSearch input'),focused=field&&document.activeElement===field
  document.querySelector('nav').hidden=Boolean(s.id)
- if(!localStorage.key){root.innerHTML='<h1>发现</h1><p>连接个人服务器后，即可浏览 Steam 商店及跨端收藏。未连接时仍可使用本机游戏库与足迹。</p><button class="primary" data-tab="3">前往我的</button>';return}
+ if(!archiveCredential()){root.innerHTML='<h1>发现</h1><p>连接个人服务器后，即可浏览 Steam 商店及跨端收藏。未连接时仍可使用本机游戏库与足迹。</p><button class="primary" data-tab="3">前往我的</button>';return}
  if(typeof archiveMismatch!=='undefined'&&archiveMismatch){root.innerHTML='<h1>发现</h1><p>档案连接已变更，请先确认同步。</p><button data-tab="3">前往我的</button>';return}
  if(s.id){root.innerHTML=shopDetail();return}
  let html='<div class="shopHeading"><h1>发现</h1><select aria-label="Steam 商店地区" data-shop-region>'+Object.entries(shopRegions).map(([r,label])=>'<option value="'+r+'" '+(s.region===r?'selected':'')+'>'+label+'</option>').join('')+'</select></div><div class="shopTabs">'+['推荐','榜单','收藏','提醒'].map(p=>'<button data-shop-mode="'+p+'" aria-pressed="'+(s.mode===p)+'">'+p+(p==='提醒'&&shopUnread(s.alerts)?' · '+shopUnread(s.alerts):'')+'</button>').join('')+'</div>'
@@ -170,7 +170,7 @@ async function loadShop(){
  ensureShopScope()
  const s=shopState,e=++shopEpoch
  s.busy=true;s.loaded=false;s.error='';s.groups={};s.watches=[];if(s.mode==='提醒')s.alerts=null;s.followed=[];s.seenBusy=false;paintShop()
- if(!localStorage.key||(typeof archiveMismatch!=='undefined'&&archiveMismatch)){s.busy=false;return}
+ if(!archiveCredential()||(typeof archiveMismatch!=='undefined'&&archiveMismatch)){s.busy=false;return}
  try{
   if(s.mode==='收藏'){const rows=await shopAPI('/watch/list');if(shopAlive(e))s.watches=rows}
   else if(s.mode==='提醒'){const a=await shopAPI('/watch/alerts');if(shopAlive(e))s.alerts=a}
@@ -215,7 +215,7 @@ async function shopReviews(append=false){
 function mountDiscover(){
  if(!shopRoot())return
  ensureShopScope()
- if(!localStorage.key){paintShop();return}
+ if(!archiveCredential()){paintShop();return}
  if(shopState.id||shopState.busy||shopState.loaded)paintShop();else loadShop()
 }
 document.addEventListener('click',async e=>{

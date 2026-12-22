@@ -21,7 +21,7 @@ function nextGames(games){
  return result.sort((a,b)=>Number(b.backlog)-Number(a.backlog)||a.title.localeCompare(b.title,'zh-CN'))
 }
 function backlogCount(){
- if(archiveMismatch||historyMismatch||(activeArchive||localStorage.key)&&!Array.isArray(state.personalProfiles))return null
+ if(archiveMismatch||historyMismatch||(activeArchive||archiveCredential())&&!Array.isArray(state.personalProfiles))return null
  const archive=recapArchive()
  const identity=gameIdentity(archive,currentGameGroups()),ids=new Set()
  for(const row of archive){

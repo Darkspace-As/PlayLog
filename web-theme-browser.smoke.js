@@ -147,6 +147,8 @@ async function run(){
     assert(size.scroll<=size.width+1,label+' '+JSON.stringify(size))
    }
    await page.goto(origin+'/');await page.locator('nav [data-tab="3"]').waitFor()
+   assert.equal(await page.evaluate(()=>typeof localStorage.key),'function')
+   assert.equal(await page.evaluate(()=>archiveCredential()),undefined)
    await nav(3)
    const mini=op=>page.locator('[data-mini="'+op+'"]').click()
    await page.locator('[data-profile-pane="tools"]').click()

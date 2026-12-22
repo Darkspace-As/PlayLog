@@ -7,7 +7,8 @@ const env={
  fetch:async()=>({ok:true,json:async()=>[]})
 }
 const run=s=>vm.runInContext(s,env)
-vm.createContext(env);run(fs.readFileSync('web/discover.js','utf8'))
+vm.createContext(env);env.archiveCredential=()=>env.localStorage.key
+ run(fs.readFileSync('web/discover.js','utf8'))
 ;(async()=>{
  run("ensureShopScope();shopState.mode='收藏';shopState.watches=[{appid:42,name:'private watch',region:'cn'}];shopState.alerts={unread:2,releases:[{name:'private alert'}]};paintShop()")
  assert(root.innerHTML.includes('private watch'))

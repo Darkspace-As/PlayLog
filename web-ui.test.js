@@ -24,6 +24,7 @@ const run=source=>vm.runInContext(source,context)
  assert.equal(context.document.documentElement.dataset.appearance,'dark')
  assert.equal(context.document.documentElement.dataset.palette,'violet')
  assert(run('appearancePanel()').includes('液态模糊'))
+ context.archiveCredential=()=>context.localStorage.key
  run(fs.readFileSync('web/discover.js','utf8'))
  await run('openShop(12)')
  assert(root.innerHTML.includes('在线多人'))

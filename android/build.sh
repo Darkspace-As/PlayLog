@@ -22,9 +22,11 @@ python3 - "$tmp/assets/app.js" <<'PY'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1])
-# Storage.key is a native method. The offline APK has no server credentials.
-for script in p.parent.glob("*.js"):
-    script.write_text(script.read_text().replace("localStorage.key", "localStorage.playlogOfflineKey"))
+# Keep the offline package disconnected, including archives from older APKs.
+core=p.parent/'core.js'
+source=core.read_text()
+assert 'function archiveCredential(){' in source
+core.write_text(source.replace('function archiveCredential(){','function archiveCredential(){return undefined;'))
 s=p.read_text().replace("case 'connect':", "case 'connect':return alert('当前为本机测试版，暂不支持服务器同步');")
 start=s.index('function download(body,name){')
 end=s.index('document.onclick=',start)

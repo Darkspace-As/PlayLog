@@ -90,3 +90,21 @@ for(const file of ['identity','stats','core','sync','personal','profile','pages'
  assert.equal(run("JSON.parse(localStorage['playlogHistoryRecovery:'+activeArchive]).queue.pending.title"),'Old edited record')
  console.log('Web archive isolation, old local migration, explicit copy and mismatched server protection passed')
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+// A real Storage object has a key(index) method even with an empty archive.
+{
+ const map=new Map()
+ const context=vm.createContext({localStorage:{
+  key:i=>[...map.keys()][i],getItem:k=>map.get(k)??null,
+  setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)
+ }})
+ const evaluate=src=>vm.runInContext(src,context)
+ evaluate(fs.readFileSync('web/core.js','utf8'))
+ assert.equal(evaluate('archiveCredential()'),undefined)
+ evaluate('storeArchiveCredential("fixture")')
+ assert.equal(map.get('key'),'fixture')
+ assert.equal(evaluate('archiveCredential()'),'fixture')
+ evaluate('forgetArchiveCredential()')
+ assert.equal(evaluate('archiveCredential()'),undefined)
+ assert.equal(evaluate('typeof localStorage.key'),'function')
+}

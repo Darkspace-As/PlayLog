@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s),main=$('main'),editor=$('#editor'),modal=$('dialog')
-if((document.currentScript&&(typeof handleRecap!=='function'||typeof PlayLogLab!=='object'||typeof localToolsPage!=='function'||typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v30'||!document.currentScript.src.endsWith('/app.js?shell=v30')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
+if((document.currentScript&&(typeof handleRecap!=='function'||typeof PlayLogLab!=='object'||typeof localToolsPage!=='function'||typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v31'||!document.currentScript.src.endsWith('/app.js?shell=v31')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
 const tabs=['今天','游戏库','足迹','我的','游玩统计','发现']
 let homeDraft=null,homeDrag=null
 let activeArchive='',editingScope=''
@@ -31,8 +31,8 @@ async function readArchiveIdentity(credential,signal=deadlineSignal()){
 }
 const localArchiveRows=()=>Object.values(readArchive('').data).filter(x=>!x.deleted)
 async function copyLocalArchive(){
- if(busy||groupSaving||personalSaving||archiveImporting||archiveMismatch||!activeArchive||!localStorage.key||!validProof(state.proof))return
- const credential=localStorage.key,id=activeArchive
+ if(busy||groupSaving||personalSaving||archiveImporting||archiveMismatch||!activeArchive||!archiveCredential()||!validProof(state.proof))return
+ const credential=archiveCredential(),id=activeArchive
  let rows,personal
  try{rows=localArchiveRows();personal=localPersonal()}catch(e){if(e instanceof ArchiveReadError){reportArchiveReadFailure(e);return}throw e}
  if(!rows.length&&!hasPersonal(personal))return
@@ -40,14 +40,14 @@ async function copyLocalArchive(){
  archiveImporting=true
  try{
   if(await readArchiveIdentity(credential)!==id)throw Error('服务器档案已变化')
-  if(credential!==localStorage.key||id!==activeArchive)return
+  if(credential!==archiveCredential()||id!==activeArchive)return
   const fields=['id','title','platform','device','start','end','rev','account','note','status','cover','achievement','appId','kind','minutes']
   const clean=rows.map(row=>Object.fromEntries(fields.filter(k=>row[k]!=null).map(k=>[k,row[k]])))
   const result=await archiveFetch('/archive/import',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify({archiveId:id,rows:clean,...(hasPersonal(personal)?{personal}:{})})})
   if(await failedGuard(result))throw Error('档案保护')
   if(!result.ok)throw Error('合并失败')
   const receipt=await result.json()
-  if(credential!==localStorage.key||id!==activeArchive)return
+  if(credential!==archiveCredential()||id!==activeArchive)return
   archiveNote='新增 '+receipt.added+' 条 · 已存在 '+receipt.existing+' 条 · 保留服务器版本 '+receipt.retained+' 条'+(receipt.personal?' · 新增个人档案 '+receipt.personal.profilesAdded+' 个 / 智能列表 '+receipt.personal.shelvesAdded+' 个':'')
  }catch{archiveNote='暂未确认合并结果，原档案保留，可重试。'}
  finally{archiveImporting=false}
@@ -58,7 +58,7 @@ async function connectArchive(credential){
  busy=true
  try{
   const id=await readArchiveIdentity(credential)
-  selectArchive(id);localStorage.key=credential
+  selectArchive(id);storeArchiveCredential(credential)
   recorderSnapshot=null;recorderKey=''
   $('#sync').textContent='已连接';draw()
  }catch(e){if(e instanceof ArchiveReadError)reportArchiveReadFailure(e);else alert('无法确认服务器连接，请检查密钥和服务端版本。');return}
@@ -79,7 +79,7 @@ function activeRecorderGames(device){
  return recorderState(device)==='playing'?device.sessions.filter(x=>!state.data[x.id]):[]
 }
 function recorderMarkup(full=false){
- if(recorderKey!==localStorage.key||!localStorage.key)return ''
+ if(recorderKey!==archiveCredential()||!archiveCredential())return ''
  if(!recorderSnapshot?.devices.length){
   const message=recorderFailed?'电脑状态暂不可读取':recorderSnapshot?'尚无已连接的电脑记录器。':'正在确认电脑状态…'
   return full?'<p role="status">'+message+'</p>':'<div class="prefBlock"><div class="recorderHeading"><h2>电脑记录器</h2><button id="deviceStatus">设备状态 ›</button></div><small role="status">'+message+'</small></div>'
@@ -180,14 +180,14 @@ function draw(){
 let groupSelected=new Set(),groupQuery='',groupSaving=false,groupRevision=0
 async function saveGameGroups(groups){
  if(groupSaving||busy||archiveImporting)return
- const credential=localStorage.key,old=credential?state.groups:state.localGroups
+ const credential=archiveCredential(),old=credential?state.groups:state.localGroups
  const next={revision:old?.revision||0,groups}
  groupSaving=true
  try{
   if(credential){
    if(!old||!activeArchive||await readArchiveIdentity(credential)!==activeArchive)throw Error('请先确认当前服务器档案')
    const response=await archiveFetch('/game-groups',{method:'POST',headers:protectedHeaders(credential,{'Content-Type':'application/json'}),body:JSON.stringify(next)})
-   if(credential!==localStorage.key)return
+   if(credential!==archiveCredential())return
    if(await failedGuard(response))return
    if(response.status===409){commitState({...state,groups:await response.json()});throw Error('其他设备已修改版本，请重新选择')}
    if(!response.ok)throw Error('暂时无法保存，请检查网络')
@@ -201,7 +201,7 @@ function mergeSelected(){
  const archive=Object.values(state.data).filter(x=>!x.deleted),identity=gameIdentity(archive,currentGameGroups()),groups=identity.groups(archive)
  const selected=[...groupSelected].filter(id=>groups.has(id))
  if(selected.length<2)return
- const current=(localStorage.key?state.groups:state.localGroups)?.revision||0
+ const current=(archiveCredential()?state.groups:state.localGroups)?.revision||0
  if(current!==groupRevision){groupSelected.clear();draw();return alert('版本已更新，请重新选择')}
  const members=new Map(),removed=new Set()
  for(const id of selected){
@@ -276,7 +276,7 @@ document.onclick=e=>{
  if(b.dataset.bar!==undefined){selectedBar=selectedBar===+b.dataset.bar?-1:+b.dataset.bar;draw()}
  if(b.dataset.reportgame||b.id==='backReport'){reportGame=b.dataset.reportgame||'';draw();scrollTo(0,0)}
  if(b.hasAttribute('data-group-page')){detail='@groups';tab=1;groupSelected.clear();groupQuery='';draw();scrollTo(0,0);return}
- if(b.dataset.groupChoice){if(groupSaving)return;if(!groupSelected.size)groupRevision=(localStorage.key?state.groups:state.localGroups)?.revision||0;const k=b.dataset.groupChoice;if(groupSelected.has(k))groupSelected.delete(k);else groupSelected.add(k);draw();return}
+ if(b.dataset.groupChoice){if(groupSaving)return;if(!groupSelected.size)groupRevision=(archiveCredential()?state.groups:state.localGroups)?.revision||0;const k=b.dataset.groupChoice;if(groupSelected.has(k))groupSelected.delete(k);else groupSelected.add(k);draw();return}
  if(b.id==='mergeVersions'){mergeSelected();return}
  if(b.id==='toggleShelf'){shelfGrid=!shelfGrid;localStorage.shelfGrid=shelfGrid?'grid':'list';draw();return}
  if(b.id==='clearShelfSearch'){query='';const input=$('#q');if(input){input.value='';input.focus()}filter();return}
@@ -313,7 +313,7 @@ document.onclick=e=>{
  case 'remove': if(confirm('确认删除该记录？'))change({...editing,deleted:true});break
  case 'syncNow':sync();break
  case 'connect':if(busy||archiveImporting||groupSaving||personalSaving)return alert('正在同步，请稍后连接');if($('#key').value){const k=$('#key').value;$('#key').value='';connectArchive(k)}break
- case 'stop':if(busy||archiveImporting||groupSaving||personalSaving)return alert('正在同步，请稍后切换');if(!localStorage.key||!confirm('切回本机档案？当前服务器缓存及 '+Object.keys(state.queue).length+' 条待上传记录仍保留在浏览器。'))break;try{selectArchive('');delete localStorage.key;recorderSnapshot=null;recorderKey='';$('#sync').textContent='本机';draw()}catch(e){if(e instanceof ArchiveReadError)reportArchiveReadFailure(e);else alert(e.message)}break
+ case 'stop':if(busy||archiveImporting||groupSaving||personalSaving)return alert('正在同步，请稍后切换');if(!archiveCredential()||!confirm('切回本机档案？当前服务器缓存及 '+Object.keys(state.queue).length+' 条待上传记录仍保留在浏览器。'))break;try{selectArchive('');forgetArchiveCredential();recorderSnapshot=null;recorderKey='';$('#sync').textContent='本机';draw()}catch(e){if(e instanceof ArchiveReadError)reportArchiveReadFailure(e);else alert(e.message)}break
  case 'copyLocal':copyLocalArchive();break
  case 'exportProtected':download(JSON.stringify(state,null,2),'PlayLog-保留档案.json');break
  case 'exportLegacyHistory':download(localStorage['playlogHistoryRecovery:'+activeArchive],'PlayLog-旧修改备份.json');break
@@ -344,7 +344,7 @@ editor.onsubmit=e=>{
 function validSessionDraft(x){return ['title','platform','device'].every(k=>bounded(x[k],2000,true))&&['account','note','status','cover','achievement'].every(k=>bounded(x[k]??'',2000))&&Number.isSafeInteger(x.start)&&Number.isSafeInteger(x.end)&&x.start>=0&&x.end>=x.start&&x.end<=now()+300}
 function initializeApplication(){
  initializeArchive()
- if(sessionStorage.steamAttempt&&localStorage.key){tab=3;profilePane='accounts'}
+ if(sessionStorage.steamAttempt&&archiveCredential()){tab=3;profilePane='accounts'}
  draw();sync();refreshRecorder()
  let shownDay=new Date().toDateString()
  function checkCalendar(){
@@ -430,10 +430,10 @@ async function showAchievements(){
  if(!panel||!select||!host)return
  const value=select.value, parts=value.split('/')
  if(parts.length!==2||!/^\d{17}$/.test(parts[0])||!/^\d+$/.test(parts[1]))return
- const secret=localStorage.key,scope=activeArchive,epoch=++achievementRequestEpoch
+ const secret=archiveCredential(),scope=activeArchive,epoch=++achievementRequestEpoch
  panel.dataset.loaded='true'
  host.textContent='正在读取成就…'
- const relevant=()=>canWriteArchive()&&host.isConnected&&epoch===achievementRequestEpoch&&select.value===value&&secret===localStorage.key&&scope===activeArchive
+ const relevant=()=>canWriteArchive()&&host.isConnected&&epoch===achievementRequestEpoch&&select.value===value&&secret===archiveCredential()&&scope===activeArchive
  try{
   const response=await archiveFetch('/steam/'+parts[0]+'/achievements/'+parts[1],{headers:protectedHeaders(secret)})
   if(!relevant())return
