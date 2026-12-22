@@ -82,12 +82,11 @@ struct LoginSheet: View {
             error=""
             if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
                 do {
-                    let changes=reading.updates(existing:try LocalJournal.read())
-                    if !changes.isEmpty {
-                        _ = try LocalJournal.save(changes)
-                        updated.lastImport=Date()
-                        if save(updated) {profile=updated} else {self.error="游戏已更新，未能保存入库时间。"}
-                    }
+                    let plan=reading.plan(existing:try LocalJournal.read())
+                    guard plan.conflicts==0 else {throw LedgerError.invalid}
+                    if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
+                    updated.acknowledge(plan)
+                    if save(updated) {profile=updated} else {self.error="游戏已更新，未能保存入库状态。"}
                 } catch {self.error="已保存预览，游戏库暂时无法更新。"}
             }
         } catch {
@@ -156,7 +155,7 @@ struct LoginSheet: View {
                 let plan=profile.importPlan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {error="同一游戏有多条记录，请先核对本机游戏库。";return}
                 if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
-                profile.lastImport=Date()
+                profile.acknowledge(plan)
                 if save(profile) {dismiss()} else {error="游戏已保存，但账号状态写入失败。"}
                 return
             }
@@ -436,8 +435,10 @@ struct Accounts: View {
                 guard current() else {return}
                 readProfiles()
                 guard revision==started,revision != nil else {progress="账号已变更，请重新刷新。";return}
-                let changes=reading.updates(existing:try LocalJournal.read())
-                if !changes.isEmpty {_=try LocalJournal.save(changes);updated.lastImport=Date()}
+                let plan=reading.plan(existing:try LocalJournal.read())
+                guard plan.conflicts==0 else {throw LedgerError.invalid}
+                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.changes)}
+                updated.acknowledge(plan)
             } catch {
                 guard current() else {return}
                 readProfiles()

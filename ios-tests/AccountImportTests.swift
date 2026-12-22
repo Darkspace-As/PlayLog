@@ -91,3 +91,38 @@ final class AccountImportTests:XCTestCase {
         XCTAssertTrue(SavedProgress.resolve(rows,profiles:[]).isEmpty)
     }
 }
+
+extension AccountImportTests {
+    func testAppliedPreviewDoesNotReplayOverNewerLocalData() throws {
+        var account=BrowserProfile(site:.gog,alias:"Test",id:UUID())
+        try account.receive([game])
+        try account.matchCovers(["620":header])
+        let plan=account.importPlan(existing:[])
+        var saved=try XCTUnwrap(plan.changes.first)
+        account.acknowledge(plan)
+        let newer="https://images.gog-statics.com/updated.jpg"
+        saved.title="Newer title";saved.minutes=900;saved.cover=newer
+        let restored=try JSONDecoder().decode(BrowserProfile.self,from:JSONEncoder().encode(account))
+        XCTAssertTrue(restored.importPlan(existing:[saved]).changes.isEmpty)
+        try account.receive([Candidate(title:"Portal 2",appId:"620",cover:header,minutes:905)])
+        let updated=account.importPlan(existing:[saved])
+        XCTAssertEqual(updated.changes.first?.cover,newer)
+        XCTAssertEqual(updated.changes.first?.minutes,905)
+    }
+
+    func testCoverOnlyAcknowledgementKeepsUnappliedTime() throws {
+        var account=BrowserProfile(site:.gog,alias:"Test",id:UUID())
+        try account.receive([game])
+        var saved=try XCTUnwrap(account.additions(existing:[]).first)
+        saved.minutes=12
+        try account.matchCovers(["620":header])
+        let plan=account.importPlan(existing:[saved])
+        saved=try XCTUnwrap(plan.artworkOnly.first)
+        account.acknowledge(plan,onlyArt:true)
+        saved.cover="https://images.gog-statics.com/new.jpg"
+        let later=account.importPlan(existing:[saved])
+        XCTAssertEqual(later.changes.first?.minutes,56)
+        XCTAssertEqual(later.changes.first?.cover,saved.cover)
+        XCTAssertTrue(later.artworkOnly.isEmpty)
+    }
+}

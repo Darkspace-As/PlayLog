@@ -140,7 +140,7 @@ if(consolePage){
   try {data=await read('/account/getFilteredProducts?mediaType=1&page='+page)}
   catch(error){
    // Preview visible library cards only when the first library request is unavailable.
-   if(page!==1 || typeof document==='undefined'||!/^\/account(?:\/games)?\/?$/.test(path))throw error
+   if(error.message==='playlog-sign-in-required'||page!==1 || typeof document==='undefined'||!/^\/account(?:\/games)?\/?$/.test(path))throw error
    for(const card of document.querySelectorAll('.product-tile[data-product-id], .product-row[data-product-id]')){
     const id=card.getAttribute('data-product-id')
     const title=card.querySelector('.product-tile__title, .product-row__title')?.textContent?.trim()

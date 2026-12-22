@@ -35,6 +35,7 @@ struct AccountImport: Equatable {
     var updated = 0
     var covers = 0
     var conflicts = 0
+    var confirmedIDs = Set<String>()
     var artworkOnly: [Session] = []
     var changes: [Session] = []
     var summary: String { "新增 \(inserted) 款，更新 \(updated) 款，其中 \(covers) 款更新封面" }
@@ -71,6 +72,10 @@ struct BrowserProfile: Codable, Identifiable {
     var transferID:String?
     var observedFields: [String:ObservedFields]?
     var chosenCovers: Set<String>?
+    // The preview can keep a chosen picture after it has been written. Only
+    // an unapplied choice is allowed to replace another confirmed picture.
+    var pendingCovers: Set<String>?
+    var pendingArtwork:Set<String> {pendingCovers ?? chosenCovers ?? []}
     var accessIssue: ProfileAccess?
     var readStatus: String {
         if let accessIssue { return accessIssue.title }
@@ -88,15 +93,16 @@ struct BrowserProfile: Codable, Identifiable {
     mutating func matchCovers(_ artwork:[String:String]) throws {
         var next=library
         var chosen=chosenCovers ?? []
+        var pending=pendingArtwork
         for i in next.indices {
             let id=next[i].id
             guard let address=artwork[id], !address.isEmpty else {continue}
             next[i].cover=address
             guard next[i].valid else {throw LedgerError.invalid}
-            chosen.insert(id)
+            chosen.insert(id);pending.insert(id)
         }
         games=next
-        chosenCovers=chosen
+        chosenCovers=chosen;pendingCovers=pending
     }
     var display:String {
         for name in [nickname,remoteName,externalID] {
@@ -135,7 +141,7 @@ struct BrowserProfile: Codable, Identifiable {
         if let owner {externalID=owner}
         if let name,!name.isEmpty {remoteName=String(name.prefix(64))}
         observedFields=Dictionary(uniqueKeysWithValues:rows.map {
-            ($0.id,ObservedFields(minutes:$0.minutes != nil,artwork:!$0.cover.isEmpty))
+            ($0.id,ObservedFields(minutes:$0.minutes != nil,artwork:!$0.cover.isEmpty && chosenCovers?.contains($0.id) != true))
         })
         accessIssue=nil
         games=merged;selectedIDs=checkedIDs;lastAttempt=now;lastRead=now;count=rows.count;issue=nil
@@ -152,18 +158,19 @@ struct BrowserProfile: Codable, Identifiable {
             guard let app=row.appId else {continue}
             if row.deleted == true || previous.updateValue(row,forKey:app) != nil {duplicate.insert(app)}
         }
-        let selection=checked
+        let selection=checked, pending=pendingArtwork
         var plan=AccountImport()
         for game in (observed ?? library) {
             if duplicate.contains(game.id) {plan.conflicts+=1;continue}
             if var row=previous[game.id] {
                 plan.saved+=1
                 guard selection.contains(game.id) else {continue}
+                plan.confirmedIDs.insert(game.id)
                 let old=row
                 let fields=observedFields?[game.id]
                 if fields != nil {row.title=game.title}
                 if fields?.minutes == true, let minutes=game.minutes {row.minutes=minutes}
-                let manual=chosenCovers?.contains(game.id)==true
+                let manual=pending.contains(game.id)
                 if !game.cover.isEmpty && ((row.cover ?? "").isEmpty || manual || fields?.artwork==true) {
                     row.cover=game.cover
                 }
@@ -182,12 +189,27 @@ struct BrowserProfile: Codable, Identifiable {
                 let hash=SHA256.hash(data:input).map{String(format:"%02x",$0)}.joined()
                 let id="lib-"+hash
                 guard !occupied.contains(id) else {plan.conflicts+=1;continue}
+                plan.confirmedIDs.insert(game.id)
                 plan.inserted+=1
                 plan.changes.append(Session(id:id,title:game.title,platform:site.rawValue,device:"导入",
                     start:0,end:0,rev:0,account:alias,cover:game.cover,kind:"library",appId:game.id,minutes:game.minutes))
             }
         }
         return plan
+    }
+
+    mutating func acknowledge(_ plan:AccountImport,onlyArt:Bool=false,now:Date=Date()) {
+        let ids=onlyArt ? Set(plan.artworkOnly.compactMap(\.appId)) : plan.confirmedIDs
+        var pending=pendingArtwork
+        pending.subtract(ids);pendingCovers=pending
+        var fields=observedFields ?? [:]
+        for id in ids {
+            if onlyArt,let previous=fields[id] {
+                fields[id]=ObservedFields(minutes:previous.minutes,artwork:false)
+            } else {fields.removeValue(forKey:id)}
+        }
+        observedFields=fields
+        if !(onlyArt ? plan.artworkOnly : plan.changes).isEmpty {lastImport=now}
     }
 }
 
@@ -203,8 +225,11 @@ struct AccountReading {
         self.rows=rows
     }
     func updates(existing:[Session])->[Session] {
+        plan(existing:existing).changes
+    }
+    func plan(existing:[Session])->AccountImport {
         let ids=Set(rows.map(\.id))
-        return profile.additions(existing:existing,onlyKnown:true,observed:profile.library.filter{ids.contains($0.id)})
+        return profile.importPlan(existing:existing,onlyKnown:true,observed:profile.library.filter{ids.contains($0.id)})
     }
 }
 

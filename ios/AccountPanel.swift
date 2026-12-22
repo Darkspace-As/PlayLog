@@ -299,7 +299,7 @@ struct AccountPanel:View {
             let rows=onlyArt ? current.artworkOnly : current.changes
             guard !rows.isEmpty else {return}
             _=try LocalJournal.save(rows)
-            var copy=profile;copy.lastImport=Date()
+            var copy=profile;copy.acknowledge(current,onlyArt:onlyArt)
             if accept(copy) {
                 message=onlyArt ? "已更新 \(rows.count) 张封面，其他数据保持原样。" : "已保存 \(rows.count) 款，其他账号没有改动。"
                 selectingGames=false
