@@ -176,7 +176,7 @@ struct PlayReport: View {
                                     if let note = item.note,!note.isEmpty { Text(note).foregroundStyle(.secondary) }
                                 }
                             }
-                        }.navigationTitle(title)
+                        }.navigationTitle(title).toolbar(.hidden,for:.tabBar)
                     } label: {
                         LabeledContent { Text(duration(games)) } label: { VStack(alignment:.leading) { Text(title); Text(Set(games.map(\.platform)).sorted().joined(separator:" · ")).font(.caption).foregroundStyle(.secondary) } }
                     }

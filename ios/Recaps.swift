@@ -87,7 +87,7 @@ struct PlayRecaps: View {
                     let matches = rows.filter { $0.countsAsPlay && $0.start < end && $0.end > start }
                     NavigationLink {
                         List(matches) { row in Text(row.title+" · "+row.platform) }
-                            .navigationTitle(hit.id.formatted(date:.abbreviated,time:.omitted))
+                            .navigationTitle(hit.id.formatted(date:.abbreviated,time:.omitted)).toolbar(.hidden,for:.tabBar)
                     } label: {
                         VStack(alignment:.leading) {
                             Text(hit.id.formatted(date:.abbreviated,time:.omitted)+" · "+shortTime(hit.seconds))
@@ -104,7 +104,7 @@ struct PlayRecaps: View {
                     LabeledContent("最活跃",value:best.id.formatted(date:.abbreviated,time:.omitted))
                 }
             }
-        }.navigationTitle("待玩与回顾")
+        }.navigationTitle("待玩与回顾").toolbar(.hidden,for:.tabBar)
     }
 }
 
@@ -201,7 +201,7 @@ struct RunJournal: View {
                     }
                 }
             } else { Text("周目数据无法读取，已保留原数据。") }
-        }.navigationTitle("周目与目标")
+        }.navigationTitle("周目与目标").toolbar(.hidden,for:.tabBar)
     }
 }
 

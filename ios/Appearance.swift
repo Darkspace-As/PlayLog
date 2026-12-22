@@ -198,10 +198,11 @@ struct PlayLogChrome: ViewModifier {
 }
 
 struct PlayLogListChrome:ViewModifier {
+    var squareRows = false
     @Environment(\.playlogLayout) private var layout
     @Environment(\.playlogPalette) private var palette
     @ViewBuilder func body(content:Content) -> some View {
-        if layout == .focus || layout == .stream {
+        if squareRows || layout == .focus || layout == .stream {
             content.listStyle(.plain).scrollContentBackground(.hidden).background(layout.surface(palette))
         } else {
             content.listStyle(.insetGrouped).scrollContentBackground(.hidden).background(layout.surface(palette))
@@ -219,12 +220,25 @@ struct AppearanceSettings: View {
     private var layout:PlayLogLayout { PlayLogLayout(rawValue:layoutKey) ?? .arena }
     private var current: PlayLogPalette { PlayLogPalette(rawValue:palette) ?? .sea }
     var body: some View {
+        List {
+            Section {
+                NavigationLink { layoutSettings } label: {
+                    LabeledContent { Text(layout.title) } label: { Label("界面风格",systemImage:"rectangle.3.group") }
+                }.accessibilityIdentifier("appearance.layouts")
+                NavigationLink { colorSettings } label: {
+                    LabeledContent { Text(current.title) } label: { Label("配色与显示",systemImage:"circle.lefthalf.filled") }
+                }.accessibilityIdentifier("appearance.colors")
+            }
+            Section {
+                NavigationLink { shelfSettings } label: { Label("游戏库布局",systemImage:"square.grid.2x2") }
+                NavigationLink { BottomBarSettings() } label: { Label("底部导航顺序",systemImage:"arrow.up.arrow.down") }
+            }
+        }.navigationTitle("外观与主题").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var layoutSettings: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
-                NavigationLink { BottomBarSettings() } label: {
-                    HStack { Label("底部导航顺序",systemImage:"arrow.up.arrow.down");Spacer(); Image(systemName:"chevron.right") }
-                        .padding().background(.thinMaterial,in:.rect(cornerRadius:14))
-                }
                 Text("界面风格").font(.headline)
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:type.isAccessibilitySize ? 1 : 2),spacing:10) {
                     ForEach(PlayLogLayout.allCases) { value in
@@ -244,12 +258,33 @@ struct AppearanceSettings: View {
                          .accessibilityAddTraits(layout == value ? .isSelected : [])
                     }
                 }
+            }.padding(18)
+        }.navigationTitle("界面风格").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var colorSettings: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:20) {
+                VStack(alignment:.leading,spacing:15) {
+                    Text("主题预览 · 近七天").font(.caption)
+                    Text("12 小时 30 分").font(.title.bold())
+                    HStack(alignment:.bottom,spacing:8) {
+                        ForEach(Array([24,45,18,64,34,27,55].enumerated()),id:\.offset) { index,height in
+                            VStack(spacing:5) {
+                                RoundedRectangle(cornerRadius:layout.dashboard ? 3 : 7).fill(layout.neutralHero ? current.accent.opacity(index==6 ? 1 : 0.38) : Color.white.opacity(index==6 ? 1 : 0.38)).frame(height:CGFloat(height))
+                                Text(["一","二","三","四","五","六","日"][index]).font(.caption2)
+                            }.frame(maxWidth:.infinity)
+                        }
+                    }
+                }.foregroundStyle(layout.heroInk).padding(20)
+                 .background(layout.heroSurface(current),in:Rectangle())
+                 .accessibilityLabel("主题示例")
                 Text("显示模式").font(.headline)
                 Picker("显示模式",selection:$mode) {
                     ForEach(PlayLogMode.allCases) { value in Text(value.title).tag(value.rawValue) }
                 }.pickerStyle(.segmented)
                 Text("主题配色").font(.headline)
-                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:10) {
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:type.isAccessibilitySize ? 1 : 2),spacing:10) {
                     ForEach(PlayLogPalette.allCases) { value in
                         Button { palette = value.rawValue } label: {
                             HStack(spacing:10) {
@@ -270,33 +305,27 @@ struct AppearanceSettings: View {
                         Text("顶部栏与底部栏使用系统半透明材质").font(.caption).foregroundStyle(.secondary)
                     }
                 }.tint(current.accent).padding(14).background(Color.secondary.opacity(0.07),in:.rect(cornerRadius:14))
-                Button {
-                    shelfPresentation="automatic"
-                    UserDefaults.standard.removeObject(forKey:"shelfGrid")
-                } label: {
-                    HStack {
-                        Text("游戏库布局")
-                        Spacer()
-                        Text(shelfPresentation=="grid" ? "固定封面墙" : shelfPresentation=="list" ? "固定列表" : (UserDefaults.standard.object(forKey:"shelfGrid") != nil ? "旧版偏好" : "跟随风格")).foregroundStyle(.secondary)
-                        Image(systemName:"arrow.counterclockwise")
-                    }.font(.subheadline).padding(14).background(Color.secondary.opacity(0.07),in:.rect(cornerRadius:14))
-                }.buttonStyle(.plain).accessibilityHint("恢复跟随界面风格")
-                VStack(alignment:.leading,spacing:15) {
-                    Text("主题预览 · 近七天").font(.caption)
-                    Text("12 小时 30 分").font(.title.bold())
-                    HStack(alignment:.bottom,spacing:8) {
-                        ForEach(Array([24,45,18,64,34,27,55].enumerated()),id:\.offset) { index,height in
-                            VStack(spacing:5) {
-                                RoundedRectangle(cornerRadius:layout.dashboard ? 3 : 7).fill(layout.neutralHero ? current.accent.opacity(index==6 ? 1 : 0.38) : Color.white.opacity(index==6 ? 1 : 0.38)).frame(height:CGFloat(height))
-                                Text(["一","二","三","四","五","六","日"][index]).font(.caption2)
-                            }.frame(maxWidth:.infinity)
-                        }
-                    }
-                }.foregroundStyle(layout.heroInk).padding(20)
-                 .background(layout.heroSurface(current),in:.rect(cornerRadius:layout.radius))
-                 .accessibilityLabel("主题示例")
             }.padding(18)
-        }.navigationTitle("外观与主题").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.navigationTitle("配色与显示").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var shelfSettings: some View {
+        Form {
+            Picker("游戏库布局",selection:Binding(get:{
+                if shelfPresentation == "automatic", let grid = UserDefaults.standard.object(forKey:"shelfGrid") as? Bool {
+                    return grid ? "grid" : "list"
+                }
+                return shelfPresentation
+            },set:{ choice in
+                UserDefaults.standard.removeObject(forKey:"shelfGrid")
+                shelfPresentation = choice
+            })) {
+                Text("跟随界面风格").tag("automatic")
+                Text("固定封面墙").tag("grid")
+                Text("固定列表").tag("list")
+            }.pickerStyle(.inline)
+            Text("当前风格「"+layout.title+"」默认使用"+(layout.defaultGrid ? "封面墙" : "列表")+"。").font(.footnote).foregroundStyle(.secondary)
+        }.navigationTitle("游戏库布局").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 }
 

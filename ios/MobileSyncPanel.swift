@@ -80,7 +80,7 @@ struct MobileSyncPanel:View {
                     Button("已查看，清除提示"){sync.clearHistory()}
                 }
             }
-        }.navigationTitle("跨设备同步").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("跨设备同步").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         .alert("允许自动写入所选目录？",isPresented:$confirmFolder) {
             Button("选择专用文件夹"){folder=true}
             Button("取消",role:.cancel){}
@@ -184,7 +184,7 @@ struct ServerTransfers:View {
                     }
                 }
             }
-        }.disabled(busy).navigationTitle("服务器快照").task {await run("list")}
+        }.disabled(busy).navigationTitle("服务器快照").toolbar(.hidden,for:.tabBar).task {await run("list")}
         .alert("更新此设备的服务器快照？",isPresented:$confirm){
             Button("上传"){Task {await run("save")}}
             Button("取消",role:.cancel){}

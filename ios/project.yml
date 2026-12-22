@@ -24,11 +24,25 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.playlog.tests
       GENERATE_INFOPLIST_FILE: YES
       SWIFT_VERSION: "5.0"
+  PlayLogUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - ../ios-ui-tests
+    dependencies:
+      - target: PlayLog
+    settings:
+      TEST_TARGET_NAME: PlayLog
+      PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.playlog.uitests
+      GENERATE_INFOPLIST_FILE: YES
+      SWIFT_VERSION: "5.0"
 schemes:
   PlayLog:
     build:
       targets:
         PlayLog: all
         PlayLogTests: [test]
+        PlayLogUITests: [test]
     test:
-      targets: [PlayLogTests]
+      targets: [PlayLogTests, PlayLogUITests]

@@ -603,7 +603,7 @@ struct JournalBackupView: View {
                 Button("从文件恢复") { importing=true }
             } footer: { Text("只新增缺失的记录，不覆盖同 ID 的内容。评分、智能列表等请另做个人档案备份。文件含游玩记录及账号别名，请妥善保管。") }
             if !message.isEmpty { Text(message) }
-        }.navigationTitle("本机游戏库与场次")
+        }.navigationTitle("本机游戏库与场次").toolbar(.hidden,for:.tabBar)
          .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"PlayLog-local") { result in
             switch result { case .success: message="已导出"; case .failure: message="未完成导出" }
          }

@@ -439,9 +439,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     private var todayTab: some View {
         NavigationStack {
             List {
-                if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)) }
+                if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16)) }
                 WeeklySummary(rows:visible,message:message)
-                    .listRowBackground(Rectangle().fill(layout.heroSurface(palette)))
+                    .padding(.horizontal,16).padding(.vertical,8)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .background(layout.heroSurface(palette),in:Rectangle())
+                    .listRowInsets(EdgeInsets(top:4,leading:16,bottom:8,trailing:16))
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 if let toolScope {
                     ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
                 }
@@ -473,7 +477,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
                 }
                 Section("最近游玩") { history(Array(visible.prefix(8))) }
-            }.modifier(PlayLogListChrome()).navigationTitle("今天")
+            }.modifier(PlayLogListChrome(squareRows:true)).navigationTitle("今天")
             .toolbar {
                 Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
                     .disabled(busy && !connected)
@@ -577,12 +581,17 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
                 Section {
                     NavigationLink { syncSettings } label: { Label("同步与备份",systemImage:"arrow.triangle.2.circlepath.icloud") }
+                        .accessibilityIdentifier("profile.sync")
                     if let toolScope {
                         NavigationLink {
                             ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:false).id(toolScope)
-                        } label: { Label("小程序",systemImage:"square.grid.2x2") }
+                        } label: {
+                            LabeledContent { Text("我的七天").font(.subheadline) }
+                                label: { Label("小程序",systemImage:"square.grid.2x2") }
+                        }.accessibilityIdentifier("profile.tools")
                     } else { Text("小程序已暂停，请先确认档案连接。") }
                     NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
+                        .accessibilityIdentifier("profile.appearance")
                 }
                 Section {
                     NavigationLink {
@@ -612,6 +621,39 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
     private var syncSettings: some View {
         Form {
+            Section {
+                NavigationLink { serverSettings } label: {
+                    LabeledContent { Text(archiveChanged ? "同步暂停" : (connected ? "已连接" : "本机")) }
+                        label: { Label("个人服务器与档案",systemImage:"server.rack") }
+                }.accessibilityIdentifier("sync.server")
+                if archiveChanged { Text(message).font(.caption).foregroundStyle(.orange) }
+                if connected && !pendingRows.isEmpty {
+                    NavigationLink { queueView } label: { Label("待同步记录",systemImage:"arrow.triangle.2.circlepath") }
+                }
+                if connected,!archiveChanged,let base = URL(string:host) {
+                    NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
+                }
+            } header: { Text("连接") }
+            Section {
+                if !connected {
+                    NavigationLink { MobileSyncPanel(sync:folderSync) } label: {
+                        Label("跨设备同步 · iCloud 与网盘",systemImage:"icloud")
+                    }
+                } else if !archiveChanged,let url=URL(string:host) {
+                    NavigationLink {ServerTransfers(base:url,key:key)} label:{Label("服务器快照",systemImage:"externaldrive.badge.icloud")}
+                }
+                NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
+                NavigationLink { JournalBackupView(reload:{ loadLocal() }) } label: {
+                    Label("本机游戏库与场次",systemImage:"internaldrive")
+                }.disabled(connected || busy)
+            } header: { Text("文件备份与恢复") } footer: {
+                Text("导出时在“文件”中选择我的 iPhone、iCloud 云盘或已接入的网盘。文件备份需手动更新。本机游戏库恢复前请切回本机。")
+            }
+        }.navigationTitle("同步与备份").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var serverSettings: some View {
+        Form {
             Section("档案位置") {
                 LabeledContent("当前档案",value:archiveChanged ? "同步暂停" : (connected ? "个人服务器" : "本机"))
                 if archiveChanged { Text(message).font(.caption).foregroundStyle(.orange) }
@@ -632,21 +674,6 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
             }
             Section {
-                if !connected {
-                    NavigationLink { MobileSyncPanel(sync:folderSync) } label: {
-                        Label("跨设备同步 · iCloud 与网盘",systemImage:"icloud")
-                    }
-                } else if !archiveChanged,let url=URL(string:host) {
-                    NavigationLink {ServerTransfers(base:url,key:key)} label:{Label("服务器快照",systemImage:"externaldrive.badge.icloud")}
-                }
-                NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
-                NavigationLink { JournalBackupView(reload:{ loadLocal() }) } label: {
-                    Label("本机游戏库与场次",systemImage:"internaldrive")
-                }.disabled(connected || busy)
-            } header: { Text("文件备份与恢复") } footer: {
-                Text("导出时在“文件”中选择我的 iPhone、iCloud 云盘或已接入的网盘。文件备份需手动更新。本机游戏库恢复前请切回本机。")
-            }
-            Section {
                 TextField("https://",text:$host).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("同步密钥",text:$key)
                 Toggle("记住连接并缓存档案",isOn:$remember)
@@ -660,9 +687,6 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             } else if archiveChanged {
                 Button("连接新档案") { showArchiveSwitch = true }.disabled(busy || mergingLocal)
             }
-            if connected && !pendingRows.isEmpty {
-                NavigationLink { queueView } label: { Label("待同步记录",systemImage:"arrow.triangle.2.circlepath") }
-            }
             if connected && otherPending > 0 {
                 Section("保留的旧记录") {
                     Text("\(otherPending) 条属于旧档案或旧版队列，未上传。").font(.caption)
@@ -671,9 +695,6 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     }
                 }
             }
-            if connected,!archiveChanged,let base = URL(string:host) {
-                NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
-            }
             Button(connected ? "刷新" : "连接") { Task { await refresh() } }
                 .disabled(busy || mergingLocal || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
             if connected {
@@ -681,7 +702,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     Archive.clear(); connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;historyProof=nil;historyChanged=false;localMergeNote="";loadLocal()
                 }.disabled(busy || mergingLocal)
             }
-        }.navigationTitle("同步与备份").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.navigationTitle("个人服务器与档案").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 
     @AppStorage("playlogTabOrder") private var tabOrder = ""
@@ -699,7 +720,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     var body: some View {
         TabView(selection:$activeTab) {
             ForEach(NavigationGlyph.ordered(tabOrder),id:\.self) { tab in
-                page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { tab.label }.tag(tab)
+                page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { Label(tab.title,systemImage:tab.symbol) }.tag(tab)
             }
         }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
