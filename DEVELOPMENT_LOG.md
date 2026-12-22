@@ -509,3 +509,5 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 - README 重新组织为简介、实际模拟器预览、六平台能力、紧凑安装表及维护文档；详细启动命令移至 docs/QUICK_START.md。新增预览图源自此前 50995617074 的五张合成玩家组件预览，明确非真实玩家档案。
 - main 的构建整合 Android 模拟器与 APK、iPhoneOS arm64 IPA、iOS 模拟器测试、Python/Web/桌面整合包及 Chromium；所有作业成功后汇总五个包、BUILD_INFO.txt 与 SHA256SUMS。独立测试覆盖缺包、额外输入、Hash 变化和坏包。签名 APK 可在本机选择持久 keystore，CI 仍用临时密钥，未获得真实签名或设备。
 - 更新官方主机接入说明、安装及测试边界；不承诺无授权的完整平台游戏数据。候选与历史 Release 区分，当前不自动发布。
+
+- [PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已建立，等待审阅测试。源码独立全量回归 120 项 Python、30 个 Node 脚本、DST、Linux 记录器、HTTP/恢复集成与性能通过；本地三个 Web/桌面包均已成功构建，打包服务启动及资源读取检查通过。未执行真实账号和物理手机测试。

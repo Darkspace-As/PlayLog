@@ -1,5 +1,7 @@
 # PlayLog · AI 接手说明
 
+> **本轮交付入口**：[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 获用户授权合并主分支；[统一构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 验证全部平台候选。合并后以 main、BUILD_INFO.txt 和最新 CI 证据为准；不假定旧 Review 分支或历史 Release 为最新。真实授权、原签名及实际设备仍需要用户验收。
+
 ## 2026-12-22 · 当前接手点
 
 最终自动化验收：iOS 42 单元 + 5 界面、Chromium 六平台离线 DOM 和 Web、Android 14 个恢复逻辑用例 + APK 模拟器均通过。证据及提交见 [最新计划](NEXT_WORK_PLAN.md)。真实账号、iCloud/网盘双机和固定签名升级仍未验证。
