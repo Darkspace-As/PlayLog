@@ -12,7 +12,7 @@ concurrency:
 jobs:
   iphone:
     if: github.ref == 'refs/heads/fix/p0-p1-quality'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 65
     permissions:
       contents: write
@@ -23,6 +23,7 @@ jobs:
       - name: Record toolchain
         run: |
           sw_vers
+          uname -m
           xcodebuild -version
           swift --version
       - run: command -v xcodegen || brew install xcodegen
@@ -33,7 +34,7 @@ jobs:
           set -euo pipefail
           xcodegen generate
           xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/DeviceBuild.log"
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/DeviceBuild.log"
           mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/ios-release"
           cp -R "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/PlayLog.app" "$RUNNER_TEMP/ipa/Payload/"
           app="$RUNNER_TEMP/ipa/Payload/PlayLog.app"
