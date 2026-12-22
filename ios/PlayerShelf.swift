@@ -324,7 +324,7 @@ struct PlayerGamePage:View {
                     LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
                 }
             }.padding()
-        }.navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline)
+        }.modifier(PlayLogPageChrome(title:"游戏详情"))
          .sheet(isPresented:$picker) {
             CoverMatch(title:game.title) { address in
                 var changed=game;changed.cover=address

@@ -678,7 +678,7 @@ private struct GamePlatformVersions:View {
                                 Link(destination:url) {HStack {PlatformMark(site:.epic,size:20);Text("Epic 商店");Spacer();Image(systemName:"arrow.up.right.square")}}
                             }
                             if row.start>0 && row.start==row.end {LabeledContent("入库日期",value:row.date.formatted(date:.abbreviated,time:.shortened))}
-                        }.navigationTitle(row.platform+" · "+(row.account ?? ""))
+                        }.modifier(PlayLogPageChrome(title:row.platform+" · "+(row.account ?? "")))
                     } label:{
                         LabeledContent(row.account ?? "未标记",value:row.minutes.map{hours($0*60)} ?? "未提供")
                     }

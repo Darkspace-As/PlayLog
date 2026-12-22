@@ -97,3 +97,18 @@ precondition(Candidate.epicProductURL("https://store.epicgames.com/en-US/p/nativ
 precondition(Candidate.epicProductURL("https://store.epicgames.com.evil.example/p/native")==nil)
 precondition(Candidate.epicProductURL("https://store.epicgames.com/p/native?q=1")==nil)
 print("Epic checkpoints, cooldown, durable metadata, original artwork and explicit store URL contracts passed")
+
+let nativeMissing=Candidate(title:"Sample",appId:"native-missing",cover:"",minutes:5,epicStoreURL:"https://store.epicgames.com/p/sample")
+var nativeQueue=BrowserProfile(site:.epic,alias:"Test",id:UUID())
+try nativeQueue.receive([nativeMissing],now:checkedAt)
+let nativeRows=nativeQueue.additions(existing:[])
+do {
+    try nativeQueue.completeCatalogue(nativeMissing,steamID:nil,nativeArtwork:"https://cdn1.epicgames.com.example.org/sample.jpg",now:checkedAt)
+    fatalError("untrusted artwork")
+} catch LedgerError.invalid {}
+try nativeQueue.completeCatalogue(nativeMissing,steamID:nil,nativeArtwork:"https://cdn1.epicgames.com/sample.jpg",now:checkedAt)
+let nativeRepair=nativeQueue.catalogueArtwork(existing:nativeRows,product:nativeMissing.id)
+precondition(nativeRepair.count==1 && nativeRepair[0].minutes==5 && nativeRepair[0].appId=="native-missing")
+precondition(nativeQueue.library.first?.steamMetadataID==nil && nativeRepair[0].cover=="https://cdn1.epicgames.com/sample.jpg")
+precondition(nativeQueue.catalogueArtwork(existing:nativeRepair,product:nativeMissing.id).isEmpty)
+print("Native Epic artwork preserves account and game identity")

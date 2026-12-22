@@ -73,7 +73,7 @@ struct LoginSheet: View {
     private var accountPage: Bool { profile.site.accepts(browser.url) }
     private func visitLibrary() {
         error="";browsingMore=false
-        if let url=profile.page { browser.load(URLRequest(url:url)) }
+        if let url=profile.page { browser.load(URLRequest(url:url,timeoutInterval:15)) }
     }
 
     @MainActor func read(automatic: Bool = false) async {
@@ -359,10 +359,12 @@ struct LoginSheet: View {
         guard accountPage,!browsingMore,profile.site != .nintendo else {return}
         if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
         let ticket=loadTicket
-        for _ in 0..<2 {
+        for _ in 0..<6 {
             do {try await Task.sleep(for:.seconds(2))} catch {return}
-            guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty else {return}
-            if !busy {await read(automatic:true)}
+            guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty,
+                  identityReview==nil,!identityDeclined else {return}
+            if !busy && !browser.isLoading {await read(automatic:true)}
+            if profile.accessIssue == .signIn {return}
         }
         if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,identityReview==nil,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
     }
@@ -583,6 +585,7 @@ struct Accounts: View {
                 switch error {
                 case LedgerError.identity:reason = .differentPlayer
                 case ProfileReadIssue.privateProfile:reason = .privateProfile
+                case ProfileReadIssue.signIn:reason = .signIn
                 case ProfileReadIssue.empty:reason = .noResults
                 default:reason = .unavailable
                 }
@@ -618,19 +621,17 @@ struct Accounts: View {
             refreshingID=owner
             progress="资料匹配 · \(profile.alias) · \(stored+1)/\(min(work.count,8))"
             do {
-                let id:Int?,image:String?
-                if let known=candidate.steamMetadataID {id=known;image=nil}
-                else {let hit=try await StoreSearch.catalogueMatch(candidate.title);id=hit?.id;image=hit?.image}
+                let (id,image,native)=try await candidate.resolveEpicCatalogue()
                 guard current() else {return}
                 readProfiles()
                 guard revision==started,let latest=browsers.first(where:{$0.id==owner}) else {return}
                 var updated=latest
-                try updated.completeCatalogue(candidate,steamID:id,artwork:image)
+                try updated.completeCatalogue(candidate,steamID:id,artwork:image,nativeArtwork:native)
                 let artwork=updated.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
                 if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
                 guard update(updated) else {return}
                 stored+=1
-                if id != nil {matched+=1}
+                if id != nil || native != nil {matched+=1}
                 failures=0
             }catch{
                 guard current() else {return}

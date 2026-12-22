@@ -72,6 +72,12 @@ extension BrowserProfile {
     @MainActor func preview(in browser:WKWebView) async throws -> AccountReading {
         guard let url=browser.url,site.accepts(url),
               let file=Bundle.main.url(forResource:"AccountRead",withExtension:"js") else {throw LedgerError.invalid}
+        if site == .steam {
+            let privatePage = try? await browser.callAsyncJavaScript(
+                "return Boolean(document.querySelector('.profile_private_info, .profile_private_info_text'))",
+                arguments:[:],in:nil,contentWorld:.defaultClient) as? Bool
+            if privatePage == true {throw ProfileReadIssue.privateProfile}
+        }
         let js=try String(contentsOf:file,encoding:.utf8)
         let script="""
         try {
@@ -128,9 +134,17 @@ extension BrowserProfile {
         view.load(URLRequest(url:url,timeoutInterval:12))
         for index in 0..<8 {
             try await Task.sleep(for:.seconds(2))
-            guard !view.isLoading,site.accepts(view.url) else {continue}
+            guard !view.isLoading else {continue}
+            if view.url?.host=="steamcommunity.com",view.url?.path.hasPrefix("/login")==true {
+                throw ProfileReadIssue.signIn
+            }
+            guard site.accepts(view.url) else {continue}
             do {return try await preview(in:view)}
             catch ProfileReadIssue.empty where index<7 {continue}
+            catch let error as NSError where error.domain == WKError.errorDomain && index<7 {
+                // A navigation or SPA can replace the document during a read.
+                continue
+            }
         }
         throw ProfileReadIssue.empty
     }
@@ -194,5 +208,21 @@ struct PlatformCapabilitiesPage:View {
                 }.padding(.vertical,4)
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"平台数据支持"))
+    }
+}
+
+// Catalogue enrichment is separate from authenticated account reading.
+extension Candidate {
+    func resolveEpicCatalogue() async throws -> (id:Int?,image:String?,native:String?) {
+        if cover.isEmpty,let link=epicStoreURL,let page=Self.epicProductURL(link) {
+            if let native=try? await StoreSearch.epicPublicArtwork(page:page,title:title) {
+                try Task.checkCancellation()
+                return (steamMetadataID,nil,native)
+            }
+        }
+        try Task.checkCancellation()
+        if let known=steamMetadataID {return (known,nil,nil)}
+        let hit=try await StoreSearch.catalogueMatch(title)
+        return (hit?.id,hit?.image,nil)
     }
 }

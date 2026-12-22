@@ -111,6 +111,7 @@ struct AccountPanel:View {
                 let reason:ProfileAccess
                 switch error {
                 case ProfileReadIssue.privateProfile:reason = .privateProfile
+                case ProfileReadIssue.signIn:reason = .signIn
                 case ProfileReadIssue.empty:reason = .noResults
                 case LedgerError.identity:reason = .differentPlayer
                 default:reason = .unavailable
@@ -200,17 +201,15 @@ struct AccountPanel:View {
             guard !Task.isCancelled,!web,scene == .active,profile.lastRead==read else {return}
             artMessage="自动匹配资料 \(index+1)/\(candidates.count) · 已匹配 \(solved)"
             do {
-                let id:Int?,image:String?
-                if let known=candidate.steamMetadataID {id=known;image=nil}
-                else {let hit=try await StoreSearch.catalogueMatch(candidate.title);id=hit?.id;image=hit?.image}
+                let (id,image,native)=try await candidate.resolveEpicCatalogue()
                 guard !Task.isCancelled,!web,scene == .active,profile.lastRead==read else {return}
                 failures=0
                 var copy=profile
-                try copy.completeCatalogue(candidate,steamID:id,artwork:image)
+                try copy.completeCatalogue(candidate,steamID:id,artwork:image,nativeArtwork:native)
                 let artwork=copy.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
                 if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
                 guard accept(copy) else {return}
-                if id != nil {solved+=1}
+                if id != nil || native != nil {solved+=1}
             }catch{
                 if Task.isCancelled {return}
                 failures+=1

@@ -24,6 +24,12 @@ struct Candidate: Codable, Identifiable, Equatable {
             url.path.range(of:"^/(?:[a-z]{2}(?:-[A-Za-z]{2})?/)?p/[A-Za-z0-9_-]+/?$",options:.regularExpression) != nil else {return nil}
         return url
     }
+    static func epicArtworkURL(_ value:String)->URL? {
+        guard value.count<=2000,let url=URL(string:value),url.scheme=="https",
+              url.user==nil,url.password==nil,url.port==nil,url.query==nil,url.fragment==nil,
+              let host=url.host,host.hasSuffix(".epicgames.com") || host.hasSuffix(".unrealengine.com") else {return nil}
+        return url
+    }
     var id: String { appId }
     var valid:Bool {
         !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && title.count<=300 &&
@@ -202,11 +208,16 @@ struct BrowserProfile: Codable, Identifiable {
 
     // A catalogue result never changes an account ID, product ID, selection,
     // existing native artwork, or any platform playtime/achievement.
-    mutating func completeCatalogue(_ candidate:Candidate,steamID:Int?,artwork:String?=nil,now:Date=Date()) throws {
+    mutating func completeCatalogue(_ candidate:Candidate,steamID:Int?,artwork:String?=nil,nativeArtwork:String?=nil,now:Date=Date()) throws {
         guard site == .epic,checked.contains(candidate.id),
               let index=library.firstIndex(where:{$0.id==candidate.id && $0.title==candidate.title}),
               library[index].productKind != "dlc",library[index].productKind != "other" else {throw LedgerError.stale}
         var next=library
+        if let nativeArtwork {
+            guard let product=next[index].epicStoreURL,product==candidate.epicStoreURL,
+                  Candidate.epicProductURL(product) != nil,Candidate.epicArtworkURL(nativeArtwork) != nil else {throw LedgerError.invalid}
+            if next[index].cover.isEmpty {next[index].cover=nativeArtwork}
+        }
         if let steamID {
             guard (1...Int(UInt32.max)).contains(steamID),
                   next[index].steamMetadataID==nil || next[index].steamMetadataID==steamID else {throw LedgerError.invalid}
@@ -230,7 +241,8 @@ struct BrowserProfile: Codable, Identifiable {
     // Update only an existing empty cover, never a historical time or user art.
     func catalogueArtwork(existing:[Session],product:String) -> [Session] {
         guard site == .epic,checked.contains(product),
-              let game=library.first(where:{$0.id==product}),!game.cover.isEmpty,game.steamMetadataID != nil else {return []}
+              let game=library.first(where:{$0.id==product}),!game.cover.isEmpty,
+              game.steamMetadataID != nil || (game.epicStoreURL != nil && Candidate.epicArtworkURL(game.cover) != nil) else {return []}
         let matches=existing.filter{$0.kind=="library" && $0.platform==site.rawValue && $0.account==alias && $0.appId==product}
         guard matches.count==1,var row=matches.first,row.deleted != true,(row.cover ?? "").isEmpty else {return []}
         row.cover=game.cover

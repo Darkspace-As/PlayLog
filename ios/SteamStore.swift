@@ -260,6 +260,24 @@ enum SteamStore {
         return groups
     }
 
+    // The featured-categories endpoint can be unavailable for some regions.
+    // Independent bounded requests retain partial same-region sections.
+    static func recommendationPages(region:String) async throws -> [String:[StoreItem]] {
+        func section(_ name:String) async -> [StoreItem] {
+            guard let page=try? await StoreSearch.page(board:name,query:"",region:region,start:0) else {return []}
+            return page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
+        }
+        async let hot=section("热销")
+        async let deals=section("特惠")
+        async let recent=section("新品")
+        async let coming=section("即将推出")
+        let (hotItems,dealItems,newItems,comingItems)=await (hot,deals,recent,coming)
+        let groups=["热销":hotItems,"特惠":dealItems,"新品":newItems,"即将推出":comingItems]
+        try Task.checkCancellation()
+        guard groups.values.contains(where:{!$0.isEmpty}) else {throw Failure.invalid}
+        return groups
+    }
+
     static func details(_ id:Int,region:String = "cn",gateway:Gateway? = nil) async throws -> StoreItem {
         if let gateway {
             let result=try await gateway.read("store/details",["id":String(id),"region":region])

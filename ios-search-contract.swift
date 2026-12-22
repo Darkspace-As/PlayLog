@@ -31,3 +31,10 @@ print("Conservative catalogue matching: punctuation, editions, trademarks and am
 
 let unrelated=try StoreSearch.parse(#"<a class="search_result_row" data-ds-appid="12"><span class="title">No review</span><span data-tooltip-html="90% off"></span></a>"#,start:0,total:1)
 precondition(unrelated.hits.first?.positivePercent==nil)
+
+let epicOG = #"<meta content='Example Game | Epic Games Store' property='og:title'><meta property="og:image" content="https://cdn1.epicgames.com/sample.jpg?width=600&amp;height=900">"#
+precondition(StoreSearch.epicImage(in:epicOG,title:"Example Game")=="https://cdn1.epicgames.com/sample.jpg")
+precondition(StoreSearch.epicImage(in:epicOG,title:"Example Game Deluxe")==nil)
+precondition(StoreSearch.epicImage(in:epicOG.replacingOccurrences(of:"cdn1.epicgames.com",with:"cdn1.epicgames.com.example.org"),title:"Example Game")==nil)
+precondition(StoreSearch.epicImage(in:epicOG+#"<meta property="og:image" content="https://cdn1.epicgames.com/other.jpg">"#,title:"Example Game")==nil)
+print("Epic product page artwork validation passed")

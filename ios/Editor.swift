@@ -279,7 +279,8 @@ private struct RecordingPicker: View {
         let worker=Task.detached(priority:.userInitiated) {
             // The sheet can open before initial launch reload completes.
             // Read the current local archive, never mix it with a remote one.
-            let source=readLocal ? try LocalJournal.read():snapshot
+            let source: [Session]
+            if readLocal {source=try LocalJournal.read()} else {source=snapshot}
             return RecordingChoice.catalog(source)
         }
         do {

@@ -120,6 +120,21 @@ struct Discover: View {
     @State private var fallback=false
     @State private var lastUpdate:Date?
     @State private var retryMore=false
+    private struct CachedResults {
+        let groups:[String:[StoreItem]]
+        let updated:Date
+    }
+    @State private var resultsCache = [[String]:CachedResults]()
+    private func remember(_ scope:[String]) {
+        guard let lastUpdate else {return}
+        resultsCache[scope]=CachedResults(groups:groups,updated:lastUpdate)
+        if resultsCache.count>8,let oldest=resultsCache.min(by:{$0.value.updated<$1.value.updated})?.key {
+            resultsCache.removeValue(forKey:oldest)
+        }
+    }
+    private func stopLoading(_ message:String) {
+        ticket=UUID();loading=false;error=message
+    }
     private var paged:Bool { !query.isEmpty || category=="榜单" }
     private var following:Bool { query.isEmpty && category=="榜单" && board=="关注在线" }
     private var section:String { query.isEmpty ? board : "搜索" }
@@ -148,6 +163,14 @@ struct Discover: View {
         ticket=request; loading=true;error="";retryMore=more
         defer { if ticket==request {loading=false} }
         if following {await loadFollowed();return}
+        // The view may be left while a provider is slow. Invalidate the
+        // request at the deadline, so stale responses cannot replace results.
+        let deadline=Task { @MainActor in
+            do {try await Task.sleep(for:.seconds(35))} catch {return}
+            guard ticket==request,scope==requestKey else {return}
+            stopLoading("商店请求超时")
+        }
+        defer {deadline.cancel()}
         do {
             if delay && !term.isEmpty { try await Task.sleep(for:.milliseconds(350)) }
             try Task.checkCancellation()
@@ -168,23 +191,36 @@ struct Discover: View {
                     pages.receive(start,next:page.next.flatMap { $0 > start ? $0 : nil },
                                   added:combined.count-previous.count,visibleGrowth:growth)
                     groups[key]=combined
-                    fallback=false;lastUpdate=Date()
+                    fallback=false;lastUpdate=Date();remember(scope)
                     return
                 } catch {
                     if more || Task.isCancelled || ticket != request || scope != requestKey {throw error}
                 }
             }
-            var fetched=try await SteamStore.browse(StoreSearch.term(term),region:shop,gateway:gateway)
+            var fetched:[String:[StoreItem]]
+            do {
+                fetched=try await SteamStore.browse(StoreSearch.term(term),region:shop,gateway:gateway)
+            } catch {
+                guard !paged,!Task.isCancelled,ticket==request,scope==requestKey else {throw error}
+                // Fallback uses the exact same region, never another region’s prices.
+                fetched=try await SteamStore.recommendationPages(region:shop)
+            }
             guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
             if !term.isEmpty {fetched[key]=ranked(fetched[key] ?? [],term:term)}
             if paged && !((groups[key] ?? []).isEmpty) {
                 self.error="分页暂不可用，已保留原结果";return
             }
-            groups=fetched;pages=PageWindow();fallback=paged;lastUpdate=Date()
+            groups=fetched;pages=PageWindow();fallback=paged;lastUpdate=Date();remember(scope)
         } catch {
             guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
             if !term.isEmpty && groups[key]==nil { groups[key]=ranked([],term:term) }
-            self.error=more ? "下一页暂不可用" : "商店暂不可用，已有结果保留"
+            switch error {
+            case StoreSearch.Issue.httpStatus(429),SteamStore.Failure.throttled:self.error="商店请求过于频繁"
+            case StoreSearch.Issue.httpStatus(403):self.error="商店拒绝本次请求"
+            case let network as URLError where network.code == .timedOut:self.error="商店请求超时"
+            default:self.error=more ? "下一页暂不可用" : "商店暂不可用"
+            }
+            if !groups.isEmpty {self.error+="，已有结果保留"}
         }
     }
     @MainActor private func loadFollowed() async {
@@ -304,7 +340,7 @@ struct Discover: View {
             Button(error+" · 重试") { Task { await load(delay:false,more:true) } }
                 .frame(maxWidth:.infinity)
         } else if loading && retryMore {
-            ProgressView("正在读取下一页").frame(maxWidth:.infinity)
+            EmptyView()
         } else if pages.paused {
             Button("连续两页没有匹配项，重置筛选") { hideOwned=false; deals=false }
         } else if pages.next != nil {
@@ -392,7 +428,13 @@ struct Discover: View {
                             Text("榜单").tag("榜单")
                         }.pickerStyle(.segmented)
                     }
-                    if loading && !retryMore { ProgressView().frame(maxWidth:.infinity) }
+                    if loading && !following {
+                        HStack {
+                            ProgressView(retryMore ? "正在读取下一页":"正在读取商店")
+                            Spacer()
+                            Button("停止") {stopLoading("已停止读取")}
+                        }
+                    }
                     if !error.isEmpty && !retryMore {
                         Button(error+" · 重试") { Task { await load(delay:false) } }
                     }
@@ -446,7 +488,9 @@ struct Discover: View {
                 }
              }
              .task(id:requestKey) {
-                groups=[:];pages=PageWindow();lastUpdate=nil;fallback=false;featureIndex=0
+                ticket=UUID();loading=false;error="";retryMore=false
+                let cached=resultsCache[requestKey]
+                groups=cached?.groups ?? [:];pages=PageWindow();lastUpdate=cached?.updated;fallback=cached != nil;featureIndex=0
                 followRequest=nil;followLoading=false
                 if followedScope != serverScope {followed=[];followIssue=false;followedScope=nil}
                 await load(delay:true)
