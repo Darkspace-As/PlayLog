@@ -1,3 +1,5 @@
+> **手机优先**　[Android 与 iOS 下载及安装说明](MOBILE.md) · [查看移动预发布](https://github.com/Darkspace-As/PlayLog/releases)　Android 为本地测试 APK，iOS 为未签名真机包。下方 rc.1 是电脑与服务器版本。
+
 <div align="center">
   <img src="web/app-icon.svg" alt="" width="92">
   <h1>PlayLog · 游迹</h1>

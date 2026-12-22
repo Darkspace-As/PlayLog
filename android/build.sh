@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+sdk="${ANDROID_HOME:?Android SDK required}"
+export PATH="$sdk/build-tools/35.0.0:$PATH"
+platform="$sdk/platforms/android-35/android.jar"
+mkdir -p "$tmp"/{classes,dex,compiled,assets} dist
+cp web/* "$tmp/assets/"
+rm "$tmp/assets/sw.js"
+# Only the APK copy uses the system document picker instead of blob downloads.
+python3 - "$tmp/assets/app.js" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+start=s.index('function download(body,name){')
+end=s.index('document.onclick=',start)
+p.write_text(s[:start]+"""function download(body,name){
+ const reader=new FileReader()
+ reader.onload=()=>PlayLogFiles.save(name,reader.result.split(',')[1])
+ reader.onerror=()=>alert('导出失败')
+ reader.readAsDataURL(body instanceof Blob ? body : new Blob([body]))
+}
+"""+s[end:])
+PY
+node --check "$tmp/assets/app.js"
+aapt2 compile --dir android/res -o "$tmp/compiled/"
+aapt2 link -o "$tmp/base.apk" -I "$platform" --manifest android/AndroidManifest.xml -A "$tmp/assets" "$tmp"/compiled/*.flat
+javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d "$tmp/classes" android/MainActivity.java
+d8 --lib "$platform" --min-api 28 --output "$tmp/dex" "$tmp"/classes/app/darkspace/playlog/preview/*.class
+(cd "$tmp/dex" && zip -q "$tmp/base.apk" classes.dex)
+zipalign -f 4 "$tmp/base.apk" "$tmp/aligned.apk"
+export PREVIEW_PASS="$(openssl rand -hex 24)"
+keytool -genkeypair -keystore "$tmp/preview.p12" -storepass:env PREVIEW_PASS -alias preview -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=PlayLog Temporary Preview"
+apk=dist/PlayLog-Android-preview.apk
+apksigner sign --ks "$tmp/preview.p12" --ks-pass env:PREVIEW_PASS --out "$apk" "$tmp/aligned.apk"
+apksigner verify --verbose --print-certs "$apk"
+aapt2 dump badging "$apk" > "$tmp/info"
+grep "launchable-activity: name='app.darkspace.playlog.preview.MainActivity'" "$tmp/info"
+unzip -tq "$apk"
+unzip -p "$apk" assets/index.html | grep -q '游迹'

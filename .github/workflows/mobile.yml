@@ -1,0 +1,75 @@
+name: PlayLog mobile preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mobile.yml', 'android/**', 'ios/**', 'web/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: bash android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/PlayLog-Android-preview.apk
+          if-no-files-found: error
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - working-directory: ios
+        run: |
+          set -eo pipefail
+          xcodegen generate
+          xcodebuild -quiet -project PlayLog.xcodeproj -scheme PlayLog -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/PlayLog.app" Payload/
+          app=Payload/PlayLog.app
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          xcrun lipo -verify_arch arm64 "$app/PlayLog"
+          zip -qry PlayLog-iOS-unsigned.ipa Payload
+          unzip -tq PlayLog-iOS-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone
+          path: ios/PlayLog-iOS-unsigned.ipa
+          if-no-files-found: error
+  publish:
+    needs: [android, iphone]
+    if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Publish PlayLog mobile.1')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum PlayLog-Android-preview.apk PlayLog-iOS-unsigned.ipa > SHA256SUMS
+          gh release create v0.4.0-mobile.1 PlayLog-Android-preview.apk PlayLog-iOS-unsigned.ipa SHA256SUMS \
+            --target "$GITHUB_SHA" --title 'PlayLog 游迹 · Android 测试 APK / iOS 未签名 IPA' \
+            --notes-file ../MOBILE.md --prerelease --latest=false

@@ -230,3 +230,8 @@ PR #1 合入 main（5e1a8b2）。[首次流水线](https://github.com/Darkspace-
 **2026-12-22 · 发布结果**　[PR #1](https://github.com/Darkspace-As/PlayLog/pull/1) 已合入 main。[v0.4.0-rc.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) 基于 5e1a8b2，三个 Python/Web 包与本地 SHA-256 一致。iOS 请取 main 的 d729b16 或后续版本，标签源码未含编译修复。[模拟器 Release 编译](https://github.com/Darkspace-As/PlayLog/actions/runs/50944312162) 和 Swift 契约通过。尚无签名 IPA，下一步为真机、真实浏览器及桌面 GUI 验收。下文旧状态仅作历史记录。
 
 最后一次 python verify_source.py --integration --recorder --performance 返回 0。未更改既有标签和附件。
+
+### 2026-12-22 · 手机优先
+用户指定 iOS、Android 为主要交付。保留 rc.1，新增移动预发布。计划构建 iPhoneOS 未签名 IPA、Android 离线 WebView 测试 APK，分别校验平台与签名，记录安装和升级限制。
+
+已加入独立移动工作流、Android 本地壳、系统文档选择与导出、iPhoneOS 构建和安装手册。两端均成功后才创建移动预发布。
