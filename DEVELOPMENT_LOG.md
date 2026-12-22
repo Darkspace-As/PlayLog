@@ -2,7 +2,8 @@
 
 ## 2026-12-23 · iOS 整改候选构建
 - 已授权仅构建 iOS 候选安装包，禁止 Release、合并与其他平台。源码基线 bbd90ba，触发提交 fec6687，运行 [51149717522](https://github.com/Darkspace-As/PlayLog/actions/runs/51149717522)。
-- 已完成 Xcode 26.3 / iOS 26 工具链检查、固定 XcodeGen 与 Swift Foundation 契约；模拟器启动中。单元及导航测试通过才生成 unsigned IPA。未宣称编译完成或设备验收通过。详见 Issue #5。
+- 首次运行已确认 Xcode 26.3 / iOS 26.2 SDK、固定 XcodeGen 与 Swift Foundation 契约通过；iPhone 17 Pro 模拟器在 Waiting on BackBoard 卡住，5 分钟启动超时。编译、单元/导航测试与 IPA 全部跳过。
+- 修复提交 352365b：改用 macOS 26，明确选择 iOS 26.2 可用 iPhone，先编译测试目标，交由 xcodebuild 管理测试时启动；保留全部测试门槛，无 Release。第二次运行 [51151069979](https://github.com/Darkspace-As/PlayLog/actions/runs/51151069979)。真实账号及真机待验收。
 
 ## 2026-12-23 · iOS 重整 R2–R5 首批源码
 - 接续 R1 1347a3f，增加 Steam 公开页/登录状态分类和有限 SPA 重试，Epic 合规原生图优先回退，发现页隔离缓存/超时/同区榜单回退，补充深层页面导航修饰器。
