@@ -11,6 +11,7 @@ KEY = os.environ["PLAYLOG_KEY"]
 if len(KEY)<24 or not KEY.isascii():
     raise ValueError("Set a random ASCII PLAYLOG_KEY (24+ characters)")
 with sqlite3.connect(DB) as db:
+    db.execute("CREATE TABLE IF NOT EXISTS mobile_snapshots(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,saved INTEGER NOT NULL,body BLOB NOT NULL)")
     game_groups.init(db)
     watchlist.init(db)
     market_monitor.init(db)
@@ -370,6 +371,62 @@ class API(BaseHTTPRequestHandler):
         if not archive_history.matches(c,self.headers):
             raise WriteRejected(412,'history_changed')
 
+    def mobile_snapshot(self):
+        # Private copies of the owner's local data, separate from server events.
+        if self.principal!='owner':return self.reply(403,{})
+        if not all(self.headers.get(k) for k in ('X-PlayLog-Archive','X-PlayLog-Cursor','X-PlayLog-Checkpoint')):
+            return self.reply(412,dict(error='missing_archive_proof'))
+        match=re.fullmatch(r'/mobile/snapshots/([0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})',self.path)
+        uid=match[1] if match else None
+        if self.command=='GET':
+            with sqlite3.connect(DB,timeout=15) as c:
+                c.execute('BEGIN')
+                if not self.guard_archive(c):return
+                if self.path=='/mobile/snapshots':
+                    rows=c.execute('select id,revision,saved from mobile_snapshots order by saved desc,id')
+                    return self.reply(200,[dict(id=i,revision=r,saved=t) for i,r,t in rows])
+                row=c.execute('select body from mobile_snapshots where id=?',(uid,)).fetchone()
+            return self.reply(200,row[0]) if row else self.reply(404,{})
+        if not uid:return self.reply(404,{})
+        try:
+            length=int(self.headers['Content-Length'])
+            revision=int(self.headers['X-PlayLog-Revision'])
+            if not 0<length<=24_000_000 or not 0<=revision<2**63-1:raise ValueError()
+            raw=self.rfile.read(length)
+            def object_fields(pairs):
+                item=dict(pairs)
+                if len(item)!=len(pairs) or any(name.lower() in {
+                    'authorization','password','secret','cookie','cookies','token','key','access_token','refresh_token'
+                } for name in item):raise ValueError()
+                return item
+            packet=json.loads(raw,object_pairs_hook=object_fields)
+            if (set(packet)!={'format','version','device','accounts','rows','personal'} or
+                packet['format']!='playlog-mobile' or type(packet['version']) is not int or packet['version']!=1 or
+                packet['device']!=uid or not isinstance(packet['accounts'],list) or len(packet['accounts'])>200 or
+                not isinstance(packet['rows'],list) or len(packet['rows'])>100000 or
+                not isinstance(packet['personal'],dict) or packet['personal'].get('format')!='playlog-personal' or
+                not all(isinstance(packet['personal'].get(field),list) for field in ('profiles','shelves'))):
+                raise ValueError()
+            for account in packet['accounts']:
+                if (not isinstance(account,dict) or
+                    set(account)-{'uid','site','alias','nickname','remoteName','externalID','portrait','games','selected','lastRead','lastImport'} or
+                    not re.fullmatch('[0-9a-f]{64}',account['uid']) or not isinstance(account['games'],list) or
+                    not isinstance(account['selected'],list) or not account['alias'] or not account['site']):raise ValueError()
+            if len({a['uid'] for a in packet['accounts']})!=len(packet['accounts']):raise ValueError()
+            if len({r['id'] for r in packet['rows']})!=len(packet['rows']):raise ValueError()
+        except (ValueError,TypeError,KeyError,UnicodeError,RecursionError):
+            return self.reply(400,dict(error='invalid_snapshot'))
+        with sqlite3.connect(DB,timeout=15) as c:
+            c.execute('BEGIN IMMEDIATE')
+            self.write_guard(c)
+            previous=c.execute('select revision from mobile_snapshots where id=?',(uid,)).fetchone()
+            if revision!=(previous[0] if previous else 0):return self.reply(409,dict(error='snapshot_changed'))
+            if not previous and c.execute('select count(*) from mobile_snapshots').fetchone()[0]>=24:
+                return self.reply(409,dict(error='device_limit'))
+            c.execute('insert or replace into mobile_snapshots(id,revision,saved,body) values(?,?,?,?)',
+                      (uid,revision+1,int(time.time()),raw))
+        return self.reply(200,dict(id=uid,revision=revision+1))
+
     def device_routes(self):
         if self.path=='/devices/me':
             return self.reply(200,{'owner':self.principal=='owner','id':self.principal})
@@ -420,6 +477,7 @@ class API(BaseHTTPRequestHandler):
         if not self.authorized(): return self.reply(401,{})
         with sqlite3.connect(DB) as c:
             if not self.guard_archive(c):return
+        if self.path=='/mobile/snapshots' or self.path.startswith('/mobile/snapshots/'):return self.mobile_snapshot()
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
         if self.path.startswith('/store/') or self.path.startswith('/watch/'):
             try:
@@ -501,6 +559,7 @@ class API(BaseHTTPRequestHandler):
         if not self.authorized(): return self.reply(401,{})
         with sqlite3.connect(DB) as c:
             if not self.guard_archive(c):return
+        if self.path=='/mobile/snapshots' or self.path.startswith('/mobile/snapshots/'):return self.mobile_snapshot()
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
         if self.path in ('/personal/profiles','/personal/shelves','/personal/import'):
             try:

@@ -9,6 +9,14 @@ platform="$sdk/platforms/android-35/android.jar"
 mkdir -p "$tmp"/{classes,dex,compiled,assets} dist
 cp web/* "$tmp/assets/"
 rm "$tmp/assets/sw.js"
+cp android/transfer.js "$tmp/assets/"
+sed -i 's@</html>@<script src="/transfer.js"></script></html>@' "$tmp/assets/index.html"
+sed -i '/^function profilePage(games,list){/a\ if(profilePane==="mobile")return MobileTransfer.panel()' "$tmp/assets/profile.js"
+sed -i "s/entry('sync','连接与同步','本机档案与服务器连接')+entry('accounts','游戏账号','Steam 授权与其他平台导入')/entry('mobile','跨设备同步','账号、游戏、场次与个人档案')/" "$tmp/assets/profile.js"
+grep -q "entry('mobile'" "$tmp/assets/profile.js"
+node --check "$tmp/assets/profile.js"
+node --check "$tmp/assets/transfer.js"
+node android/transfer.test.js
 # Only the APK copy uses the system document picker instead of blob downloads.
 python3 - "$tmp/assets/app.js" <<'PY'
 from pathlib import Path

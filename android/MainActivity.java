@@ -92,7 +92,7 @@ public final class MainActivity extends Activity {
 
     public final class Exporter {
         @JavascriptInterface public void save(String name, String data) {
-            if (data.length() > 16000000) { runOnUiThread(() -> notice("文件过大，无法导出")); return; }
+            if (data.length() > 32000000) { runOnUiThread(() -> notice("文件过大，无法导出")); return; }
             final byte[] bytes;
             try { bytes = Base64.decode(data, Base64.DEFAULT); }
             catch (IllegalArgumentException e) { return; }
@@ -100,7 +100,7 @@ public final class MainActivity extends Activity {
                 if (export != null || isFinishing()) return;
                 export = bytes;
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name.replace('/', '_'));
+                    .setType(name.endsWith(".json") ? "application/json" : "application/octet-stream").putExtra(Intent.EXTRA_TITLE, name.replace('/', '_'));
                 try { startActivityForResult(intent, 2); }
                 catch (android.content.ActivityNotFoundException e) { export = null; notice("没有可用的保存位置"); }
             });

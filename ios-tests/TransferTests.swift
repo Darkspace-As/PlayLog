@@ -38,3 +38,14 @@ final class TransferTests:XCTestCase {
         XCTAssertThrowsError(try MobileTransfer.decode(Data("{}".utf8)))
     }
 }
+
+extension TransferTests {
+    func testAndroidPacket() throws {
+        let url=try XCTUnwrap(Bundle(for:TransferTests.self).url(forResource:"android-packet",withExtension:"json"))
+        let packet=try MobileTransfer.decode(Data(contentsOf:url))
+        XCTAssertEqual(packet.accounts.first?.games.first?.minutes,30)
+        XCTAssertEqual(packet.rows.count,2)
+        XCTAssertEqual(packet.rows.first(where:{$0.id=="test"})?.rev,1)
+        XCTAssertEqual(packet.accounts.first?.local().nickname,"游戏")
+    }
+}

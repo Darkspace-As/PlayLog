@@ -115,8 +115,9 @@ enum TransferFolder {
         guard personal.validBundle(now.personal) else {throw TransferFailure.invalid}
         var old:MobileTransfer?
         if useBaseline && paired(peer.device) {
-            old=try MobileTransfer.decode(Data(contentsOf:baseline(peer.device)))
-            guard personal.validBundle(old!.personal) else {throw TransferFailure.invalid}
+            let known=try MobileTransfer.decode(Data(contentsOf:baseline(peer.device)))
+            guard personal.validBundle(known.personal) else {throw TransferFailure.invalid}
+            old=known
         }
         let merge=try TransferMerge(peer,current:now,book:book,previous:old)
         guard personal.validBundle(merge.personal) else {throw TransferFailure.invalid}

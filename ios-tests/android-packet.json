@@ -1,0 +1,54 @@
+{
+  "format": "playlog-mobile",
+  "version": 1,
+  "device": "08B5F2E2-B652-4DDE-84B3-2A03CA9D51F2",
+  "rows": [
+    {
+      "id": "lib-1",
+      "title": "Sample",
+      "platform": "Steam",
+      "device": "导入",
+      "start": 0,
+      "end": 0,
+      "rev": 1,
+      "account": "Steam1",
+      "kind": "library",
+      "appId": "730",
+      "minutes": 30
+    },
+    {
+      "id": "test",
+      "title": "Android",
+      "platform": "PSN",
+      "device": "phone",
+      "start": 1,
+      "end": 2,
+      "rev": 1
+    }
+  ],
+  "accounts": [
+    {
+      "uid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "site": "Steam",
+      "alias": "Steam1",
+      "nickname": "游戏",
+      "games": [
+        {
+          "title": "Sample",
+          "appId": "730",
+          "cover": "",
+          "minutes": 30
+        }
+      ],
+      "selected": [
+        "730"
+      ]
+    }
+  ],
+  "personal": {
+    "format": "playlog-personal",
+    "version": 1,
+    "profiles": [],
+    "shelves": []
+  }
+}
