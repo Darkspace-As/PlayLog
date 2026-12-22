@@ -86,6 +86,38 @@ class ServerGOG(unittest.TestCase):
                 urlopen(self.payload(name))
             self.assertEqual(e.exception.code,409)
         self.assertTrue(any(x['source']=='gog-public' and x['profile']==name for x in server.library_sources()))
+    def test_late_page_failure_preserves_previous_snapshot_and_retry(self):
+        name='p4-large-refresh-fixture';account='GOG:'+name
+        first=page(1,1,1,[item(971,45)])
+        with patch('library_sync.public_gog_games',side_effect=lambda owner:public_gog_games(owner,lambda _:first)):
+            with urlopen(self.payload(name)) as response:
+                self.assertEqual(json.load(response)['games'],1)
+        before=self.latest(account,'971')
+        source=next(x for x in server.library_sources() if x.get('profile')==name)
+        pages=[page(1,2,2,[item(971,99)]),page(2,2,2,[item(972,0)])]
+        calls=[]
+        def partial(address):
+            index=int(parse_qs(urlsplit(address).query)['page'][0])
+            calls.append(index)
+            if index==2:raise GOGUnavailable('simulated interruption on second page')
+            return pages[index-1]
+        with patch('library_sync.public_gog_games',side_effect=lambda owner:public_gog_games(owner,partial)),self.assertRaises(HTTPError) as failure:
+            urlopen(self.payload(name))
+        self.assertEqual(failure.exception.code,502)
+        self.assertEqual(calls,[1,2])
+        self.assertEqual(self.latest(account,'971'),before)
+        self.assertIsNone(self.latest(account,'972'))
+        self.assertEqual(next(x for x in server.library_sources() if x.get('profile')==name),source)
+        def complete(address):
+            index=int(parse_qs(urlsplit(address).query)['page'][0])
+            return pages[index-1]
+        with patch('library_sync.public_gog_games',side_effect=lambda owner:public_gog_games(owner,complete)):
+            with urlopen(self.payload(name)) as response:
+                self.assertEqual(json.load(response)['games'],2)
+        self.assertEqual(self.latest(account,'971')['minutes'],99)
+        self.assertEqual(self.latest(account,'972')['minutes'],0)
+        self.assertEqual(next(x for x in server.library_sources() if x.get('profile')==name)['games'],2)
+
     def test_failed_read_no_write_and_requires_proof(self):
         name='public-fixture-two'
         with patch('library_sync.public_gog_games',side_effect=GOGUnavailable('test')),self.assertRaises(HTTPError) as e:

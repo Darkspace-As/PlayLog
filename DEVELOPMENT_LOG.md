@@ -1,5 +1,11 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · P4 第一轮浏览器回归与分页容错
+
+- 首轮 [Chromium 51123152630](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152630) 实际执行，断言失败：P2 改为保留 GOG 扩展名为空的原始封面 URL，旧真实 DOM 夹具仍期待直接附加 .jpg。核对 AccountRead.js、ArtworkCache.swift 及既有 VM/原生回归；修正真实 DOM 预期，仍严格检查原始 URL，备用 .jpg 由现有加载器处理。
+- 新增实际回环 HTTP GOG 刷新回归：第二页模拟断网，已导入的游戏、时长、来源回执均不变，新游戏不提前写入；完整重试后保存新数据，区分零分钟和未知。
+- 070dc57 的独立 [iPhone 模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 已触发。首次本地全量回归 131 Python、30 Node、HTTP 联合/记录器/性能全部通过。
+
 ## 2026-12-23 · P4 受限验收启动
 
 - 用户明确要求根据 P3 完成报告继续 P4。远端 5ad6ff8 与 fix/p0-p1-quality 一致，相比 main f5d275a 超前 4 个提交、落后 0。逐个核对 72 个差异文件的 blob 哈希并同步源码。
