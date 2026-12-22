@@ -219,3 +219,6 @@
 - 用户明确授权重写 README、合并主分支、Build 和 Release。已核对 PR #1 头 aaf4221、main ea6b48c，PR 可合并。当前无历史 GitHub Release。将可验证的 Python/Web 交付范围定为 v0.4.0-rc.1，iOS 仍需编译、签名和实机验收。
 - 重写 README，新增 RELEASE_NOTES.md 和 build_release.py。按白名单打包，数据库、账号配置、密钥、缓存及游戏路径不进入安装包。Web pyz 真实启动，全部静态资源逐一核对。桌面 ZIP 校验模块加载，未宣称 Windows/macOS GUI 或 iPhone 通过。
 - 回归通过 114 Python、29 Node、Linux 进程、隔离 HTTP 备份恢复与冲突处理、性能及 JavaScriptCoreGTK 模拟视图。GitHub Release 状态以仓库 Releases 为准。
+
+### 2026-12-22 · 合并后构建
+PR #1 合入 main（5e1a8b2）。[首次流水线](https://github.com/Darkspace-As/PlayLog/actions/runs/50943239294) 已发布三个 Python/Web 包和 SHA256SUMS。iOS 在 Library.swift:361 跨行拼接处报错，修正运算符空格并独立重跑模拟器编译，保留现有发布附件。

@@ -359,7 +359,7 @@ struct SteamPlatformActivityCard: View {
             } ?? "未提供").font(.subheadline)
             if let observation {
                 Text("截至 "+Date(timeIntervalSince1970:Double(observation.synced)).formatted()
-                     +(observation.failed == 1 ? " · 最近同步失败" : observation.automatic == 0 ? " · 自动同步暂停" : ""))
+                     + (observation.failed == 1 ? " · 最近同步失败" : observation.automatic == 0 ? " · 自动同步暂停" : ""))
                     .font(.caption2).foregroundStyle(.secondary)
             } else {
                 Text("暂无平台活动快照，累计为已保存的历史数据。").font(.caption2).foregroundStyle(.secondary)

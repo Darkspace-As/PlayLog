@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/release.yml]
+    paths: [.github/workflows/release.yml, "ios/**", "ios-*.swift"]
 permissions:
   contents: read
 
@@ -37,7 +37,6 @@ jobs:
             --notes-file RELEASE_NOTES.md --prerelease --latest=false
 
   ios-simulator:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'PlayLog v0.4.0-rc.1'))
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
