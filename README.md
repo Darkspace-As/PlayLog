@@ -8,7 +8,7 @@
 
 ## iOS 三项 P0 · 开发分支
 
-本次改动在 [审阅分支](https://github.com/Darkspace-As/PlayLog/tree/fix/ios-build7-feedback)，尚未包含在下面的下载包中。
+本次改动在 [审阅分支](https://github.com/Darkspace-As/PlayLog/tree/fix/ios-build7-feedback)，尚未包含在下面的下载包中。 三项 P0 源码和自动化回归已完成，并继续实现跨设备恢复及 Android 选库。[iOS 42+5](https://github.com/Darkspace-As/PlayLog/actions/runs/51029116227) · [六平台/浏览器](https://github.com/Darkspace-As/PlayLog/actions/runs/51028829464) · [Android 模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51028392796)。真实账号、设备和签名升级尚待验收。
 
 | 想做什么 | 在哪里操作 |
 |---|---|

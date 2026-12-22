@@ -2,6 +2,8 @@
 
 ## 2026-12-22 · 当前接手点
 
+最终自动化验收：iOS 42 单元 + 5 界面、Chromium 六平台离线 DOM 和 Web、Android 14 个恢复逻辑用例 + APK 模拟器均通过。证据及提交见 [最新计划](NEXT_WORK_PLAN.md)。真实账号、iCloud/网盘双机和固定签名升级仍未验证。
+
 继续本轮时优先检查 `BrowserProfile.acknowledge`（消费已确认字段）、`ReceptionStore`（iOS 接收恢复）和 Android 的 `FolderStore` / `FolderRecovery` / `MobileControls.chooseGame`。不要清空恢复记录或把未完成的合并自动发送。Android 通过 [独立 CI](https://github.com/Darkspace-As/PlayLog/actions/workflows/android-review.yml) 复用临时构建和模拟器流程，不需要发布权限。
 
 先看 [三个 P0 的执行结果](NEXT_WORK_PLAN.md)、[开发日志的最新条目](DEVELOPMENT_LOG.md) 和 [iPhone 实机表](IOS_ACCEPTANCE.md)。本轮从发布分支 `c9d94b5` 继续，代码在 `fix/ios-build7-feedback`，下载页的 Build 7 仍为此前版本。下一位开发者请先核对远端分支，避免从较早的 main 覆盖本轮工作。

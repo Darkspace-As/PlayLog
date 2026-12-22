@@ -4,7 +4,7 @@
 
 ## 当前进度 · 2026-12-22 三项 P0
 
-[审阅分支](https://github.com/Darkspace-As/PlayLog/tree/fix/ios-build7-feedback) 的 [iPhone 模拟器 41 项检查](https://github.com/Darkspace-As/PlayLog/actions/runs/50996027109) 和 [隔离 Chromium 检查](https://github.com/Darkspace-As/PlayLog/actions/runs/50996323097) 均通过。后续按[执行计划](NEXT_WORK_PLAN.md)和[实机表](IOS_ACCEPTANCE.md)验证真实账号和设备。最新一批细节位于本文末尾。
+[审阅分支](https://github.com/Darkspace-As/PlayLog/tree/fix/ios-build7-feedback) 已完成三项 P0 源码及 P1 同步恢复、Android 选库。[iPhone 42 项单元、5 项界面](https://github.com/Darkspace-As/PlayLog/actions/runs/51029116227)、[隔离 Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51028829464) 和 [Android 构建与模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51028392796) 均已通过。后续按[执行计划](NEXT_WORK_PLAN.md)和[实机表](IOS_ACCEPTANCE.md)验证真实账号和设备。最新一批细节位于本文末尾。
 
 ## 历史计划（0.4 源码候选）
 
@@ -483,3 +483,16 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 - 增加昵称变化与无昵称测试，以及 GOG 已过期但仍展示旧页面游戏卡片的 VM 和 Chromium DOM 回归。Node 账号脚本通过；iOS 和 Chromium 工作流再次执行。
 
 - [首次昵称保护 CI](https://github.com/Darkspace-As/PlayLog/actions/runs/51028829372) 在 SwiftUI 编译中因较长的提示表达式类型推导超时而停止。拆出独立字符串属性并将确认弹窗移至外层视图，重新验证。
+
+### 2026-12-22 18:11 CST · 三项 P0 及本轮 P1 结束回归
+
+| 检查 | 结果 |
+|---|---|
+| [最终 iOS 模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51029116227) · 4367ec4 | 42 项单元、5 项界面测试全部通过；Release 模拟器编译与 Swift 契约通过。万条样本版本索引和查询约 0.36 秒、分组排序统计约 0.85 秒；公开 Steam 首选图片 18/18 解码。包括各账号确认后字段保护、网页昵称变化信号、接收中断恢复和 Android 数据包解码。 |
+| [隔离 Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51028829464) · 1f6713d | 六平台合成 DOM 登录状态及图片；320/390/1120 px 六套布局、档案隔离、实际 Web Locks、离线 Service Worker 和升级保留数据全部通过。 |
+| [Android 审阅](https://github.com/Darkspace-As/PlayLog/actions/runs/51028392796) · 38ba373 | Java 14 项目录恢复转换通过，临时 v3 签名 APK 构建与启动入口核验通过；Android 35 模拟器成功保存、退出重启、从库选择、重叠确认并保存第二局、打开设备同步。此测试未对实际 SAF 网盘注入进程终止。 |
+| 本地全套回归 | 116 项 Python、30 个 Node 脚本及 JavaScript 语法、DST、实测 Linux 记录器、HTTP/回执/恢复集成和 VM 性能通过；新增 GOG 401 测试另行验证通过。 |
+
+- 最新代码在审阅分支，分阶段提交 9b32769、d1a6725、c337a82、38ba373、1f6713d、4367ec4。首次 Android 工作流和昵称确认编译的失败已分别修复并重新通过。
+- 本轮不发布新的版本或修改 main（7aa8e99）、release/0.4.0-rc.2（c9d94b5），#2 仍待真实反馈。真实六平台账号、非 Steam 封面覆盖率、实际双机文件提供程序和签名升级仍未验收。昵称可变且可能缺失，不能用来证明玩家身份。
+- [接续计划](NEXT_WORK_PLAN.md)、[实机测试](IOS_ACCEPTANCE.md)、[维护说明](AI_HANDOFF.md)、[最终交接](FINAL_HANDOFF.md) 与 README 已同步更新，下一步先使用独立测试档案逐个核对账号、双机恢复及签名升级。
