@@ -1,5 +1,14 @@
 # PlayLog · AI 接手说明
 
+## 2026-12-22 · 当前接手点
+
+先看 [三个 P0 的执行结果](NEXT_WORK_PLAN.md)、[开发日志的最新条目](DEVELOPMENT_LOG.md) 和 [iPhone 实机表](IOS_ACCEPTANCE.md)。本轮从发布分支 `c9d94b5` 继续，代码在 `fix/ios-build7-feedback`，下载页的 Build 7 仍为此前版本。下一位开发者请先核对远端分支，避免从较早的 main 覆盖本轮工作。
+
+- 账号预览和本机游戏库分开保存。查看 `BrowserProfile.importPlan`、`AccountPanel`、`AccountReading` 和 `SavedProgress`。恢复的旧快照不能据此回写时长，封面可以单独确认。变更平台、账号或商品 ID 时禁止按同名游戏串联。
+- 组件入口在「今天」左上角。布局按本机或已验证档案保存。游戏库查询与版本索引不依赖当前导航状态。保留原六种布局、八套配色、权限开关和历史数据。
+- 常规回归运行 `python3 verify_source.py --integration --recorder --performance` 及 `node android/transfer.test.js`。安装好 Chromium 和 Playwright 后用 `python3 verify_source.py --browser` 复查 Web 与六平台离线页面样本。iPhone 模拟器的单元、界面测试和图片预览见 GitHub Actions。
+- [#2](https://github.com/Darkspace-As/PlayLog/issues/2) 保留待验。先检查真实登录、授权变化、Epic 数量、缺图与重启，记录脱敏结果后再评估后续发布。下方构建授权及测试数字只属于历史版本。
+
 ## 2026-12-22 · 0.4 构建 7
 
 从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](DEVELOPMENT_LOG.md)、[预发布说明](RELEASE_NOTES.md) 和 [实机验收](IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。

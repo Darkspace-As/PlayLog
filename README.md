@@ -6,6 +6,19 @@
   <p><a href="#start">快速开始</a> · <a href="#home">定制首页</a> · <a href="#lab">安装小程序</a> · <a href="miniapps/README.md">开发手册</a> · <a href="RELEASE_NOTES.md">版本说明</a></p>
 </div>
 
+## iOS 三项 P0 · 开发分支
+
+本次改动在 [审阅分支](https://github.com/Darkspace-As/PlayLog/tree/fix/ios-build7-feedback)，尚未包含在下面的下载包中。
+
+| 想做什么 | 在哪里操作 |
+|---|---|
+| 快速记录一场 | 今天 → 加号 → 从游戏库选择或搜索。已有游玩记录时也可横滑「接着玩」 |
+| 确认多平台数据 | 我的 → 游戏账号 → 对应玩家 → 核对入库。已有游戏可以只更新封面 |
+| 调整首页 | 今天 → 左上角首页组件。支持显隐和拖动排序，每个档案单独保存 |
+| 查看本周统计 | 我的 → 小程序 → 我的七天，安装后启用、授权并固定到首页 |
+
+[五张 iOS 组件预览（测试数据，ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/50995617074/artifacts/17521405353) · [开发计划](NEXT_WORK_PLAN.md) · [更新日志](DEVELOPMENT_LOG.md) · [账号与图片](IOS_ACCOUNTS.md) · [实机验收](IOS_ACCEPTANCE.md)
+
 ## 游迹 0.4 · 构建 7 · [预发布 v0.4.0-rc.2](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)
 
 | 平台 | 文件 | 使用前 |
