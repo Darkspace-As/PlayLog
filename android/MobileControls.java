@@ -1,0 +1,229 @@
+package app.darkspace.playlog.preview;
+
+import android.app.AlertDialog;
+import android.content.*;
+import android.net.Uri;
+import android.os.Handler;
+import android.text.InputType;
+import android.view.*;
+import android.webkit.WebView;
+import android.widget.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import org.json.*;
+
+final class MobileControls {
+    private final MainActivity app;
+    private final WebView web;
+    private final SharedPreferences prefs;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final Handler handler=new Handler(android.os.Looper.getMainLooper());
+    private final Runnable tick=new Runnable(){
+        public void run(){
+            if(!active)return;
+            if(tree()!=null)sync(false);
+            handler.postDelayed(this,60000);
+        }
+    };
+    private boolean active,ready,busy;
+    private String[] peers={};
+    private String status;
+    MobileControls(MainActivity app,WebView web){
+        this.app=app;this.web=web;
+        prefs=app.getSharedPreferences("mobile",Context.MODE_PRIVATE);
+        status=prefs.getString("status","等待首次检查");
+    }
+    private void notice(String s){Toast.makeText(app,s,Toast.LENGTH_LONG).show();}
+    private AlertDialog.Builder dialog(String title){return new AlertDialog.Builder(app).setTitle(title);}
+    private LinearLayout column(){
+        LinearLayout view=new LinearLayout(app);
+        view.setOrientation(LinearLayout.VERTICAL);
+        int p=(int)(20*app.getResources().getDisplayMetrics().density);
+        view.setPadding(p,p/2,p,p/2);
+        return view;
+    }
+    private Button button(String title,Runnable action){
+        Button button=new Button(app,null,android.R.attr.borderlessButtonStyle);
+        button.setText(title);
+        button.setOnClickListener(v->action.run());
+        return button;
+    }
+    View toolbar(){
+        LinearLayout bar=new LinearLayout(app);
+        bar.setGravity(Gravity.CENTER);
+        for(Button b:new Button[]{button("快速记录",this::quick),button("最近游玩",this::recent),button("设备同步",this::folder)}){
+            bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        return bar;
+    }
+    void loaded(boolean local){ready=local;if(local)resume(active);}
+    void resume(boolean visible){
+        active=visible;handler.removeCallbacks(tick);
+        if(active&&ready)handler.postDelayed(tick,1200);
+    }
+    void destroy(){resume(false);worker.shutdown();}
+    private void call(String op,JSONObject args,Consumer<JSONObject> result){
+        if(!ready||!active||!"https://appassets.androidplatform.net/".equals(web.getUrl())){result.accept(null);return;}
+        String command="MobileTransfer.nativeAction("+JSONObject.quote(op)+",JSON.parse("+JSONObject.quote(args.toString())+"))";
+        web.evaluateJavascript(command,raw->{
+            JSONObject value=null;
+            if(active&&ready&&raw!=null)try{value=new JSONObject(raw);}catch(JSONException ignored){}
+            result.accept(value);
+        });
+    }
+    private void available(String op,JSONObject args,Consumer<JSONObject> result){
+        call(op,args,value->{
+            if(!active)return;
+            if(value==null)notice("操作未完成。请检查本机档案、未保存的编辑和可用空间。");
+            else result.accept(value);
+        });
+    }
+    private EditText field(LinearLayout form,String hint,String initial){
+        EditText e=new EditText(app);e.setHint(hint);e.setText(initial);e.setSingleLine();form.addView(e);return e;
+    }
+    private void quick(){
+        available("summary",new JSONObject(),summary->{
+            LinearLayout form=column();
+            EditText title=field(form,"游戏名称",""),platform=field(form,"平台","Android"),
+                alias=field(form,"账号别名（可选）",""),minutes=field(form,"时长（分钟）","30");
+            minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
+            JSONArray accounts=summary.optJSONArray("accounts");
+            if(accounts!=null&&accounts.length()>0){
+                String[] labels=new String[accounts.length()];
+                for(int i=0;i<labels.length;i++){
+                    JSONObject a=accounts.optJSONObject(i);labels[i]=a.optString("site")+" · "+a.optString("alias");
+                }
+                form.addView(button("从本机账号选择",()->dialog("选择账号").setItems(labels,(d,i)->{
+                    JSONObject a=accounts.optJSONObject(i);
+                    platform.setText(a.optString("site"));alias.setText(a.optString("alias"));
+                }).show()));
+            }
+            ScrollView scroll=new ScrollView(app);scroll.addView(form);
+            AlertDialog entry=dialog("记录刚结束的一局").setView(scroll).setPositiveButton("保存",null).setNegativeButton("取消",null).show();
+            entry.getButton(-1).setOnClickListener(v->{
+                String name=title.getText().toString().trim(),site=platform.getText().toString().trim();
+                int duration=0;
+                try{duration=Integer.parseInt(minutes.getText().toString());}catch(NumberFormatException ignored){}
+                if(name.isEmpty()||name.length()>120||site.isEmpty()||duration<1||duration>1440){
+                    notice("填写游戏和平台，时长为 1 至 1440 分钟");return;
+                }
+                try{
+                    JSONObject args=new JSONObject().put("title",name).put("platform",site).put("minutes",duration)
+                        .put("account",alias.getText().toString());
+                    save(entry,args);
+                }catch(JSONException e){notice("无法保存，请检查输入");}
+            });
+        });
+    }
+    private void save(AlertDialog entry,JSONObject args){
+        entry.getButton(-1).setEnabled(false);
+        call("add",args,result->{
+            entry.getButton(-1).setEnabled(true);
+            if(result==null){notice("未保存，请检查本机档案或可用空间");return;}
+            if(result.optBoolean("overlap")){
+                dialog("与已有场次重叠").setMessage("统计时重叠时间只计一次。仍要记录吗？").setNegativeButton("取消",null)
+                    .setPositiveButton("保存",(d,i)->{
+                        try{save(entry,args.put("confirmed",true));}catch(JSONException ignored){}
+                    }).show();
+            }else if(result.optBoolean("ok")){entry.dismiss();notice("已保存到本机");}
+        });
+    }
+    private void recent(){
+        available("summary",new JSONObject(),value->{
+            JSONArray rows=value.optJSONArray("recent");
+            StringBuilder text=new StringBuilder();
+            for(int i=0;rows!=null&&i<rows.length();i++){
+                JSONObject r=rows.optJSONObject(i);
+                text.append(r.optString("title")).append("\n").append(r.optString("platform"));
+                if(!r.optString("account").isEmpty())text.append(" · ").append(r.optString("account"));
+                text.append(" · ").append((r.optLong("end")-r.optLong("start"))/60).append(" 分钟\n\n");
+            }
+            dialog("最近游玩 · 共 "+value.optInt("count")+" 局").setMessage(text.length()==0?"还没有记录，记下刚结束的一局吧。":text.toString().trim())
+                .setPositiveButton("快速记录",(d,i)->quick()).setNegativeButton("关闭",null).show();
+        });
+    }
+    private Uri tree(){String value=prefs.getString("tree",null);return value==null?null:Uri.parse(value);}
+    private void folder(){
+        if(busy){notice("正在检查目录，请稍候");return;}
+        boolean enabled=tree()!=null;
+        String[] options=enabled?new String[]{"立即同步","接收其他设备","本机账号与手动导入导出","停止并撤销文件夹授权"}:
+            new String[]{"选择私有文件夹","本机账号与手动导入导出"};
+        dialog(enabled?"同步中 · "+status:"设备同步 · 未开启").setItems(options,(d,i)->{
+            if(!enabled&&i==0){
+                dialog("开启前台同步？").setMessage("打开应用时每分钟检查一次。账号资料、游戏、场次和个人档案将明文写入所选目录，不含网页登录。接收其他设备内容前会请你确认。仅选择你自己的专用目录。")
+                    .setPositiveButton("选择文件夹",(x,y)->{
+                        try{app.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                            .addFlags(FolderStore.FLAGS|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION),3);}
+                        catch(ActivityNotFoundException e){notice("系统文件选择器不可用");}
+                    }).setNegativeButton("取消",null).show();
+            }else if(enabled&&i==0)sync(true);
+            else if(enabled&&i==1)inbox();
+            else if(enabled&&i==3){
+                Uri prior=tree();
+                prefs.edit().remove("tree").remove("status").apply();peers=new String[0];
+                try{app.getContentResolver().releasePersistableUriPermission(prior,FolderStore.FLAGS);}
+                catch(SecurityException ignored){}
+                notice("已停止。目录中的原文件仍保留。");
+            }else available("open",new JSONObject(),ignored->{});
+        }).setNegativeButton("关闭",null).show();
+    }
+    void choose(Uri uri){
+        try{
+            app.getContentResolver().takePersistableUriPermission(uri,FolderStore.FLAGS);
+            prefs.edit().putString("tree",uri.toString()).apply();status="等待首次检查";
+            notice("已开启前台同步，请在设备同步中查看结果");
+        }catch(SecurityException e){notice("目录未授予长期读写权限，请更换位置");}
+    }
+    private void finish(String message,boolean show){
+        busy=false;status=message;
+        prefs.edit().putString("status",status).apply();
+        if(show&&active)notice(message);
+    }
+    private void sync(boolean show){
+        Uri uri=tree();
+        if(uri==null||busy||!active)return;
+        busy=true;
+        call("snapshot",new JSONObject(),packet->{
+            if(packet==null||worker.isShutdown()){finish("档案未就绪，稍后重试",show);return;}
+            worker.execute(()->{
+                try{
+                    String[] result=new FolderStore(app,uri).sync(packet.toString());
+                    app.runOnUiThread(()->{
+                        peers=result;
+                        String time=android.text.format.DateFormat.getTimeFormat(app).format(new java.util.Date());
+                        finish(time+" 已检查 · 其他设备 "+peers.length+" 台",show);
+                    });
+                }catch(Exception e){
+                    app.runOnUiThread(()->finish("写入未确认，请检查权限、文件版本和目录重命名支持",show));
+                }
+            });
+        });
+    }
+    private void inbox(){
+        if(peers.length==0){notice("未发现其他设备。请先立即同步或从文件导入。");return;}
+        String[] choices=peers.clone();
+        dialog("选择来源设备").setItems(choices,(d,i)->{
+            Uri uri=tree();
+            if(busy||uri==null)return;
+            busy=true;
+            worker.execute(()->{
+                try{
+                    String text=new FolderStore(app,uri).receive(choices[i]);
+                    JSONObject args=new JSONObject().put("text",text);
+                    app.runOnUiThread(()->{
+                        busy=false;
+                        if(!active)return;
+                        available("preview",args,value->{
+                            String summary=value.optString("summary");
+                            dialog("核对合并内容").setMessage(summary+"\n仅新增，已有项目保留本机版本。").setNegativeButton("取消",null)
+                                .setPositiveButton("合并",(x,y)->{
+                                    try{available("receive",args.put("summary",summary),ok->notice("已合并到本机"));}
+                                    catch(JSONException ignored){}
+                                }).show();
+                        });
+                    });
+                }catch(Exception e){app.runOnUiThread(()->finish("读取失败，请检查设备文件",true));}
+            });
+        }).show();
+    }
+}

@@ -5,7 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Base64;
-import android.view.WindowInsets;
+import android.widget.LinearLayout;
 import android.webkit.*;
 import android.widget.Toast;
 import java.io.*;
@@ -15,14 +15,20 @@ public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://" + HOST + "/";
     private WebView web;
+    private MobileControls controls;
     private ValueCallback<Uri[]> chooser;
     private byte[] export;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         web = new WebView(this);
-        setContentView(web);
-        web.setOnApplyWindowInsetsListener((v, insets) -> {
+        controls=new MobileControls(this,web);
+        LinearLayout shell=new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.addView(controls.toolbar());
+        shell.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(shell);
+        shell.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                          insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
@@ -34,6 +40,8 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap icon) {controls.loaded(false);}
+            @Override public void onPageFinished(WebView view,String url) {controls.loaded(HOME.equals(url));}
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri uri = req.getUrl();
                 if (HOME.equals(uri.toString())) return false;
@@ -111,7 +119,8 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, intent);
         Uri uri = result == RESULT_OK && intent != null ? intent.getData() : null;
         if (uri != null && !"content".equals(uri.getScheme())) uri = null;
-        if (request == 1 && chooser != null) {
+        if(request==3 && uri!=null)controls.choose(uri);
+        else if (request == 1 && chooser != null) {
             chooser.onReceiveValue(uri == null ? null : new Uri[]{uri});
             chooser = null;
         } else if (request == 2) {
@@ -131,6 +140,10 @@ public final class MainActivity extends Activity {
             }).start();
         }
     }
+
+    @Override protected void onResume(){super.onResume();controls.resume(true);}
+    @Override protected void onPause(){controls.resume(false);super.onPause();}
+    @Override protected void onDestroy(){controls.destroy();web.destroy();super.onDestroy();}
 
     @Override public void onBackPressed() {
         web.evaluateJavascript("(() => {const d=document.querySelector('dialog[open]');" +

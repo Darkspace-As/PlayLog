@@ -81,7 +81,48 @@ const MobileTransfer = (() => {
    accounts.map(a=>'<details class="prefBlock"><summary>'+esc(a.nickname||a.remoteName||a.alias)+' · '+esc(a.site)+' · '+a.games.length+' 款</summary>'+
     a.games.map(g=>'<div class="row"><strong>'+esc(g.title)+'</strong><small>'+(g.minutes!=null?g.minutes+' 分钟 ':'')+(g.earned!=null?g.earned+'/'+(g.total??'—')+' 已解锁':'')+'</small></div>').join('')+'</details>').join('')
  }
- return {plan,panel,snapshot}
+ // Called only by the locally packaged Android shell. Keep all writes in the archive writer.
+ function nativeAction(op,args={}){
+  try{
+   if(activeArchive||archiveReadFailure||archiveImporting||busy)throw Error()
+   assertArchiveWriter()
+   if(op==='snapshot')return snapshot()
+   if(homeDraft||personalSaving||groupSaving||document.querySelector('dialog[open],#personalForm[data-dirty="1"],#deviceToken'))throw Error()
+   if(op==='open'){
+    if(typeof clearToolView==='function')clearToolView()
+    tab=3;detail='';profilePane='mobile';draw();scrollTo(0,0)
+    return {ok:true}
+   }
+   if(op==='add'){
+    const minutes=Number(args.minutes),end=now()
+    const entry=row({id:crypto.randomUUID(),title:args.title.trim(),platform:args.platform.trim(),
+     account:args.account.trim(),device:'Android',start:end-minutes*60,end,rev:1,status:'在玩'})
+    requireValid(Number.isSafeInteger(minutes)&&minutes>=1&&minutes<=1440&&Object.keys(state.data).length<100000)
+    if(!args.confirmed&&Object.values(state.data).some(r=>!r.deleted&&r.kind!=='library'&&r.start<end&&r.end>entry.start))return {overlap:true}
+    commitState({...state,data:{...state.data,[entry.id]:entry}})
+    try{draw()}catch{}
+    return {ok:true}
+   }
+   if(op==='summary'){
+    const rows=Object.values(state.data).filter(r=>!r.deleted&&r.kind!=='library')
+    rows.sort((a,b)=>b.end-a.end)
+    return {count:rows.length,accounts:(state.mobileAccounts||[]).map(a=>({site:a.site,alias:a.alias})),
+     recent:rows.slice(0,5).map(r=>select(r,'title platform account start end'))}
+   }
+   if(op==='preview'||op==='receive'){
+    const packet=JSON.parse(args.text)
+    requireValid(packet.device!==localStorage.mobileDevice)
+    const {next,summary}=plan(packet,state)
+    if(op==='preview')return {summary,device:packet.device}
+    requireValid(summary===args.summary)
+    commitState(next);personalRevision++
+    try{draw()}catch{}
+    return {ok:true}
+   }
+  }catch{return null}
+  return null
+ }
+ return {plan,panel,snapshot,nativeAction}
 })()
 if(typeof document!=='undefined'){
  document.addEventListener('change',async e=>{

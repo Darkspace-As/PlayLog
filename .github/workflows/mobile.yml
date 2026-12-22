@@ -51,6 +51,30 @@ jobs:
           name: iphone
           path: ios/PlayLog-iOS-unsigned.ipa
           if-no-files-found: error
+  android-smoke:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+      - name: Run release APK on disposable Android 35 emulator
+        run: |
+          set -eo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager 'emulator' 'platform-tools' "$image"
+          echo no | avdmanager create avd -n mobile -k "$image" --device pixel_6
+          emulator -avd mobile -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 bash -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done' || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          for field in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$field" 0; done
+          python3 android/emulator_test.py PlayLog-Android-preview.apk
   publish:
     needs: [android, iphone]
     if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Publish PlayLog mobile.1')

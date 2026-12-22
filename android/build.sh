@@ -39,7 +39,7 @@ PY
 node --check "$tmp/assets/app.js"
 aapt2 compile --dir android/res -o "$tmp/compiled/"
 aapt2 link -o "$tmp/base.apk" -I "$platform" --manifest android/AndroidManifest.xml -A "$tmp/assets" "$tmp"/compiled/*.flat
-javac -encoding UTF-8 --release 8 -classpath "$platform" -d "$tmp/classes" android/MainActivity.java
+javac -encoding UTF-8 --release 8 -classpath "$platform" -d "$tmp/classes" android/*.java
 d8 --lib "$platform" --min-api 28 --output "$tmp/dex" "$tmp"/classes/app/darkspace/playlog/preview/*.class
 (cd "$tmp/dex" && zip -q "$tmp/base.apk" classes.dex)
 zipalign -f 4 "$tmp/base.apk" "$tmp/aligned.apk"
