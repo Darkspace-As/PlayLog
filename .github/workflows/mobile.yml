@@ -1,5 +1,6 @@
 name: PlayLog mobile preview
 on:
+  workflow_call:
   push:
     branches: [main, 'release/0.4.0-rc.2']
     paths: ['.github/workflows/mobile.yml', 'android/**', 'ios/**', 'web/**', 'RELEASE_NOTES.md']
@@ -26,6 +27,7 @@ jobs:
           path: dist/PlayLog-Android-preview.apk
           if-no-files-found: error
   iphone:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.4.0-rc.2' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

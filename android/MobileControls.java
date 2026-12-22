@@ -81,12 +81,78 @@ final class MobileControls {
     private EditText field(LinearLayout form,String hint,String initial){
         EditText e=new EditText(app);e.setHint(hint);e.setText(initial);e.setSingleLine();form.addView(e);return e;
     }
+    private void chooseGame(Consumer<JSONObject> picked){
+        LinearLayout form=column();
+        EditText query=field(form,"搜索游戏名、平台、账号或商品 ID","");
+        TextView info=new TextView(app);
+        form.addView(info);
+        ListView list=new ListView(app);
+        list.setMinimumHeight((int)(220*app.getResources().getDisplayMetrics().density));
+        form.addView(list,new LinearLayout.LayoutParams(-1,(int)(260*app.getResources().getDisplayMetrics().density)));
+        LinearLayout pages=new LinearLayout(app);
+        Button previous=button("上一页",()->{}),next=button("下一页",()->{});
+        pages.addView(previous,new LinearLayout.LayoutParams(0,-2,1));
+        pages.addView(next,new LinearLayout.LayoutParams(0,-2,1));
+        form.addView(pages);
+        final AlertDialog chooser=dialog("从游戏库选择").setView(form).setNegativeButton("取消",null).create();
+        final int[] offset={0},generation={0};
+        final JSONArray[] results={new JSONArray()};
+        Runnable load=()->{
+            int request=++generation[0];
+            list.setEnabled(false);previous.setEnabled(false);next.setEnabled(false);
+            try{
+                JSONObject args=new JSONObject().put("query",query.getText().toString()).put("offset",offset[0]);
+                call("games",args,value->{
+                    if(!chooser.isShowing()||generation[0]!=request)return;
+                    if(value==null){info.setText("暂时无法读取游戏库，请重试。");previous.setEnabled(false);next.setEnabled(false);return;}
+                    JSONArray rows=value.optJSONArray("items");
+                    results[0]=rows==null?new JSONArray():rows;
+                    String[] labels=new String[results[0].length()];
+                    for(int i=0;i<labels.length;i++){
+                        JSONObject r=results[0].optJSONObject(i);
+                        labels[i]=r.optString("title")+"\n"+r.optString("platform")+" · "+r.optString("account")+
+                            (r.optString("appId").isEmpty()?"":" · "+r.optString("appId"));
+                    }
+                    list.setAdapter(new ArrayAdapter<>(app,android.R.layout.simple_list_item_1,labels));list.setEnabled(true);
+                    int total=value.optInt("total");
+                    info.setText(total==0?"暂无匹配游戏，可返回手动输入。":labels.length==0?"结果已变化，请返回上一页":(offset[0]+1)+"–"+(offset[0]+labels.length)+" / "+total);
+                    previous.setEnabled(offset[0]>0);next.setEnabled(offset[0]+labels.length<total&&labels.length>0);
+                });
+            }catch(JSONException ignored){info.setText("请检查搜索文本。");}
+        };
+        query.setSingleLine(true);
+        query.addTextChangedListener(new android.text.TextWatcher(){
+            private final Runnable search=()->{offset[0]=0;load.run();};
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                generation[0]++;list.setEnabled(false);previous.setEnabled(false);next.setEnabled(false);handler.removeCallbacks(search);handler.postDelayed(search,200);
+            }
+            public void afterTextChanged(android.text.Editable e){}
+        });
+        previous.setOnClickListener(v->{offset[0]=Math.max(0,offset[0]-40);load.run();});
+        next.setOnClickListener(v->{offset[0]+=40;load.run();});
+        list.setOnItemClickListener((parent,v,i,id)->{
+            JSONObject r=results[0].optJSONObject(i);
+            if(list.isEnabled()&&r!=null){picked.accept(r);chooser.dismiss();}
+        });
+        chooser.show();
+        chooser.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        load.run();
+    }
     private void quick(){
         available("summary",new JSONObject(),summary->{
             LinearLayout form=column();
             EditText title=field(form,"游戏名称",""),platform=field(form,"平台","Android"),
                 alias=field(form,"账号别名（可选）",""),minutes=field(form,"时长（分钟）","30");
             minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
+            final JSONObject[] selected={null};
+            TextView identity=new TextView(app);
+            form.addView(button("从游戏库选择",()->chooseGame(game->{
+                selected[0]=game;
+                title.setText(game.optString("title"));platform.setText(game.optString("platform"));alias.setText(game.optString("account"));
+                identity.setText(game.optString("appId").isEmpty()?"已选游戏":"商品 ID "+game.optString("appId"));
+            })));
+            form.addView(identity);
             JSONArray accounts=summary.optJSONArray("accounts");
             if(accounts!=null&&accounts.length()>0){
                 String[] labels=new String[accounts.length()];
@@ -110,6 +176,11 @@ final class MobileControls {
                 try{
                     JSONObject args=new JSONObject().put("title",name).put("platform",site).put("minutes",duration)
                         .put("account",alias.getText().toString());
+                    JSONObject game=selected[0];
+                    if(game!=null&&name.equals(game.optString("title"))&&site.equals(game.optString("platform"))&&
+                        alias.getText().toString().trim().equals(game.optString("account"))){
+                        args.put("gameId",game.optString("id")).put("appId",game.optString("appId")).put("cover",game.optString("cover"));
+                    }
                     save(entry,args);
                 }catch(JSONException e){notice("无法保存，请检查输入");}
             });

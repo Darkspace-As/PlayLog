@@ -1,0 +1,59 @@
+{
+  "format": "playlog-mobile",
+  "version": 1,
+  "device": "00000000-0000-4000-8000-000000000002",
+  "rows": [
+    {
+      "id": "received",
+      "title": "Sample",
+      "platform": "Steam",
+      "device": "导入",
+      "start": 0,
+      "end": 0,
+      "rev": 1,
+      "account": "Steam1",
+      "cover": "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/header.jpg",
+      "kind": "library",
+      "appId": "620",
+      "minutes": 30
+    },
+    {
+      "id": "recorded-android-test",
+      "title": "Sample",
+      "platform": "Steam",
+      "device": "Android",
+      "start": 100,
+      "end": 1300,
+      "rev": 1,
+      "account": "Steam1",
+      "cover": "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/header.jpg",
+      "status": "在玩",
+      "appId": "620"
+    }
+  ],
+  "accounts": [
+    {
+      "uid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "site": "Steam",
+      "alias": "Steam1",
+      "nickname": "游戏",
+      "games": [
+        {
+          "title": "Sample",
+          "appId": "730",
+          "cover": "",
+          "minutes": 30
+        }
+      ],
+      "selected": [
+        "730"
+      ]
+    }
+  ],
+  "personal": {
+    "format": "playlog-personal",
+    "version": 1,
+    "profiles": [],
+    "shelves": []
+  }
+}

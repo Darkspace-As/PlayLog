@@ -99,3 +99,19 @@ extension TransferTests {
         XCTAssertEqual(try TransferMerge(incoming,current:local,book:book,previous:nil).events.count,1)
     }
 }
+
+extension TransferTests {
+    func testNativeAndroidRecordingPacket() throws {
+        let url=try XCTUnwrap(Bundle(for:TransferTests.self).url(forResource:"android-recorded-packet",withExtension:"json"))
+        let packet=try MobileTransfer.decode(Data(contentsOf:url))
+        let row=try XCTUnwrap(packet.rows.first{$0.device=="Android" && $0.appId=="620" && $0.countsAsPlay})
+        XCTAssertEqual(row.platform,"Steam")
+        XCTAssertEqual(row.account,"Steam1")
+        XCTAssertEqual(row.title,"Sample")
+        XCTAssertEqual(row.cover,"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/header.jpg")
+        let current=MobileTransfer(device:UUID(),accounts:[],rows:[],personal:PersonalBundle(profiles:[],shelves:[]))
+        let book=AccountLedger.Book(version:1,revision:0,accounts:[])
+        let merged=try TransferMerge(packet,current:current,book:book,previous:nil)
+        XCTAssertTrue(merged.events.contains{$0.id==row.id && $0.cover==row.cover && $0.account==row.account})
+    }
+}

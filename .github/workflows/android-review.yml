@@ -1,0 +1,10 @@
+name: PlayLog Android review
+on:
+  push:
+    branches: ['fix/ios-*']
+    paths: ['android/**', '.github/workflows/android-review.yml', '.github/workflows/mobile.yml']
+permissions:
+  contents: read
+jobs:
+  emulator:
+    uses: ./.github/workflows/mobile.yml

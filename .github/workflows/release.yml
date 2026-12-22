@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'fix/ios-*']
-    paths: [.github/workflows/release.yml, "ios/**", "ios-tests/**", "ios-ui-tests/**", "ios-*.swift"]
+    paths: [.github/workflows/release.yml, "ios/**", "ios-tests/**", "ios-ui-tests/**", "ios-*.swift", "android/transfer.js", "android/transfer.test.js"]
 permissions:
   contents: read
 
@@ -50,6 +50,8 @@ jobs:
       - run: cat ios/StoreSearch.swift ios-search-live.swift | swift -
         if: contains(github.event.head_commit.message, '[store-check]')
         continue-on-error: true
+      - name: Generate Android recording fixture
+        run: node android/transfer.test.js "$RUNNER_TEMP/original-android.json" ios-tests/android-recorded-packet.json
       - run: brew install xcodegen
       - working-directory: ios
         run: |
