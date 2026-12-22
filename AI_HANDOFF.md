@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## 最新排障 · 独立 runner 测试
+
+不要重复要求登录或改动应用源码来解决 2 秒的远端失败。连接器已读取 commit Checks，ios-simulator 有两条注释，但 annotations 正文端点不支持。[诊断运行](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 仅 echo，macOS 15 和 Ubuntu 24.04 同为 runner_id=0、steps=[]，证实启动失败与项目构建无关。诊断分支 ci/runner-diagnostic 不合并。注意 Accounts.refreshEpicCatalogue 的 profile 绑定已修复；Swift 编译与完整 CI 仍待恢复。先核实实际 GitHub Actions 分配/账户限制，不猜测、不擅改计费；main 保持未合并。
+
 ## 当前接手点 · Build 8 / PR #4
 
 以 fix/ios-build7-quality 最新远端 HEAD 为准，用户已授权完成代码、Build、全量验证通过后合并 main 并交付 iOS IPA。#2 实机反馈保持打开。

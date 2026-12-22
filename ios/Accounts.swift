@@ -538,7 +538,7 @@ struct Accounts: View {
         if work.isEmpty {return}
         var matched=0,failures=0,stored=0
         for (owner,candidate) in work.prefix(8) {
-            guard current(),let started=revision,browsers.contains(where:{$0.id==owner}) else {return}
+            guard current(),let started=revision,let profile=browsers.first(where:{$0.id==owner}) else {return}
             refreshingID=owner
             progress="资料匹配 · \(profile.alias) · \(stored+1)/\(min(work.count,8))"
             do {

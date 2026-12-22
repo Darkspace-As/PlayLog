@@ -1,5 +1,13 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-22 · Build 8 · 独立 runner 排障与静态修复
+
+- 不依赖网页登录，直接通过连接器复核 PR #4 的 7397a14。51054350119 第 2 次尝试的 157668254213 仍失败：runner_id=0、steps=[]、无产物。提交 Checks 列表显示两个错误注释，但当前连接器拒绝读取 annotations 正文；不能猜测其具体文字。
+- 单独建立 ci/runner-diagnostic，提交 0a130bd，最小工作流 [51064536749](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 不 checkout、不安装、不编译，仅两台标准 GitHub-hosted runner 各执行 echo。macOS 15（157669120359）、Ubuntu 24.04（157669119876）均失败，runner_id=0、steps=[]。由此排除 PlayLog 源码、Xcode、第三方 Action 作为当前启动失败的直接原因。账户计费、额度或其他分配策略尚无注释原文证据；不调整支付、额度、仓库可见性或安全策略。诊断分支不合并。
+- 独立代码复查定位一处静态编译缺陷：Accounts.refreshEpicCatalogue 之前误将账号绑定改为 contains，在进度字符串中仍引用 profile.alias。修复为 guard let profile=browsers.first(where:)；保留账号身份及版本校验，真实 Swift 编译仍待 runner 恢复。
+- 重新执行 python3 verify_source.py --integration --recorder --performance，返回 0；Python 120 项、Node 30 个脚本、进程记录器、HTTP 同步恢复及性能基准再次通过。Swift 与真实浏览器仍未运行。
+- 当前目标仍为最新 HEAD 完整验证后合并 main 并交付真实 IPA。先解决运行服务器分配，随后处理任何实际编译/测试日志；不循环重试已证实不能启动的任务，不将旧包冒充新包。
+
 ## 2026-12-22 · Build 8 整改与构建排障（进行中）
 
 - 继续 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4)，前序源码提交 914c72e 后追加 CI 修订 af478cf：固定 macOS 15、记录 Xcode/Swift、保留 xcresult、审阅分支模拟器通过后构建 unsigned iphoneos arm64 IPA，验证 Build、资源、ZIP、SHA-256 和来源。

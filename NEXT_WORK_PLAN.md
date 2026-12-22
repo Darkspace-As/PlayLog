@@ -1,5 +1,11 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
+## Build 8 · 最新构建解除阻塞步骤（21:00 后）
+
+1. 已完成独立 runner 验证：[最小 echo 工作流](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 的 macOS/Ubuntu 均在执行前失败。继续定位 GitHub 账户使用量/计费上限、runner 分配及 Actions 错误注释；无需再次连接 GitHub，也不变更仓库隐私或未经批准的计费设置。
+2. 已静态修复 Accounts.refreshEpicCatalogue 的 profile 作用域缺陷；保持原定 P0/P1 功能和数据保护。实际 Swift 编译验证仍待执行。
+3. 待最小 echo 能运行，重跑最新 PR 的 iOS、Chromium、Android 及其他候选检查；实际全绿后合并 main、核验 IPA 来源/版本/arm64/SHA256。诊断分支仅用于排障，不合并至 main。
+
 ## 当前执行 · Build 8（2026-12-22，PR #4）
 
 本次获授权完成整改、Build、所有验证通过后合并 main，再提供 iOS 安装包。审阅分支 fix/ios-build7-quality；main 不提前合并。
