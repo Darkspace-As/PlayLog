@@ -142,6 +142,7 @@ struct AccountPanel:View {
     @AppStorage("playerGrid.v6") private var grid=true
     @State private var ordering="时长"
     @State private var manage=false
+    @State private var batch=false
     @State private var selectingGames=false
     @State private var selectedGame:Candidate?
     @Environment(\.dynamicTypeSize) private var textSize
@@ -182,6 +183,9 @@ struct AccountPanel:View {
             HStack {
                 Button(selectingGames ? "完成选择":"选择入库 · \(profile.checked.count)") {selectingGames.toggle()}
                 Spacer()
+                if !selectingGames && profile.site != .steam && profile.library.contains(where:{$0.cover.isEmpty}) {
+                    Button {batch=true} label:{Label("批量补图",systemImage:"photo.stack")}
+                }
                 if selectingGames {
                     Button("全选当前结果") {
                         var copy=profile;copy.selectedIDs=copy.checked.union(filtered.map(\.id));accept(copy)
@@ -281,6 +285,13 @@ struct AccountPanel:View {
         }
         .fullScreenCover(isPresented:$web) {
             LoginSheet(profile:profile,base:base,key:key,save:accept)
+        }
+        .sheet(isPresented:$batch) {
+            CoverBatch(games:profile.library.filter{$0.cover.isEmpty}) {art in
+                var copy=profile
+                copy.games=CoverSuggestion.applying(art,to:profile.library)
+                return accept(copy)
+            }
         }
         .sheet(item:$editingGame) { game in
             ConsoleEntry(game:game,site:profile.site) { entry in

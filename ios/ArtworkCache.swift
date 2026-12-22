@@ -85,6 +85,7 @@ enum GameImages {
             let base="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/\(id)/"
             let legacy="https://cdn.akamai.steamstatic.com/steam/apps/\(id)/"
             let preferred=shape == .hero ? "library_hero.jpg" : shape == .poster ? "library_600x900.jpg" : "header.jpg"
+            if supplied?.host=="cdn.cloudflare.steamstatic.com" {add(URL(string:base+preferred))}
             if derived==nil || address.contains(preferred) || (shape == .wide && !address.contains("600x900") && !address.contains("library_hero")) {add(supplied)}
             add(URL(string:base+preferred))
             add(URL(string:legacy+preferred))

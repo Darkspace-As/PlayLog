@@ -25,7 +25,7 @@ struct StoreItem: Identifiable {
     var achievementTotal: Int?
     var metacritic: Int?
     var link: URL { URL(string:"https://store.steampowered.com/app/\(id)/")! }
-    var header: String { image.flatMap { $0.hasPrefix("https://") && !$0.isEmpty ? $0 : nil } ?? "https://cdn.cloudflare.steamstatic.com/steam/apps/\(id)/header.jpg" }
+    var header: String { image.flatMap { $0.hasPrefix("https://") && !$0.isEmpty ? $0 : nil } ?? "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/\(id)/header.jpg" }
 }
 
 struct SteamOpinion: Identifiable {

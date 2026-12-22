@@ -28,6 +28,58 @@ private struct PriceLine: View {
     }
 }
 
+struct DiscoverTile:View {
+    @Environment(\.playlogAccent) private var accent
+    let item:StoreItem
+    let row:Bool
+    let isOwned:Bool
+    var body:some View {
+        let layout=row ? AnyLayout(HStackLayout(spacing:12)):AnyLayout(VStackLayout(alignment:.leading,spacing:8))
+        layout {
+            GameCover(title:item.name,source:item.header,steam:item.id)
+                .aspectRatio(2.0,contentMode:.fit).frame(width:row ? 112:nil)
+                .overlay(alignment:.topLeading) {
+                    if item.discount>0 {
+                        Text("−\(item.discount)%").font(.caption2.bold()).foregroundStyle(.white)
+                            .padding(.horizontal,6).padding(.vertical,4).background(Color(red:0,green:0.46,blue:0.29),in:.rect(bottomTrailingRadius:7))
+                    }
+                }.clipShape(.rect(cornerRadius:9))
+            VStack(alignment:.leading,spacing:5) {
+                Text(item.name).font(.subheadline.bold()).lineLimit(row ? 2:1)
+                PriceLine(game:item)
+                if isOwned {
+                    Label("已入库",systemImage:"checkmark.circle.fill").font(.caption2.bold()).foregroundStyle(accent)
+                } else if !item.genres.isEmpty {
+                    Text(item.genres.prefix(2).joined(separator:" · ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }.contentShape(Rectangle())
+    }
+}
+struct DiscoverBanner:View {
+    let item:StoreItem
+    var body:some View {
+        GameCover(title:item.name,source:item.header,steam:item.id,shape:.hero)
+            .overlay {
+                LinearGradient(colors:[.black.opacity(0.03),.black.opacity(0.16),.black.opacity(0.94)],startPoint:.top,endPoint:.bottom)
+            }.overlay(alignment:.bottomLeading) {
+                HStack(alignment:.bottom,spacing:10) {
+                    GameCover(title:item.name,source:item.header,steam:item.id,shape:.poster)
+                        .frame(width:50,height:68).clipShape(.rect(cornerRadius:7))
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(item.name).font(.headline.bold()).lineLimit(2)
+                        PriceLine(game:item)
+                    }
+                    Spacer(minLength:2)
+                    Image(systemName:"arrow.up.right").font(.headline)
+                }.foregroundStyle(.white).padding(14)
+            }.overlay(alignment:.topLeading) {
+                Text("STEAM   /   商店精选").tracking(0.5).font(.caption2.bold()).padding(7)
+                    .foregroundStyle(.white).background(.black.opacity(0.52),in:.rect(cornerRadius:7)).padding(12)
+            }.clipShape(.rect(cornerRadius:17))
+    }
+}
+
 struct Discover: View {
     @Environment(\.playlogLayout) private var visualStyle
     @Environment(\.playlogPalette) private var palette
@@ -131,26 +183,7 @@ struct Discover: View {
     private func tile(_ item:StoreItem,compact:Bool)->some View {
         let row=compact || visualStyle == .focus
         return NavigationLink {SteamDetail(seed:item,entries:entries,base:base,key:key)} label:{
-            let layout=row ? AnyLayout(HStackLayout(spacing:12)):AnyLayout(VStackLayout(alignment:.leading,spacing:8))
-            layout {
-                GameCover(title:item.name,source:item.header,steam:item.id)
-                    .aspectRatio(2.0,contentMode:.fit).frame(width:row ? 112:nil)
-                    .overlay(alignment:.topLeading) {
-                        if item.discount>0 {
-                            Text("−\(item.discount)%").font(.caption2.bold()).foregroundStyle(.white)
-                                .padding(.horizontal,6).padding(.vertical,4).background(Color(red:0,green:0.46,blue:0.29),in:.rect(bottomTrailingRadius:7))
-                        }
-                    }.clipShape(.rect(cornerRadius:9))
-                VStack(alignment:.leading,spacing:5) {
-                    Text(item.name).font(.subheadline.bold()).lineLimit(row ? 2:1)
-                    PriceLine(game:item)
-                    if owned.contains(item.id) {
-                        Label("已入库",systemImage:"checkmark.circle.fill").font(.caption2.bold()).foregroundStyle(accent)
-                    } else if !item.genres.isEmpty {
-                        Text(item.genres.prefix(2).joined(separator:" · ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }.frame(maxWidth:.infinity,alignment:.leading)
-            }.contentShape(Rectangle())
+            DiscoverTile(item:item,row:row,isOwned:owned.contains(item.id))
         }.buttonStyle(.plain)
     }
     private var filterBar:some View {
@@ -164,24 +197,7 @@ struct Discover: View {
     }
     private func banner(_ item:StoreItem)->some View {
         NavigationLink {SteamDetail(seed:item,entries:entries,base:base,key:key)} label:{
-            GameCover(title:item.name,source:item.header,steam:item.id,shape:.hero)
-                .overlay {
-                    LinearGradient(colors:[.black.opacity(0.03),.black.opacity(0.16),.black.opacity(0.94)],startPoint:.top,endPoint:.bottom)
-                }.overlay(alignment:.bottomLeading) {
-                    HStack(alignment:.bottom,spacing:10) {
-                        GameCover(title:item.name,source:item.header,steam:item.id,shape:.poster)
-                            .frame(width:50,height:68).clipShape(.rect(cornerRadius:7))
-                        VStack(alignment:.leading,spacing:5) {
-                            Text(item.name).font(.headline.bold()).lineLimit(2)
-                            PriceLine(game:item)
-                        }
-                        Spacer(minLength:2)
-                        Image(systemName:"arrow.up.right").font(.headline)
-                    }.foregroundStyle(.white).padding(14)
-                }.overlay(alignment:.topLeading) {
-                    Text("STEAM   /   商店精选").tracking(0.5).font(.caption2.bold()).padding(7)
-                        .foregroundStyle(.white).background(.black.opacity(0.52),in:.rect(cornerRadius:7)).padding(12)
-                }.clipShape(.rect(cornerRadius:17))
+            DiscoverBanner(item:item)
         }.buttonStyle(.plain)
     }
     @ViewBuilder private var spotlight:some View {

@@ -9,6 +9,19 @@ final class ArtworkTests:XCTestCase {
             _ = try ToolManifest.parse(Data(contentsOf:url))
         }
     }
+    func testExactCoverBatch() throws {
+        let hit=StoreItem(id:620,name:"Portal 2")
+        XCTAssertEqual(CoverSuggestion.single("portal 2",among:[hit])?.id,620)
+        XCTAssertNil(CoverSuggestion.single("Portal",among:[hit]))
+        XCTAssertNil(CoverSuggestion.single("Portal 2",among:[hit,StoreItem(id:1,name:"portal 2")]))
+        let old=Candidate(title:"Portal 2",appId:"epic-123",cover:"",minutes:41)
+        let filled=CoverSuggestion.applying([old.id:hit.header],to:[old])
+        XCTAssertEqual(filled[0].appId,old.appId)
+        XCTAssertEqual(filled[0].minutes,41)
+        XCTAssertEqual(filled[0].cover,hit.header)
+        XCTAssertEqual(CoverSuggestion.applying([old.id:StoreItem(id:5,name:"test").header],to:filled),filled)
+        XCTAssertEqual(CoverSuggestion.applying([old.id:"https://example.org/apps/55/header.jpg"],to:[old]),[old])
+    }
     func testImageSelectionAndPreservation() throws {
         let known="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/abc/header.jpg"
         XCTAssertEqual(GameImages.sources(known,steam:730,shape:.wide).first?.absoluteString,known)
@@ -38,7 +51,7 @@ final class ArtworkTests:XCTestCase {
             library.append(Candidate(title:item.0,appId:String(item.1),cover:"",minutes:3240-i*501,earned:28-i*4,total:40))
         }
         try player.receive(library)
-        let urls=games.flatMap{item in [ArtShape.wide,.poster].compactMap{GameImages.sources("",steam:item.1,shape:$0).first}}
+        let urls=games.flatMap{item in [ArtShape.wide,.poster,.hero].compactMap{GameImages.sources("",steam:item.1,shape:$0).first}}
         let loaded=await withTaskGroup(of:Int.self,returning:Int.self) { group in
             for url in urls {group.addTask { (try? await ArtworkPool.shared.fetch(url)) == nil ? 0:1 }}
             var count=0
@@ -57,6 +70,25 @@ final class ArtworkTests:XCTestCase {
         let starter=ImageRenderer(content:start)
         starter.scale=2
         try XCTUnwrap(starter.uiImage?.pngData()).write(to:folder.appendingPathComponent("start.png"))
+        let catalog=games.map {StoreItem(id:$0.1,name:$0.0)}
+        let market=VStack(alignment:.leading,spacing:15) {
+            HStack {
+                Text("推荐").font(.title2.bold())
+                Text("榜单").foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName:"magnifyingglass")
+            }
+            DiscoverBanner(item:catalog[0]).frame(height:198)
+            Text("商店精选").font(.headline)
+            LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:14) {
+                ForEach(catalog) {item in
+                    DiscoverTile(item:item,row:false,isOwned:item.id==620)
+                }
+            }
+        }.padding().frame(width:390).background(.white).environment(\.colorScheme,.light)
+        let discovery=ImageRenderer(content:market)
+        discovery.scale=2
+        try XCTUnwrap(discovery.uiImage?.pngData()).write(to:folder.appendingPathComponent("discover.png"))
         for grid in [true,false] {
             let surface=VStack(alignment:.leading,spacing:16) {
                 Text("游戏账号").font(.title2.bold())

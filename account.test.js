@@ -30,7 +30,7 @@ async function mobileLibrary(){
  const parse=new AsyncFunction('platform','location','fetch','document',require('fs').readFileSync('ios/AccountRead.js','utf8'))
  const page={protocol:'https:',hostname:'steamcommunity.com',pathname:'/id/example/games/'}
  const document={querySelectorAll:()=>['https://store.steampowered.com/app/730/','https://store.steampowered.com/app/730/','https://example.org/app/12/'].map(href=>({href,textContent:'CS2',querySelector:()=>null}))}
- assert.deepEqual(JSON.parse(await parse('Steam',page,assert.fail,document)),[{title:'CS2',appId:'730',cover:'https://cdn.cloudflare.steamstatic.com/steam/apps/730/library_600x900.jpg'}])
+ assert.deepEqual(JSON.parse(await parse('Steam',page,assert.fail,document)),[{title:'CS2',appId:'730',cover:'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/library_600x900.jpg'}])
  await assert.rejects(parse('GOG',page,assert.fail,document),/origin/)
  await assert.rejects(parse('Steam',{...page,pathname:'/login/'},assert.fail,document),/origin/)
  const gog={protocol:'https:',hostname:'www.gog.com',pathname:'/en/account/'}

@@ -91,7 +91,7 @@ if(consolePage){
    add(name,match[1])
    const time=card?.querySelector('.hours_played, .gameListRowItemHours, [data-testid="playtime"]')?.textContent
    games.get(match[1]).minutes=minutes(time)
-   games.get(match[1]).cover='https://cdn.cloudflare.steamstatic.com/steam/apps/'+match[1]+'/library_600x900.jpg'
+   games.get(match[1]).cover='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/'+match[1]+'/library_600x900.jpg'
   }
  }
 }else if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){

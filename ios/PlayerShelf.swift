@@ -352,3 +352,121 @@ struct PlatformTile:View {
         .contentShape(Rectangle())
     }
 }
+
+enum CoverSuggestion {
+    static func single(_ title:String,among items:[StoreItem])->StoreItem? {
+        let key=StoreSearch.normalize(title)
+        guard !key.isEmpty else {return nil}
+        let hits=items.filter{$0.id>0 && StoreSearch.normalize($0.name)==key}
+        return hits.count==1 ? hits.first:nil
+    }
+    static func applying(_ art:[String:String],to items:[Candidate])->[Candidate] {
+        items.map { game in
+            guard game.cover.isEmpty,let path=art[game.id],GameImages.steamID(path) != nil else {return game}
+            var result=game;result.cover=path;return result
+        }
+    }
+}
+
+// The list never sends account IDs, playtime or existing pictures. Search starts only on tap.
+struct CoverBatch:View {
+    let games:[Candidate]
+    let save:([String:String])->Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var start=0
+    @State private var found=[String:StoreItem]()
+    @State private var selected=Set<String>()
+    @State private var failed=Set<String>()
+    @State private var checked=Set<String>()
+    @State private var running=false
+    @State private var error=false
+    private var page:[Candidate] {Array(games.dropFirst(start).prefix(12))}
+    private func move(_ n:Int) {
+        start+=n;error=false
+    }
+    @MainActor private func lookup() async {
+        guard running else {return}
+        defer {running=false}
+        for item in page where !checked.contains(item.id) {
+            guard running,!Task.isCancelled else {return}
+            do {
+                let list=try await SteamStore.browse(item.title)
+                guard running,!Task.isCancelled else {return}
+                failed.remove(item.id)
+                if let hit=CoverSuggestion.single(item.title,among:list["搜索"] ?? []) {
+                    found[item.id]=hit
+                    selected.insert(item.id)
+                }
+                checked.insert(item.id)
+            } catch {
+                guard !Task.isCancelled else {return}
+                failed.insert(item.id)
+                if failed.intersection(page.map(\.id)).count>=3 {return}
+            }
+            do {try await Task.sleep(for:.milliseconds(500))} catch {return}
+        }
+    }
+    private func apply() {
+        var art=[String:String]()
+        for id in selected {
+            if let hit=found[id] {
+                art[id]=GameImages.steamID(hit.header)==hit.id ? hit.header :
+                    GameImages.sources("",steam:hit.id,shape:.wide).first?.absoluteString
+            }
+        }
+        if save(art) {dismiss()} else {error=true}
+    }
+    private func line(_ item:Candidate)->some View {
+        Button {
+            if !selected.insert(item.id).inserted {selected.remove(item.id)}
+        } label:{
+            HStack {
+                if let pick=found[item.id] {
+                    GameCover(title:pick.name,source:pick.header,steam:pick.id).frame(width:100,height:51).clipShape(.rect(cornerRadius:7))
+                }
+                VStack(alignment:.leading,spacing:4) {
+                    Text(item.title).font(.subheadline.bold())
+                    if let pick=found[item.id] {Text(pick.name).font(.caption).foregroundStyle(.secondary)}
+                    else if failed.contains(item.id) {Text("网络错误，可重试").font(.caption).foregroundStyle(.orange)}
+                    else if checked.contains(item.id) {Text("没有唯一同名结果").font(.caption).foregroundStyle(.secondary)}
+                }
+                Spacer()
+                if found[item.id] != nil {
+                    Image(systemName:selected.contains(item.id) ? "checkmark.circle.fill":"circle").foregroundStyle(Color.accentColor)
+                }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(found[item.id]==nil)
+    }
+    var body:some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("点击搜索才会把本页缺图游戏的名称逐一发送给 Steam。只推荐唯一同名的结果，请核对后再保存。").font(.footnote)
+                    HStack {
+                        Button("上一页"){move(-12)}.disabled(running || start==0)
+                        Spacer()
+                        Text("\(start+1)–\(start+page.count) / \(games.count)").font(.caption.monospacedDigit())
+                        Spacer()
+                        Button("下一页"){move(12)}.disabled(running || start+12>=games.count)
+                    }.buttonStyle(.borderless)
+                    if running {
+                        HStack {ProgressView();Text("已核对 \(page.filter{checked.contains($0.id)}.count) 项");Spacer();Button("停止"){running=false}}
+                    } else {
+                        Button("搜索本页剩余封面"){running=true}
+                            .disabled(page.allSatisfy{checked.contains($0.id)})
+                    }
+                    if error {Text("保存失败，请重新打开账号。").foregroundStyle(.red)}
+                }
+                ForEach(page) {item in line(item)}
+            }.navigationTitle("批量补图").navigationBarTitleDisplayMode(.inline)
+            .toolbar {Button("取消"){dismiss()}}
+            .safeAreaInset(edge:.bottom) {
+                VStack(spacing:6) {
+                    Button("保存勾选的 \(selected.count) 张封面"){apply()}.buttonStyle(.borderedProminent).disabled(running || selected.isEmpty)
+                    Text("只更新本账号预览，确认入库后同步到本机游戏库。").font(.caption2)
+                }.padding(10).frame(maxWidth:.infinity).background(.regularMaterial)
+            }
+            .task(id:running){await lookup()}
+        }
+    }
+}

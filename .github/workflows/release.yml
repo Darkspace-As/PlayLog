@@ -66,7 +66,7 @@ jobs:
           mkdir -p player-previews
           find "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Containers/Data/Application" \
             -path '*/Documents/PlayLogPreview/*.png' -exec cp {} player-previews/ \;
-          test -s player-previews/grid.png && test -s player-previews/list.png && test -s player-previews/start.png
+          test -s player-previews/grid.png && test -s player-previews/list.png && test -s player-previews/start.png && test -s player-previews/discover.png
       - uses: actions/upload-artifact@v4
         with:
           name: ios-player-previews
