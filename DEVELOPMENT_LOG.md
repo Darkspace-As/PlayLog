@@ -1,5 +1,11 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · P4 Web 与共享数据回归通过
+
+- 5a2fb92 的 [隔离 Chromium 51123497384](https://github.com/Darkspace-As/PlayLog/actions/runs/51123497384) 实际全部通过：六平台离线 DOM／分页／图片／登录状态，320、390、1120 像素六布局，偏好与记录隔离，真实两页 Web Locks，Service Worker 控制、离线及合成下一代升级保留记录；不能推断私人平台登录通过。
+- 同一提交本地完整 verify_source.py --integration --recorder --performance 返回 0：132 Python、30 Node、万条模型统计、时间/进程/实际 HTTP 双客户端冲突、回执、恢复和设备令牌撤销。新增 GOG 真实回环 HTTP 第二页中断用例通过。
+- 整理 IOS_ACCEPTANCE.md 的 P4 六平台、双设备及小屏/平板/辅助功能验收清单。iPhone 模拟器任务仍排队，尚无原生测试结果、分发包或发布。
+
 ## 2026-12-23 · P4 第一轮浏览器回归与分页容错
 
 - 首轮 [Chromium 51123152630](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152630) 实际执行，断言失败：P2 改为保留 GOG 扩展名为空的原始封面 URL，旧真实 DOM 夹具仍期待直接附加 .jpg。核对 AccountRead.js、ArtworkCache.swift 及既有 VM/原生回归；修正真实 DOM 预期，仍严格检查原始 URL，备用 .jpg 由现有加载器处理。
