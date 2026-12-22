@@ -1,0 +1,23 @@
+name: PlayLog isolated browser tests
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/browser.yml', 'web/**', 'web_shell.py', 'web-theme-browser.smoke.js', 'verify_source.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test themes, storage and offline upgrades on the local fixture
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund --ignore-scripts playwright@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          test -x "$CHROMIUM_PATH"
+          python3 -c 'import verify_source; verify_source.browser()'
