@@ -2,7 +2,11 @@
 
 > 本文件是开发期间的滚动记录（北京时间 UTC+8）。每轮先记录计划与风险，再记录实际修改、测试、阻塞与下一步；不将模拟测试等同于真实设备验收。长期范围见 [ROADMAP.md](ROADMAP.md)，详细任务见 [PLAN.md](PLAN.md)，发布门槛见 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)。
 
-## 当前计划（0.4 源码候选）
+## 当前进度 · 2026-12-22 三项 P0
+
+[审阅分支](https://github.com/Darkspace-As/PlayLog/tree/fix/ios-build7-feedback) 的 [iPhone 模拟器 41 项检查](https://github.com/Darkspace-As/PlayLog/actions/runs/50996027109) 和 [隔离 Chromium 检查](https://github.com/Darkspace-As/PlayLog/actions/runs/50996323097) 均通过。后续按[执行计划](NEXT_WORK_PLAN.md)和[实机表](IOS_ACCEPTANCE.md)验证真实账号和设备。最新一批细节位于本文末尾。
+
+## 历史计划（0.4 源码候选）
 
 基线：main `ea6b48c`；上一轮存储保护在 PR #1 分支 `cf7b6aa`（尚未合并）。延续该审阅分支，不直接覆盖 main。未获明确许可前不 Build、签名、安装、发布或新增未经确认的大功能。
 
@@ -443,3 +447,9 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 - 人工检查 [5 张组件预览](https://github.com/Darkspace-As/PlayLog/actions/runs/50995617074/artifacts/17521405353)，核对下载档案摘要。入口四个品牌标识与 PSN、Xbox 图标可见。浅色封面墙、列表显示 4 款已入库与 2 款待新增，深色组件样本显示 3 款已入库与 3 款待新增。公开 Steam 资源首选 18/18 解码成功。数据由测试生成。
 - [隔离浏览器验证](https://github.com/Darkspace-As/PlayLog/actions/runs/50996323097) 通过六平台 DOM 测试、320/390/1120 像素布局、Web 多页写入互斥、离线加载、升级及数据保留。六平台样本由本地 HTML 与固定响应组成，无真实平台登录。
 - 修订 README、账号用法、两份交接文档与验收表。原构建 7 下载包不含此分支更新。不改版本，不关闭 #2，不合并或分发。
+
+### 2026-12-22 15:11 CST · 三项 P0 自动化验收
+
+- [iPhone 最终回归](https://github.com/Darkspace-As/PlayLog/actions/runs/50996027109) 验证本轮 iOS 源码 e1b3a70，36 项单元测试与 5 项界面测试均通过。新增的 Switch 流程在模拟器上创建账号，使用合成名称手动补录、确认入库、终止应用、重新启动并回到原账号，检查入库状态。PSN 与 Xbox 进度匹配测试保留已知零值且不跨账号、平台或商品。
+- 本次万条版本索引与三次查询约 0.30 秒，万条游戏库分组排序统计约 0.75 秒。公开 Steam 首选图片仍为 18/18。上述计时仅对应本轮模拟样本。
+- 后续 59003a3 增加独立 Chromium 检查，3a219fd 更新开发说明，未变更已测的 iOS 源码。[实机表](IOS_ACCEPTANCE.md) 未勾选。现有预发布包、主分支与反馈状态保持原样。
