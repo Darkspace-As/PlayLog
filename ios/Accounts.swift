@@ -59,6 +59,14 @@ struct LoginSheet: View {
     @State private var browsingMore = false
     @State private var observed = Set<String>()
     @State private var showRetained = false
+    private struct IdentityReview {
+        let reading:AccountReading
+        let target:URL?
+        let ticket:UUID
+    }
+    @State private var identityReview:IdentityReview?
+    @State private var askingIdentity=false
+    @State private var identityDeclined=false
 
     private var accountPage: Bool { profile.site.accepts(browser.url) }
     private func visitLibrary() {
@@ -67,28 +75,21 @@ struct LoginSheet: View {
     }
 
     @MainActor func read(automatic: Bool = false) async {
-        guard !busy,accountPage,(items.isEmpty || !automatic) else { return }
+        guard !busy,identityReview==nil,accountPage,
+              (!automatic || !identityDeclined),(items.isEmpty || !automatic) else { return }
         let target=browser.url,ticket=loadTicket
         readPage=0;readCount=0;busy = true
         defer { busy = false }
         do {
             let reading=try await profile.preview(in:browser)
-            var updated=reading.profile
             guard browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else {return}
-            guard save(updated) else {self.error="无法保存账号预览，请重新进入账号页。";return}
-            profile=updated;items=updated.library;selected=updated.checked
-            observed=Set(reading.rows.map(\.id));showRetained=false
-            observedCovers=reading.rows.filter { !$0.cover.isEmpty }.count
-            error=""
-            if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
-                do {
-                    let plan=reading.plan(existing:try LocalJournal.read())
-                    guard plan.conflicts==0 else {throw LedgerError.invalid}
-                    if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
-                    updated.acknowledge(plan)
-                    if save(updated) {profile=updated} else {self.error="游戏已更新，未能保存入库状态。"}
-                } catch {self.error="已保存预览，游戏库暂时无法更新。"}
+            if reading.changedName {
+                identityReview=IdentityReview(reading:reading,target:target,ticket:ticket)
+                askingIdentity=true
+                return
             }
+            identityDeclined=false
+            applyReading(reading)
         } catch {
             guard !Task.isCancelled,loadTicket==ticket else {return}
             let message:String
@@ -105,6 +106,36 @@ struct LoginSheet: View {
             if !save(profile) {self.error="账号状态写入失败。"}
             else if reason == .signIn || !automatic || profile.site.console || error is LedgerError {self.error=message}
         }
+    }
+
+    @MainActor private func applyReading(_ reading:AccountReading) {
+        var updated=reading.profile
+        guard save(updated) else {self.error="无法保存账号预览，请重新进入账号页。";return}
+        profile=updated;items=updated.library;selected=updated.checked
+        observed=Set(reading.rows.map(\.id));showRetained=false
+        observedCovers=reading.rows.filter { !$0.cover.isEmpty }.count
+        error=""
+        if base==nil && updated.automatic==true && updated.site == .steam && profile.externalID != nil {
+            do {
+                let plan=reading.plan(existing:try LocalJournal.read())
+                guard plan.conflicts==0 else {throw LedgerError.invalid}
+                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
+                updated.acknowledge(plan)
+                if save(updated) {profile=updated} else {self.error="游戏已更新，未能保存入库状态。"}
+            } catch {self.error="已保存预览，游戏库暂时无法更新。"}
+        }
+    }
+
+    @MainActor private func reviewIdentity(accepted:Bool) {
+        guard let review=identityReview else {return}
+        identityReview=nil
+        // Cancel suppresses automatic retry until a user explicitly reads again.
+        identityDeclined=true
+        guard accepted,browser.url==review.target,accountPage,loadTicket==review.ticket else {
+            error="未确认网页玩家。保留原账号和游戏，请核对后重新读取或另建账号。";return
+        }
+        identityDeclined=false
+        applyReading(review.reading)
     }
 
     private func continueReading() {
@@ -257,6 +288,12 @@ struct LoginSheet: View {
                     }
                 }
             }
+            .alert("网页昵称发生变化",isPresented:$askingIdentity) {
+                Button("确认仍是同一玩家"){reviewIdentity(accepted:true)}
+                Button("取消，保留原账号",role:.cancel){reviewIdentity(accepted:false)}
+            } message: {
+                Text("此前为 "+(profile.remoteName ?? "未知")+"，本次为 "+(identityReview?.reading.profile.remoteName ?? "未知")+"。若已换号，请取消并新建账号；昵称不能证明玩家身份。")
+            }
             .navigationTitle(profile.alias+" · "+store).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("关闭") { loadTicket=UUID();dismiss() }.disabled(sending) }
@@ -286,7 +323,7 @@ struct LoginSheet: View {
                     guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty else {return}
                     if !busy {await read(automatic:true)}
                 }
-                if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
+                if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,identityReview==nil,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
             }
             .onAppear {
                 alias = profile.alias
@@ -294,7 +331,7 @@ struct LoginSheet: View {
             }
         }.interactiveDismissDisabled(sending)
          .onDisappear {
-            loadTicket=UUID();browser.stopLoading()
+            loadTicket=UUID();identityReview=nil;browser.stopLoading()
             if !items.isEmpty && !sending && profile.selectedIDs != selected {profile.selectedIDs=selected;_ = save(profile)}
          }
     }

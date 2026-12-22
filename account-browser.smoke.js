@@ -52,6 +52,8 @@ async function run() {
       '<article class="product-tile" data-product-id="33"><b class="product-tile__title">GOG Title</b>' +
       '<img data-src="//images.gog-statics.com/box"></article>',[{status:503}])
     assert.deepEqual(gog,[{title:'GOG Title',appId:'33',cover:'https://images.gog-statics.com/box.jpg'}])
+    await assert.rejects(parse('GOG','https://www.gog.com/en/account/games',
+      '<article class="product-tile" data-product-id="33"><b class="product-tile__title">Old cached game</b></article>',[{status:401}]),/sign-in-required/)
 
     const psn = await parse('PSN','https://psnprofiles.com/Player',
       '<table id="gamesTable"><tr><td><a href="https://psnprofiles.com/trophies/45-title/Player">PS Game</a></td>' +

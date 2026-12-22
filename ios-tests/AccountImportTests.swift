@@ -125,4 +125,17 @@ extension AccountImportTests {
         XCTAssertEqual(later.changes.first?.cover,saved.cover)
         XCTAssertTrue(later.artworkOnly.isEmpty)
     }
+    func testChangedWebNameRequiresExplicitReviewBeforeMerging() throws {
+        for site in [LibrarySite.epic,.gog,.nintendo] {
+            var profile=BrowserProfile(site:site,alias:"Player",id:UUID())
+            try profile.receive([game],name:"First")
+            let other=Candidate(title:"Other",appId:"77",cover:"")
+            let reading=try AccountReading(profile,rows:[other],owner:nil,name:"Second")
+            XCTAssertTrue(reading.changedName)
+            XCTAssertEqual(profile.remoteName,"First")
+            XCTAssertEqual(profile.library.map(\.id),[game.id])
+            XCTAssertFalse(try AccountReading(profile,rows:[other],owner:nil,name:"First").changedName)
+            XCTAssertFalse(try AccountReading(profile,rows:[other],owner:nil,name:nil).changedName)
+        }
+    }
 }

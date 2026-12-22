@@ -218,11 +218,17 @@ struct BrowserProfile: Codable, Identifiable {
 struct AccountReading {
     let profile:BrowserProfile
     let rows:[Candidate]
+    // A display name is a warning signal, not a stable player ID.
+    let changedName:Bool
     init(_ previous:BrowserProfile,rows:[Candidate],owner:String?,name:String?) throws {
         var copy=previous
         try copy.receive(rows,owner:owner,name:name)
         self.profile=copy
         self.rows=rows
+        let old=previous.remoteName?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+        let new=name?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+        self.changedName = [.epic,.gog,.nintendo].contains(previous.site) &&
+            !previous.library.isEmpty && !old.isEmpty && !new.isEmpty && old != new
     }
     func updates(existing:[Session])->[Session] {
         plan(existing:existing).changes

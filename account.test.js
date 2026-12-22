@@ -36,6 +36,7 @@ async function mobileLibrary(){
  const gog={protocol:'https:',hostname:'www.gog.com',pathname:'/en/account/'}
  const cards={querySelectorAll:()=>[{getAttribute:()=>"123",querySelector:()=>({textContent:" GOG item "})}]}
  assert.deepEqual(JSON.parse(await parse("GOG",gog,async()=>({ok:false}),cards)),[{title:"GOG item",appId:"123",cover:""}])
+ await assert.rejects(parse("GOG",gog,async()=>({ok:false,status:401}),cards),/sign-in-required/)
  assert.equal(await parse('GOG',gog,async()=>({ok:true,json:()=>({totalPages:0,products:[]})})), '[]')
 }
 mobileLibrary().catch(error=>{console.error(error);process.exitCode=1})
