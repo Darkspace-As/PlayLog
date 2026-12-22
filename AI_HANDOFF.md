@@ -1,14 +1,14 @@
 # PlayLog · AI 接手说明
 
-> **本轮交付入口**：[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 获用户授权合并主分支；[统一构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 验证全部平台候选。合并后以 main、BUILD_INFO.txt 和最新 CI 证据为准；不假定旧 Review 分支或历史 Release 为最新。真实授权、原签名及实际设备仍需要用户验收。
+> **本轮交付入口**：[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已获用户授权并合入主分支 3f7898f；[统一构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 验证全部平台候选。以 main、BUILD_INFO.txt 和最新 CI 证据为准；不假定旧 Review 分支或历史 Release 为最新。真实授权、原签名及实际设备仍需要用户验收。
 
 ## 2026-12-22 · 当前接手点
 
-最终自动化验收：iOS 42 单元 + 5 界面、Chromium 六平台离线 DOM 和 Web、Android 14 个恢复逻辑用例 + APK 模拟器均通过。证据及提交见 [最新计划](NEXT_WORK_PLAN.md)。真实账号、iCloud/网盘双机和固定签名升级仍未验证。
+最终 main 候选自动化验收：iOS 43 单元 + 5 界面、Chromium 六平台离线 DOM 和 Web、Android 14 个恢复逻辑用例 + APK 模拟器、Python 120 和 30 个 Node 脚本均通过。候选汇总 job 未启动两次，实际三个 CI 产物已下载并使用 verify_candidate.py 校验全部五个文件。见 [候选下载与证据](docs/builds/3f7898f/README.md)。证据及提交见 [最新计划](NEXT_WORK_PLAN.md)。真实账号、iCloud/网盘双机和固定签名升级仍未验证。
 
 继续本轮时优先检查 `BrowserProfile.acknowledge`（消费已确认字段）、`ReceptionStore`（iOS 接收恢复）和 Android 的 `FolderStore` / `FolderRecovery` / `MobileControls.chooseGame`。不要清空恢复记录或把未完成的合并自动发送。Android 通过 [独立 CI](https://github.com/Darkspace-As/PlayLog/actions/workflows/android-review.yml) 复用临时构建和模拟器流程，不需要发布权限。
 
-先看 [三个 P0 的执行结果](NEXT_WORK_PLAN.md)、[开发日志的最新条目](DEVELOPMENT_LOG.md) 和 [iPhone 实机表](IOS_ACCEPTANCE.md)。本轮从发布分支 `c9d94b5` 继续，代码在 `fix/ios-build7-feedback`，下载页的 Build 7 仍为此前版本。下一位开发者请先核对远端分支，避免从较早的 main 覆盖本轮工作。
+先看 [三个 P0 的执行结果](NEXT_WORK_PLAN.md)、[开发日志的最新条目](DEVELOPMENT_LOG.md) 和 [iPhone 实机表](IOS_ACCEPTANCE.md)。从先前发布分支 `c9d94b5` 继续的整改现已通过 PR #3 合并 main。历史 Release 下载页的 Build 7 仍为此前版本。下一位开发者先核对 main HEAD 与候选构建来源，不要覆盖本轮工作。
 
 - 账号预览和本机游戏库分开保存。查看 `BrowserProfile.importPlan`、`AccountPanel`、`AccountReading` 和 `SavedProgress`。恢复的旧快照不能据此回写时长，封面可以单独确认。变更平台、账号或商品 ID 时禁止按同名游戏串联。
 - 组件入口在「今天」左上角。布局按本机或已验证档案保存。游戏库查询与版本索引不依赖当前导航状态。保留原六种布局、八套配色、权限开关和历史数据。

@@ -1,8 +1,8 @@
 # PlayLog 开发协作说明 / Agent guide
 
-## 当前主分支合并计划 · 2026-12-22
+## 当前主分支 · 2026-12-22
 
-本轮用户已授权完成既定可开发事项、合并主分支、重写 README 和 Build 验证。以 [PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 的合并状态为准。合并前使用审阅分支，合并后使用 main；新的统一 CI 构建未签名 IPA、临时签名 APK、Web 及桌面候选，不自动发布 Release。先阅读 [计划](NEXT_WORK_PLAN.md)、[开发日志](DEVELOPMENT_LOG.md)、[接手说明](AI_HANDOFF.md)，再核对 Actions 及 #2 实机反馈。以下历史构建授权不得当成当前发版授权。
+本轮用户已授权完成既定可开发事项、合并主分支、重写 README 和 Build 验证。[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已合并 main，合并提交 3f7898f。继续开发从远端 main 开始，不再从旧审阅分支覆盖；新的统一 CI 构建未签名 IPA、临时签名 APK、Web 及桌面候选，不自动发布 Release。核心作业已成功，汇总 job 两次未执行；若再次遇到，按 [候选记录](docs/builds/3f7898f/README.md) 取回已核验产物，勿宣称失败的 job 已通过。先阅读 [计划](NEXT_WORK_PLAN.md)、[开发日志](DEVELOPMENT_LOG.md)、[接手说明](AI_HANDOFF.md)，再核对 Actions 及 #2 实机反馈。以下历史构建授权不得当成当前发版授权。
 
 ## 2026-12-22 · 0.4 构建 7
 
@@ -40,4 +40,4 @@
 - 优先既定 R0–R2；新增大功能候选需用户选型，构建、签名、安装、版本号提升、Release 需明确同意。不得把夹具/模拟通过标为真实浏览器、账号或真机验收。
 - 不将用户记录、数据库、token、Cookie、密钥或导出的私有备份提交 Git。不索取平台密码。
 - 每轮先核对分支，更新任务状态；每批提交写入开发日志，结束时更新 AI_HANDOFF.md、任务和测试结果，指出尚未完成内容。
-- 本轮已获许可将 `fix/ios-build7-feedback` 通过 PR #3 合并 main。真实账号和设备反馈 #2 保持打开。后续合并仍按用户明确要求和通过的检查执行。以实际 Git 状态为准。
+- 本轮 `fix/ios-build7-feedback` 已通过 PR #3 合并 main。真实账号和设备反馈 #2 保持打开。后续合并仍按用户明确要求和通过的检查执行。以实际 Git 状态为准。

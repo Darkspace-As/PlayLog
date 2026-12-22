@@ -1,6 +1,6 @@
 # 游迹 · 测试构建与安装
 
-[最新主分支构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) · [历史预发布 v0.4.0-rc.2](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2) · [同步与备份](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)
+[当前候选下载与校验](docs/builds/3f7898f/README.md) · [历史预发布 v0.4.0-rc.2](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2) · [同步与备份](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)
 
 升级前从旧版手动导出一份跨设备文件，到隔离环境核对账号数、场次和个人档案。保留原应用和备份。iPhone 包需要签名，Android 使用临时签名。
 
@@ -46,4 +46,4 @@ CI APK 使用临时签名，不会请求或存储个人密钥。已有安装若�
 
 ## 核对下载文件
 
-从通过的主分支 Actions 运行下载 `PlayLog-validated-preview`。解压后先读 BUILD_INFO.txt，确认源代码提交，再执行 `sha256sum --check SHA256SUMS`（macOS 可用 `shasum -a 256 -c SHA256SUMS`）。五个文件全部列入校验。Windows 可使用 `Get-FileHash -Algorithm SHA256` 逐个比较。此验证只证明包内容一致，正式签名和真机恢复仍须另验。
+如统一汇总作业成功，从 Actions 下载 `PlayLog-validated-preview`；当前 3f7898f 候选请按 [构建记录](docs/builds/3f7898f/README.md) 下载独立产物并取完整校验文件，或使用交付给用户的已核验总包。解压后先读 BUILD_INFO.txt，确认源代码提交，再执行 `sha256sum --check SHA256SUMS`（macOS 可用 `shasum -a 256 -c SHA256SUMS`）。五个文件全部列入校验。Windows 可使用 `Get-FileHash -Algorithm SHA256` 逐个比较。此验证只证明包内容一致，正式签名和真机恢复仍须另验。

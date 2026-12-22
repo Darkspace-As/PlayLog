@@ -513,3 +513,10 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 - [PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已建立，等待审阅测试。源码独立全量回归 120 项 Python、30 个 Node 脚本、DST、Linux 记录器、HTTP/恢复集成与性能通过；本地三个 Web/桌面包均已成功构建，打包服务启动及资源读取检查通过。未执行真实账号和物理手机测试。
 
 - [首次新增 Android 界面测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51032563638) 构建通过，模拟器在最早的记录输入步骤失败：ADB 实际写成 OOrb，而非 OrbitTest。修订输入辅助程序，逐字输入并核验 EditText 精确值，出错仅重试输入、不放宽保存后的预期；仍需重新执行完整测试。
+
+### 2026-12-22 18:41 CST · PR #3 合并 main 与候选交付
+
+- 审阅 iOS [43 单元 / 5 界面](https://github.com/Darkspace-As/PlayLog/actions/runs/51032563627)、[Android 原生账号、选库、重启](https://github.com/Darkspace-As/PlayLog/actions/runs/51033150586)、[Android 精确输入复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51033888159) 和 [Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51033150489) 均通过。[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已由用户授权合并 main，提交 3f7898f；核对远端 Git 树与审阅分支一致。
+- [main CI 51034652936](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936) 六个核心作业全部通过：iPhoneOS arm64 IPA、Android 签名 APK、Android 35 模拟器含新增本机账号、iOS 43+5 测试和 18/18 公共 Steam 首选图片、Chromium 六平台离线 DOM 与三宽六布局、Python 120 项和 Node 30 脚本及三种 Web/桌面包。
+- 最终 candidate 作业两次在 runner ID 为 0、没有任何步骤时失败；具体原因未确认。重试该失败作业仍未启动。不能将整条 GitHub workflow 标记成功，但六个核心作业实际成功。将本次实际的 Android、iPhone、portable 三组 ZIP 下载，确认归档及内部五包完整性，执行 verify_candidate.py 和 sha256sum -c，五项全部 OK。独立总包也通过 ZIP 完整性检查，提供给用户。核对 [构建信息、分包链接与 SHA256SUMS](docs/builds/3f7898f/README.md)。
+- 版本号保持原 0.4 / 7（用户未单独确认提升构建号），以 3f7898f 源代码提交标识候选；历史 Release 和 #2 不变。真实账号、双机网盘、长期签名及覆盖升级仍待本人按实机表验证。README 已切换为可点击的实际构建分包。

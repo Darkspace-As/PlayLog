@@ -1,0 +1,7 @@
+PlayLog mobile preview · Build 7
+Source commit: 3f7898f739911c11531bce722e8237f1cd682705
+Workflow run: 51034652936
+Android: temporary preview signing (not guaranteed to upgrade another build).
+iOS: arm64 unsigned IPA; sign using the existing team and bundle identifier.
+CI: package integrity, iOS simulator, Android emulator, isolated browser and local regressions.
+Not real-account, physical-device or cloud-provider acceptance. Back up before installation.

@@ -2,7 +2,7 @@
 
 ## 用户候选验收（安装前阅读）
 
-从 [主分支通过的统一构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 下载，解压查看 BUILD_INFO.txt 并校验五个包。先留存旧应用、旧备份和一份可恢复的测试档案。
+从 [主分支候选下载与校验记录](docs/builds/3f7898f/README.md) 下载，解压查看 BUILD_INFO.txt 并校验五个包。先留存旧应用、旧备份和一份可恢复的测试档案。
 
 | 验收顺序 | 操作 | 预期 |
 |---|---|---|
@@ -16,7 +16,7 @@
 
 ## 构建 7 后的三项 P0
 
-代码在 `fix/ios-build7-feedback`。已发布的 Build 7 不包含此次改动。下表保留给签名后的真实 iPhone 复测。自动化结果单列在[计划](NEXT_WORK_PLAN.md)和[日志](DEVELOPMENT_LOG.md)。以测试档案操作，先备份，不上传账号、网页内容或登录凭据。
+原审阅分支已通过 PR #3 合入 main。历史 Release 的 Build 7 不包含此次改动；依据候选 BUILD_INFO.txt 中的提交识别新版本。下表保留给签名后的真实 iPhone 复测。自动化结果单列在[计划](NEXT_WORK_PLAN.md)和[日志](DEVELOPMENT_LOG.md)。以测试档案操作，先备份，不上传账号、网页内容或登录凭据。
 
 | 待验场景 | 操作与通过条件 | 设备结果 |
 |---|---|---|

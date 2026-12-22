@@ -1,10 +1,13 @@
 # PlayLog · 最终收尾与验收交接（2026-12-22，北京时间）
 
+> 最新交付：用户已授权合并与 Build。PR #3 合入 main 的 3f7898f；[候选构建](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936) 对应该源码树，六个核心作业通过。统一汇总作业两次未分配 runner；本地取回实际 CI 产物并完成五包 SHA-256 复核。详见 [候选下载和校验](docs/builds/3f7898f/README.md)。iOS/Android、Web、桌面与验收说明集中在 README，旧发布标签保留。实际登录、双机和原签名升级仍须用户自测，不把模拟器结果当成真机。
+
+
 ## 2026-12-22 · 当前接手点
 
 本轮完成 P0 源码及 P1 中的 iPhone 接收恢复、Android 选库与目录写入恢复。以 [最新验收结果](NEXT_WORK_PLAN.md) 为准。新的跨端夹具由 Android Node 脚本生成，再由 Swift 解码合并。账号确认后的字段不反复回写，网页昵称变化需要用户明确确认。Android 目录写入发生不明状态时停止，保留 .pending / .previous 文件，不自动删除中断副本。
 
-先看 [三个 P0 的执行结果](NEXT_WORK_PLAN.md)、[开发日志的最新条目](DEVELOPMENT_LOG.md) 和 [iPhone 实机表](IOS_ACCEPTANCE.md)。本轮从发布分支 `c9d94b5` 继续，代码在 `fix/ios-build7-feedback`，下载页的 Build 7 仍为此前版本。下一位开发者请先核对远端分支，避免从较早的 main 覆盖本轮工作。
+先看 [三个 P0 的执行结果](NEXT_WORK_PLAN.md)、[开发日志的最新条目](DEVELOPMENT_LOG.md) 和 [iPhone 实机表](IOS_ACCEPTANCE.md)。整改分支已合并 main；历史 Release 的 Build 7 仍保持原版本。请核对实际远端 HEAD、候选来源及 Actions。
 
 - 账号预览和本机游戏库分开保存。查看 `BrowserProfile.importPlan`、`AccountPanel`、`AccountReading` 和 `SavedProgress`。恢复的旧快照不能据此回写时长，封面可以单独确认。变更平台、账号或商品 ID 时禁止按同名游戏串联。
 - 组件入口在「今天」左上角。布局按本机或已验证档案保存。游戏库查询与版本索引不依赖当前导航状态。保留原六种布局、八套配色、权限开关和历史数据。

@@ -4,7 +4,7 @@
   <p><strong>每一场游玩，都值得被记住。</strong></p>
   <p>跨平台的个人游戏档案 · 从记录、整理到回顾与发现</p>
   <p>
-    <a href="https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain"><strong>下载测试构建</strong></a>
+    <a href="docs/builds/3f7898f/README.md"><strong>下载测试构建</strong></a>
     &nbsp;·&nbsp; <a href="MOBILE.md">手机安装</a>
     &nbsp;·&nbsp; <a href="docs/QUICK_START.md">快速开始</a>
     &nbsp;·&nbsp; <a href="NEXT_WORK_PLAN.md">开发计划</a>
@@ -26,17 +26,17 @@
 
 ## 下载与安装
 
-在 [最新通过的主分支构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 中下载 **PlayLog-validated-preview**，它汇总以下包、SHA-256 校验值及构建信息。GitHub Actions 下载需要有仓库访问权限。
+**当前候选 · 2026-12-22 · main 3f7898f**：所有平台已构建并通过各自自动化测试，五个包已下载并逐个核对 SHA-256。[构建与完整校验记录](docs/builds/3f7898f/README.md)。GitHub Actions 下载需要有仓库访问权限。
 
 | 平台 | 安装文件 | 说明 |
 |---|---|---|
-| iPhone / iPad · iOS 17+ | `PlayLog-iOS-unsigned.ipa` | 未签名，需要使用自己的签名后安装 |
-| Android · 9+ | `PlayLog-Android-preview.apk` | 临时签名；升级前先导出备份 |
-| Web / PWA | `*-web.pyz` | Python 3.12，浏览器访问 |
-| Windows / macOS / Linux | `*-desktop.zip` | Python 3.12、Tk、psutil；自动记录 |
-| 自托管 | `*-portable.zip` | Python 或 Docker Compose |
+| iPhone / iPad · iOS 17+ | [iOS IPA（ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17537077330) | 未签名，需要使用自己的签名后安装 |
+| Android · 9+ | [Android APK（ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17537102191) | 临时签名；升级前先导出备份 |
+| Web / PWA | [Web pyz（整合 ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17535872932) | Python 3.12，浏览器访问 |
+| Windows / macOS / Linux | [桌面包（整合 ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17535872932) | Python 3.12、Tk、psutil；自动记录 |
+| 自托管 | [Portable（整合 ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17535872932) | Python 或 Docker Compose |
 
-[历史预发布 Build 7](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2) · [安装与升级](MOBILE.md) · [跨设备同步](MOBILE_SYNC.md) · [实机测试清单](IOS_ACCEPTANCE.md)
+[SHA-256 校验值](docs/builds/3f7898f/SHA256SUMS) · [构建信息](docs/builds/3f7898f/BUILD_INFO.txt) · [历史预发布 Build 7](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2) · [安装与升级](MOBILE.md) · [跨设备同步](MOBILE_SYNC.md) · [实机测试清单](IOS_ACCEPTANCE.md)
 
 > 当前是开发候选。测试通过不等于所有平台真实登录或真机验收完成；请先备份，勿用唯一档案测试。
 
