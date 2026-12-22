@@ -26,7 +26,7 @@ struct EntryEditor: View {
                     Image(systemName:"chevron.right").font(.caption)
                 }.foregroundStyle(.secondary)
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityIdentifier(field == .start ? "record.start":"record.end")
     }
     private let platforms = ["Epic","GOG","Amazon Games","Steam","Xbox","PSN","Switch","本地"]
 

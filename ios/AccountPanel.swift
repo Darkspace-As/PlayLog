@@ -78,8 +78,7 @@ struct AccountPanel:View {
             expected.externalID=owner
             let result=try await expected.publicSteamPreview(owner:owner)
             guard !Task.isCancelled,lookup==owner,profile.externalID==nil,profile.library.isEmpty else {return}
-            var copy=profile
-            try copy.receive(result.rows,owner:owner,name:result.profile.remoteName)
+            var copy=result.profile
             if accept(copy) {
                 let plan=result.automaticPlan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {message="已保留预览，游戏库有冲突，请核对。";return}
@@ -160,7 +159,7 @@ struct AccountPanel:View {
               let lastRead=profile.lastRead,
               attemptedRead != lastRead || artGeneration>0 else {return}
         attemptedRead=lastRead
-        let candidates=profile.library.filter{$0.cover.isEmpty && $0.steamMetadataID==nil && profile.checked.contains($0.id)}
+        let candidates=profile.library.filter{$0.cover.isEmpty && $0.steamMetadataID==nil && profile.checked.contains($0.id) && $0.productKind != "other" && $0.productKind != "dlc"}
         guard !candidates.isEmpty else {return}
         matchingArt=true
         var solved=0,failures=0
@@ -258,7 +257,7 @@ struct AccountPanel:View {
         }.buttonStyle(.borderless)
     }
     private var collection:some View {
-        let items=results
+        let items=results.filter{$0.productKind != "dlc" && $0.productKind != "other"}
         let longest=profile.library.compactMap(\.minutes).max() ?? 0
         let columns=Array(repeating:GridItem(.flexible(),spacing:9),count:showingGrid ? 3:1)
         return LazyVGrid(columns:columns,spacing:showingGrid ? 10:17){
@@ -312,6 +311,21 @@ struct AccountPanel:View {
                     }
                 }
                 if profile.site == .psn {Text("更新会将此 ID 发送给第三方 PSNProfiles。").font(.caption).foregroundStyle(.secondary)}
+                let extras=profile.library.filter{$0.productKind=="dlc" || $0.productKind=="other"}
+                if !extras.isEmpty {
+                    NavigationLink {
+                        List(extras) { game in
+                            Button {selectedGame=game} label:{
+                                HStack {
+                                    game.artwork(profile.site).frame(width:80,height:45).clipShape(.rect(cornerRadius:8))
+                                    Text(game.title)
+                                    Spacer()
+                                    Text(game.productKind=="dlc" ? "DLC":"其他").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }.navigationTitle("扩展与其他商品")
+                    } label:{Label("扩展与其他商品 · \(extras.count) 项",systemImage:"square.on.square")}
+                }
                 libraryControls
                 collection
                 Text("橙条按本账号最长游玩时长对比。绿色表示已知的成就进度。").font(.caption2).foregroundStyle(.secondary)

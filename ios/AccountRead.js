@@ -155,7 +155,16 @@ if(consolePage){
  const declared=expectedText.match(/(?:所有游戏|全部游戏|所有遊戲|全部遊戲|All Games)\s*[（(]([\d,]+)[）)]/i)
  const expected=declared?Number(declared[1].replaceAll(',','')):null
  if(Number.isInteger(expected)&&expected>0&&expected<=10000)progress.expected=expected
- const scroll=document.scrollingElement
+ let scroll=document.scrollingElement
+ // Some mobile layouts scroll inside the games panel, not the document.
+ const sample=document.querySelector?.(rowSelector)
+ if(typeof getComputedStyle==='function'){
+  for(let parent=sample?.parentElement;parent;parent=parent.parentElement){
+   if(parent.scrollHeight>parent.clientHeight+8 && /auto|scroll/.test(getComputedStyle(parent).overflowY)){
+    scroll=parent;break
+   }
+  }
+ }
  if(scroll&&progress.expected>cards.size){
   const original=scroll.scrollTop
   let stalled=0
@@ -226,6 +235,13 @@ if(consolePage){
     const preferred=['DieselGameBoxTall','OfferImageTall','DieselGameBox','OfferImageWide','Thumbnail']
     const art=preferred.map(type=>images.find(i=>i?.type===type)?.url)
     add(item.description||item.title,item.catalogItemId||item.offerId,[...art,item.imageUrl,item.image])
+    // Only classify explicit product-type fields. A title is not evidence that
+    // an order was for a base game, extension or consumable.
+    const rawKind=String(item.productType||item.offerType||'').toLowerCase().replace(/[^a-z]/g,'')
+    const kind=['game','basegame'].includes(rawKind)?'game':
+      ['dlc','addon','expansion'].includes(rawKind)?'dlc':
+      ['currency','consumable','subscription','inapp'].includes(rawKind)?'other':undefined
+    if(kind)games.get(String(item.catalogItemId||item.offerId)).productKind=kind
    }
   }
   token=data.nextPageToken

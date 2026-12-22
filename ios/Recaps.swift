@@ -67,18 +67,27 @@ struct PlayRecaps: View {
         let interval = cal.dateInterval(of:.month,for:month)!
         let days = daily(rows,count:cal.range(of:.day,in:.month,for:month)!.count,ending:interval.end.addingTimeInterval(-1))
         List {
-            Section("今晚玩什么") {
-                Text("待玩 \(picks.filter { $0.waiting }.count) 款 · 标记未玩或加入待玩收藏夹")
+            NavigationLink {
+                List {
+                Section("待玩推荐") {
+                Text("待玩 \(picks.filter { $0.waiting }.count) 款")
+                if picks.isEmpty {Text("将游戏标为未玩或加入待玩收藏夹").foregroundStyle(.secondary)}
                 ForEach(visiblePicks(picks)) { game in
-                    DisclosureGroup(game.title+" · "+game.reason) {
-                        ForEach(game.versions) { entry in
+                    NavigationLink {
+                        List(game.versions) { entry in
                             Button(recordTitle(entry)) { record(entry) }
-                        }
-                    }
+                        }.navigationTitle(game.title)
+                    } label:{Text(game.title+" · "+game.reason)}
                 }
                 if picks.count > 3 { Button("换一批") { offset = (offset+3)%picks.count } }
+                }
+                }.navigationTitle("今晚玩什么").toolbar(.hidden,for:.tabBar)
+            } label:{
+                LabeledContent {Text("\(picks.count) 款")} label:{Label("今晚玩什么",systemImage:"gamecontroller")}
             }
-            Section("那年今天") {
+            NavigationLink {
+                List {
+                Section("那年今天") {
                 if hits.isEmpty { Text("往年同一天暂无记录。") }
                 else { Toggle("显示游戏名",isOn:$reveal) }
                 ForEach(hits) { hit in
@@ -95,15 +104,21 @@ struct PlayRecaps: View {
                         }
                     }
                 }
-            }
-            Section("月度回顾") {
-                DatePicker("选择月份内任意一天",selection:$month,displayedComponents:.date)
+                }
+                }.navigationTitle("那年今天").toolbar(.hidden,for:.tabBar)
+            } label:{LabeledContent {Text("\(hits.count) 次")} label:{Label("那年今天",systemImage:"clock.arrow.circlepath")}}
+            NavigationLink {
+                List {
+                Section("月度回顾") {
+                DatePicker("选择月份内任意一天",selection:$month,displayedComponents:.date).datePickerStyle(.compact)
                 LabeledContent("本月时长",value:shortTime(days.reduce(0){$0+$1.seconds}))
                 LabeledContent("活跃天数",value:String(days.filter{$0.seconds>0}.count))
                 if let best = days.max(by: { $0.seconds < $1.seconds }),best.seconds > 0 {
                     LabeledContent("最活跃",value:best.id.formatted(date:.abbreviated,time:.omitted))
                 }
-            }
+                }
+                }.navigationTitle("月度回顾").toolbar(.hidden,for:.tabBar)
+            } label:{Label("月度回顾",systemImage:"calendar")}
         }.navigationTitle("待玩与回顾").toolbar(.hidden,for:.tabBar)
     }
 }
@@ -136,7 +151,7 @@ struct PlayRecaps: View {
                 renderer.scale = 3
                 image = renderer.uiImage
                 showing = image != nil
-            } label: { Label("预览年度分享卡",systemImage:"square.and.arrow.up") }
+            } label: { Label("预览年度分享卡",systemImage:"square.and.arrow.up") }.accessibilityIdentifier("annual.share")
         }
         .sheet(isPresented:$showing) {
             NavigationStack {

@@ -885,7 +885,7 @@ struct SteamDetail: View {
                 gallery.clipShape(.rect(cornerRadius:visualStyle.radius)).padding(.horizontal,16)
                 VStack(alignment:.leading,spacing:12) {
                     if catalogPlatform != "Steam" {
-                        Label(catalogPlatform+" 入库 · Steam 公共资料",systemImage:"link").font(.caption).foregroundStyle(.secondary)
+                        Label(catalogPlatform+" · Steam 公共资料",systemImage:"link").font(.caption).foregroundStyle(.secondary)
                     }
                     HStack(alignment:.firstTextBaseline) {
                         Text(game.name).font(.title2.bold())

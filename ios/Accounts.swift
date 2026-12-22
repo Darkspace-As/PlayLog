@@ -274,7 +274,7 @@ struct LoginSheet: View {
                             if importResult.isEmpty {
                                 Text("请确认账号后保存。").font(.caption).foregroundStyle(.secondary)
                             }
-                            if store=="Epic" {Text("购买记录可能包含 DLC 或其他商品；商品仍保留 Epic 来源。").font(.caption).foregroundStyle(.secondary)}
+                            if store=="Epic" {Text("已识别的 DLC 与其他商品保存在账号的独立列表。无法分类的订单保留 Epic 原始来源。").font(.caption).foregroundStyle(.secondary)}
                             selectionList
                         }
                     }
@@ -719,6 +719,26 @@ struct Accounts: View {
         } catch { message = "Steam 登录暂不可用，请稍后重试。" }
     }
 
+    private var platformPicker:some View {
+        VStack(spacing:14) {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:135,maximum:220),spacing:10)],spacing:10) {
+                        ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
+                            Button {
+                                if site == .steam && base != nil { Task { await steam() } }
+                                else { open(site) }
+                            } label: {PlatformTile(site:site,remote:base != nil)}
+                            .buttonStyle(.plain).accessibilityIdentifier("account.add."+site.rawValue)
+                            .disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
+                        }
+                    }
+
+            if base==nil {
+                Button { open(.steam,publicOnly:true) } label:{Label("Steam · 公开资料链接或 ID",systemImage:"link")}
+                    .disabled(revision==nil || importError)
+            }
+        }
+    }
+
     var body: some View {
         List {
             if !browsers.isEmpty {
@@ -733,7 +753,8 @@ struct Accounts: View {
                         }
                     }
                 }
-                DisclosureGroup("管理全部账号 · "+String(browsers.count)) {
+                NavigationLink {
+                    List {
                     ForEach(browsers) { item in
                         HStack {
                             Button {route=AccountRoute(item)} label:{
@@ -742,7 +763,8 @@ struct Accounts: View {
                             Button("移除",role:.destructive){forgetting=item}.buttonStyle(.borderless)
                         }
                     }
-                }
+                    }.navigationTitle("管理全部账号").toolbar(.hidden,for:.tabBar)
+                } label:{Label("管理全部账号 · "+String(browsers.count),systemImage:"person.2")}
             }
             if !links.isEmpty {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
@@ -753,29 +775,16 @@ struct Accounts: View {
                     if importError { Text("暂未确认最新导入状态，请下拉刷新。").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            Section {
-                VStack(spacing:14) {
-                    if browsers.isEmpty && links.isEmpty {NewPlayerHero()}
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:135,maximum:220),spacing:10)],spacing:10) {
-                        ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
-                            Button {
-                                if site == .steam && base != nil { Task { await steam() } }
-                                else { open(site) }
-                            } label: {PlatformTile(site:site,remote:base != nil)}
-                            .buttonStyle(.plain).accessibilityIdentifier("account.add."+site.rawValue)
-                            .disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
-                        }
-                    }
-                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
-            } header: {
-                if !browsers.isEmpty || !links.isEmpty {Text("添加账号")}
-            }
-            Section {
-                if base==nil {
-                    Button { open(.steam,publicOnly:true) } label: {
-                        Label("Steam · 用公开资料链接或 ID 添加",systemImage:"link")
-                    }.disabled(revision==nil || importError)
-                } else {Text("主机账号暂保存在本机，切回本机档案后添加。").font(.caption)}
+            if browsers.isEmpty && links.isEmpty {
+                Section {
+                    NewPlayerHero()
+                    platformPicker
+                }.listRowBackground(Color.clear)
+            } else {
+                Section {
+                    NavigationLink { List {platformPicker} .navigationTitle("添加账号") }
+                    label:{Label("添加账号",systemImage:"plus.circle")}
+                }
             }
             if !message.isEmpty { Text(message) }
             if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }

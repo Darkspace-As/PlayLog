@@ -125,3 +125,14 @@ consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
  assert.equal(offset,0)
  console.log('Modern virtualized Steam list: 600 synthetic games, durations, achievements')
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+;(async()=>{
+ const epic={protocol:'https:',hostname:'www.epicgames.com',pathname:'/account',href:'https://www.epicgames.com/account'}
+ const result=JSON.parse(await read('Epic',epic,async()=>({ok:true,json:()=>({orders:[{items:[
+  {description:'Example base',catalogItemId:'base',productType:'BASE_GAME'},
+  {description:'Example extension',catalogItemId:'extension',offerType:'DLC'},
+  {description:'Unknown order',catalogItemId:'unknown'}
+ ]}]})})))
+ assert.deepEqual(result.map(x=>x.productKind),['game','dlc',undefined])
+ console.log('Explicit Epic product kinds preserved; unknown order stays unknown')
+})().catch(e=>{console.error(e);process.exitCode=1})

@@ -466,7 +466,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         PlayRecaps(rows:rows.filter { $0.deleted != true },record:{createEntry($0)}).id(toolScope)
                     } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
                 }
-                NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
+                NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }.accessibilityIdentifier("today.annual")
             }
         case .recent:
             Section("最近游玩") {

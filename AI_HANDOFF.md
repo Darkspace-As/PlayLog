@@ -2,7 +2,7 @@
 
 ## 当前审阅 · 真机反馈第二轮
 
-`fix/ios-build7-quality` 从 main 开始，#2 保持打开。优先看 NEXT_WORK_PLAN。新增的 Steam DOM / 自动本机入库 / Epic 精确匹配、搜索及导航尚须模拟器与真实账号复验。不以本次源码编辑冒充发布。匹配独立于付费权益、平台时长和商品身份；旧日期不造数。继续补全平台切换、商品分类、导入分步选择和其余页面层级。
+`fix/ios-build7-quality` 从 main 开始，#2 保持打开。优先看 NEXT_WORK_PLAN。新增的 Steam DOM / 自动本机入库 / Epic 精确匹配、搜索及导航尚须模拟器与真实账号复验。不以本次源码编辑冒充发布。匹配独立于付费权益、平台时长和商品身份；旧日期不造数。已增加单独平台与账号版本页、明确 DLC 分类和导入来源分步选择。真实 Steam 现代 DOM、全量数量、Epic 匹配覆盖率及全部设备布局仍待验；不自动发布。
 
 
 > **本轮交付入口**：[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已获用户授权并合入主分支 3f7898f；[统一构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 验证全部平台候选。以 main、BUILD_INFO.txt 和最新 CI 证据为准；不假定旧 Review 分支或历史 Release 为最新。真实授权、原签名及实际设备仍需要用户验收。

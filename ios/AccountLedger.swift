@@ -14,6 +14,7 @@ struct Candidate: Codable, Identifiable, Equatable {
     var total: Int?
     // Shared catalogue metadata is not ownership or platform identity.
     var steamMetadataID: Int?
+    var productKind:String?
     var id: String { appId }
     var valid:Bool {
         !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && title.count<=300 &&
@@ -21,6 +22,7 @@ struct Candidate: Codable, Identifiable, Equatable {
         (0...100_000_000).contains(minutes ?? 0) && (0...100000).contains(earned ?? 0) &&
         (0...100000).contains(total ?? 0) && (total == nil || (earned ?? 0) <= (total ?? 0)) &&
         (steamMetadataID == nil || (1...Int(UInt32.max)).contains(steamMetadataID ?? 0)) &&
+        (productKind == nil || ["game","dlc","other"].contains(productKind ?? "")) &&
         cover.count<=2000 && (cover.isEmpty || URL(string:cover)?.scheme=="https")
     }
 }
@@ -140,6 +142,7 @@ struct BrowserProfile: Codable, Identifiable {
                 let old=merged[i]
                 if game.cover.isEmpty || chosenCovers?.contains(game.id)==true {game.cover=old.cover}
                 if game.title==old.title {game.steamMetadataID=old.steamMetadataID}
+                game.productKind=game.productKind ?? old.productKind
                 game.minutes=game.minutes ?? old.minutes
                 if game.earned==nil && game.total==nil {game.earned=old.earned;game.total=old.total}
                 merged[i]=game
@@ -251,7 +254,7 @@ struct AccountReading {
     /// remain updates-only. Earlier previews are not silently included.
     func automaticPlan(existing:[Session])->AccountImport {
         let ids=Set(rows.map(\.id))
-        return profile.importPlan(existing:existing,observed:profile.library.filter{ids.contains($0.id)})
+        return profile.importPlan(existing:existing,observed:profile.library.filter{ids.contains($0.id) && $0.productKind != "dlc" && $0.productKind != "other"})
     }
     func updates(existing:[Session])->[Session] {
         plan(existing:existing).changes
@@ -329,5 +332,26 @@ extension BrowserProfile {
         guard let lastAttempt else {return true}
         let elapsed=now.timeIntervalSince(lastAttempt)
         return elapsed<0 || elapsed >= (manual ? 10 : (issue==nil ? 1800 : 300))
+    }
+}
+
+
+/// Index catalogue links by platform, account and original product ID. No
+/// title-based merging of ownership, no cross-platform playtime attribution.
+struct CatalogueVersionIndex {
+    private struct Key:Hashable {let platform,account,product:String}
+    private var matches=[Key:Int]()
+    init(_ profiles:[BrowserProfile]) {
+        for profile in profiles {
+            for game in profile.library {
+                guard let id=game.steamMetadataID else {continue}
+                matches[Key(platform:profile.site.rawValue,account:profile.alias,product:game.id)]=id
+            }
+        }
+    }
+    func steamID(_ row:Session)->Int? {
+        guard let product=row.appId else {return nil}
+        if row.platform=="Steam",let id=Int(product),id>0 {return id}
+        return matches[Key(platform:row.platform,account:row.account ?? "",product:product)]
     }
 }

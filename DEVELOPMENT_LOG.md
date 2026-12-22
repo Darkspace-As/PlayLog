@@ -528,3 +528,10 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 - [main CI 51034652936](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936) 六个核心作业全部通过：iPhoneOS arm64 IPA、Android 签名 APK、Android 35 模拟器含新增本机账号、iOS 43+5 测试和 18/18 公共 Steam 首选图片、Chromium 六平台离线 DOM 与三宽六布局、Python 120 项和 Node 30 脚本及三种 Web/桌面包。
 - 最终 candidate 作业两次在 runner ID 为 0、没有任何步骤时失败；具体原因未确认。重试该失败作业仍未启动。不能将整条 GitHub workflow 标记成功，但六个核心作业实际成功。将本次实际的 Android、iPhone、portable 三组 ZIP 下载，确认归档及内部五包完整性，执行 verify_candidate.py 和 sha256sum -c，五项全部 OK。独立总包也通过 ZIP 完整性检查，提供给用户。核对 [构建信息、分包链接与 SHA256SUMS](docs/builds/3f7898f/README.md)。
 - 版本号保持原 0.4 / 7（用户未单独确认提升构建号），以 3f7898f 源代码提交标识候选；历史 Release 和 #2 不变。真实账号、双机网盘、长期签名及覆盖升级仍待本人按实机表验证。README 已切换为可点击的实际构建分包。
+
+### 真机反馈 · 第二批层级与入库边界
+
+- 待玩推荐／那年今天／月度回顾、年度排行和日历改为下钻；账号添加与管理独立页；小程序右上角导入先选择来源。
+- 游戏库封面双列，宽屏四列；游戏平台版本按实际账户与已匹配公共资料展示，不把 Steam 资产计入 Epic 所有权或时长。
+- 订单中有明确商品类型的 DLC 与其他商品不自动作为本体入库；无法分类的商品继续标识来源。加入合成订单与跨平台身份测试。
+- 第一批 [b8dc19c](https://github.com/Darkspace-As/PlayLog/commit/b8dc19cebd50204503065acb9c352833f87e1342) 本地 `verify_source.py --integration --recorder --performance` 通过（120 Python，Node 合成 Steam 600 项）。[iOS CI](https://github.com/Darkspace-As/PlayLog/actions/runs/51048952878) 与 [Chromium CI](https://github.com/Darkspace-As/PlayLog/actions/runs/51048952879) 标记失败、无步骤或日志。Linux 的 Chromium 启动器引用不存在的二进制，因此本地真实浏览器运行也未完成；不算验收通过。

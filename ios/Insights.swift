@@ -238,16 +238,26 @@ struct AnnualPlayReport: View {
                 }.frame(height:110,alignment:.bottom)
             } footer: {Text("只统计实际记录，重叠时间只计一次。未记录的历史不从平台累计时长倒推。")}
             AnnualCard(year:year,active:active,games:groups.count,months:months).id(year)
-            Section("年度游戏排行") {
-                ForEach(Array(ranking.prefix(15).map { $0.key }),id:\.self) {key in
-                    let items=groups[key] ?? []
-                    LabeledContent(identity.title(items),value:duration(items))
-                }
-            }
-            Section("活动日历") {
-                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:3),count:14),spacing:3) {
-                    ForEach(days) {d in RoundedRectangle(cornerRadius:2).fill(accent.opacity(d.seconds==0 ? 0.07:min(1,0.15+Double(d.seconds)/14400))).frame(height:12).accessibilityLabel(d.id.formatted(date:.abbreviated,time:.omitted)+"，"+shortTime(d.seconds))}
-                }
+            Section {
+                NavigationLink {
+                    List {
+                        ForEach(ranking.map { $0.key },id:\.self) {key in
+                            let items=groups[key] ?? []
+                            NavigationLink {
+                                List(items) {row in
+                                    LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
+                                }.navigationTitle(identity.title(items))
+                            } label:{LabeledContent(identity.title(items),value:duration(items))}
+                        }
+                    }.navigationTitle("年度游戏排行")
+                } label:{Label("年度游戏排行 · \(ranking.count) 款",systemImage:"chart.bar.xaxis")}
+                NavigationLink {
+                    ScrollView {
+                        LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:4),count:14),spacing:4) {
+                            ForEach(days) {d in RoundedRectangle(cornerRadius:3).fill(accent.opacity(d.seconds==0 ? 0.07:min(1,0.15+Double(d.seconds)/14400))).frame(height:20).accessibilityLabel(d.id.formatted(date:.abbreviated,time:.omitted)+"，"+shortTime(d.seconds))}
+                        }.padding()
+                    }.navigationTitle("年度活动日历")
+                } label:{Label("活动日历",systemImage:"calendar")}
             }
         }.navigationTitle("年度游戏报告").toolbar(.hidden,for:.tabBar)
     }

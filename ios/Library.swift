@@ -208,6 +208,7 @@ struct GameShelf: View {
         return layout.defaultGrid
     }
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.horizontalSizeClass) private var widthClass
     private func metadataCover(_ game:ShelfGame) -> URL? {
         for row in game.versions+game.sessions {if let cover=personal.metadata[PersonalIdentity(row)]?.cover,!cover.isEmpty,let url=URL(string:cover) {return url}}
         return nil
@@ -220,7 +221,7 @@ struct GameShelf: View {
         let ready=snapshot?.source==input ? snapshot : nil
         let options=ready?.aliases ?? []
         let games=ready?.games ?? []
-        let columns = grid ? (type.isAccessibilitySize ? 1 : layout == .cinema ? 2 : 3) : 1
+        let columns = grid ? (type.isAccessibilitySize ? 1 : widthClass == .regular ? 4 : 2) : 1
         ScrollView {
             VStack(spacing:layout.gap) {
                 ScrollView(.horizontal,showsIndicators:false) {
@@ -294,7 +295,7 @@ struct GameShelf: View {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:columns),spacing:layout.gap) {
                 ForEach(games) { game in
                     NavigationLink {
-                        GameProfile(game:game,base:base,key:key,record:record,open:open)
+                        GameProfile(game:game,base:base,key:key,record:record,open:open,allEntries:entries)
                     } label: {
                         if grid {
                             VStack(alignment:.leading,spacing:5) {
@@ -305,8 +306,10 @@ struct GameShelf: View {
                                             .frame(maxWidth:.infinity,alignment:.leading)
                                             .background(LinearGradient(colors:[.clear,.black.opacity(0.8)],startPoint:.top,endPoint:.bottom))
                                     }.clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
-                                Text(game.title).font(.caption.bold()).lineLimit(1)
-                            }
+                                Text(game.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                Text(game.platforms).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                            }.padding(8).frame(maxWidth:.infinity,alignment:.leading)
+                             .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
                         } else {
                             HStack(spacing:layout.gap) {
                                 Artwork(game:game,portrait:false,fallback:metadataCover(game)).frame(width:layout == .focus ? 70 : layout == .stream ? 86 : 110).clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
@@ -322,7 +325,8 @@ struct GameShelf: View {
                                         Text((game.activity.values.compactMap{ $0.game.recentMinutes }.count > 1 ? "Steam 近两周最长 " : "Steam 近两周 ")+hours(recent*60)).font(.caption2).foregroundStyle(.secondary)
                                     }
                                 }
-                            }
+                            }.padding(10).frame(maxWidth:.infinity,alignment:.leading)
+                             .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
                         }
                     }.buttonStyle(.plain)
                 }
@@ -482,7 +486,11 @@ private struct GameProfile: View {
     let key: String
     let record: (Session) -> Void
     let open: (Session) -> Void
+    var allEntries:[Session] = []
     @State private var tab = "概览"
+    @State private var catalogueID:Int?
+    @State private var linkedVersions=[Session]()
+    private var related:[Session] {linkedVersions.isEmpty ? game.versions:linkedVersions}
     var body: some View {
         ScrollView {
             Artwork(game:game,portrait:false,fallback:(game.versions+game.sessions).compactMap{personal.metadata[PersonalIdentity($0)]?.cover}.compactMap{URL(string:$0)}.first,hero:true)
@@ -521,20 +529,25 @@ private struct GameProfile: View {
                     if let row=(game.versions+game.sessions).first(where:{!($0.appId ?? "").isEmpty && $0.platform != "Steam"}) {
                         DisclosureGroup("游戏详细资料") { GameMetadataCard(row:row) }
                     }
-                    if let version = game.versions.first(where:{ $0.platform == "Steam" && $0.appId != nil }), let id = Int(version.appId ?? ""),id > 0 {
-                        NavigationLink { SteamDetail(seed:StoreItem(id:id,name:game.title),entries:game.versions+game.sessions,base:base,key:key) } label: { Label("Steam 商店与玩家评测",systemImage:"text.bubble") }
+                    if let id=catalogueID {
+                        NavigationLink {
+                            SteamDetail(seed:StoreItem(id:id,name:game.title),entries:allEntries,base:base,key:key,
+                                catalogPlatform:game.versions.first?.platform ?? "Steam")
+                        } label:{
+                            HStack {PlatformMark(site:.steam,size:20);Text("游戏资料 · DLC、截图与评测");Spacer();Image(systemName:"chevron.right").font(.caption)}
+                        }.buttonStyle(.plain)
+                    }
+                    NavigationLink {
+                        GamePlatformVersions(title:game.title,versions:related,catalogueID:catalogueID,allEntries:allEntries,base:base,key:key)
+                    } label:{
+                        Label("平台与账号版本",systemImage:"square.stack")
                     }
                     if let row = game.sessions.first {
                         LabeledContent("最近本地记录",value:Date(timeIntervalSince1970:Double(row.end)).formatted())
                         WeeklySummary(rows:game.sessions,message:"近七天").padding(.horizontal)
                             .background(layout.heroSurface(palette),in:.rect(cornerRadius:layout.radius))
                     }
-                    if !game.versions.isEmpty {
-                        Text("平台游玩数据").font(.headline)
-                        ForEach(game.versions) { row in
-                            SteamPlatformActivityCard(row:row,observation:game.activity[row.id])
-                        }
-                    }
+
                 } else {
                     let steam = game.versions.filter { row in
                         row.platform == "Steam" && (row.account ?? "").range(of:"^[0-9]{17}$",options:.regularExpression) != nil && UInt32(row.appId ?? "") != nil
@@ -564,7 +577,14 @@ private struct GameProfile: View {
                     }
                 }
             }.padding(.horizontal)
-        }.navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+         .task(id:game.id) {
+             let index=CatalogueVersionIndex((try? AccountLedger(scope:base==nil ? "local":archive ?? "unverified").read().accounts) ?? [])
+             let ids=Set((game.versions+game.sessions).compactMap{index.steamID($0)})
+             guard ids.count==1,let id=ids.first else {catalogueID=nil;linkedVersions=[];return}
+             catalogueID=id
+             linkedVersions=allEntries.filter{$0.deleted != true && $0.kind=="library" && index.steamID($0)==id}
+         }
          .toolbar {
             ToolbarItem(placement:.primaryAction) {
                 if game.versions.count > 1 {
@@ -576,5 +596,52 @@ private struct GameProfile: View {
                 }
             }
          }
+    }
+}
+
+
+private struct GamePlatformVersions:View {
+    let title:String
+    let versions:[Session]
+    let catalogueID:Int?
+    let allEntries:[Session]
+    let base:URL?
+    let key:String
+    @State private var selection=""
+    private var platforms:[String] {
+        let owned=Set(versions.map(\.platform))
+        return (catalogueID==nil ? owned:owned.union(["Steam"])).sorted()
+    }
+    var body:some View {
+        let active=platforms.contains(selection) ? selection : platforms.first ?? ""
+        let own=versions.filter{$0.platform==active}
+        List {
+            Picker("平台",selection:Binding(get:{active},set:{selection=$0})) {
+                ForEach(platforms,id:\.self){Text($0).tag($0)}
+            }.pickerStyle(.menu)
+            Section("本账号数据") {
+                if own.isEmpty {Text("未在该平台入库，不显示拥有状态或累计时长。").foregroundStyle(.secondary)}
+                ForEach(own) { row in
+                    NavigationLink {
+                        List {
+                            LabeledContent("账号",value:row.account ?? "未标记")
+                            LabeledContent("商品标识",value:row.appId ?? "未提供")
+                            SteamPlatformActivityCard(row:row,observation:nil)
+                            if row.start>0 && row.start==row.end {LabeledContent("入库日期",value:row.date.formatted(date:.abbreviated,time:.shortened))}
+                        }.navigationTitle(row.platform+" · "+(row.account ?? ""))
+                    } label:{
+                        LabeledContent(row.account ?? "未标记",value:row.minutes.map{hours($0*60)} ?? "未提供")
+                    }
+                }
+            }
+            if let id=catalogueID {
+                Section("公共游戏资料") {
+                    NavigationLink {
+                        SteamDetail(seed:StoreItem(id:id,name:title),entries:allEntries.filter{$0.platform==active},base:base,key:key,catalogPlatform:active)
+                    } label:{Label("查看 Steam 资料",systemImage:"book")}
+                    Text("匹配只共享公共资料；各平台拥有状态、时长与成就独立。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }.navigationTitle("平台与账号版本").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 }
