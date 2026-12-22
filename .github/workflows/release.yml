@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'fix/ios-*']
     paths: [.github/workflows/release.yml, "ios/**", "ios-tests/**", "ios-*.swift"]
 permissions:
   contents: read

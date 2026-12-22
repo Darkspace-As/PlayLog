@@ -693,7 +693,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             Button("取消",role:.cancel) {}
         } message: { Text("旧版本没有档案身份。只有确认这些记录原本就属于当前服务器档案时才恢复。") }
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
-            EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
+            EntryEditor(entry:item,library:rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) },submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
         }
         .onChange(of:folderSync.changed) {_,_ in if !connected {loadLocal()} }
         .task(id:mobilePhase) {

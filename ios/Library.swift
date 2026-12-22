@@ -107,6 +107,8 @@ struct GameShelf: View {
     @EnvironmentObject private var versionGroups: GameGroupsModel
     @EnvironmentObject private var personal: PlayerJournalModel
     @Environment(\.playlogAccent) private var accent
+    private enum Destination: Hashable { case shelves, versions }
+    @State private var destination: Destination?
     @State private var progressFilter = ""
     @State private var collectionFilter = ""
     @State private var search = ""
@@ -310,13 +312,24 @@ struct GameShelf: View {
          .searchable(text:$search,prompt:"搜索游戏")
          .toolbar {
              ToolbarItemGroup(placement:.topBarTrailing) {
-                 NavigationLink {
-                     SmartShelvesView(current:SmartShelf(name:"",platform:platform=="全部" ? "":platform,progress:progressFilter,collection:collectionFilter,search:String(search.prefix(120)))) { item in
-                         platform=item.platform.isEmpty ? "全部":item.platform;account=""
-                         progressFilter=item.progress;collectionFilter=item.collection;search=item.search
-                     }
-                 } label: {Label("收藏夹",systemImage:"folder")}
-                 NavigationLink { VersionGroupsView(entries:entries) } label: { Label("版本管理",systemImage:"square.stack") }
+                 Button { destination = .shelves } label: { Label("收藏夹",systemImage:"folder") }
+                     .accessibilityIdentifier("library.shelves")
+                 Button { destination = .versions } label: { Label("版本管理",systemImage:"square.stack") }
+                     .accessibilityIdentifier("library.versions")
+             }
+         }
+         .navigationDestination(item:$destination) { page in
+             switch page {
+             case .shelves:
+                 SmartShelvesView(current:SmartShelf(name:"",platform:platform=="全部" ? "":platform,progress:progressFilter,collection:collectionFilter,search:String(search.prefix(120)))) { item in
+                     platform=item.platform.isEmpty ? "全部":item.platform
+                     account=""
+                     progressFilter=item.progress
+                     collectionFilter=item.collection
+                     search=item.search
+                 }
+             case .versions:
+                 VersionGroupsView(entries:entries)
              }
          }
     }
