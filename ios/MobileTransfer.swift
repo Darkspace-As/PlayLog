@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 enum TransferFailure:LocalizedError {
-    case invalid,large,conflict,permission,busy,offline
+    case invalid,large,conflict,permission,busy,offline,changedFile,stalePreview,unfinished
     var errorDescription:String? {
         switch self {
         case .invalid: return "文件格式或内容不正确，未合并。"
@@ -11,6 +11,9 @@ enum TransferFailure:LocalizedError {
         case .permission: return "无法访问目录，请在文件中重新选择。"
         case .busy: return "数据正在更新，稍后再试。"
         case .offline: return "文件尚未下载或服务不可用，请联网后重试。"
+        case .changedFile: return "目录中的本机文件与上次写入不一致，已暂停替换。请保留原文件，先单独导出，再选择空文件夹同步。"
+        case .unfinished: return "上次接收尚未完成，请在跨设备同步中核对恢复。"
+        case .stalePreview: return "预览后数据或文件夹已变动，请重新预览。"
         }
     }
 }
@@ -49,6 +52,10 @@ struct PortableAccount: Codable,Equatable {
         p.transferID=uid;p.nickname=nickname;p.remoteName=remoteName;p.externalID=externalID
         p.portrait=portrait;p.games=games;p.count=games.count;p.selectedIDs=Set(selected)
         p.lastRead=lastRead;p.lastImport=lastImport
+        // A portable snapshot is not a new provider read on this device.
+        p.observedFields=nil
+        p.chosenCovers=nil;p.pendingCovers=nil
+        p.accessIssue=nil
         if current==nil {p.automatic=false;p.issue="已从文件恢复，更新前需登录或确认玩家 ID"}
         return p
     }
@@ -127,7 +134,7 @@ struct TransferMerge {
                 if local==account || old==account {continue}
                 if local==old {profiles[index]=account.local(profiles[index]);changedAccounts+=1}
                 else {conflicts.append("账号 · "+account.alias)}
-            } else if old == nil && !profiles.contains(where:{$0.transferID==account.uid}) {
+            } else if old == nil && !current.accounts.contains(where:{$0.uid==account.uid}) {
                 byKey[account.key]=profiles.count
                 profiles.append(account.local());changedAccounts+=1
             } else {blocked.insert(account.key);conflicts.append("已移除或重名 · "+account.alias)}
@@ -139,8 +146,14 @@ struct TransferMerge {
             copy.rev=b.rev
             return copy==b
         }
+        func libraryKey(_ row:Session)->[String]? {
+            guard row.kind=="library",let app=row.appId,!app.isEmpty else {return nil}
+            return [row.platform,row.account ?? "",app]
+        }
+        var knownLibrary=Set(current.rows.compactMap(libraryKey))
         for var row in incoming.rows {
             let local=localRows[row.id], old=oldRows[row.id]
+            if let old,row.rev<old.rev {throw TransferFailure.conflict}
             if same(local,row) || same(old,row) {continue}
             if blocked.contains([row.platform,row.account ?? ""]) {continue}
             if let local {
@@ -150,6 +163,9 @@ struct TransferMerge {
                 row.rev=local.rev
             } else {
                 guard old==nil else {conflicts.append("已在本机移除 · "+row.title);continue}
+                if let key=libraryKey(row),!knownLibrary.insert(key).inserted {
+                    conflicts.append("已有同账号商品 · "+row.title);continue
+                }
                 row.rev=0
             }
             events.append(row)

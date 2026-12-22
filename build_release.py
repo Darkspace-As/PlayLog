@@ -13,7 +13,7 @@ import zipfile
 import web_shell
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.4.0-rc.1"
+VERSION = "0.4.0-rc.2"
 DIST = ROOT / "dist"
 START = b"""import runpy, sys, web_shell, zipfile
 web_shell.ROOT = zipfile.Path(sys.argv[0], 'web/')

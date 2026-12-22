@@ -24,29 +24,38 @@ struct SteamAchievements: View {
     @State private var snapshot: AchievementSnapshot?
     @State private var failure = ""
     @State private var loading = false
-    @State private var ticket = UUID()
+    @State private var request:ScopedRequest?
+    @State private var snapshotScope:[String]?
 
     private var version: Session? { versions.first { $0.id == chosen } ?? versions.first }
+    private var scope:[String] {
+        [base.absoluteString,archive ?? "",version?.id ?? "",version?.account ?? "",version?.appId ?? ""]
+    }
+    private var visibleSnapshot:AchievementSnapshot? {snapshotScope==scope ? snapshot:nil}
+
 
     @MainActor private func load() async {
-        let current = UUID()
-        ticket = current
+        let current=ScopedRequest(scope:scope)
+        request=current
+        if snapshotScope != scope {snapshot=nil;snapshotScope=scope}
         guard let version, let account = version.account, let app = version.appId,
               account.range(of:"^[0-9]{17}$",options:.regularExpression) != nil,
-              let number = UInt32(app),number > 0 else { return }
+              let number = UInt32(app),number > 0 else {
+            loading=false;failure="此版本尚未关联可读取的 Steam 玩家 ID。";return
+        }
         loading = true
         failure = ""
-        defer { if ticket == current { loading = false } }
+        defer { if request == current { loading = false } }
         do {
-            var request = URLRequest(url:base.appending(path:"steam/\(account)/achievements/\(number)"),timeoutInterval:48)
-            request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
-            try Archive.protectVerified(&request,archive,proof)
-            let (data,response) = try await URLSession.shared.data(for:request)
-            guard ticket == current,!Task.isCancelled else { return }
+            var httpRequest = URLRequest(url:base.appending(path:"steam/\(account)/achievements/\(number)"),timeoutInterval:48)
+            httpRequest.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+            try Archive.protectVerified(&httpRequest,archive,proof)
+            let (data,response) = try await URLSession.shared.data(for:httpRequest)
+            guard current.accepts(request,scope:scope),!Task.isCancelled else { return }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             snapshot = try JSONDecoder().decode(AchievementSnapshot.self,from:data)
         } catch {
-            guard ticket == current,!Task.isCancelled else { return }
+            guard current.accepts(request,scope:scope),!Task.isCancelled else { return }
             failure = "成就暂不可读取。请检查 Steam 游戏详情隐私，或稍后重试。"
         }
     }
@@ -64,7 +73,7 @@ struct SteamAchievements: View {
                 Button { Task { await load() } } label: { Image(systemName:"arrow.clockwise") }
                     .accessibilityLabel("刷新 Steam 成就").disabled(loading)
             }
-            if let snapshot {
+            if let snapshot=visibleSnapshot {
                 let count = snapshot.entries.count
                 let unlocked = snapshot.entries.filter(\.unlocked).count
                 HStack(alignment:.firstTextBaseline) {
@@ -83,9 +92,7 @@ struct SteamAchievements: View {
                 LazyVStack(alignment:.leading,spacing:12) {
                     ForEach(items) { row in
                         HStack(alignment:.top,spacing:12) {
-                            AsyncImage(url:row.icon.hasPrefix("https://") ? URL(string:row.icon) : nil) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: {
+                            PublicArtwork(url:row.icon.hasPrefix("https://") ? URL(string:row.icon) : nil) {
                                 Image(systemName:row.unlocked ? "trophy.fill" : "lock.fill")
                                     .foregroundStyle(row.unlocked ? Color.orange : Color.secondary)
                             }.frame(width:48,height:48)
@@ -111,10 +118,10 @@ struct SteamAchievements: View {
                 }
             }
             if loading { ProgressView().frame(maxWidth:.infinity) }
-            if !failure.isEmpty { Text(failure).font(.caption).foregroundStyle(.secondary) }
-        }.task(id:version?.id) {
-            snapshot = nil
-            if chosen.isEmpty { chosen = versions.first?.id ?? "" }
+            if !failure.isEmpty && snapshotScope==scope { Text(failure).font(.caption).foregroundStyle(.secondary) }
+        }.task(id:scope) {
+            if let version,chosen != version.id {chosen=version.id}
+            if snapshotScope != scope {snapshot=nil;mode="全部";failure=""}
             await load()
         }
     }

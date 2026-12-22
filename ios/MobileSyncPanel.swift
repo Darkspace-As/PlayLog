@@ -10,20 +10,28 @@ struct MobileSyncPanel:View {
     @State private var confirmFolder=false
     @State private var document=TransferFile()
     @State private var pending:MobileTransfer?
+    @State private var review:FolderSync.Review?
     @State private var fromFolder=false
     @State private var details=""
     @State private var notice=""
+    @State private var restoringReception=false
+    @State private var discardReception=false
 
-    private func preview(_ packet:MobileTransfer,fromFolder:Bool) {
+    private func preview(_ packet:MobileTransfer,fromFolder:Bool,recovery:Bool=false) {
         do {
-            let merge=try sync.plan(packet,personal:personal,useBaseline:fromFolder).0
+            let (merge,receipt)=try sync.plan(packet,personal:personal,useBaseline:fromFolder)
+            review=receipt
             details=merge.summary
             if !merge.conflicts.isEmpty {details+="\n"+merge.conflicts.prefix(5).joined(separator:"\n")}
-            self.fromFolder=fromFolder;pending=packet
+            self.fromFolder=fromFolder;restoringReception=recovery;pending=packet
         } catch {notice=error.localizedDescription}
     }
     private func accept(_ packet:MobileTransfer,pair:Bool) {
-        do {notice=try sync.receive(packet,personal:personal,pair:pair)}
+        defer {review=nil}
+        do {
+            guard let review else {throw TransferFailure.stalePreview}
+            notice=try sync.receive(packet,personal:personal,pair:pair,review:review)
+        }
         catch {notice="合并未完成，请重试。"+error.localizedDescription}
     }
     var body:some View {
@@ -43,7 +51,25 @@ struct MobileSyncPanel:View {
             } header:{Text("文件夹自动同步")} footer:{
                 Text("仅选择自己的专用目录。打开应用、回到前台和前台每分钟检查。每台设备独立写文件，首次接收另一台设备需确认。网盘上传进度以“文件”显示为准。")
             }.disabled(sync.working)
-            if !sync.peers.isEmpty {
+            if sync.needsRecovery {
+                Section("上次接收未完成") {
+                    Label("已保存原接收文件。完成核对前暂停自动发送。",systemImage:"exclamationmark.arrow.triangle.2.circlepath").font(.footnote)
+                    Button("重新核对并继续") {
+                        do {
+                            guard let item=try sync.recovery() else {return}
+                            preview(item.packet,fromFolder:sync.canResumePair(item),recovery:true)
+                        }catch {notice=error.localizedDescription}
+                    }
+                    Button("另存原接收文件") {
+                        do {
+                            guard let item=try sync.recovery() else {return}
+                            document=try TransferFile(item.packet.encode());exporting=true
+                        }catch {notice=error.localizedDescription}
+                    }
+                    Button("保留本机现状，结束恢复",role:.destructive) {discardReception=true}
+                }.disabled(sync.working)
+            }
+            if !sync.peers.isEmpty && !sync.needsRecovery {
                 Section("同目录中的设备") {
                     ForEach(sync.peers) {packet in
                         VStack(alignment:.leading,spacing:6) {
@@ -63,7 +89,7 @@ struct MobileSyncPanel:View {
                     do {document=try TransferFile(MobileTransfer.current().encode());exporting=true}
                     catch {notice=error.localizedDescription}
                 }
-                Button("从文件恢复或接收 Android 数据"){importing=true}
+                Button("从文件恢复或接收 Android 数据"){importing=true}.disabled(sync.needsRecovery || sync.working)
                 if !notice.isEmpty {Text(notice).font(.footnote)}
             } header:{Text("单次传输")} footer:{
                 Text("包含头像、账号预览、游戏库、场次、个人档案及智能列表。JSON 未加密，请妥善保管。不会传输登录凭据。恢复后在新设备上重新登录。")
@@ -74,16 +100,25 @@ struct MobileSyncPanel:View {
                     Button("已查看，清除提示"){sync.clearHistory()}
                 }
             }
-        }.navigationTitle("跨设备同步").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("跨设备同步").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         .alert("允许自动写入所选目录？",isPresented:$confirmFolder) {
             Button("选择专用文件夹"){folder=true}
             Button("取消",role:.cancel){}
         } message:{Text("该目录的访问者可读取昵称、头像、游戏和笔记。不要使用公开或多人共享的文件夹。")}
         .alert("接收设备 "+(pending?.label ?? "")+" 的数据？",isPresented:Binding(get:{pending != nil},set:{if !$0{pending=nil}}),presenting:pending) { packet in
             if fromFolder {Button("合并并自动接收后续更新"){accept(packet,pair:true)}}
-            Button("仅合并一次"){accept(packet,pair:false)}
+            if !(restoringReception && fromFolder) {Button("仅合并一次"){accept(packet,pair:false)}}
             Button("取消",role:.cancel){}
         } message:{_ in Text(details+"\n冲突保留本机记录，不传播删除。")}
+        .alert("结束恢复？",isPresented:$discardReception) {
+            Button("结束恢复",role:.destructive) {
+                do {try sync.finishRecovery()} catch {notice=error.localizedDescription}
+            }
+            Button("取消",role:.cancel){}
+        } message:{Text("已经写入本机的部分会保留。此操作删除应用内暂存的接收文件，建议先另存原文件。")}
+        .task {
+            do {_=try sync.recovery()} catch {notice="恢复记录无法读取。"+error.localizedDescription}
+        }
         .fileImporter(isPresented:$folder,allowedContentTypes:[.folder]) { result in
             do {try sync.choose(result.get());Task {await sync.run(personal)}} catch {notice=error.localizedDescription}
         }
@@ -178,7 +213,7 @@ struct ServerTransfers:View {
                     }
                 }
             }
-        }.disabled(busy).navigationTitle("服务器快照").task {await run("list")}
+        }.disabled(busy).navigationTitle("服务器快照").toolbar(.hidden,for:.tabBar).task {await run("list")}
         .alert("更新此设备的服务器快照？",isPresented:$confirm){
             Button("上传"){Task {await run("save")}}
             Button("取消",role:.cancel){}

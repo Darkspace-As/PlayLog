@@ -31,7 +31,7 @@ extension LibrarySite {
         }
     }
     func accepts(_ url: URL?) -> Bool {
-        guard let url, url.scheme=="https", let host=url.host,url.port==nil || url.port==443 else {return false}
+        guard let url, url.scheme=="https", let host=url.host,url.user==nil,url.password==nil,url.port==nil || url.port==443 else {return false}
         let path=url.path.replacingOccurrences(of:"^/[a-z]{2}(-[A-Za-z]{2})?/",with:"/",options:.regularExpression)
         switch self {
         case .steam:
@@ -47,6 +47,14 @@ extension LibrarySite {
 }
 
 extension BrowserProfile {
+    var bannerTitle: String {
+        for candidate in [nickname,remoteName] {
+            if let value = candidate?.trimmingCharacters(in:.whitespacesAndNewlines), !value.isEmpty { return value }
+        }
+        if site.console, let id = externalID, !id.isEmpty { return id }
+        return alias
+    }
+
     var page:URL? {
         if site == .psn || site == .xbox {
             guard let externalID,!externalID.isEmpty,externalID != ".",externalID != "..",
@@ -61,11 +69,20 @@ extension BrowserProfile {
         return WKWebView(frame:.zero,configuration:config)
     }
 
-    @MainActor func preview(in browser:WKWebView) async throws -> BrowserProfile {
+    @MainActor func preview(in browser:WKWebView) async throws -> AccountReading {
         guard let url=browser.url,site.accepts(url),
               let file=Bundle.main.url(forResource:"AccountRead",withExtension:"js") else {throw LedgerError.invalid}
         let js=try String(contentsOf:file,encoding:.utf8)
-        let result=try await browser.callAsyncJavaScript(js,arguments:["platform":site.rawValue],in:nil,contentWorld:.defaultClient)
+        let script="""
+        try {
+        \(js)
+        } catch (error) {
+            if (error.message === 'playlog-sign-in-required') return 'sign-in-required';
+            throw error;
+        }
+        """
+        let result=try await browser.callAsyncJavaScript(script,arguments:["platform":site.rawValue],in:nil,contentWorld:.defaultClient)
+        if (result as? String)=="sign-in-required" {throw ProfileReadIssue.signIn}
         guard let text=result as? String,text.utf8.count<=16_000_000 else {throw LedgerError.invalid}
         let rows=try JSONDecoder().decode([Candidate].self,from:Data(text.utf8))
         let nameScript = """
@@ -79,12 +96,10 @@ extension BrowserProfile {
         }
         guard !rows.isEmpty else {throw ProfileReadIssue.empty}
         let owner = site == .steam ? url.pathComponents.dropFirst().prefix(2).joined(separator:"/") : nil
-        var updated=self
-        try updated.receive(rows,owner:owner,name:name)
-        return updated
+        return try AccountReading(self,rows:rows,owner:owner,name:name)
     }
 }
-enum ProfileReadIssue:Error {case empty}
+enum ProfileReadIssue:Error {case empty,signIn}
 
 struct AccountBadge:View {
     let profile:BrowserProfile
@@ -93,7 +108,7 @@ struct AccountBadge:View {
             if let data=profile.portrait,let image=UIImage(data:data) {
                 Image(uiImage:image).resizable().scaledToFill()
             } else {
-                Image(systemName:profile.site.symbol).font(.title).foregroundStyle(Color.accentColor)
+                PlatformMark(site:profile.site,size:29).foregroundStyle(profile.site.ink)
             }
         }.frame(width:48,height:48).background(.thinMaterial,in:.circle).clipShape(.circle)
     }
@@ -101,7 +116,7 @@ struct AccountBadge:View {
 
 extension BrowserProfile {
     // Opt-in refresh uses the public page only, separate from the player's login.
-    @MainActor func publicSteamPreview(owner:String) async throws -> Self {
+    @MainActor func publicSteamPreview(owner:String) async throws -> AccountReading {
         guard site == .steam, owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil,
               let url=URL(string:"https://steamcommunity.com/"+owner+"/games/?tab=all") else {throw LedgerError.invalid}
         let configuration=WKWebViewConfiguration()

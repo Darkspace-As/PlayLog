@@ -1,30 +1,14 @@
-name: PlayLog mobile preview
+name: PlayLog validated preview
 on:
   push:
-    branches: [main]
-    paths: ['.github/workflows/mobile.yml', 'android/**', 'ios/**', 'web/**']
+    branches: [main, 'release/0.4.0-rc.2']
+    paths: ['.github/workflows/**', 'android/**', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift', 'web/**', 'miniapps/**', '*.py', '*.pyw', '*.js', 'compose.yaml', 'requirements.txt', 'RELEASE_NOTES.md']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   android:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-      - run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - run: bash android/build.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android
-          path: dist/PlayLog-Android-preview.apk
-          if-no-files-found: error
+    uses: ./.github/workflows/android-review.yml
   iphone:
     runs-on: macos-latest
     timeout-minutes: 20
@@ -43,6 +27,10 @@ jobs:
           cp -R "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/PlayLog.app" Payload/
           app=Payload/PlayLog.app
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          expected=$(sed -n 's/.*CURRENT_PROJECT_VERSION: "\([0-9]*\)".*/\1/p' project.yml)
+          test -n "$expected"
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$expected"
+          test -s "$app/AccountRead.js"
           xcrun lipo "$app/PlayLog" -verify_arch arm64
           zip -qry PlayLog-iOS-unsigned.ipa Payload
           unzip -tq PlayLog-iOS-unsigned.ipa
@@ -51,50 +39,40 @@ jobs:
           name: iphone
           path: ios/PlayLog-iOS-unsigned.ipa
           if-no-files-found: error
-  android-smoke:
-    needs: android
+  verify:
+    uses: ./.github/workflows/release.yml
+  browser:
+    uses: ./.github/workflows/browser.yml
+  candidate:
+    needs: [android, iphone, verify, browser]
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: android
-      - name: Run release APK on disposable Android 35 emulator
+          path: dist
+          pattern: '{iphone,android,portable}'
+          merge-multiple: true
+      - name: Verify all platform packages and provenance
         run: |
-          set -eo pipefail
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          image='system-images;android-35;google_apis;x86_64'
-          sdkmanager 'emulator' 'platform-tools' "$image"
-          export ANDROID_USER_HOME="$HOME/.android"
-          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n mobile -k "$image" --device pixel_6 -p "$ANDROID_AVD_HOME/mobile.avd"
-          test -f "$ANDROID_AVD_HOME/mobile.avd/config.ini"
-          if [ ! -f "$ANDROID_AVD_HOME/mobile.ini" ]; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/mobile.avd" > "$ANDROID_AVD_HOME/mobile.ini"
-          fi
-          emulator -list-avds | grep -Fx mobile
-          adb start-server
-          emulator -avd mobile -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          emulator_pid=$!
-          trap 'adb emu kill || true' EXIT
-          for attempt in $(seq 1 100); do
-            kill -0 "$emulator_pid" || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
-            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then break; fi
-            sleep 3
-          done
-          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
-          for field in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$field" 0; done
-          python3 android/emulator_test.py PlayLog-Android-preview.apk
+          set -euo pipefail
+          python3 verify_candidate.py dist "$GITHUB_SHA" "$GITHUB_RUN_ID"
+          cd dist
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlayLog-validated-preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
   publish:
-    needs: [android, iphone]
-    if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Publish PlayLog mobile.1')
+    needs: [android, iphone, verify, browser]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/0.4.0-rc.2' && startsWith(github.event.head_commit.message, 'Publish PlayLog v0.4.0-rc.2 ')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -104,12 +82,27 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: '{iphone,android,portable}'
           merge-multiple: true
-      - env:
+      - name: Verify the five release files
+        run: |
+          set -euo pipefail
+          cd dist
+          unzip -tq PlayLog-Android-preview.apk
+          unzip -tq PlayLog-iOS-unsigned.ipa
+          sha256sum --check SHA256SUMS
+          sha256sum PlayLog-Android-preview.apk PlayLog-iOS-unsigned.ipa >> SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 5
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish tested candidate
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd dist
-          sha256sum PlayLog-Android-preview.apk PlayLog-iOS-unsigned.ipa > SHA256SUMS
-          gh release create v0.4.0-mobile.1 PlayLog-Android-preview.apk PlayLog-iOS-unsigned.ipa SHA256SUMS \
-            --target "$GITHUB_SHA" --title 'PlayLog 游迹 · Android 测试 APK / iOS 未签名 IPA' \
-            --notes-file ../MOBILE.md --prerelease --latest=false
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release create v0.4.0-rc.2 dist/PlayLog-Android-preview.apk dist/PlayLog-iOS-unsigned.ipa \
+            dist/PlayLog-0.4.0-rc.2-desktop.zip dist/PlayLog-0.4.0-rc.2-portable.zip \
+            dist/PlayLog-0.4.0-rc.2-web.pyz dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title 'PlayLog 游迹 · v0.4.0-rc.2 · 构建 7' \
+            --notes-file RELEASE_NOTES.md --prerelease --latest=false

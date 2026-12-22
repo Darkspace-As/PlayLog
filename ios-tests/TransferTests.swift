@@ -49,3 +49,73 @@ extension TransferTests {
         XCTAssertEqual(packet.accounts.first?.local().nickname,"游戏")
     }
 }
+
+extension TransferTests {
+    func testInterruptedReceptionIsRetainedAndMergeCanResume() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=ReceptionStore(url:root.appendingPathComponent("pending.json"))
+        let ledger=AccountLedger(scope:"local",directory:root)
+        let empty=try ledger.load()
+        var profile=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())
+        try profile.receive([Candidate(title:"Game",appId:"620",cover:"",minutes:20)])
+        let incoming=packet(profile.additions(existing:[]).map {var row=$0;row.rev=1;return row},accounts:[profile])
+        let initial=MobileTransfer(device:UUID(),accounts:[],rows:[],personal:incoming.personal)
+        try store.begin(PendingReception(packet:incoming,folderID:"test",paired:true))
+        let first=try TransferMerge(incoming,current:initial,book:empty,previous:nil)
+        XCTAssertEqual(first.changedAccounts,1)
+        XCTAssertEqual(first.events.count,1)
+        _=try ledger.commit(first.profiles,at:empty.revision)
+        // Simulate process exit after writing only the accounts. Reopen the
+        // persisted source and the account ledger in a new store instance.
+        var local=initial
+        let book=try ledger.read()
+        local.accounts=book.accounts.map(PortableAccount.init)
+        let receipt=try XCTUnwrap(ReceptionStore(url:store.url).read())
+        XCTAssertEqual(try receipt.packet.encode(),try incoming.encode())
+        XCTAssertThrowsError(try store.begin(PendingReception(packet:packet(),folderID:nil,paired:false)))
+        let replay=try TransferMerge(receipt.packet,current:local,book:book,previous:nil)
+        XCTAssertEqual(replay.changedAccounts,0)
+        XCTAssertEqual(replay.events.count,1)
+        var saved=replay.events[0];saved.rev=1
+        local.rows=[saved]
+        let repeated=try TransferMerge(receipt.packet,current:local,book:book,previous:nil)
+        XCTAssertTrue(repeated.events.isEmpty)
+        try store.complete()
+        XCTAssertNil(try store.read())
+    }
+
+    func testRecoveryPreservesAnIndependentEditAndAlternateLibraryID() throws {
+        var game=Session(id:"local-book",title:"Original",platform:"GOG",device:"导入",start:0,end:0,rev:1,account:"GOG1",kind:"library",appId:"620")
+        let incoming=packet([game])
+        game.title="Local edit";game.id="different-book"
+        var local=packet([game])
+        let book=AccountLedger.Book(version:1,revision:0,accounts:[])
+        let plan=try TransferMerge(incoming,current:local,book:book,previous:nil)
+        XCTAssertTrue(plan.events.isEmpty)
+        XCTAssertEqual(plan.conflicts.count,1)
+        game.account="GOG2"
+        local.rows=[game]
+        XCTAssertEqual(try TransferMerge(incoming,current:local,book:book,previous:nil).events.count,1)
+    }
+}
+
+extension TransferTests {
+    func testNativeAndroidRecordingPacket() throws {
+        let url=try XCTUnwrap(Bundle(for:TransferTests.self).url(forResource:"android-recorded-packet",withExtension:"json"))
+        let packet=try MobileTransfer.decode(Data(contentsOf:url))
+        let row=try XCTUnwrap(packet.rows.first{$0.device=="Android" && $0.appId=="620" && $0.countsAsPlay})
+        XCTAssertEqual(row.platform,"Steam")
+        XCTAssertEqual(row.account,"Steam1")
+        XCTAssertEqual(row.title,"Sample")
+        XCTAssertEqual(row.cover,"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/header.jpg")
+        let current=MobileTransfer(device:UUID(),accounts:[],rows:[],personal:PersonalBundle(profiles:[],shelves:[]))
+        let book=AccountLedger.Book(version:1,revision:0,accounts:[])
+        let merged=try TransferMerge(packet,current:current,book:book,previous:nil)
+        XCTAssertTrue(merged.events.contains{$0.id==row.id && $0.cover==row.cover && $0.account==row.account})
+        let local=merged.profiles.filter{$0.alias=="Steam2"}
+        XCTAssertEqual(Set(local.map(\.site)),Set([.steam,.gog]))
+        XCTAssertTrue(local.allSatisfy{$0.externalID==nil && $0.lastRead==nil && $0.library.isEmpty})
+
+    }
+}

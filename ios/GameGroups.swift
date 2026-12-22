@@ -111,38 +111,12 @@ struct GroupSnapshot: Codable, Equatable {
     @State private var confirmMerge = false
     @State private var undo: GameGroup?
     @State private var undoRevision = 0
-    @State private var selectionRevision = 0
-    private var identity: GameIdentity { GameIdentity(entries,links:model.snapshot.groups) }
-    private struct Choice: Identifiable {
-        let id: String
-        let rows: [Session]
-    }
-    private var choices: [Choice] {
-        identity.groups(entries).filter { $0.value.contains { identity.member($0) != nil } }
-            .map { Choice(id:$0.key,rows:$0.value) }
-            .sorted { identity.title($0.rows).localizedStandardCompare(identity.title($1.rows)) == .orderedAscending }
-    }
+    @State private var index: VersionIndex?
+    private var input: VersionIndex.Input { .init(entries:entries,snapshot:model.snapshot) }
+
     private func merge() async {
-        let id = identity
-        let all = Dictionary(uniqueKeysWithValues:choices.map { ($0.id,$0.rows) })
-        let chosen = selection.compactMap { key in all[key].map { (key,$0) } }
-        guard chosen.count >= 2,let first = chosen.first else { return }
-        var members = Set<GroupMember>()
-        var removed = Set<String>()
-        for (key,rows) in chosen {
-            if let old = model.snapshot.groups.first(where:{"group:"+$0.id == key}) {
-                members.formUnion(old.members)
-                removed.insert(old.id)
-            }
-            members.formUnion(rows.compactMap { id.member($0) })
-        }
-        guard members.count >= 2 else { return }
-        let group = GameGroup(id:UUID().uuidString,title:id.title(first.1),members:members.sorted {
-            ($0.platform,$0.appId) < ($1.platform,$1.appId)
-        })
-        let groups = model.snapshot.groups.filter { !removed.contains($0.id) } + [group]
-        _ = await model.replace(groups,revision:selectionRevision)
-        selection = []
+        guard let index, index.source == input, let groups = index.merging(selection) else { return }
+        if await model.replace(groups,revision:index.source.snapshot.revision) { selection = [] }
     }
     var body: some View {
         List {
@@ -163,30 +137,12 @@ struct GroupSnapshot: Codable, Equatable {
                 }
             }
             Section {
-                ForEach(choices.filter { item in
-                    query.isEmpty || identity.title(item.rows).localizedCaseInsensitiveContains(query) ||
-                    item.rows.contains { ($0.title+" "+$0.platform).localizedCaseInsensitiveContains(query) }
-                }) { item in
-                    Button {
-                        if selection.isEmpty { selectionRevision = model.snapshot.revision }
-                        if let index = selection.firstIndex(of:item.id) { selection.remove(at:index) }
-                        else { selection.append(item.id) }
-                    } label: {
-                        HStack {
-                            AsyncImage(url:item.rows.compactMap(\.cover).first(where:{$0.hasPrefix("https://")}).flatMap(URL.init(string:))) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: { Image(systemName:"gamecontroller").font(.headline) }
-                                .frame(width:62,height:36).background(.secondary.opacity(0.12)).clipShape(.rect(cornerRadius:6))
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(identity.title(item.rows)).font(.subheadline.bold()).foregroundStyle(.primary)
-                                Text(Set(item.rows.map(\.platform)).sorted().joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName:selection.contains(item.id) ? "checkmark.circle.fill":"circle")
-                                .foregroundStyle(selection.contains(item.id) ? Color.accentColor : Color.secondary)
-                        }
-                    }.buttonStyle(.plain)
-                }
+                if let index, index.source == input {
+                    ForEach(index.matching(query)) { item in
+                        choiceRow(item)
+                    }
+                    if index.choices.isEmpty { Text("暂无带平台商品 ID 的游戏").foregroundStyle(.secondary) }
+                } else { ProgressView("正在整理游戏版本") }
             } header: { Text("选择同一游戏的版本") } footer: {
                 Text("仅合并带平台商品 ID 的游戏。账号时长、原始记录与成就独立保留，可随时解除合并。")
             }
@@ -195,12 +151,20 @@ struct GroupSnapshot: Codable, Equatable {
         .safeAreaInset(edge:.bottom) {
             Button("合并所选版本（\(selection.count)）") { confirmMerge = true }
                 .buttonStyle(.borderedProminent).frame(maxWidth:.infinity).padding(12)
-                .disabled(selection.count < 2 || model.busy)
+                .disabled(selection.count < 2 || model.busy || index?.source != input)
                 .background(.regularMaterial)
         }
         .navigationTitle("版本管理").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         .disabled(model.busy)
-        .onChange(of:model.snapshot.revision) { _,_ in selection = [] }
+        .task(id:input) {
+            let source = input
+            guard index?.source != source else { return }
+            selection = []
+            confirmMerge = false
+            let result = await Task.detached(priority:.userInitiated) { VersionIndex(source) }.value
+            guard !Task.isCancelled, source == input else { return }
+            index = result
+        }
         .alert("合并所选版本？",isPresented:$confirmMerge) {
             Button("合并") { Task { await merge() } }
             Button("取消",role:.cancel) {}
@@ -211,5 +175,23 @@ struct GroupSnapshot: Codable, Equatable {
             } }
             Button("取消",role:.cancel) {}
         } message: { _ in Text("各版本将恢复独立显示。") }
+    }
+    private func choiceRow(_ item:VersionIndex.Choice) -> some View {
+        Button {
+            if let position = selection.firstIndex(of:item.id) { selection.remove(at:position) }
+            else { selection.append(item.id) }
+        } label: {
+            HStack {
+                GameCover(title:item.title,source:item.cover,steam:item.steam)
+                    .frame(width:62,height:36).clipShape(.rect(cornerRadius:6))
+                VStack(alignment:.leading,spacing:4) {
+                    Text(item.title).font(.subheadline.bold()).foregroundStyle(.primary)
+                    Text(item.platforms).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName:selection.contains(item.id) ? "checkmark.circle.fill":"circle")
+                    .foregroundStyle(selection.contains(item.id) ? Color.accentColor : Color.secondary)
+            }
+        }.buttonStyle(.plain)
     }
 }

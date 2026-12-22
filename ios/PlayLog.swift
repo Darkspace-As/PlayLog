@@ -436,22 +436,27 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
     }
 
-    private var todayTab: some View {
-        NavigationStack {
-            List {
-                if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)) }
+    @ViewBuilder private func todaySection(_ module:TodayModule)->some View {
+        switch module {
+        case .metrics:
+            overviewMetrics.listRowBackground(Color.clear).listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16))
+        case .week:
                 WeeklySummary(rows:visible,message:message)
-                    .listRowBackground(Rectangle().fill(layout.heroSurface(palette)))
-                if let toolScope {
-                    ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
-                }
-                if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
-                    RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
-                                        confirmed:Set(confirmedRows.map(\.id)))
-                }
-                if connected && !pendingRows.isEmpty {
-                    NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
-                }
+                    .padding(.horizontal,16).padding(.vertical,8)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .background(layout.heroSurface(palette),in:Rectangle())
+                    .listRowInsets(EdgeInsets(top:4,leading:16,bottom:8,trailing:16))
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        case .resume:
+            if let toolScope {
+                ResumeRail(rows:rows,record:{createEntry($0)},recordNew:{createEntry()}).id(toolScope)
+            }
+        case .tools:
+            if let toolScope {
+                ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
+            }
+        case .reports:
                 NavigationLink {
                     PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
                 } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
@@ -459,24 +464,48 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     NavigationLink {
                         PlayRecaps(rows:rows.filter { $0.deleted != true },record:{createEntry($0)}).id(toolScope)
                     } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
-                    if let last = visible.first(where: { $0.countsAsPlay }) {
-                        Button("继续上一次 · "+last.title) {
-                            var seed = last
-                            let aliases = Set(rows.filter { $0.deleted != true && PersonalIdentity($0) == PersonalIdentity(last) }.compactMap(\.account))
-                            if aliases.count > 1 { seed.account = nil }
-                            createEntry(seed)
-                        }
-                    }
                 }
                 NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
+        case .recent:
+            Section("最近游玩") {
                 if visible.isEmpty {
-                    ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
+                    Text("还没有游玩记录。点右上角加号开始记录。").foregroundStyle(.secondary)
+                } else {history(Array(visible.prefix(8)))}
+            }
+        }
+    }
+
+    private var todayTab: some View {
+        NavigationStack {
+            List {
+                if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
+                    RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
+                                        confirmed:Set(confirmedRows.map(\.id)))
                 }
-                Section("最近游玩") { history(Array(visible.prefix(8))) }
-            }.modifier(PlayLogListChrome()).navigationTitle("今天")
+                if connected && !pendingRows.isEmpty {
+                    NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
+                }
+                if let toolScope {
+                    TodaySections(scope:toolScope) { module in todaySection(module) }.id(toolScope)
+                } else {
+                    todaySection(.week)
+                    todaySection(.reports)
+                    todaySection(.recent)
+                }
+            }.modifier(PlayLogListChrome(squareRows:true)).navigationTitle("今天")
             .toolbar {
-                Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
+                ToolbarItem(placement:.topBarLeading) {
+                    if let toolScope {
+                        NavigationLink {TodaySettings(scope:toolScope).id(toolScope)} label: {
+                            Label("首页组件",systemImage:"slider.horizontal.3")
+                        }.accessibilityIdentifier("today.edit")
+                    }
+                }
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
+                    .accessibilityIdentifier("today.record")
                     .disabled(busy && !connected)
+                }
             }.refreshable { await refresh(); await refreshPresence() }
         }
     }
@@ -506,31 +535,70 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
     }
 
-    @State private var localPlayers:[BrowserProfile]=[]
-    @State private var playerDestination:UUID?
+    @State private var players: [BrowserProfile] = []
+    @State private var playerScope: String?
+    @State private var playerReadError = false
+    @State private var playerReload = 0
+    @State private var playerDestination: UUID?
+
+    private func accountPage(_ id: UUID? = nil) -> some View {
+        Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
+            if connected { await refresh() } else { loadLocal() }
+        },initialPlayer:id)
+    }
+
+    private func loadPlayers(_ target:String?) async {
+        guard let target else { players=[]; playerScope=nil; return }
+        let ledger = AccountLedger(scope:target)
+        do {
+            // Reading and validating large libraries should not block the tab.
+            // Only the original main-actor loader may migrate an older ledger.
+            let snapshot = try await Task.detached(priority:.userInitiated) { () throws -> AccountLedger.Book? in
+                do { return try ledger.read() }
+                catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError {
+                    return nil
+                }
+            }.value
+            guard !Task.isCancelled, target == toolScope else { return }
+            let book = try snapshot ?? ledger.load()
+            players = book.accounts
+            playerReadError = false
+        } catch {
+            guard !Task.isCancelled, target == toolScope else { return }
+            playerReadError = true
+            if playerScope != target { players = [] }
+        }
+        playerScope = target
+    }
+
+    @ViewBuilder private var playerHeader: some View {
+        if let target = toolScope {
+            Section {
+                if playerScope != target {
+                    ProgressView("正在读取账号")
+                } else if playerReadError {
+                    VStack(alignment:.leading,spacing:8) {
+                        Label("账号暂时无法读取，原有数据已保留。",systemImage:"exclamationmark.icloud")
+                        Button("重新读取") { playerReload += 1 }
+                    }.font(.subheadline)
+                } else if !players.isEmpty {
+                    AccountDeck(profiles:players) { playerDestination=$0.id }
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                } else if !connected {
+                    NavigationLink { accountPage() } label: {
+                        NewPlayerHero(link:true)
+                    }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
+            }
+        }
+    }
+
     private var profileTab: some View {
         NavigationStack {
             Form {
-                if !connected && !localPlayers.isEmpty {
-                    Section {
-                        AccountDeck(profiles:localPlayers){playerDestination=$0.id}
-                            .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                    }
-                } else if !connected {
-                    Section {
-                        NavigationLink {
-                            Accounts(base:nil,key:key,reload:{loadLocal()})
-                        } label:{
-                            NewPlayerHero(link:true)
-                        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                    }
-                }
+                playerHeader
                 Section {
-                    NavigationLink {
-                        Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
-                            if connected { await refresh() } else { loadLocal() }
-                        })
-                    } label: { Label("游戏账号",systemImage:"person.2.fill") }
+                    NavigationLink { accountPage() } label: { Label("游戏账号",systemImage:"person.2.fill") }.accessibilityIdentifier("profile.accounts")
                     NavigationLink { PersonalAchievementCenter(rows:rows.filter { $0.deleted != true }) } label: { Label("成就与里程碑",systemImage:"trophy") }
                     NavigationLink {
                         PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
@@ -538,12 +606,17 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
                 Section {
                     NavigationLink { syncSettings } label: { Label("同步与备份",systemImage:"arrow.triangle.2.circlepath.icloud") }
+                        .accessibilityIdentifier("profile.sync")
                     if let toolScope {
                         NavigationLink {
                             ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:false).id(toolScope)
-                        } label: { Label("小程序",systemImage:"square.grid.2x2") }
+                        } label: {
+                            LabeledContent { Text("我的七天").font(.subheadline) }
+                                label: { Label("小程序",systemImage:"square.grid.2x2") }
+                        }.accessibilityIdentifier("profile.tools")
                     } else { Text("小程序已暂停，请先确认档案连接。") }
                     NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
+                        .accessibilityIdentifier("profile.appearance")
                 }
                 Section {
                     NavigationLink {
@@ -563,15 +636,48 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
 
             }.navigationTitle("我的")
-             .onAppear {localPlayers = connected ? [] : ((try? AccountLedger(scope:"local").load().accounts) ?? [])}
+             .task(id:[toolScope ?? "",String(playerReload)]) { await loadPlayers(toolScope) }
              .navigationDestination(isPresented:Binding(get:{playerDestination != nil},set:{if !$0 {playerDestination=nil}})) {
-                Accounts(base:nil,key:key,reload:{loadLocal()},initialPlayer:playerDestination)
+                accountPage(playerDestination)
              }
         }
     }
 
 
     private var syncSettings: some View {
+        Form {
+            Section {
+                NavigationLink { serverSettings } label: {
+                    LabeledContent { Text(archiveChanged ? "同步暂停" : (connected ? "已连接" : "本机")) }
+                        label: { Label("个人服务器与档案",systemImage:"server.rack") }
+                }.accessibilityIdentifier("sync.server")
+                if archiveChanged { Text(message).font(.caption).foregroundStyle(.orange) }
+                if connected && !pendingRows.isEmpty {
+                    NavigationLink { queueView } label: { Label("待同步记录",systemImage:"arrow.triangle.2.circlepath") }
+                }
+                if connected,!archiveChanged,let base = URL(string:host) {
+                    NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
+                }
+            } header: { Text("连接") }
+            Section {
+                if !connected {
+                    NavigationLink { MobileSyncPanel(sync:folderSync) } label: {
+                        Label("跨设备同步 · iCloud 与网盘",systemImage:"icloud")
+                    }
+                } else if !archiveChanged,let url=URL(string:host) {
+                    NavigationLink {ServerTransfers(base:url,key:key)} label:{Label("服务器快照",systemImage:"externaldrive.badge.icloud")}
+                }
+                NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
+                NavigationLink { JournalBackupView(reload:{ loadLocal() }) } label: {
+                    Label("本机游戏库与场次",systemImage:"internaldrive")
+                }.disabled(connected || busy)
+            } header: { Text("文件备份与恢复") } footer: {
+                Text("导出时在“文件”中选择我的 iPhone、iCloud 云盘或已接入的网盘。文件备份需手动更新。本机游戏库恢复前请切回本机。")
+            }
+        }.navigationTitle("同步与备份").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var serverSettings: some View {
         Form {
             Section("档案位置") {
                 LabeledContent("当前档案",value:archiveChanged ? "同步暂停" : (connected ? "个人服务器" : "本机"))
@@ -593,21 +699,6 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
             }
             Section {
-                if !connected {
-                    NavigationLink { MobileSyncPanel(sync:folderSync) } label: {
-                        Label("跨设备同步 · iCloud 与网盘",systemImage:"icloud")
-                    }
-                } else if !archiveChanged,let url=URL(string:host) {
-                    NavigationLink {ServerTransfers(base:url,key:key)} label:{Label("服务器快照",systemImage:"externaldrive.badge.icloud")}
-                }
-                NavigationLink { PersonalBackupView() } label: { Label("个人档案备份",systemImage:"archivebox") }
-                NavigationLink { JournalBackupView(reload:{ loadLocal() }) } label: {
-                    Label("本机游戏库与场次",systemImage:"internaldrive")
-                }.disabled(connected || busy)
-            } header: { Text("文件备份与恢复") } footer: {
-                Text("导出时在“文件”中选择我的 iPhone、iCloud 云盘或已接入的网盘。文件备份需手动更新。本机游戏库恢复前请切回本机。")
-            }
-            Section {
                 TextField("https://",text:$host).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("同步密钥",text:$key)
                 Toggle("记住连接并缓存档案",isOn:$remember)
@@ -621,9 +712,6 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             } else if archiveChanged {
                 Button("连接新档案") { showArchiveSwitch = true }.disabled(busy || mergingLocal)
             }
-            if connected && !pendingRows.isEmpty {
-                NavigationLink { queueView } label: { Label("待同步记录",systemImage:"arrow.triangle.2.circlepath") }
-            }
             if connected && otherPending > 0 {
                 Section("保留的旧记录") {
                     Text("\(otherPending) 条属于旧档案或旧版队列，未上传。").font(.caption)
@@ -632,9 +720,6 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     }
                 }
             }
-            if connected,!archiveChanged,let base = URL(string:host) {
-                NavigationLink { Devices(base:base,key:key) } label: { Label("设备授权",systemImage:"iphone.and.arrow.forward") }
-            }
             Button(connected ? "刷新" : "连接") { Task { await refresh() } }
                 .disabled(busy || mergingLocal || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
             if connected {
@@ -642,7 +727,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     Archive.clear(); connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;historyProof=nil;historyChanged=false;localMergeNote="";loadLocal()
                 }.disabled(busy || mergingLocal)
             }
-        }.navigationTitle("同步与备份").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.navigationTitle("个人服务器与档案").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 
     @AppStorage("playlogTabOrder") private var tabOrder = ""
@@ -660,7 +745,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     var body: some View {
         TabView(selection:$activeTab) {
             ForEach(NavigationGlyph.ordered(tabOrder),id:\.self) { tab in
-                page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { tab.label }.tag(tab)
+                page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { Label(tab.title,systemImage:tab.symbol) }.tag(tab)
             }
         }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
@@ -693,7 +778,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             Button("取消",role:.cancel) {}
         } message: { Text("旧版本没有档案身份。只有确认这些记录原本就属于当前服务器档案时才恢复。") }
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
-            EntryEditor(entry:item,submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
+            EntryEditor(entry:item,library:rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) },submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
         }
         .onChange(of:folderSync.changed) {_,_ in if !connected {loadLocal()} }
         .task(id:mobilePhase) {

@@ -1,0 +1,135 @@
+import XCTest
+
+#if targetEnvironment(simulator)
+/// Runs only in the iPhone simulator. No web login or signed device is required.
+final class NavigationUITests: XCTestCase {
+    @MainActor private func launch() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        return app
+    }
+
+    @MainActor private func tap(_ app:XCUIApplication,_ id:String) {
+        let target = app.descendants(matching:.any).matching(identifier:id).firstMatch
+        if !target.waitForExistence(timeout:5) { app.swipeUp() }
+        XCTAssertTrue(target.waitForExistence(timeout:8),"Missing \(id)")
+        if !target.isHittable { app.swipeUp() }
+        target.tap()
+    }
+
+    @MainActor private func expectPage(_ app:XCUIApplication,_ title:String) {
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:10),"Missing \(title)")
+        let hidden = NSPredicate(format:"exists == false OR hittable == false")
+        let check = XCTNSPredicateExpectation(predicate:hidden,object:app.tabBars.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for:[check],timeout:5),.completed,"Unexpected bottom bar on \(title)")
+    }
+
+    @MainActor private func back(_ app: XCUIApplication) {
+        let button = app.navigationBars.buttons.element(boundBy:0)
+        XCTAssertTrue(button.waitForExistence(timeout:5))
+        button.tap()
+    }
+
+    @MainActor func testLibraryToolbarAndReturn() {
+        let app = launch()
+        let library = app.tabBars.buttons["游戏库"]
+        XCTAssertTrue(library.waitForExistence(timeout:15))
+        library.tap()
+        for (id,title) in [("library.versions","版本管理"),("library.shelves","收藏夹"),("library.versions","版本管理")] {
+            tap(app,id)
+            expectPage(app,title)
+            back(app)
+            XCTAssertTrue(library.waitForExistence(timeout:5))
+        }
+    }
+
+    @MainActor func testTodaySettingsAndRecordingAcrossLaunch() {
+        let app=launch()
+        tap(app,"today.edit")
+        expectPage(app,"首页组件")
+        XCTAssertTrue(app.switches["today.resume"].waitForExistence(timeout:6))
+        back(app)
+        tap(app,"today.record")
+        let title=app.textFields["record.title"]
+        if title.waitForExistence(timeout:4) {
+            title.tap()
+            title.typeText("PlayLog Sample")
+            tap(app,"record.save")
+            XCTAssertTrue(app.tabBars.buttons["今天"].waitForExistence(timeout:10))
+        }
+        app.terminate()
+        app.launch()
+        tap(app,"today.record")
+        tap(app,"record.library")
+        XCTAssertTrue(app.navigationBars["选择游戏"].waitForExistence(timeout:8))
+        tap(app,"record.choice")
+        XCTAssertTrue(app.navigationBars["记录游玩"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["record.save"].isEnabled)
+    }
+
+    @MainActor func testWeeklyInstallAndPermissionControls() {
+        let app=launch()
+        let profile=app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        tap(app,"profile.tools")
+        tap(app,"tool.demo.week")
+        expectPage(app,"我的七天")
+        if app.buttons["tool.install"].waitForExistence(timeout:4) {tap(app,"tool.install")}
+        if !app.buttons["tool.allow"].exists && !app.buttons["tool.revoke"].exists {tap(app,"tool.enable")}
+        if app.buttons["tool.allow"].waitForExistence(timeout:4) {tap(app,"tool.allow")}
+        tap(app,"tool.pin")
+        tap(app,"tool.revoke")
+        XCTAssertTrue(app.buttons["tool.allow"].waitForExistence(timeout:5))
+    }
+
+    @MainActor func testWeeklyToolAndSettingsHaveNativeBackPaths() {
+        let app = launch()
+        let profile = app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        for (link,title,child,detail) in [
+            ("profile.tools","小程序","tool.demo.week","我的七天"),
+            ("profile.appearance","外观与主题","appearance.layouts","界面风格"),
+            ("profile.sync","同步与备份","sync.server","个人服务器与档案")
+        ] {
+            tap(app,link)
+            expectPage(app,title)
+            tap(app,child)
+            expectPage(app,detail)
+            back(app)
+            expectPage(app,title)
+            back(app)
+            XCTAssertTrue(profile.waitForExistence(timeout:5))
+        }
+    }
+    // A synthetic Switch entry exercises both stores without contacting a provider.
+    @MainActor func testWrittenSwitchAccountSurvivesRestart() {
+        let app=launch()
+        let profile=app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        tap(app,"profile.accounts")
+        tap(app,"account.add.Switch")
+        tap(app,"account.manual")
+        let field=app.textFields["console.title"]
+        XCTAssertTrue(field.waitForExistence(timeout:10))
+        field.tap()
+        field.typeText("PlayLog Switch Sample")
+        tap(app,"console.save")
+        tap(app,"account.review")
+        let save=app.alerts.buttons["保存已选变更"]
+        XCTAssertTrue(save.waitForExistence(timeout:8))
+        save.tap()
+        XCTAssertTrue(app.staticTexts["account.synced"].waitForExistence(timeout:10))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        tap(app,"player.Switch")
+        XCTAssertTrue(app.staticTexts["account.synced"].waitForExistence(timeout:12))
+        XCTAssertTrue(app.navigationBars["Switch1"].exists)
+    }
+}
+#endif

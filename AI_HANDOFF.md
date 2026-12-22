@@ -1,5 +1,26 @@
 # PlayLog · AI 接手说明
 
+> **本轮交付入口**：[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 获用户授权合并主分支；[统一构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 验证全部平台候选。合并后以 main、BUILD_INFO.txt 和最新 CI 证据为准；不假定旧 Review 分支或历史 Release 为最新。真实授权、原签名及实际设备仍需要用户验收。
+
+## 2026-12-22 · 当前接手点
+
+最终自动化验收：iOS 42 单元 + 5 界面、Chromium 六平台离线 DOM 和 Web、Android 14 个恢复逻辑用例 + APK 模拟器均通过。证据及提交见 [最新计划](NEXT_WORK_PLAN.md)。真实账号、iCloud/网盘双机和固定签名升级仍未验证。
+
+继续本轮时优先检查 `BrowserProfile.acknowledge`（消费已确认字段）、`ReceptionStore`（iOS 接收恢复）和 Android 的 `FolderStore` / `FolderRecovery` / `MobileControls.chooseGame`。不要清空恢复记录或把未完成的合并自动发送。Android 通过 [独立 CI](https://github.com/Darkspace-As/PlayLog/actions/workflows/android-review.yml) 复用临时构建和模拟器流程，不需要发布权限。
+
+先看 [三个 P0 的执行结果](NEXT_WORK_PLAN.md)、[开发日志的最新条目](DEVELOPMENT_LOG.md) 和 [iPhone 实机表](IOS_ACCEPTANCE.md)。本轮从发布分支 `c9d94b5` 继续，代码在 `fix/ios-build7-feedback`，下载页的 Build 7 仍为此前版本。下一位开发者请先核对远端分支，避免从较早的 main 覆盖本轮工作。
+
+- 账号预览和本机游戏库分开保存。查看 `BrowserProfile.importPlan`、`AccountPanel`、`AccountReading` 和 `SavedProgress`。恢复的旧快照不能据此回写时长，封面可以单独确认。变更平台、账号或商品 ID 时禁止按同名游戏串联。
+- 组件入口在「今天」左上角。布局按本机或已验证档案保存。游戏库查询与版本索引不依赖当前导航状态。保留原六种布局、八套配色、权限开关和历史数据。
+- 常规回归运行 `python3 verify_source.py --integration --recorder --performance` 及 `node android/transfer.test.js`。安装好 Chromium 和 Playwright 后用 `python3 verify_source.py --browser` 复查 Web 与六平台离线页面样本。iPhone 模拟器的单元、界面测试和图片预览见 GitHub Actions。
+- [#2](https://github.com/Darkspace-As/PlayLog/issues/2) 保留待验。先检查真实登录、授权变化、Epic 数量、缺图与重启，记录脱敏结果后再评估后续发布。下方构建授权及测试数字只属于历史版本。
+
+## 2026-12-22 · 0.4 构建 7
+
+从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](DEVELOPMENT_LOG.md)、[预发布说明](RELEASE_NOTES.md) 和 [实机验收](IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。
+
+本轮收紧账号部分读取、时长识别、合并确认和文件版本检查。按顺序继续真实多账号登录、双机与网盘延迟、撤销授权、原签名升级。模拟器验证与真实设备分开记录。未完成这些验收前维持 0.4 候选，不进入 1.0。
+
 > **2026-12-22 · 移动构建 5**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504373402) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504964502) · [安装](MOBILE.md) · [同步与备份](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iOS 未签名，Android 临时签名。升级前请先导出并核对备份。
 
 ### 构建 5 交接

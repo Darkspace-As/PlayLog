@@ -16,8 +16,8 @@ def shell(*args):
     return adb('shell', *map(str, args))
 
 
-def find(label, tap=True):
-    end = time.monotonic() + 55
+def find(label, tap=True, *, exact=False, editable=False, timeout=55):
+    end = time.monotonic() + timeout
     last = []
     while time.monotonic() < end:
         time.sleep(1)
@@ -33,7 +33,10 @@ def find(label, tap=True):
             continue
         last = [node.get('text', '') for node in root.iter('node')]
         for node in root.iter('node'):
-            if label not in node.get('text', '') and label not in node.get('hint', ''):
+            if editable and node.get('class') != 'android.widget.EditText':
+                continue
+            values = [node.get('text', ''), node.get('hint', '')]
+            if not any(label == value if exact else label in value for value in values):
                 continue
             if tap:
                 a, b, c, d = map(int, re.findall(r'\d+', node.get('bounds')))
@@ -42,6 +45,26 @@ def find(label, tap=True):
     print(shell('logcat', '-d', '-b', 'crash', '-t', '80'))
     raise RuntimeError((label, last[:32]))
 
+
+def enter_text(label, value):
+    find(label, editable=True)
+    time.sleep(2)
+    # On a cold/loaded emulator bulk adb input can lose or repeat key events.
+    # Verify the actual editable text *before* saving; retry only the typing,
+    # never accept a different saved title as a successful record.
+    for attempt in range(3):
+        shell('input', 'keyevent', 'KEYCODE_MOVE_END', *(['KEYCODE_DEL'] * (len(value) * 2 + 4)))
+        time.sleep(.5)
+        for char in value:
+            shell('input', 'text', char)
+            time.sleep(.2)
+        try:
+            find(value, False, exact=True, editable=True, timeout=12)
+            return
+        except RuntimeError:
+            if attempt==2:
+                raise
+            time.sleep(1)
 
 def launch():
     # Let the launcher finish its transition after a forced stop. Starting
@@ -70,10 +93,7 @@ shell('wm', 'dismiss-keyguard')
 shell('settings','put','secure','show_ime_with_hard_keyboard',0)
 launch()
 find('快速记录')
-find('游戏名称')
-time.sleep(1)
-shell('input', 'text', 'OrbitTest')
-time.sleep(1)
+enter_text('游戏名称','OrbitTest')
 if 'mInputShown=true' in shell('dumpsys', 'input_method'):
     shell('input', 'keyevent', 'KEYCODE_BACK')
 find('保存')
@@ -93,7 +113,30 @@ find('最近游玩')
 find('OrbitTest', False)
 find('30 分钟', False)
 find('关闭')
+find('快速记录')
+find('从游戏库选择')
+find('OrbitTest')
+find('保存')
+find('与已有场次重叠', False)
+find('保存')
+time.sleep(2)
+find('最近游玩')
+find('共 2 局', False)
+find('关闭')
+find('设备同步')
+find('添加本机账号')
+enter_text('账号别名','LocalTest')
+if 'mInputShown=true' in shell('dumpsys','input_method'):
+    shell('input','keyevent','KEYCODE_BACK')
+find('保存账号')
+time.sleep(2)
+find('快速记录')
+find('从本机账号选择')
+find('LocalTest', False)
+shell('input','keyevent','KEYCODE_BACK')
+find('取消')
 find('设备同步')
 find('本机账号与手动导入导出')
 find('导出跨设备文件', False)
-print('APK_SMOKE_OK: native session survived restart and transfer panel opened')
+find('LocalTest', False)
+print('APK_SMOKE_OK: native session survived restart, library selection saved, local account created and transfer panel opened')

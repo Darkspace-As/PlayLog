@@ -1,5 +1,11 @@
 # PlayLog 0.4 — 验收及升级指南
 
+## 2026-12-22 · 0.4 构建 7
+
+从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](DEVELOPMENT_LOG.md)、[预发布说明](RELEASE_NOTES.md) 和 [实机验收](IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。
+
+本轮收紧账号部分读取、时长识别、合并确认和文件版本检查。按顺序继续真实多账号登录、双机与网盘延迟、撤销授权、原签名升级。模拟器验证与真实设备分开记录。未完成这些验收前维持 0.4 候选，不进入 1.0。
+
 > **2026-12-22 · v0.4.0-rc.1**　用户已授权合并 PR #1、构建和预发布。Web 单文件、桌面 Python 包与自托管整合包使用 python build_release.py 构建。以 [版本说明](RELEASE_NOTES.md) 和 [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) 为准。下文的早期冻结状态保留作历史记录，iOS 无签名发行包。
 
 ## 状态

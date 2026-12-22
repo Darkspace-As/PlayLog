@@ -3,8 +3,10 @@ import SwiftUI
 struct EntryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var entry: Session
+    let library: [Session]
     let submit: (Session) async throws -> Void
     var canDelete = false
+    @State private var manual = false
     @State private var saving = false
     @State private var deleting = false
     @State private var failure = ""
@@ -18,6 +20,22 @@ struct EntryEditor: View {
     private func text(_ field: WritableKeyPath<Session, String?>) -> Binding<String> {
         Binding(get: { entry[keyPath:field] ?? "" }, set: { entry[keyPath:field] = $0 })
     }
+    @ViewBuilder private var manualFields: some View {
+        TextField("游戏名称", text:Binding(get:{entry.title},set:{ value in
+            entry.editGame(title:value,platform:entry.platform)
+        })).accessibilityIdentifier("record.title")
+        HStack {
+            TextField("平台", text:Binding(get:{entry.platform},set:{ value in
+                entry.editGame(title:entry.title,platform:value)
+            }))
+            Menu("选择") {
+                ForEach(platforms,id:\.self) { name in
+                    Button(name) { entry.editGame(title:entry.title,platform:name) }
+                }
+            }
+        }
+    }
+
     var invalid: Bool {
         [entry.title,entry.device,entry.platform].contains { $0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
         || entry.end < entry.start || entry.end > Int(Date.now.timeIntervalSince1970)
@@ -40,14 +58,23 @@ struct EntryEditor: View {
         NavigationStack {
             Form {
                 Section("游戏") {
-                    TextField("游戏名称",text:$entry.title)
-                    HStack {
-                        TextField("平台",text:$entry.platform)
-                        Menu("选择") {
-                            ForEach(platforms,id:\.self) { name in
-                                Button(name) { entry.platform = name }
+                    if !library.isEmpty {
+                        NavigationLink {
+                            RecordingPicker(rows:library) { choice in
+                                choice.apply(to:&entry)
+                                manual = false
                             }
-                        }
+                        } label: {
+                            if entry.title.isEmpty {
+                                Label("从游戏库选择或搜索",systemImage:"magnifyingglass")
+                                    .foregroundStyle(Color.accentColor)
+                            } else {
+                                RecordingLabel(row:entry)
+                            }
+                        }.accessibilityIdentifier("record.library")
+                        DisclosureGroup("手动输入",isExpanded:$manual) { manualFields }
+                    } else {
+                        manualFields
                     }
                     Picker("进度",selection:text(\.status)) {
                         Text("未设置").tag("")
@@ -82,16 +109,70 @@ struct EntryEditor: View {
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
-                    Button("保存") { save() }.disabled(invalid || conflict)
+                    Button("保存") { save() }.disabled(invalid || conflict).accessibilityIdentifier("record.save")
                 }
             }
             .disabled(saving)
-            .onChange(of:entry.title) { _,_ in entry.appId = nil }
-            .onChange(of:entry.platform) { _,_ in entry.appId = nil }
             .confirmationDialog("确认删除这条游玩记录？",isPresented:$deleting,titleVisibility:.visible) {
                 Button("删除",role:.destructive) { save(delete:true) }
             }
         }.interactiveDismissDisabled(saving)
+    }
+}
+
+private struct RecordingLabel: View {
+    let row: Session
+    var body: some View {
+        HStack(spacing:12) {
+            GameCover(title:row.title,source:row.cover ?? "",steam:row.platform == "Steam" ? Int(row.appId ?? "") : nil)
+                .frame(width:68,height:42).clipShape(.rect(cornerRadius:6))
+            VStack(alignment:.leading,spacing:4) {
+                Text(row.title).font(.headline).lineLimit(2)
+                let details = [row.platform,row.account ?? "",row.appId ?? ""].filter { !$0.isEmpty }
+                Text(details.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+}
+
+private struct RecordingPicker: View {
+    @Environment(\.dismiss) private var dismiss
+    let rows: [Session]
+    let select: (RecordingChoice) -> Void
+    @State private var catalog: [RecordingChoice]?
+    @State private var search = ""
+
+    var body: some View {
+        List {
+            if let catalog {
+                let query = search.trimmingCharacters(in:.whitespacesAndNewlines)
+                let alias = StoreSearch.term(query)
+                let matches = catalog.filter {
+                    query.isEmpty || $0.keywords.localizedCaseInsensitiveContains(query) ||
+                    (alias != query && $0.game.title.localizedCaseInsensitiveContains(alias))
+                }
+                if matches.isEmpty {
+                    ContentUnavailableView("没有匹配的游戏",systemImage:"magnifyingglass",
+                        description:Text("换个关键词，或返回记录页手动输入。"))
+                }
+                ForEach(matches) { choice in
+                    Button {
+                        select(choice)
+                        dismiss()
+                    } label: {
+                        RecordingLabel(row:choice.game).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("record.choice")
+                }
+            } else { ProgressView("正在整理游戏库") }
+        }
+        .searchable(text:$search,prompt:"游戏名、平台、账号或商品 ID")
+        .navigationTitle("选择游戏").navigationBarTitleDisplayMode(.inline)
+        .task(id:rows) {
+            let snapshot = rows
+            let choices = await Task.detached(priority:.userInitiated) { RecordingChoice.catalog(snapshot) }.value
+            guard !Task.isCancelled else { return }
+            catalog = choices
+        }
     }
 }
 

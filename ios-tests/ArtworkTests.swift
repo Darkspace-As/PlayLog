@@ -3,6 +3,18 @@ import SwiftUI
 @testable import PlayLog
 
 final class ArtworkTests:XCTestCase {
+    func testOfflineArtworkOnlyReusesPermittedPublicImages() throws {
+        let cache=URLCache(memoryCapacity:1024*1024,diskCapacity:0,diskPath:nil)
+        let url=try XCTUnwrap(URL(string:"https://images.gog-statics.com/first.jpg"))
+        let request=URLRequest(url:url)
+        for policy in ["public, max-age=100", "private","no-store","public, must-revalidate","no-cache"] {
+            let response=try XCTUnwrap(HTTPURLResponse(url:url,statusCode:200,httpVersion:"HTTP/1.1",
+                headerFields:["Content-Type":"image/jpeg","Cache-Control":policy]))
+            cache.storeCachedResponse(CachedURLResponse(response:response,data:Data([1,2,3])),for:request)
+            XCTAssertEqual(PublicArtworkSession.offlineCopy(request,cache:cache) != nil,policy.hasPrefix("public, max-age"))
+        }
+        XCTAssertNil(PublicArtworkSession.offlineCopy(URLRequest(url:url.appending(queryItems:[URLQueryItem(name:"id",value:"1")])),cache:cache))
+    }
     func testBundledTools() throws {
         for name in ["week","backlog","dashboard"] {
             let url=try XCTUnwrap(Bundle.main.url(forResource:name,withExtension:"json"))
@@ -89,10 +101,25 @@ final class ArtworkTests:XCTestCase {
         let discovery=ImageRenderer(content:market)
         discovery.scale=2
         try XCTUnwrap(discovery.uiImage?.pngData()).write(to:folder.appendingPathComponent("discover.png"))
+        let rows=player.additions(existing:[])
+        let rail=VStack(alignment:.leading,spacing:14) {
+            Text("接着玩").font(.title2.bold())
+            ResumeTile(game:rows[0])
+            HStack(spacing:9) {
+                ResumeTile(game:rows[1])
+                ResumeTile(game:rows[2])
+            }
+            ImportSummary(plan:player.importPlan(existing:Array(rows.prefix(3))),selected:6,site:.steam,review:{})
+        }.padding().frame(width:390).background(Color.black).environment(\.colorScheme,.dark)
+        let dark=ImageRenderer(content:rail)
+        dark.scale=2
+        try XCTUnwrap(dark.uiImage?.pngData()).write(to:folder.appendingPathComponent("resume.png"))
         for grid in [true,false] {
             let surface=VStack(alignment:.leading,spacing:16) {
                 Text("游戏账号").font(.title2.bold())
                 PlayerBanner(player)
+                ImportSummary(plan:player.importPlan(existing:Array(player.additions(existing:[]).prefix(4))),
+                              selected:player.checked.count,site:.steam,review:{})
                 Text("我的游戏   /   6").font(.headline)
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:grid ? 3:1),spacing:12) {
                     ForEach(library) { game in

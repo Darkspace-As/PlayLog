@@ -16,6 +16,7 @@ def check(args,env=None,timeout=120):
 
 def browser():
     # Serve only static fixture assets, not a production server or private API.
+    check(['node','account-browser.smoke.js'],timeout=60)
     import web_shell
     # Advance only in this throwaway fixture, once, to a synthetic following
     # generation. The production registry is never mutated.
@@ -67,6 +68,7 @@ def main():
     for script in scripts:check(['node',script.name])
     check(['node','stats.test.js'],env={**os.environ,'TZ':'America/New_York'})
     for script in sorted((ROOT/'web').glob('*.js')):check(['node','--check',str(script.relative_to(ROOT))])
+    check(['node','--check','account-browser.smoke.js'])
     check(['node','--check','web-theme-browser.smoke.js'])
     check(['node','--check','web-r5-integration.js'])
     check(['node','--check','web-stats-benchmark.js'])

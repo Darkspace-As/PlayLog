@@ -36,6 +36,7 @@ async function mobileLibrary(){
  const gog={protocol:'https:',hostname:'www.gog.com',pathname:'/en/account/'}
  const cards={querySelectorAll:()=>[{getAttribute:()=>"123",querySelector:()=>({textContent:" GOG item "})}]}
  assert.deepEqual(JSON.parse(await parse("GOG",gog,async()=>({ok:false}),cards)),[{title:"GOG item",appId:"123",cover:""}])
+ await assert.rejects(parse("GOG",gog,async()=>({ok:false,status:401}),cards),/sign-in-required/)
  assert.equal(await parse('GOG',gog,async()=>({ok:true,json:()=>({totalPages:0,products:[]})})), '[]')
 }
 mobileLibrary().catch(error=>{console.error(error);process.exitCode=1})
@@ -77,4 +78,25 @@ consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
  const gog=JSON.parse(await read('GOG',{...epic,hostname:'www.gog.com',href:'https://www.gog.com/account'},async()=>({ok:true,json:()=>({totalPages:1,products:[{id:1,title:'Known',image:'//images.gog-statics.com/hash'}]})})))
  assert.equal(gog[0].cover,'https://images.gog-statics.com/hash.jpg')
  console.log('Epic and GOG art selection and source filtering passed')
+})().catch(e=>{console.error(e);process.exitCode=1})
+
+;(async()=>{
+ const parse=new AsyncFunction('platform','location','fetch','document',require('fs').readFileSync('ios/AccountRead.js','utf8'))
+ const epic={protocol:'https:',hostname:'www.epicgames.com',pathname:'/account',href:'https://www.epicgames.com/account'}
+ await assert.rejects(read('Epic',epic,async()=>({ok:false,status:401})),/sign-in-required/)
+ await assert.rejects(read('Epic',epic,async()=>({ok:false,status:503})),/unavailable/)
+ const [game]=JSON.parse(await read('Epic',epic,async()=>({ok:true,json:()=>({orders:[{items:[{
+  description:'Game',catalogItemId:'original',keyImages:[{type:'DieselGameBoxTall',url:'https://example.org/unknown.jpg'},
+  {type:'Thumbnail',url:'https://cdn1.epicgames.com/small.jpg?x=1'}]}]}]})})))
+ assert.equal(game.appId,'original')
+ assert.equal(game.cover,'https://cdn1.epicgames.com/small.jpg')
+ const steam={protocol:'https:',hostname:'steamcommunity.com',pathname:'/id/example/games/'}
+ const doc={querySelectorAll:q=>q==='a[href]'?[]:[false,true].map(hidden=>({
+   hidden,getAttribute:key=>key==='data-appid'?(hidden?'12':'620'):null,
+   querySelector:key=>({textContent:key.includes('hours_played')?'20 mins':'Portal 2'})
+ }))}
+ const cards=JSON.parse(await parse('Steam',steam,assert.fail,doc))
+ assert.equal(cards.length,1)
+ assert.deepEqual([cards[0].appId,cards[0].title,cards[0].minutes],['620','Portal 2',20])
+ console.log('Account access, fallback artwork and linkless Steam library cards passed')
 })().catch(e=>{console.error(e);process.exitCode=1})

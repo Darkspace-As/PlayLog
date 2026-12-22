@@ -17,6 +17,9 @@ grep -q "entry('mobile'" "$tmp/assets/profile.js"
 node --check "$tmp/assets/profile.js"
 node --check "$tmp/assets/transfer.js"
 node android/transfer.test.js
+mkdir -p "$tmp/recovery-test"
+javac --release 8 -d "$tmp/recovery-test" android/FolderRecovery.java android/tests/FolderRecoveryTest.java
+java -cp "$tmp/recovery-test" app.darkspace.playlog.preview.FolderRecoveryTest
 # Only the APK copy uses the system document picker instead of blob downloads.
 python3 - "$tmp/assets/app.js" <<'PY'
 from pathlib import Path
@@ -45,12 +48,24 @@ javac -encoding UTF-8 --release 8 -classpath "$platform" -d "$tmp/classes" andro
 d8 --lib "$platform" --min-api 28 --output "$tmp/dex" "$tmp"/classes/app/darkspace/playlog/preview/*.class
 (cd "$tmp/dex" && zip -q "$tmp/base.apk" classes.dex)
 zipalign -f 4 "$tmp/base.apk" "$tmp/aligned.apk"
-export PREVIEW_PASS="$(openssl rand -hex 24)"
-keytool -genkeypair -keystore "$tmp/preview.p12" -storepass:env PREVIEW_PASS -alias preview -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=PlayLog Temporary Preview"
 apk=dist/PlayLog-Android-preview.apk
-apksigner sign --ks "$tmp/preview.p12" --ks-pass env:PREVIEW_PASS --out "$apk" "$tmp/aligned.apk"
+if [[ -n "${PLAYLOG_ANDROID_KEYSTORE:-}" || -n "${PLAYLOG_ANDROID_KEY_ALIAS:-}" || -n "${PLAYLOG_ANDROID_STORE_PASS:-}" || -n "${PLAYLOG_ANDROID_KEY_PASS:-}" ]]; then
+    : "${PLAYLOG_ANDROID_KEYSTORE:?Path to existing keystore required}"
+    : "${PLAYLOG_ANDROID_KEY_ALIAS:?Existing signing alias required}"
+    : "${PLAYLOG_ANDROID_STORE_PASS:?Keystore password required}"
+    : "${PLAYLOG_ANDROID_KEY_PASS:?Key password required}"
+    test -f "$PLAYLOG_ANDROID_KEYSTORE"
+    apksigner sign --ks "$PLAYLOG_ANDROID_KEYSTORE" --ks-key-alias "$PLAYLOG_ANDROID_KEY_ALIAS" \
+        --ks-pass env:PLAYLOG_ANDROID_STORE_PASS --key-pass env:PLAYLOG_ANDROID_KEY_PASS --out "$apk" "$tmp/aligned.apk"
+else
+    export PREVIEW_PASS="$(openssl rand -hex 24)"
+    keytool -genkeypair -keystore "$tmp/preview.p12" -storepass:env PREVIEW_PASS -alias preview -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=PlayLog Temporary Preview"
+    apksigner sign --ks "$tmp/preview.p12" --ks-pass env:PREVIEW_PASS --out "$apk" "$tmp/aligned.apk"
+fi
 apksigner verify --verbose --print-certs "$apk"
 aapt2 dump badging "$apk" > "$tmp/info"
+expected_code=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("android/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionCode"])')
+grep -F "versionCode='$expected_code'" "$tmp/info"
 grep "launchable-activity: name='app.darkspace.playlog.preview.MainActivity'" "$tmp/info"
 unzip -tq "$apk"
 unzip -p "$apk" assets/index.html | grep -q '游迹'

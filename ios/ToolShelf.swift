@@ -54,6 +54,15 @@ private struct ToolNumbers: View {
     }
 }
 
+enum BundledTools {
+    static let files = ["week","backlog","dashboard","footprint"]
+    static let manifests: [ToolManifest] = files.compactMap { name in
+        guard let url = Bundle.main.url(forResource:name,withExtension:"json"),
+              let data = try? Data(contentsOf:url) else { return nil }
+        return try? ToolManifest.parse(data)
+    }
+}
+
 @MainActor struct ToolShelf: View {
     let rows: [Session]
     let home: Bool
@@ -71,18 +80,13 @@ private struct ToolNumbers: View {
     @AppStorage private var recentlyOpened:Data
     @State private var search=""
     @State private var focused:String?
-    @State private var showImport=false
+    @State private var showingDetail=false
     @Environment(\.dynamicTypeSize) private var fontSize
-    private var examples:[ToolManifest] {
-        ["week","backlog","dashboard"].compactMap { name in
-            guard let url=Bundle.main.url(forResource:name,withExtension:"json"),let data=try? Data(contentsOf:url) else {return nil}
-            return try? ToolManifest.parse(data)
-        }
-    }
     private func ids(_ data:Data)->[String] {(try? JSONDecoder().decode([String].self,from:data)) ?? []}
     private func stored(_ ids:[String])->Data {(try? JSONEncoder().encode(ids)) ?? Data()}
     private func openTool(_ id:String) {
         focused=id
+        showingDetail=true
         recentlyOpened=stored(Array(([id]+ids(recentlyOpened).filter{$0 != id}).prefix(8)))
     }
     private func favorite(_ id:String) {
@@ -110,44 +114,58 @@ private struct ToolNumbers: View {
                         Text(row.app.name).font(.caption.bold()).lineLimit(2).minimumScaleFactor(0.8)
                         Text(row.ready ? (row.pinned ? "已固定":"已开启"):(row.enabled ? "待授权":"已停用")).font(.caption2).foregroundStyle(.secondary)
                     }.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(.background,in:.rect(cornerRadius:14))
-                }.buttonStyle(.plain).contextMenu {Button(ids(favorites).contains(row.id) ? "取消收藏":"收藏"){favorite(row.id)}}
+                }.buttonStyle(.plain).accessibilityIdentifier("tool.installed."+row.id).contextMenu {Button(ids(favorites).contains(row.id) ? "取消收藏":"收藏"){favorite(row.id)}}
             }
         }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
     }
+    private func featured(_ app:ToolManifest, installed:ToolInstall?) -> some View {
+        Button {
+            if let installed { openTool(installed.id) }
+            else {
+                preview = Preview(app:app,source:"随游迹提供的内置清单",base:bytes)
+                showingDetail = true
+            }
+        } label: {
+            HStack(spacing:12) {
+                icon(app)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(app.name).font(.headline)
+                    Text(app.permissionText).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(installed == nil ? "预览" : (installed?.ready == true ? "打开" : "管理"))
+                    .font(.subheadline.bold()).foregroundStyle(Color.accentColor)
+                Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            }.padding(.vertical,4).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("tool."+app.id)
+    }
+
     @ViewBuilder private func directory(_ db:ToolRegistry)->some View {
         let matching=db.entries.filter{search.isEmpty || $0.app.name.localizedCaseInsensitiveContains(search) || $0.id.localizedCaseInsensitiveContains(search)}
         let saved=ids(favorites).compactMap{id in matching.first{$0.id==id}}
         let recents=ids(recentlyOpened).compactMap{id in matching.first{$0.id==id}}
-        let catalog=examples.filter{app in !db.entries.contains{$0.id==app.id} && (search.isEmpty || app.name.localizedCaseInsensitiveContains(search))}
+        let bundled=BundledTools.manifests
+        let catalog=bundled.filter{app in !db.entries.contains{$0.id==app.id} && (search.isEmpty || app.name.localizedCaseInsensitiveContains(search) || app.id.localizedCaseInsensitiveContains(search))}
+        if let week = matching.first(where:{$0.id=="demo.week"}) {
+            Section("我的七天") { featured(week.app,installed:week) }
+        }
+        if !catalog.isEmpty {
+            Section("内置小程序") {
+                ForEach(catalog) { app in featured(app,installed:nil) }
+            }
+        }
+        if bundled.count != BundledTools.files.count {
+            Text("部分内置清单未能读取，已安装的小程序仍然保留。").font(.caption).foregroundStyle(.orange)
+        }
         if !saved.isEmpty {Section("收藏的小程序"){tiles(saved)}}
         if !recents.isEmpty && search.isEmpty {Section("最近打开"){tiles(recents)}}
         if !matching.isEmpty {Section("已安装 · "+String(matching.count)){tiles(matching)}}
-        if !catalog.isEmpty {
-            Section("精选 · 本机可用") {
-                ForEach(catalog) { app in
-                    Button {
-                        preview=Preview(app:app,source:"随应用提供的示例",base:bytes)
-                    } label:{
-                        HStack {
-                            icon(app)
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(app.name).font(.headline)
-                                Text(app.permissionText).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName:"plus.circle.fill").font(.title2).foregroundStyle(Color.accentColor)
-                        }
-                    }.buttonStyle(.plain)
-                }
-            }
-        }
         if catalog.isEmpty && matching.isEmpty {Text("没有匹配的小程序").foregroundStyle(.secondary)}
         Section {
-            Button {showImport.toggle()} label:{
-                Label(showImport ? "收起导入":"从 GitHub 或文件导入",systemImage:"square.and.arrow.down")
+            Button { showingDetail=true } label:{
+                Label("从 GitHub 或文件导入",systemImage:"square.and.arrow.down")
             }
         }
-        if showImport {importer(db)}
     }
     private struct Preview {
         let app: ToolManifest
@@ -207,7 +225,7 @@ private struct ToolNumbers: View {
                 try entries[i].update(item.app)
             } else { entries.append(ToolInstall(app: item.app)) }
         }
-        if failure.isEmpty { preview = nil; link = "";showImport=false;openTool(item.app.id) }
+        if failure.isEmpty { preview = nil; link = "";openTool(item.app.id) }
     }
 
     @ViewBuilder private func importer(_ db: ToolRegistry) -> some View {
@@ -223,9 +241,10 @@ private struct ToolNumbers: View {
                     }
                 }
                 Text("申请读取 " + item.app.permissionText)
+                Text("上方为示例。安装后还需启用并允许读取，才显示你的档案数据。").font(.caption).foregroundStyle(.secondary)
                 Text("请核对来源。相同 ID 不能证明作者身份。").font(.caption)
-                Button(db.entries.contains(where: { $0.id == item.app.id }) ? "确认更新" : "确认安装") { install(item) }
-                Button("取消", role: .cancel) { preview = nil }
+                Button(db.entries.contains(where: { $0.id == item.app.id }) ? "确认更新" : "确认安装") { install(item) }.accessibilityIdentifier("tool.install")
+                Button("取消", role: .cancel) { showingDetail = false }
             }
         } else {
             Section("导入小程序") {
@@ -258,16 +277,20 @@ private struct ToolNumbers: View {
                 }
                 if !home {
                     Text("\(row.id) · v\(row.app.version)").font(.caption)
+                    if !row.ready {
+                        Label(row.enabled ? "允许读取后显示你的数据" : "先启用，再允许读取所列指标",systemImage:"info.circle")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                     Text("只读 · " + row.app.permissionText)
                     Button(ids(favorites).contains(row.id) ? "取消收藏":"收藏小程序"){favorite(row.id)}
-                    Button(row.enabled ? "停用（保留授权）" : "启用") { edit(row) { $0.enabled.toggle() } }
+                    Button(row.enabled ? "停用（保留授权）" : "启用") { edit(row) { $0.enabled.toggle() } }.accessibilityIdentifier("tool.enable")
                     if !row.grant.isEmpty {
-                        Button("撤销授权") { edit(row) { $0.grant = [] } }
+                        Button("撤销授权") { edit(row) { $0.grant = [] } }.accessibilityIdentifier("tool.revoke")
                     } else if row.enabled {
-                        Button("允许读取") { edit(row) { $0.grant = row.app.permissions } }
+                        Button("允许读取") { edit(row) { $0.grant = row.app.permissions } }.accessibilityIdentifier("tool.allow")
                     }
                     if row.ready || row.pinned {
-                        Button(row.pinned ? "从首页移除" : "固定到首页") { edit(row) { $0.pinned.toggle() } }
+                        Button(row.pinned ? "从首页移除" : "固定到首页") { edit(row) { $0.pinned.toggle() } }.accessibilityIdentifier("tool.pin")
                     }
                     Button("卸载", role: .destructive) { removing = row }
                 }
@@ -281,49 +304,64 @@ private struct ToolNumbers: View {
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in calendarDay = Date() }
     }
 
+    private func detail(_ db:ToolRegistry) -> some View {
+        let app = db.entries.first { $0.id == focused }?.app
+        return List {
+            if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
+            if preview != nil { importer(db) }
+            else if app != nil { tools(db,now:calendarDay) }
+            else if focused != nil { Text("该小程序已移除。") }
+            else { importer(db) }
+        }.navigationTitle(preview?.app.name ?? app?.name ?? "导入小程序")
+        .navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        .fileImporter(isPresented: $selecting, allowedContentTypes: [.json]) { result in
+            do {
+                let url = try result.get()
+                prepare(source: url.lastPathComponent) {
+                    try await Task.detached { try ManifestTransport.file(url) }.value
+                }
+            } catch { failure = error.localizedDescription }
+        }
+        .confirmationDialog("确认卸载？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { row in
+            Button("卸载", role: .destructive) {
+                save { entries in
+                    guard let index = entries.firstIndex(of: row) else { throw ToolFailure.changed }
+                    entries.remove(at: index)
+                }
+                if failure.isEmpty {
+                    favorites=stored(ids(favorites).filter{$0 != row.id})
+                    recentlyOpened=stored(ids(recentlyOpened).filter{$0 != row.id})
+                    showingDetail=false
+                }
+            }
+        } message: { row in
+            Text("移除「\(row.app.name)」及授权\(row.pinned ? "和首页卡片" : "")，保留游玩记录。")
+        }
+    }
+
     @ViewBuilder private var content: some View {
         if let db = try? ToolRegistry.read(bytes) {
             if home {
                 tools(db, now: calendarDay)
             } else {
-                List {
-                    if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
-                    if preview != nil {importer(db)}
-                    else if let id=focused,db.entries.contains(where:{$0.id==id}) {
-                        Button("‹ 所有小程序"){focused=nil}
-                        tools(db,now:calendarDay)
-                    } else {directory(db)}
-                }
-                .navigationTitle("小程序")
-                .searchable(text:$search,prompt:"搜索小程序")
-                .onChange(of:search){_,_ in if preview==nil {focused=nil}}
-                .fileImporter(isPresented: $selecting, allowedContentTypes: [.json]) { result in
-                    do {
-                        let url = try result.get()
-                        prepare(source: url.lastPathComponent) {
-                            try await Task.detached { try ManifestTransport.file(url) }.value
-                        }
-                    } catch { failure = error.localizedDescription }
-                }
-                .confirmationDialog("确认卸载？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { row in
-                    Button("卸载", role: .destructive) {
-                        save { entries in
-                            guard let index = entries.firstIndex(of: row) else { throw ToolFailure.changed }
-                            entries.remove(at: index)
-                        }
-                        if failure.isEmpty {
-                            favorites=stored(ids(favorites).filter{$0 != row.id})
-                            recentlyOpened=stored(ids(recentlyOpened).filter{$0 != row.id})
+                List { directory(db) }
+                    .navigationTitle("小程序").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+                    .searchable(text:$search,prompt:"搜索小程序")
+                    .navigationDestination(isPresented:$showingDetail) { detail(db) }
+                    .onChange(of:showingDetail) { _,open in
+                        if !open {
+                            request?.cancel()
+                            request=nil
                             focused=nil
+                            preview=nil
+                            removing=nil
+                            failure=""
                         }
                     }
-                } message: { row in
-                    Text("移除「\(row.app.name)」及授权\(row.pinned ? "和首页卡片" : "")，保留游玩记录。")
-                }
-                .onDisappear { request?.cancel(); request = nil; preview = nil }
             }
         } else if !home {
             Text("小程序设置无法读取，已暂停使用并保留原数据。")
+                .navigationTitle("小程序").toolbar(.hidden,for:.tabBar)
         }
     }
 }

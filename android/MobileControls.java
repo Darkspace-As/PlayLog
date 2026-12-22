@@ -81,12 +81,78 @@ final class MobileControls {
     private EditText field(LinearLayout form,String hint,String initial){
         EditText e=new EditText(app);e.setHint(hint);e.setText(initial);e.setSingleLine();form.addView(e);return e;
     }
+    private void chooseGame(Consumer<JSONObject> picked){
+        LinearLayout form=column();
+        EditText query=field(form,"搜索游戏名、平台、账号或商品 ID","");
+        TextView info=new TextView(app);
+        form.addView(info);
+        ListView list=new ListView(app);
+        list.setMinimumHeight((int)(220*app.getResources().getDisplayMetrics().density));
+        form.addView(list,new LinearLayout.LayoutParams(-1,(int)(260*app.getResources().getDisplayMetrics().density)));
+        LinearLayout pages=new LinearLayout(app);
+        Button previous=button("上一页",()->{}),next=button("下一页",()->{});
+        pages.addView(previous,new LinearLayout.LayoutParams(0,-2,1));
+        pages.addView(next,new LinearLayout.LayoutParams(0,-2,1));
+        form.addView(pages);
+        final AlertDialog chooser=dialog("从游戏库选择").setView(form).setNegativeButton("取消",null).create();
+        final int[] offset={0},generation={0};
+        final JSONArray[] results={new JSONArray()};
+        Runnable load=()->{
+            int request=++generation[0];
+            list.setEnabled(false);previous.setEnabled(false);next.setEnabled(false);
+            try{
+                JSONObject args=new JSONObject().put("query",query.getText().toString()).put("offset",offset[0]);
+                call("games",args,value->{
+                    if(!chooser.isShowing()||generation[0]!=request)return;
+                    if(value==null){info.setText("暂时无法读取游戏库，请重试。");previous.setEnabled(false);next.setEnabled(false);return;}
+                    JSONArray rows=value.optJSONArray("items");
+                    results[0]=rows==null?new JSONArray():rows;
+                    String[] labels=new String[results[0].length()];
+                    for(int i=0;i<labels.length;i++){
+                        JSONObject r=results[0].optJSONObject(i);
+                        labels[i]=r.optString("title")+"\n"+r.optString("platform")+" · "+r.optString("account")+
+                            (r.optString("appId").isEmpty()?"":" · "+r.optString("appId"));
+                    }
+                    list.setAdapter(new ArrayAdapter<>(app,android.R.layout.simple_list_item_1,labels));list.setEnabled(true);
+                    int total=value.optInt("total");
+                    info.setText(total==0?"暂无匹配游戏，可返回手动输入。":labels.length==0?"结果已变化，请返回上一页":(offset[0]+1)+"–"+(offset[0]+labels.length)+" / "+total);
+                    previous.setEnabled(offset[0]>0);next.setEnabled(offset[0]+labels.length<total&&labels.length>0);
+                });
+            }catch(JSONException ignored){info.setText("请检查搜索文本。");}
+        };
+        query.setSingleLine(true);
+        query.addTextChangedListener(new android.text.TextWatcher(){
+            private final Runnable search=()->{offset[0]=0;load.run();};
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                generation[0]++;list.setEnabled(false);previous.setEnabled(false);next.setEnabled(false);handler.removeCallbacks(search);handler.postDelayed(search,200);
+            }
+            public void afterTextChanged(android.text.Editable e){}
+        });
+        previous.setOnClickListener(v->{offset[0]=Math.max(0,offset[0]-40);load.run();});
+        next.setOnClickListener(v->{offset[0]+=40;load.run();});
+        list.setOnItemClickListener((parent,v,i,id)->{
+            JSONObject r=results[0].optJSONObject(i);
+            if(list.isEnabled()&&r!=null){picked.accept(r);chooser.dismiss();}
+        });
+        chooser.show();
+        chooser.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        load.run();
+    }
     private void quick(){
         available("summary",new JSONObject(),summary->{
             LinearLayout form=column();
             EditText title=field(form,"游戏名称",""),platform=field(form,"平台","Android"),
                 alias=field(form,"账号别名（可选）",""),minutes=field(form,"时长（分钟）","30");
             minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
+            final JSONObject[] selected={null};
+            TextView identity=new TextView(app);
+            form.addView(button("从游戏库选择",()->chooseGame(game->{
+                selected[0]=game;
+                title.setText(game.optString("title"));platform.setText(game.optString("platform"));alias.setText(game.optString("account"));
+                identity.setText(game.optString("appId").isEmpty()?"已选游戏":"商品 ID "+game.optString("appId"));
+            })));
+            form.addView(identity);
             JSONArray accounts=summary.optJSONArray("accounts");
             if(accounts!=null&&accounts.length()>0){
                 String[] labels=new String[accounts.length()];
@@ -110,6 +176,11 @@ final class MobileControls {
                 try{
                     JSONObject args=new JSONObject().put("title",name).put("platform",site).put("minutes",duration)
                         .put("account",alias.getText().toString());
+                    JSONObject game=selected[0];
+                    if(game!=null&&name.equals(game.optString("title"))&&site.equals(game.optString("platform"))&&
+                        alias.getText().toString().trim().equals(game.optString("account"))){
+                        args.put("gameId",game.optString("id")).put("appId",game.optString("appId")).put("cover",game.optString("cover"));
+                    }
                     save(entry,args);
                 }catch(JSONException e){notice("无法保存，请检查输入");}
             });
@@ -143,11 +214,40 @@ final class MobileControls {
         });
     }
     private Uri tree(){String value=prefs.getString("tree",null);return value==null?null:Uri.parse(value);}
+    private void localAccount(){
+        LinearLayout form=column();
+        String[] sites={"Steam","Epic","GOG","PSN","Xbox","Switch"};
+        Spinner site=new Spinner(app);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(app,android.R.layout.simple_spinner_item,sites);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        site.setAdapter(adapter);form.addView(site);
+        EditText alias=field(form,"账号别名","");
+        EditText nickname=field(form,"展示昵称（可选）","");
+        TextView hint=new TextView(app);
+        hint.setText("仅创建本机档案，不代表已经登录平台。");
+        form.addView(hint);
+        AlertDialog entry=dialog("添加本机账号").setView(form).setNegativeButton("取消",null)
+            .setPositiveButton("保存账号",null).show();
+        entry.getButton(-1).setOnClickListener(v->{
+            String name=alias.getText().toString().trim(),display=nickname.getText().toString().trim();
+            if(name.isEmpty()||name.length()>128||display.length()>200){notice("请填写有效的账号别名");return;}
+            try{
+                JSONObject args=new JSONObject().put("site",site.getSelectedItem().toString())
+                    .put("alias",name).put("nickname",display);
+                entry.getButton(-1).setEnabled(false);
+                call("createAccount",args,value->{
+                    entry.getButton(-1).setEnabled(true);
+                    if(value!=null&&value.optBoolean("ok")){entry.dismiss();notice("已创建本机账号");}
+                    else notice("未保存。请检查别名是否重复及本机档案状态。");
+                });
+            }catch(JSONException e){notice("请核对账号信息");}
+        });
+    }
     private void folder(){
         if(busy){notice("正在检查目录，请稍候");return;}
         boolean enabled=tree()!=null;
-        String[] options=enabled?new String[]{"立即同步","接收其他设备","本机账号与手动导入导出","停止并撤销文件夹授权"}:
-            new String[]{"选择私有文件夹","本机账号与手动导入导出"};
+        String[] options=enabled?new String[]{"立即同步","接收其他设备","本机账号与手动导入导出","添加本机账号","停止并撤销文件夹授权"}:
+            new String[]{"选择私有文件夹","本机账号与手动导入导出","添加本机账号"};
         dialog(enabled?"同步中 · "+status:"设备同步 · 未开启").setItems(options,(d,i)->{
             if(!enabled&&i==0){
                 dialog("开启前台同步？").setMessage("打开应用时每分钟检查一次。账号资料、游戏、场次和个人档案将明文写入所选目录，不含网页登录。接收其他设备内容前会请你确认。仅选择你自己的专用目录。")
@@ -158,9 +258,10 @@ final class MobileControls {
                     }).setNegativeButton("取消",null).show();
             }else if(enabled&&i==0)sync(true);
             else if(enabled&&i==1)inbox();
-            else if(enabled&&i==3){
+            else if((enabled&&i==3)||(!enabled&&i==2))localAccount();
+            else if(enabled&&i==4){
                 Uri prior=tree();
-                prefs.edit().remove("tree").remove("status").apply();peers=new String[0];
+                prefs.edit().remove("tree").remove("status").apply();peers=new String[0];status="等待首次检查";
                 try{app.getContentResolver().releasePersistableUriPermission(prior,FolderStore.FLAGS);}
                 catch(SecurityException ignored){}
                 notice("已停止。目录中的原文件仍保留。");
@@ -212,12 +313,20 @@ final class MobileControls {
                     JSONObject args=new JSONObject().put("text",text);
                     app.runOnUiThread(()->{
                         busy=false;
-                        if(!active)return;
+                        if(!active||!uri.equals(tree()))return;
                         available("preview",args,value->{
                             String summary=value.optString("summary");
-                            dialog("核对合并内容").setMessage(summary+"\n仅新增，已有项目保留本机版本。").setNegativeButton("取消",null)
+                            String ticket=value.optString("ticket");
+                            if(ticket.isEmpty())return;
+                            String source=value.optString("device").substring(0,8);
+                            dialog("核对设备 "+source).setMessage(summary+"\n仅新增，已有项目保留本机版本。")
+                                .setOnCancelListener(x->call("cancel",new JSONObject(),ignored->{}))
+                                .setNegativeButton("取消",(x,y)->call("cancel",new JSONObject(),ignored->{}))
                                 .setPositiveButton("合并",(x,y)->{
-                                    try{available("receive",args.put("summary",summary),ok->notice("已合并到本机"));}
+                                    if(!uri.equals(tree())){notice("文件夹已更改，请重新预览");return;}
+                                    try{call("receive",new JSONObject().put("ticket",ticket),ok->{
+                                        if(active)notice(ok==null?"未合并，请重新预览并检查可用空间":"已合并到本机");
+                                    });}
                                     catch(JSONException ignored){}
                                 }).show();
                         });
