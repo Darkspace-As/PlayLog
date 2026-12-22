@@ -243,7 +243,7 @@ enum BundledTools {
                 Text("申请读取 " + item.app.permissionText)
                 Text("上方为示例。安装后还需启用并允许读取，才显示你的档案数据。").font(.caption).foregroundStyle(.secondary)
                 Text("请核对来源。相同 ID 不能证明作者身份。").font(.caption)
-                Button(db.entries.contains(where: { $0.id == item.app.id }) ? "确认更新" : "确认安装") { install(item) }
+                Button(db.entries.contains(where: { $0.id == item.app.id }) ? "确认更新" : "确认安装") { install(item) }.accessibilityIdentifier("tool.install")
                 Button("取消", role: .cancel) { showingDetail = false }
             }
         } else {
@@ -283,14 +283,14 @@ enum BundledTools {
                     }
                     Text("只读 · " + row.app.permissionText)
                     Button(ids(favorites).contains(row.id) ? "取消收藏":"收藏小程序"){favorite(row.id)}
-                    Button(row.enabled ? "停用（保留授权）" : "启用") { edit(row) { $0.enabled.toggle() } }
+                    Button(row.enabled ? "停用（保留授权）" : "启用") { edit(row) { $0.enabled.toggle() } }.accessibilityIdentifier("tool.enable")
                     if !row.grant.isEmpty {
-                        Button("撤销授权") { edit(row) { $0.grant = [] } }
+                        Button("撤销授权") { edit(row) { $0.grant = [] } }.accessibilityIdentifier("tool.revoke")
                     } else if row.enabled {
-                        Button("允许读取") { edit(row) { $0.grant = row.app.permissions } }
+                        Button("允许读取") { edit(row) { $0.grant = row.app.permissions } }.accessibilityIdentifier("tool.allow")
                     }
                     if row.ready || row.pinned {
-                        Button(row.pinned ? "从首页移除" : "固定到首页") { edit(row) { $0.pinned.toggle() } }
+                        Button(row.pinned ? "从首页移除" : "固定到首页") { edit(row) { $0.pinned.toggle() } }.accessibilityIdentifier("tool.pin")
                     }
                     Button("卸载", role: .destructive) { removing = row }
                 }

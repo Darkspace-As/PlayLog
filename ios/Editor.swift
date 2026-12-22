@@ -23,7 +23,7 @@ struct EntryEditor: View {
     @ViewBuilder private var manualFields: some View {
         TextField("游戏名称", text:Binding(get:{entry.title},set:{ value in
             entry.editGame(title:value,platform:entry.platform)
-        }))
+        })).accessibilityIdentifier("record.title")
         HStack {
             TextField("平台", text:Binding(get:{entry.platform},set:{ value in
                 entry.editGame(title:entry.title,platform:value)
@@ -109,7 +109,7 @@ struct EntryEditor: View {
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
-                    Button("保存") { save() }.disabled(invalid || conflict)
+                    Button("保存") { save() }.disabled(invalid || conflict).accessibilityIdentifier("record.save")
                 }
             }
             .disabled(saving)
@@ -161,7 +161,7 @@ private struct RecordingPicker: View {
                         dismiss()
                     } label: {
                         RecordingLabel(row:choice.game).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).accessibilityIdentifier("record.choice")
                 }
             } else { ProgressView("正在整理游戏库") }
         }

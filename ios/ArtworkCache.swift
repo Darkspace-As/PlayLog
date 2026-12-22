@@ -26,10 +26,29 @@ final class PublicArtworkSession: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void) {
         completionHandler(request.url.map(Self.allows)==true ? request:nil)
     }
+    static func offlineCopy(_ request:URLRequest,cache:URLCache?) -> CachedURLResponse? {
+        guard let url=request.url,allows(url),url.query==nil,
+              let stored=cache?.cachedResponse(for:request),
+              let http=stored.response as? HTTPURLResponse,http.statusCode==200,
+              let final=http.url,allows(final),final.query==nil,
+              http.mimeType?.hasPrefix("image/")==true else {return nil}
+        let policy=(http.value(forHTTPHeaderField:"Cache-Control") ?? "").lowercased()
+        guard !["no-store","no-cache","must-revalidate","private"].contains(where:{policy.contains($0)}) else {return nil}
+        return stored
+    }
     func image(_ url:URL, reload:Bool = false) async throws -> UIImage {
         guard Self.allows(url) else {throw SyncProblem.rejected}
         let policy: URLRequest.CachePolicy = reload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
-        let (data,response)=try await session.data(for:URLRequest(url:url,cachePolicy:policy))
+        let request=URLRequest(url:url,cachePolicy:policy)
+        let data:Data,response:URLResponse
+        do {
+            (data,response)=try await session.data(for:request)
+        } catch let error as URLError {
+            guard [.notConnectedToInternet,.networkConnectionLost,.timedOut,.cannotFindHost,.cannotConnectToHost,.dnsLookupFailed].contains(error.code),
+                  let copy=Self.offlineCopy(URLRequest(url:url),cache:session.configuration.urlCache) else {throw error}
+            data=copy.data
+            response=copy.response
+        }
         guard let http=response as? HTTPURLResponse,http.statusCode==200,
               http.mimeType?.hasPrefix("image/")==true,data.count<=8*1024*1024,
               let source=CGImageSourceCreateWithData(data as CFData,nil),

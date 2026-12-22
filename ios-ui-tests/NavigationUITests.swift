@@ -1,7 +1,7 @@
 import XCTest
 
 #if targetEnvironment(simulator)
-/// Navigation only. This suite does not change the library or grant permissions.
+/// Runs only in the iPhone simulator. No web login or signed device is required.
 final class NavigationUITests: XCTestCase {
     @MainActor private func launch() -> XCUIApplication {
         continueAfterFailure = false
@@ -41,6 +41,46 @@ final class NavigationUITests: XCTestCase {
             back(app)
             XCTAssertTrue(library.waitForExistence(timeout:5))
         }
+    }
+
+    @MainActor func testTodaySettingsAndRecordingAcrossLaunch() {
+        let app=launch()
+        tap(app,"today.edit")
+        expectPage(app,"首页组件")
+        XCTAssertTrue(app.switches["today.resume"].waitForExistence(timeout:6))
+        back(app)
+        tap(app,"today.record")
+        let title=app.textFields["record.title"]
+        if title.waitForExistence(timeout:4) {
+            title.tap()
+            title.typeText("PlayLog Sample")
+            tap(app,"record.save")
+            XCTAssertTrue(app.tabBars.buttons["今天"].waitForExistence(timeout:10))
+        }
+        app.terminate()
+        app.launch()
+        tap(app,"today.record")
+        tap(app,"record.library")
+        XCTAssertTrue(app.navigationBars["选择游戏"].waitForExistence(timeout:8))
+        tap(app,"record.choice")
+        XCTAssertTrue(app.navigationBars["记录游玩"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["record.save"].isEnabled)
+    }
+
+    @MainActor func testWeeklyInstallAndPermissionControls() {
+        let app=launch()
+        let profile=app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        tap(app,"profile.tools")
+        tap(app,"tool.demo.week")
+        expectPage(app,"我的七天")
+        if app.buttons["tool.install"].waitForExistence(timeout:4) {tap(app,"tool.install")}
+        if !app.buttons["tool.allow"].exists && !app.buttons["tool.revoke"].exists {tap(app,"tool.enable")}
+        if app.buttons["tool.allow"].waitForExistence(timeout:4) {tap(app,"tool.allow")}
+        tap(app,"tool.pin")
+        tap(app,"tool.revoke")
+        XCTAssertTrue(app.buttons["tool.allow"].waitForExistence(timeout:5))
     }
 
     @MainActor func testWeeklyToolAndSettingsHaveNativeBackPaths() {

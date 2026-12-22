@@ -436,26 +436,27 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         }
     }
 
-    private var todayTab: some View {
-        NavigationStack {
-            List {
-                if layout.dashboard { overviewMetrics.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16)) }
+    @ViewBuilder private func todaySection(_ module:TodayModule)->some View {
+        switch module {
+        case .metrics:
+            overviewMetrics.listRowBackground(Color.clear).listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16))
+        case .week:
                 WeeklySummary(rows:visible,message:message)
                     .padding(.horizontal,16).padding(.vertical,8)
                     .frame(maxWidth:.infinity,alignment:.leading)
                     .background(layout.heroSurface(palette),in:Rectangle())
                     .listRowInsets(EdgeInsets(top:4,leading:16,bottom:8,trailing:16))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                if let toolScope {
-                    ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
-                }
-                if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
-                    RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
-                                        confirmed:Set(confirmedRows.map(\.id)))
-                }
-                if connected && !pendingRows.isEmpty {
-                    NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
-                }
+        case .resume:
+            if let toolScope {
+                ResumeRail(rows:rows,record:{createEntry($0)},recordNew:{createEntry()}).id(toolScope)
+            }
+        case .tools:
+            if let toolScope {
+                ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:true).id(toolScope)
+            }
+        case .reports:
                 NavigationLink {
                     PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
                 } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
@@ -463,24 +464,48 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     NavigationLink {
                         PlayRecaps(rows:rows.filter { $0.deleted != true },record:{createEntry($0)}).id(toolScope)
                     } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
-                    if let last = visible.first(where: { $0.countsAsPlay }) {
-                        Button("继续上一次 · "+last.title) {
-                            var seed = last
-                            let aliases = Set(rows.filter { $0.deleted != true && PersonalIdentity($0) == PersonalIdentity(last) }.compactMap(\.account))
-                            if aliases.count > 1 { seed.account = nil }
-                            createEntry(seed)
-                        }
-                    }
                 }
                 NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }
+        case .recent:
+            Section("最近游玩") {
                 if visible.isEmpty {
-                    ContentUnavailableView("还没有游玩记录",systemImage:"gamecontroller",description:Text("点右上角加号，或从游戏库选择游戏开始记录。"))
+                    Text("还没有游玩记录。点右上角加号开始记录。").foregroundStyle(.secondary)
+                } else {history(Array(visible.prefix(8)))}
+            }
+        }
+    }
+
+    private var todayTab: some View {
+        NavigationStack {
+            List {
+                if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
+                    RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
+                                        confirmed:Set(confirmedRows.map(\.id)))
                 }
-                Section("最近游玩") { history(Array(visible.prefix(8))) }
+                if connected && !pendingRows.isEmpty {
+                    NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
+                }
+                if let toolScope {
+                    TodaySections(scope:toolScope) { module in todaySection(module) }.id(toolScope)
+                } else {
+                    todaySection(.week)
+                    todaySection(.reports)
+                    todaySection(.recent)
+                }
             }.modifier(PlayLogListChrome(squareRows:true)).navigationTitle("今天")
             .toolbar {
-                Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
+                ToolbarItem(placement:.topBarLeading) {
+                    if let toolScope {
+                        NavigationLink {TodaySettings(scope:toolScope).id(toolScope)} label: {
+                            Label("首页组件",systemImage:"slider.horizontal.3")
+                        }.accessibilityIdentifier("today.edit")
+                    }
+                }
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button { createEntry() } label: { Label("记录游玩",systemImage:"plus.circle.fill") }
+                    .accessibilityIdentifier("today.record")
                     .disabled(busy && !connected)
+                }
             }.refreshable { await refresh(); await refreshPresence() }
         }
     }
