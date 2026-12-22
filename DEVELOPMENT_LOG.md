@@ -1,5 +1,9 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · 独立 iOS 设备候选
+- 经明确授权，设备 IPA 与模拟器验收独立执行：固定 Xcode 26.3/iOS 26 SDK，Swift Foundation 契约通过后直接编译 arm64 unsigned IPA，保留 bundle ID、Build 9、资源及 ZIP/SHA-256 检查。产物明确标记未执行单元和导航 UI 测试，不签名、不发行、不合并。
+- 触发提交 57df166；[设备候选运行 51153510502](https://github.com/Darkspace-As/PlayLog/actions/runs/51153510502)，原模拟器验证 #51151069979 保留。启动时尚未分配 runner，未生成 IPA。
+
 ## 2026-12-23 · iOS 整改候选构建
 - 已授权仅构建 iOS 候选安装包，禁止 Release、合并与其他平台。源码基线 bbd90ba，触发提交 fec6687，运行 [51149717522](https://github.com/Darkspace-As/PlayLog/actions/runs/51149717522)。
 - 首次运行已确认 Xcode 26.3 / iOS 26.2 SDK、固定 XcodeGen 与 Swift Foundation 契约通过；iPhone 17 Pro 模拟器在 Waiting on BackBoard 卡住，5 分钟启动超时。编译、单元/导航测试与 IPA 全部跳过。
