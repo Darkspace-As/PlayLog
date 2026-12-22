@@ -511,3 +511,5 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 - 更新官方主机接入说明、安装及测试边界；不承诺无授权的完整平台游戏数据。候选与历史 Release 区分，当前不自动发布。
 
 - [PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已建立，等待审阅测试。源码独立全量回归 120 项 Python、30 个 Node 脚本、DST、Linux 记录器、HTTP/恢复集成与性能通过；本地三个 Web/桌面包均已成功构建，打包服务启动及资源读取检查通过。未执行真实账号和物理手机测试。
+
+- [首次新增 Android 界面测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51032563638) 构建通过，模拟器在最早的记录输入步骤失败：ADB 实际写成 OOrb，而非 OrbitTest。修订输入辅助程序，逐字输入并核验 EditText 精确值，出错仅重试输入、不放宽保存后的预期；仍需重新执行完整测试。
