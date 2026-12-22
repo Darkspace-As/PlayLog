@@ -1,5 +1,7 @@
 # 游迹 · 手机测试版 0.4.0-mobile.1
 
+> **2026-12-22 · 移动构建 4**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503391457) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503397909) · [同步与升级指南](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iPhone 为未签名 IPA，Android 为临时签名测试 APK。先备份，勿直接卸载。iOS 支持前台文件夹交换，Android 支持手动文件交换。自动同步默认关闭。
+
 手机优先，旧版 Web、Python 和桌面附件不需要装到手机上。
 
 ## Android 9 及以上

@@ -1,6 +1,6 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
-> **2026-12-22 · iOS 构建 3**　[下载 iPhone 构建 ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331715/artifacts/17502830864) · [多账号与主机导入说明](IOS_ACCOUNTS.md) · [测试记录](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331754)。解压后是未签名 IPA。升级请保留应用数据。每个本机账号独立保存预览、头像、昵称和更新状态。网页集成待真机验证，主机平台尚未接入完整官方授权同步。
+> **2026-12-22 · 移动构建 4**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503391457) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503397909) · [同步与升级指南](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iPhone 为未签名 IPA，Android 为临时签名测试 APK。先备份，勿直接卸载。iOS 支持前台文件夹交换，Android 支持手动文件交换。自动同步默认关闭。
 
 > **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。M7 已接入待玩、回忆、月报、年卡及快捷补录等功能。M6、M7 验收见 [验证记录](M7_ACCEPTANCE.md)。浏览器、iOS 编译与真机、真实公网及玩家任务仍待验证。
 

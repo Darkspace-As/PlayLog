@@ -1,6 +1,6 @@
 # PlayLog 开发协作说明 / Agent guide
 
-> **2026-12-22 · iOS 构建 3**　[下载 iPhone 构建 ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331715/artifacts/17502830864) · [多账号与主机导入说明](IOS_ACCOUNTS.md) · [测试记录](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331754)。解压后是未签名 IPA。升级请保留应用数据。每个本机账号独立保存预览、头像、昵称和更新状态。网页集成待真机验证，主机平台尚未接入完整官方授权同步。
+> **2026-12-22 · 移动构建 4**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503391457) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503397909) · [同步与升级指南](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iPhone 为未签名 IPA，Android 为临时签名测试 APK。先备份，勿直接卸载。iOS 支持前台文件夹交换，Android 支持手动文件交换。自动同步默认关闭。
 
 > **2026-12-22 · 手机优先**　[移动预发布 v0.4.0-mobile.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1) 已基于 853b804 发布。[工作流](https://github.com/Darkspace-As/PlayLog/actions/runs/50945890224) 验证 Android 本地 WebView APK 的临时 v3 签名、入口与资源，以及 iPhoneOS 未签名 IPA 的 arm64 与归档。下一步按优先级验证 Android 真机离线新增、重启与导出恢复，确定长期签名，再用 Apple 开发团队签名验证 iPhone 真机及 TestFlight。未经验证不得宣称真机通过。详见 [安装说明](MOBILE.md)。
 

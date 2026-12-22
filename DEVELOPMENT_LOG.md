@@ -282,3 +282,11 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 构建 4 本机迁移文件、系统文件夹授权、前台定时交换、手动接收与设备配对已接入。新增个人档案校验、冲突保护与 iOS 测试。服务器快照入口需配合同版后端。
 
 可选的服务器快照接口已增加档案所有者、档案 ID、历史证明、设备版本校验。HTTP 实测首次写入、下载、旧版本拒绝、档案不匹配及普通设备隔离均通过。Android 在 APK 中新增跨设备文件导入与导出，Node 测试生成互通样本，交给 Swift 解码。
+
+### 2026-12-22 · 构建 4 验证
+
+- 基于 [8c95be3](https://github.com/Darkspace-As/PlayLog/commit/8c95be3d9d09ffcc437208155cc6f3ddf7540667) 的 [双端构建](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602) 通过。下载使用有保留期限的 Actions 归档。未覆盖原 Release，未部署外部服务器。
+- [iOS 测试](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791547)通过，5 个 XCTest 零失败，包括 Android 导出文件解码、网页存储隔离、新设备不复制网页登录标识、已配对更新和双端冲突保护。
+- 本地 116 个 Python 测试、29 个 Node 脚本、Android 专项 Node 测试、集成、进程、性能和六种模拟视图流程通过。自托管包重建、解压与 SHA-256 复核通过。
+- iPhone 归档 SHA-256 为 c00b5bf82a33a0460ab4627a8d32e2cb009feb5607393a534b0946d9e77468cc，Android 归档为 d29d4c876e26952e932b9f113864b0ab97702c60ebd6b2664a1f3c2063ef4244。
+- 下一步按指南实测两端文件交换、iCloud 与目标网盘目录授权、冲突后恢复、真实 HTTPS 服务及 Android 签名升级。平台登录、官方主机接口仍按账号手册列出的限制验收。
