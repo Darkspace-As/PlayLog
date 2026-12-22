@@ -213,3 +213,9 @@
 - iOS 新增 Recaps.swift，接入待玩、回顾、周目、倒计时、年度卡与待玩清单授权。工程文件清单验证通过，未实际编译或装机。
 - 万场十卡编辑脚本重绘 P95 最初 297.4 ms，改为同档案、同日、同状态下复用草稿统计，复测 8.8 ms，最终完整回归 14.3 ms。非实机延迟。
 - python verify_source.py --integration --performance --recorder 通过 114 Python、29 Node、DST、语法、Linux 实际进程和 HTTP（含双方 409 内容）。四个示例清单及 JavaScriptCoreGTK 模拟视图通过。--browser 缺 Chromium 实体，Swift CLI、Xcode、实际联网与玩家任务仍待验收。详见 M7_ACCEPTANCE.md。0.4 未升版，未合并 main 或发布。
+
+## 2026-12-22 · 合并与首个预发布
+
+- 用户明确授权重写 README、合并主分支、Build 和 Release。已核对 PR #1 头 aaf4221、main ea6b48c，PR 可合并。当前无历史 GitHub Release。将可验证的 Python/Web 交付范围定为 v0.4.0-rc.1，iOS 仍需编译、签名和实机验收。
+- 重写 README，新增 RELEASE_NOTES.md 和 build_release.py。按白名单打包，数据库、账号配置、密钥、缓存及游戏路径不进入安装包。Web pyz 真实启动，全部静态资源逐一核对。桌面 ZIP 校验模块加载，未宣称 Windows/macOS GUI 或 iPhone 通过。
+- 回归通过 114 Python、29 Node、Linux 进程、隔离 HTTP 备份恢复与冲突处理、性能及 JavaScriptCoreGTK 模拟视图。GitHub Release 状态以仓库 Releases 为准。

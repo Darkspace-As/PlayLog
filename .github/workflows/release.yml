@@ -1,0 +1,53 @@
+name: PlayLog release candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'PlayLog v0.4.0-rc.1'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: python -m pip install -r requirements.txt
+      - run: python verify_source.py --integration --recorder
+      - run: python build_release.py
+      - run: cd dist && sha256sum --check SHA256SUMS
+      - name: Publish Python and Web prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.4.0-rc.1 dist/PlayLog-0.4.0-rc.1-* dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "PlayLog 游迹 v0.4.0-rc.1" \
+            --notes-file RELEASE_NOTES.md --prerelease --latest=false
+
+  ios-simulator:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'PlayLog v0.4.0-rc.1'))
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cat ios/Session.swift ios/PlayDays.swift ios/ToolManifest.swift ios-session-contract.swift ios-tool-contract.swift | swift -
+      - run: brew install xcodegen
+      - working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Release \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

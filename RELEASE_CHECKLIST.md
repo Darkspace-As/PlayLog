@@ -1,5 +1,7 @@
 # PlayLog 0.4 — 验收及升级指南
 
+> **2026-12-22 · v0.4.0-rc.1**　用户已授权合并 PR #1、构建和预发布。Web 单文件、桌面 Python 包与自托管整合包使用 python build_release.py 构建。以 [版本说明](RELEASE_NOTES.md) 和 [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) 为准。下文的早期冻结状态保留作历史记录，iOS 无签名发行包。
+
 ## 状态
 
 0.4 是功能冻结后的源码候选阶段，不是已经构建、签名、安装或发布的版本。截至 [0.4 收尾记录](FINAL_HANDOFF.md)，本地源码回归通过 114 项 Python 测试、24 个 Node 测试脚本（22 个 Web 脚本），另执行纽约时区 DST 统计检查及 JS 语法检查；本轮独立 Linux 实际进程冒烟测试通过。HTTP 测试使用隔离 SQLite、临时 HTTP 服务和上游响应夹具；未登录任何真实账号，也没有真实运行三端。

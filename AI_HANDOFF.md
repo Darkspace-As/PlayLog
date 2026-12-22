@@ -1,5 +1,7 @@
 # PlayLog · AI 接手说明
 
+> **2026-12-22 · v0.4.0-rc.1**　用户已授权合并 PR #1、构建和预发布。Web 单文件、桌面 Python 包与自托管整合包使用 python build_release.py 构建。以 [版本说明](RELEASE_NOTES.md) 和 [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) 为准。下文的早期冻结状态保留作历史记录，iOS 无签名发行包。
+
 > **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。M7 已接入待玩、回忆、月报、年卡及快捷补录等功能。M6、M7 验收见 [验证记录](M7_ACCEPTANCE.md)。浏览器、iOS 编译与真机、真实公网及玩家任务仍待验证。
 
 > **后续规划更新** · 2026-12-22 以 21c9f00 为研究基线。见 [未来规划及 A1–D1 任务](FUTURE_PLAN.md) 和 [11 个开源项目调研](OPEN_SOURCE_RESEARCH.md)。原交接保留 0.4 的验收证据。实施状态见上方更新。

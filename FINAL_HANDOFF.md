@@ -1,5 +1,7 @@
 # PlayLog · 最终收尾与验收交接（2026-12-22，北京时间）
 
+> **2026-12-22 · v0.4.0-rc.1**　用户已授权合并 PR #1、构建和预发布。Web 单文件、桌面 Python 包与自托管整合包使用 python build_release.py 构建。以 [版本说明](RELEASE_NOTES.md) 和 [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) 为准。下文的早期冻结状态保留作历史记录，iOS 无签名发行包。
+
 > 本文供用户结束当前开发会话后，开发者或 AI 直接接手。当前是 **0.4 源码候选**，不是发布包。以 Git 当前 HEAD、测试原始输出与本文的「待办」为准。不要重复开发已完成的五栏，不要为了清零清单而虚构外部验收。
 
 ## 1. 状态与范围
