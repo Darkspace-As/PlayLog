@@ -1,5 +1,11 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
+## 当前接续 · iOS Build 9 统一界面验证
+
+1. 从 `fix/ios-unified-experience` 继续。保留五栏原生 Liquid Glass，二三级页面沿用统一页面规范。通过独立设备工作流核对 iPhoneOS arm64、Build 9、SDK、资源及 SHA-256。
+2. 用同一提交运行 Swift 契约、iPhone 单元和导航测试。重点验证补录后重启选库、Switch 账号手动录入，以及五栏与帮助页返回路径。
+3. iOS 候选通过自动化后，再按 [验收表](IOS_ACCEPTANCE.md) 核对真实设备、小屏与辅助字号、Steam/Epic 账号、国区发现、签名升级和双机恢复。#2 和 #5 保持开放，历史 Release 保留。
+
 下一轮以 [iOS 体验重整计划](IOS_REDESIGN_PLAN.md) 为准，旧 P0–P4 记录仅供追溯。
 
 

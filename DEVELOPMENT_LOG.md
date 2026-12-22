@@ -1,5 +1,11 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · Windows 接续 iOS 验证
+
+- 核对远端 `main f5d275a`、已合并的 PR #4 与开放的 #2、#5。从包含最新统一界面的 `fix/ios-unified-experience ad4587a` 继续。前序 [Build 9](https://github.com/Darkspace-As/PlayLog/actions/runs/51138492403) 的设备包、Swift 契约与 54 项单元测试通过，导航 8 项中 2 项失败，预发布跳过。
+- 最新两次 [模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51151069979) 与 [设备](https://github.com/Darkspace-As/PlayLog/actions/runs/51153510502) 作业均未获 macOS ARM runner，检查注释注明容量限制。将独立设备编译转到 macOS 15 Intel 并继续交叉编译 arm64，模拟器验证转到 macOS 26 Intel。保留 Xcode 26.3 和 iOS 26 SDK，并在模拟器编译前使用既有 Android 脚本再生成互传夹具。
+- 本地使用 Python 3.12 隔离环境、psutil 和 Node 24。工作流结构及 Android 互传夹具生成通过。原生 Windows 的基线 Python 测试运行 132 项，27 项出现 SQLite 临时文件清理的 WinError 32；主分支也可复现。原生 iOS 编译与 XCTest 由 Actions 执行。
+
 ## 2026-12-23 · 独立 iOS 设备候选
 - 经明确授权，设备 IPA 与模拟器验收独立执行：固定 Xcode 26.3/iOS 26 SDK，Swift Foundation 契约通过后直接编译 arm64 unsigned IPA，保留 bundle ID、Build 9、资源及 ZIP/SHA-256 检查。产物明确标记未执行单元和导航 UI 测试，不签名、不发行、不合并。
 - 触发提交 57df166；[设备候选运行 51153510502](https://github.com/Darkspace-As/PlayLog/actions/runs/51153510502)，原模拟器验证 #51151069979 保留。启动时尚未分配 runner，未生成 IPA。
