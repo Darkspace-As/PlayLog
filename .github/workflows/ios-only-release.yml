@@ -1,0 +1,145 @@
+name: PlayLog iOS-only Build 9
+on:
+  push:
+    branches: ['fix/p0-p1-quality']
+    paths: ['.github/workflows/ios-only-release.yml', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: playlog-ios-build-9
+  cancel-in-progress: false
+jobs:
+  iphone:
+    if: github.ref == 'refs/heads/fix/p0-p1-quality'
+    runs-on: macos-15
+    timeout-minutes: 65
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Record toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Build arm64 device IPA
+        timeout-minutes: 15
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/DeviceBuild.log"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/ios-release"
+          cp -R "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/PlayLog.app" "$RUNNER_TEMP/ipa/Payload/"
+          app="$RUNNER_TEMP/ipa/Payload/PlayLog.app"
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = app.darkspace.playlog
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 9
+          test -s "$app/AccountRead.js"
+          xcrun lipo "$app/PlayLog" -verify_arch arm64
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/ios-release/PlayLog-iOS-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP/ios-release" && unzip -tq PlayLog-iOS-unsigned.ipa && shasum -a 256 PlayLog-iOS-unsigned.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+          printf 'commit=%s\nworkflow=%s\nbuild=9\nplatform=iphoneos arm64 unsigned\nvalidation=device-build-only; simulator results separate\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/ios-release/BUILD_INFO.txt"
+      - name: Preserve device build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-device-build-log
+          path: ${{ runner.temp }}/DeviceBuild.log
+          if-no-files-found: ignore
+      - name: Upload verified unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlayLog-iOS-Build9
+          path: ${{ runner.temp }}/ios-release/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Swift Foundation contracts
+        run: |
+          set -euo pipefail
+          cat ios/Session.swift ios/PlayDays.swift ios/ToolManifest.swift ios-session-contract.swift ios-tool-contract.swift | swift -
+          cat ios/StoreSearch.swift ios-search-contract.swift | swift -
+          cat ios/Session.swift ios/AccountLedger.swift ios-ledger-contract.swift | swift -
+      - name: Generate cross-platform fixture
+        run: node android/transfer.test.js "$RUNNER_TEMP/original-android.json" ios-tests/android-recorded-packet.json
+      - name: Boot an available iPhone simulator
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,items in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in items if d["name"].startswith("iPhone")))')
+          echo "PLAYLOG_SIM_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+      - name: Compile simulator test targets
+        timeout-minutes: 15
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee "$RUNNER_TEMP/P4Compile.log"
+      - name: Preserve compiler log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-compile-log
+          path: ${{ runner.temp }}/P4Compile.log
+          if-no-files-found: ignore
+      - name: Run iPhone unit tests
+        timeout-minutes: 10
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
+            -only-testing:PlayLogTests -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
+            -resultBundlePath "$RUNNER_TEMP/P4Unit.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Unit.log"
+      - name: Preserve unit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-unit-results
+          path: |
+            ${{ runner.temp }}/P4Unit.log
+            ${{ runner.temp }}/P4Unit.xcresult
+          if-no-files-found: ignore
+      - name: Run iPhone navigation tests
+        timeout-minutes: 18
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
+            -only-testing:PlayLogUITests -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 \
+            -resultBundlePath "$RUNNER_TEMP/P4Navigation.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Navigation.log"
+      - name: Preserve navigation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-navigation-results
+          path: |
+            ${{ runner.temp }}/P4Navigation.log
+            ${{ runner.temp }}/P4Navigation.xcresult
+          if-no-files-found: ignore
+      - name: Publish tested iOS prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
+          cd "$RUNNER_TEMP/ios-release"
+          shasum -a 256 -c SHA256SUMS
+          printf 'simulator=passed; Swift contracts, unit tests, navigation tests\n' >> BUILD_INFO.txt
+          gh release create v0.4.0-ios.9 PlayLog-iOS-unsigned.ipa SHA256SUMS BUILD_INFO.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'PlayLog 游迹 · iOS Build 9' \
+            --notes-file "$GITHUB_WORKSPACE/docs/releases/ios-build9.md" --prerelease --latest=false

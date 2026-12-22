@@ -1,8 +1,5 @@
 name: PlayLog P4 simulator validation
 on:
-  push:
-    branches: ['fix/p0-p1-quality']
-    paths: ['.github/workflows/p4-simulator.yml', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift', 'android/transfer.js', 'android/transfer.test.js']
   workflow_dispatch:
 permissions:
   contents: read

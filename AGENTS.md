@@ -1,5 +1,9 @@
 # PlayLog 开发协作说明 / Agent guide
 
+## 当前授权 · iOS Build 9（2026-12-23）
+
+用户明确授权优先 Apple 端 Build、Release 与 IPA；其他端暂缓。接续 fix/p0-p1-quality 5d6f2dd，仅构建 iOS 0.4 Build 9 候选；先校验设备 IPA，随后 Swift 契约、模拟器单元与导航测试，通过才发布预发行版，未签名。真实账号、签名及真机仍需本人验收，不宣称 1.0。#2 保持开放；此次未另行要求合并 main。
+
 ## 当前授权 · P4 受限测试和整改（2026-12-23）
 
 用户确认根据 P3 报告继续 P4；以审阅分支 fix/p0-p1-quality 的 5ad6ff8 为起点，批准 iOS 模拟器测试编译、Swift/XCTest 与隔离 Chromium 回归及实际失败修复。独立 p4-simulator.yml 不打包 IPA、APK 或 portable，不发布、签名、改变版本或合并 main；保留真实账号、物理设备及签名升级为后续验收，Issue #2 保持开放。不得把模拟器、合成 DOM 或合并当成真实平台成功；实际结果需更新计划和日志。

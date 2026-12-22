@@ -3,7 +3,7 @@
   <h1>PlayLog · 游迹</h1>
   <p><strong>你的游戏，你的回忆，你的档案。</strong></p>
   <p>一个跨平台、以个人数据为中心的游戏库与游玩记录工具。</p>
-  <p><strong>iOS · Android · Web · Desktop</strong> &nbsp;|&nbsp; 0.4 / Build 8 源码候选</p>
+  <p><strong>iOS · Android · Web · Desktop</strong> &nbsp;|&nbsp; 0.4 / iOS Build 9 候选</p>
   <p>
     <a href="#下载与安装">下载</a> ·
     <a href="#核心体验">功能</a> ·
@@ -37,7 +37,7 @@
 
 ## 下载与安装
 
-> **当前状态：Build 8 源码归并，暂停新 Build。** 已通过本地回归、Chromium、Android 构建与模拟器、Swift 契约和 iOS Release 模拟器编译；最终 iPhone 单元/导航测试与独立设备构建取消，暂无 Build 8 IPA。不将旧安装包标记为新版本。
+> **当前状态：iOS Build 9 构建准备。** 仅 Apple 端；设备 IPA 通过编译与归档验证后会上传 Actions，模拟器单元/导航通过才发布预发行。未签名、真机与真实账号仍待验。 [构建进度](https://github.com/Darkspace-As/PlayLog/actions) · [发布页](https://github.com/Darkspace-As/PlayLog/releases)
 
 以下为 **历史 Build 7** 已验证候选，供需要原版本的用户使用。
 
