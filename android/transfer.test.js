@@ -118,3 +118,12 @@ for(const change of [{steamMetadataID:-1},{productKind:'wrong'},{epicStoreURL:'h
  assert.throws(()=>run('MobileTransfer.plan({...p,rows:[],accounts:[{...metadataAccount,games:[{...metadataAccount.games[0],...change}]}]},state)'))
 }
 console.log('Epic shared metadata, explicit product type and store URL transfer validation passed')
+
+// Public GOG numeric identity is optional on older packets and preserved;
+// a same-alias/same-UID packet for a different player is blocked.
+context.gogPacket={...p,accounts:[{...p.accounts[0],site:'GOG',alias:'GOG1',externalID:'sample',publicPlayerID:'918'}],rows:[]}
+assert.equal(run('MobileTransfer.plan(gogPacket,blankArchive()).next.mobileAccounts[0].publicPlayerID'),'918')
+assert.equal(run('MobileTransfer.plan(gogPacket,blankArchive()).next.mobileAccounts[0].publicPlayerID'),'918')
+assert.throws(()=>run('MobileTransfer.plan({...gogPacket,accounts:[{...gogPacket.accounts[0],publicPlayerID:"invalid"}]},blankArchive())'))
+assert.equal(run('MobileTransfer.plan({...gogPacket,accounts:[{...gogPacket.accounts[0],publicPlayerID:"919"}]},MobileTransfer.plan(gogPacket,blankArchive()).next).next.mobileAccounts[0].publicPlayerID'),'918')
+console.log('GOG public identity round-trip and conflict guard passed')

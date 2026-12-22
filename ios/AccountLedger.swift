@@ -65,13 +65,14 @@ struct AccountImport: Equatable {
 }
 
 enum ProfileAccess: String, Codable {
-    case signIn, unavailable, differentPlayer, noResults
+    case signIn, unavailable, differentPlayer, noResults, privateProfile
     var title: String {
         switch self {
         case .signIn: return "需要重新登录"
         case .unavailable: return "读取失败，可重试"
         case .differentPlayer: return "玩家不匹配"
         case .noResults: return "未读到列表"
+        case .privateProfile: return "公开游戏不可读"
         }
     }
 }
@@ -91,6 +92,8 @@ struct BrowserProfile: Codable, Identifiable {
     var portrait:Data?
     var externalID:String?
     var remoteName:String?
+    // Optional stable numeric identity for GOG public stats; never a credential.
+    var publicPlayerID:String?
     var games:[Candidate]?
     var lastAttempt:Date?
     var lastImport:Date?
@@ -351,6 +354,7 @@ struct AccountLedger {
                 guard !a.alias.isEmpty, a.library.count<=10000, a.library.allSatisfy(\.valid),
                       Set(a.library.map(\.id)).count==a.library.count,
                       (a.catalogueChecks?.count ?? 0)<=10000,
+                      a.publicPlayerID==nil || (a.site == .gog && a.publicPlayerID?.range(of:"^[1-9][0-9]{0,19}$",options:.regularExpression) != nil),
                       (a.catalogueChecks ?? [:]).values.allSatisfy({$0.title.count<=300 && $0.checkedAt.timeIntervalSince1970.isFinite})
                 else {throw LedgerError.invalid}
             }
@@ -402,9 +406,16 @@ struct AccountLedger {
 // The account screen owns the work. Pull-to-refresh bypasses the normal
 // interval, but never refreshes a profile without the player's opt-in.
 extension BrowserProfile {
+    var hasPublicRefresh:Bool {
+        guard let owner=externalID else {return false}
+        if site == .gog {return owner != "." && owner != ".." && owner.range(of:"^[\\p{L}\\p{N}_.-]{1,100}$",options:.regularExpression) != nil}
+        return site == .steam && owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil
+    }
     func steamRefreshDue(now:Date,manual:Bool) -> Bool {
-        guard site == .steam, automatic==true,let owner=externalID,
-              owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil else {return false}
+        site == .steam && publicRefreshDue(now:now,manual:manual)
+    }
+    func publicRefreshDue(now:Date,manual:Bool) -> Bool {
+        guard automatic==true,hasPublicRefresh else {return false}
         guard let lastAttempt else {return true}
         let elapsed=now.timeIntervalSince(lastAttempt)
         return elapsed<0 || elapsed >= (manual ? 10 : (issue==nil ? 1800 : 300))

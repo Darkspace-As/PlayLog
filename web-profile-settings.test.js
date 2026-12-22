@@ -12,7 +12,7 @@ for(const f of ['identity','stats','core','sync','personal','profile','pages','a
 const A='a'.repeat(32),B='b'.repeat(32),token='pld_'+'x'.repeat(43)
 const tick=()=>new Promise(r=>setImmediate(r))
 function reply(r,data,status=200){r.resolve({ok:status===200,status,json:async()=>data})}
-const clickDevice=(id,dataset={})=>handlers.click[1]({target:{closest:s=>s==='button'?{id,dataset}:null}})
+const clickDevice=(id,dataset={})=>handlers.click.find(fn=>fn.toString().includes('issueDevice'))({target:{closest:s=>s==='button'?{id,dataset}:null}})
 ;(async()=>{
  run('tab=3;draw()');assert.match(main.innerHTML,/本机档案/);assert.match(main.innerHTML,/备份与导出/)
  run("profilePane='sync';draw()");assert.match(main.innerHTML,/type="password"/);assert.doesNotMatch(main.innerHTML,/id="stop"/)
@@ -47,6 +47,26 @@ const clickDevice=(id,dataset={})=>handlers.click[1]({target:{closest:s=>s==='bu
  fields['#deviceToken']={value:token};env.confirm=()=>false;assert.equal(run('allowSettingsLeave()'),false)
  env.confirm=()=>true;assert.equal(run('allowSettingsLeave()'),true);delete fields['#deviceToken']
  await clickDevice('hideDeviceToken');assert.equal(issued.innerHTML,'')
+ // GOG requests send only the public identifier and preserve archive scope.
+ const clickGOG=(id,dataset={})=>handlers.click.find(fn=>fn.toString().includes('/gog/public/import'))({target:{closest:s=>s==='button'?{id,dataset}:null}})
+ run("profilePane='gogPublic'")
+ fields['#gogProfile']={value:'https://www.gog.com/u/fixture'}
+ const gogStatus=fields['#gogStatus']={textContent:''}
+ pending=clickGOG('gogImport');const gog=requests.shift()
+ assert.equal(gog.path,'/gog/public/import')
+ assert.deepEqual(JSON.parse(gog.options.body),{profile:'https://www.gog.com/u/fixture'})
+ await clickGOG('gogImport');assert.equal(requests.length,0)
+ reply(gog,{},502);await pending
+ assert.match(gogStatus.textContent,/原记录保留/)
+ pending=clickGOG('gogImport');const staleGOG=requests.shift()
+ run(`activeArchive='${B}';connectionEpoch++`)
+ reply(staleGOG,{games:2,withMinutes:1});await pending
+ assert.equal(requests.length,0)
+ run(`activeArchive='${A}';connectionEpoch++`)
+ const savedSync=run('sync');env.savedSync=savedSync;run('sync=async()=>{}')
+ pending=clickGOG('gogImport');reply(requests.shift(),{games:2,withMinutes:1});await pending
+ assert.match(gogStatus.textContent,/已同步 2 款，1 款提供时长/)
+ run('sync=savedSync')
  // A delayed Steam status must not clear a new attempt or mutate another archive.
  fields['#steamLinks']={innerHTML:'',textContent:''}
  run("sessionStorage.steamAttempt='old-attempt';sessionStorage.steamDeadline=String(Date.now()+60000)")

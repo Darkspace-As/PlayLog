@@ -1,5 +1,9 @@
 # PlayLog 开发协作说明 / Agent guide
 
+## 当前授权 · P2/P3 账号可用性优先
+
+2026-12-23 用户确认 P2/P3 一起继续，先六平台导入、GOG 参考公开库站点，手机平台后置。以远端审阅分支 `fix/p0-p1-quality` 实际 HEAD 为准，本轮接续 addf9e5。保护原始数据及六布局八配色，跳过自动 CI、不构建、不发版、不合并。GOG 仅访问 GOG 原站公共接口，不向第三方参考站发送用户名、密码或 Cookie；旧库关联需核对玩家。参阅计划、日志、验收。Issue #2 保持打开。
+
 ## 当前授权 · P2 源码精修
 
 用户确认继续按计划，接续审阅分支 fix/p0-p1-quality 的 18c285e（实际接手先核对远端）。暂不启动 Build/Release/合并；单独询问是否允许测试编译。release.yml 对该分支手动运行只执行模拟器测试编译与两类测试，排除 portable 和设备 IPA。不触发工作流，使用 [skip ci]。#2 保持打开，保护原数据、六布局八配色，参考 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[验收](IOS_ACCEPTANCE.md)。

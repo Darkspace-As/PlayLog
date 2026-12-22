@@ -1,5 +1,14 @@
 # 游迹开源调研 · 从聚合到个人游戏日记
 
+## 2026-12-23 · 用户确认 P3 导入优先后的取舍
+
+| 参考 | 本轮采纳 | 不直接移植 |
+|---|---|---|
+| [GOG 库速览](https://gog.bot.cd/) | GOG 公开用户名、原站游戏统计接口、分钟与封面 | 不经过参考站代理；估值、价格和中文名待后续精确数据源 |
+| [IRI GOG client](https://github.com/graynk/iri/blob/main/lib/iri/integrations/gog/client.ex) 与 [测试](https://github.com/graynk/iri/blob/main/test/iri/integrations/gog/client_test.exs) | 公开 JSON 分页和 stats 的字段依据、检查重复和玩家归属 | AGPL-3.0：独立 Swift/Python 实现，无源码/素材复制 |
+| Playnite、Heroic、RomM（下表） | 来源能力说明、逐来源失败保留、缺资料三级清单 | 暂不移植插件体系、会话或自动猜测身份 |
+| Yamtrack、Syncthing（下表） | 保留下一阶段候选 | 多轮进度、增强冲突比较待当前导入真实验证之后 |
+
 2026-12-22 北京时间。对应 [未来规划](FUTURE_PLAN.md)。此前 [0.2 选型](OPEN_SOURCE_REVIEW.md) 保留历史。此次重点检查已有功能之后仍缺的体验，包括独立来源、玩家进度历史、冲突解释、批量操作和回顾。选择直接同类、桌面数据源和跨领域成熟设计进行对照。
 
 ## 证据和决策

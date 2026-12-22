@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## 最新接手点 · P2/P3 六平台导入优先
+
+2026-12-23 接续 `fix/p0-p1-quality` 的 addf9e5。新增 `ios/GOGPublic.swift`、`library_sync.public_gog_games`、`POST /gog/public/import`、原子来源回执与可选公开玩家 ID，iOS 本机/服务器与 Web 更新入口；原 GOG 购买库不移除。Android transfer 对可选 ID 保真。Steam 未知总量滚动、PSN 显式连续分页、PSN/Xbox 简化 ID 流程，Switch 不自动认定所有权；资料能力及待核对二三级页。Web v33 全套资源一起变更，旧用户存档仍保持。不启动 Build/Release/合并；独立模拟器测试仍需明确许可。先查远端、Issue #2 和最新回归记录，实际账号、iOS 与 Chromium 尚未验证。
+
 ## 最新接手点 · P2 源码精修
 
 接续远端 fix/p0-p1-quality 18c285e 并更新审阅分支；先核对实际 HEAD。P2 源码实现首页/七天/年度任务隔离、日区间扫过、排行预计算、外观三级导航、共享半透明材质、库筛选、账号/商店自适应、图像分辨率缓存和评价字段。122 Python、30 Node、HTTP/记录器/性能、Android transfer、静态清单、YAML/Git 检查通过。iOS 和 Chromium 未执行。仅在用户明确允许后，手动 dispatch 已存在 release.yml 到 fix/p0-p1-quality；该分支只编译模拟器测试目标，测试与结果分离，禁止 portable/IPA，不合并、不 Release。#2 继续打开。详见 [计划](NEXT_WORK_PLAN.md)、[验收](IOS_ACCEPTANCE.md)、[规范](UI_SPEC.md)。

@@ -19,9 +19,10 @@ const MobileTransfer = (() => {
   return r
  }
  function account(raw){
-  const a=select(raw,'uid site alias nickname remoteName externalID portrait lastRead lastImport')
+  const a=select(raw,'uid site alias nickname remoteName externalID publicPlayerID portrait lastRead lastImport')
   requireValid(typeof a.uid==='string' && /^[a-f0-9]{64}$/.test(a.uid)&&['Steam','Epic','GOG','PSN','Xbox','Switch'].includes(a.site)&&bounded(a.alias,128,true))
   for(const k of ['nickname','remoteName','externalID'])requireValid(a[k]==null||bounded(a[k],200))
+  requireValid(a.publicPlayerID==null||a.site==='GOG'&&typeof a.publicPlayerID==='string'&&/^[1-9][0-9]{0,19}$/.test(a.publicPlayerID))
   for(const k of ['lastRead','lastImport'])requireValid(a[k]==null||Number.isFinite(a[k])&&Math.abs(a[k])<253402300800)
   requireValid(a.portrait==null||bounded(a.portrait,666668)&&a.portrait.length%4===0&&/^[a-zA-Z0-9+/]*={0,2}$/.test(a.portrait)&&
    a.portrait.length/4*3-(a.portrait.endsWith('==')?2:a.portrait.endsWith('=')?1:0)<=500000)
@@ -57,7 +58,7 @@ const MobileTransfer = (() => {
   for(const a of p.accounts){
    const same=accounts.find(b=>b.uid===a.uid||accountKey(b)===accountKey(a))
    if(!same)accounts.push(a)
-   else if(same.uid!==a.uid||accountKey(same)!==accountKey(a)||same.externalID!==a.externalID){blocked.add(accountKey(a));conflicts++}
+   else if(same.uid!==a.uid||accountKey(same)!==accountKey(a)||same.externalID!==a.externalID||(same.publicPlayerID!=null&&a.publicPlayerID!=null&&same.publicPlayerID!==a.publicPlayerID)){blocked.add(accountKey(a));conflicts++}
    else {
     // An unpaired Android reception is additive: merge only previously unseen
     // goods into the verified account UID. Never replace existing fields or
@@ -65,9 +66,9 @@ const MobileTransfer = (() => {
     const existing=new Map(same.games.map(g=>[g.appId,g]))
     const added=a.games.filter(g=>!existing.has(g.appId))
     if(a.games.some(g=>existing.has(g.appId)&&JSON.stringify(existing.get(g.appId))!==JSON.stringify(g)))conflicts++
-    if(added.length){
+    if(added.length||same.publicPlayerID==null&&a.publicPlayerID!=null){
      const selected=new Set(a.selected)
-     const merged=account({...same,games:[...same.games,...added],selected:[...same.selected,...added.filter(g=>selected.has(g.appId)).map(g=>g.appId)]})
+     const merged=account({...same,publicPlayerID:same.publicPlayerID??a.publicPlayerID,games:[...same.games,...added],selected:[...same.selected,...added.filter(g=>selected.has(g.appId)).map(g=>g.appId)]})
      accounts[accounts.indexOf(same)]=merged;updatedAccounts++;newGames+=added.length
     }
    }

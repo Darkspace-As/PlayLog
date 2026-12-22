@@ -31,6 +31,7 @@ with sqlite3.connect(DB) as db:
     db.execute("""CREATE TABLE IF NOT EXISTS library_sources(
         platform TEXT, account TEXT, source TEXT, synced INTEGER, games INTEGER,
         PRIMARY KEY(platform,account,source))""")
+    db.execute("CREATE TABLE IF NOT EXISTS gog_public_players(account TEXT PRIMARY KEY,username TEXT NOT NULL,player TEXT)")
     db.execute("""CREATE TABLE IF NOT EXISTS steam_activity(
         uid TEXT NOT NULL, appid TEXT NOT NULL, minutes INTEGER,
         recent INTEGER, last_played INTEGER, PRIMARY KEY(uid,appid))""")
@@ -116,11 +117,57 @@ def library_snapshot(payload,guard=None):
                       (platform,account,source,stamp,count))
     return dict(changed=changed,games=len(batch),synced=stamp)
 
+_gog_read_lock=threading.Lock()
+def gog_public_import(value,guard=None):
+    """Read provider data on the server, not client-supplied playtime.
+    A single complete response is committed with its source and identity.
+    """
+    from library_sync import gog_username,public_gog_games,records
+    if not isinstance(value,dict) or set(value)!={'profile'}:raise ValueError()
+    owner=gog_username(value['profile'])
+    account='GOG:'+owner.casefold()
+    if len(account)>120:raise ValueError()
+    if not _gog_read_lock.acquire(blocking=False):raise WriteRejected(429,'gog_busy')
+    try:
+        # No network while holding a database write transaction.
+        rows,player=public_gog_games(owner)
+        batch=records(rows,account)
+        stamp=int(time.time())
+        with sqlite3.connect(DB,timeout=15) as c:
+            c.execute('BEGIN IMMEDIATE')
+            if guard:guard(c)
+            previous=c.execute('SELECT player FROM gog_public_players WHERE account=?',(account,)).fetchone()
+            if previous and previous[0] and previous[0]!=player:
+                raise WriteRejected(409,'gog_player_changed')
+            if not previous:
+                # Keep legacy/manual account identities separate; do not claim
+                # someone else's existing records under a colliding alias.
+                existing=c.execute("SELECT 1 FROM library_sources WHERE platform='GOG' AND account=? AND source!='gog-public'",(account,)).fetchone()
+                if existing or c.execute("SELECT 1 FROM events WHERE json_extract(body,'$.platform')='GOG' AND json_extract(body,'$.account')=? LIMIT 1",(account,)).fetchone():
+                    raise WriteRejected(409,'gog_account_conflict')
+            c.execute('INSERT INTO gog_public_players VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET username=excluded.username,player=coalesce(excluded.player,gog_public_players.player)',(account,owner,player))
+            for item in batch:
+                prior=c.execute('SELECT body FROM events WHERE id=? ORDER BY seq DESC LIMIT 1',(item['id'],)).fetchone()
+                if prior:
+                    old=json.loads(prior[0])
+                    # Do not undo a corrected display title or chosen cover.
+                    item['title']=old.get('title') or item['title']
+                    if old.get('cover'):item['cover']=old['cover']
+            changed=write_games(c,batch)
+            c.execute("""INSERT INTO library_sources VALUES('GOG',?,'gog-public',?,?)
+                ON CONFLICT(platform,account,source) DO UPDATE SET synced=excluded.synced,games=excluded.games""",(account,stamp,len(batch)))
+        return dict(account=account,games=len(batch),changed=changed,synced=stamp,withMinutes=sum('minutes' in r for r in rows))
+    finally:_gog_read_lock.release()
+
 def library_sources():
     with sqlite3.connect(DB) as c:
         c.row_factory=sqlite3.Row
-        return [dict(r) for r in c.execute(
-            'select platform,account,source,synced,games from library_sources order by platform,account,synced desc,source')]
+        rows=[]
+        for r in c.execute("select s.platform,s.account,s.source,s.synced,s.games,p.username as profile from library_sources s left join gog_public_players p on s.platform='GOG' and s.source='gog-public' and s.account=p.account order by s.platform,s.account,s.synced desc,s.source"):
+            values=dict(r)
+            if values['profile'] is None:values.pop('profile')
+            rows.append(values)
+        return rows
 
 def archive_id(c):
     return c.execute("select value from archive_meta where key='id'").fetchone()[0]
@@ -643,6 +690,18 @@ class API(BaseHTTPRequestHandler):
                 return self.reply(status,result)
             except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):
                 return self.reply(400,{})
+        if self.path=='/gog/public/import':
+            from library_sync import GOGUnavailable
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=4096:raise ValueError()
+                # Unlike legacy imports, this new endpoint requires a pinned
+                # archive and history proof before starting a provider request.
+                if not all(self.headers.get(k) for k in ('X-PlayLog-Archive','X-PlayLog-Cursor','X-PlayLog-Checkpoint')):
+                    return self.reply(412,dict(error='missing_archive_proof'))
+                return self.reply(200,gog_public_import(json.loads(self.rfile.read(n)),guard=self.write_guard))
+            except GOGUnavailable:return self.reply(502,dict(error='gog_unavailable'))
+            except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):return self.reply(400,{})
         if self.path=='/library/snapshot':
             try:
                 n=int(self.headers['Content-Length'])

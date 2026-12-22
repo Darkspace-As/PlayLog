@@ -49,35 +49,50 @@ struct AccountPanel:View {
         }
         if accept(copy) {message="资料已保存到此 iPhone。"}
     }
+    private func openWeb() {
+        if needsID && profile.externalID==nil {
+            guard let owner=profile.site.publicPlayer(player) else {message="请输入有效玩家 ID 或个人主页链接。";return}
+            var copy=profile;copy.externalID=owner
+            guard accept(copy) else {return}
+        }
+        web=true
+    }
     @State private var lookup:String?
-    @ViewBuilder private var publicSteam:some View {
-        if profile.site == .steam && base==nil && profile.externalID==nil && profile.library.isEmpty {
+    @State private var publicAssociation:String?
+    @State private var askPublicAssociation=false
+    @ViewBuilder private var publicLookup:some View {
+        if base==nil && profile.externalID==nil && (profile.site == .gog || (profile.site == .steam && profile.library.isEmpty)) {
             Section {
-                TextField("SteamID64 或 Steam 社区资料链接",text:$player)
+                TextField(profile.site == .gog ? "GOG 用户名或公开主页链接":"SteamID64 或 Steam 社区资料链接",text:$player)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 if lookup != nil {
-                    HStack {ProgressView();Text("正在检查公开游戏…");Spacer();Button("停止"){lookup=nil}}
+                    HStack {ProgressView();Text("正在检查公开游戏…");Spacer();Button("停止"){lookup=nil;publicAssociation=nil}}
                 } else {
                     Button("读取公开游戏") {
-                        guard let owner=LibrarySite.steam.publicPlayer(player) else {
-                            message="请填写 17 位 SteamID64，或粘贴 https://steamcommunity.com/ 下的玩家资料链接。";return
+                        guard let owner=(profile.site == .gog ? GOGPublic.username(player):LibrarySite.steam.publicPlayer(player)) else {
+                            message=profile.site == .gog ? "请输入 GOG 用户名或 https://www.gog.com/u/ 下的公开主页链接。":"请填写 17 位 SteamID64，或粘贴 Steam 社区玩家资料链接。";return
                         }
-                        message="";lookup=owner
+                        message=""
+                        if profile.site == .gog && !profile.library.isEmpty {
+                            publicAssociation=owner;askPublicAssociation=true
+                        } else {lookup=owner}
                     }.disabled(player.isEmpty)
                 }
             } header: {Text("公开资料")} footer: {
-                Text("只访问 Steam 公开游戏页，不验证账号所有权。成功后可单独开启自动更新。")
+                Text(profile.site == .gog ? "直接读取 GOG 公开游戏和时长，不需要密码。请在 GOG 隐私设置公开游戏；也可使用下方网页登录购买库。":"只访问 Steam 公开游戏页，不验证账号所有权。成功后可单独开启自动更新。")
             }
         }
     }
-    @MainActor private func checkSteam() async {
+    @MainActor private func checkPublic() async {
         guard let owner=lookup else {return}
-        defer {if !Task.isCancelled && lookup==owner {lookup=nil}}
+        defer {if !Task.isCancelled && lookup==owner {lookup=nil;publicAssociation=nil}}
         do {
-            var expected=profile
-            expected.externalID=owner
-            let result=try await expected.publicSteamPreview(owner:owner)
-            guard !Task.isCancelled,lookup==owner,profile.externalID==nil,profile.library.isEmpty else {return}
+            let original=profile.externalID
+            guard original==owner || (original==nil && (profile.library.isEmpty || publicAssociation==owner)) else {throw LedgerError.identity}
+            let result:AccountReading
+            if profile.site == .gog {result=try await profile.publicGOGPreview(owner:owner)}
+            else {result=try await profile.publicSteamPreview(owner:owner)}
+            guard !Task.isCancelled,lookup==owner,profile.externalID==original else {return}
             var copy=result.profile
             if accept(copy) {
                 let plan=result.automaticPlan(existing:try LocalJournal.read())
@@ -88,7 +103,19 @@ struct AccountPanel:View {
             }
         }catch {
             guard !Task.isCancelled,lookup==owner else {return}
-            message="未读取到匹配的公开游戏。请检查资料链接和游戏详情可见性，或使用网页登录。"
+            if profile.externalID==owner {
+                var copy=profile
+                let reason:ProfileAccess
+                switch error {
+                case ProfileReadIssue.privateProfile:reason = .privateProfile
+                case ProfileReadIssue.empty:reason = .noResults
+                case LedgerError.identity:reason = .differentPlayer
+                default:reason = .unavailable
+                }
+                copy.failed(reason,message:"本次公开读取失败，已有游戏和时长保留。")
+                _=accept(copy)
+            }
+            message="未读取到匹配的公开游戏。请检查用户名、游戏可见性与网络后重试。"
         }
     }
     private var header:some View {
@@ -109,7 +136,7 @@ struct AccountPanel:View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             TextField("为这个账号起个昵称",text:$nickname)
-            Button("保存资料") {details()}
+            Button("保存昵称与资料") {details()}
             if profile.portrait != nil {
                 Button("恢复默认头像") {var copy=profile;copy.portrait=nil;accept(copy)}
             }
@@ -121,11 +148,14 @@ struct AccountPanel:View {
         Section {
             if let date=profile.lastRead {LabeledContent("最近读取",value:date.formatted())}
             if let date=profile.lastImport {LabeledContent("最近入库",value:date.formatted())}
-            Button {web=true} label:{
-                Label(profile.site == .psn ? "打开 PSNProfiles 公开奖杯页" :
-                    (profile.site == .nintendo ? "登录 Nintendo 并读取购买记录" : "打开网页并更新"),systemImage:"arrow.clockwise")
-            }.disabled(profile.page==nil)
-            if profile.site == .steam && base==nil && profile.externalID != nil {
+            Button {
+                if profile.site == .gog,profile.hasPublicRefresh {lookup=profile.externalID}
+                else {openWeb()}
+            } label:{
+                Label(profile.site == .psn ? "读取公开奖杯与游戏" :
+                    (profile.site == .nintendo ? "登录 Nintendo 并读取购买记录" : (profile.site == .gog ? (profile.hasPublicRefresh ? "更新公开游戏与时长":"登录 GOG 读取购买库"):"打开网页并更新")),systemImage:"arrow.clockwise")
+            }.disabled((profile.page==nil && (!needsID || profile.site.publicPlayer(player)==nil)) || lookup != nil)
+            if base==nil && profile.hasPublicRefresh {
                 Toggle("自动更新公开游戏",isOn:Binding(get:{profile.automatic ?? false},set:{ enabled in
                     var copy=profile;copy.automatic=enabled;accept(copy)
                 }))
@@ -142,7 +172,7 @@ struct AccountPanel:View {
             }
         } footer: {
             if profile.site == .psn {Text("打开网页时，玩家 ID 会发送给第三方 PSNProfiles。仅可读取其公开展示的数据。")}
-            else if profile.site.console { Text("在平台页面打开游戏列表后点读取。网页未显示数据时可从截图核对。仅保存本机记录，不验证账号所有权。") }
+            else if profile.site.console { Text("打开平台页面后读取可见游戏。无法读取的项目可从截图或手动核对。公开资料不是账号所有权证明。") }
         }
     }
     @AppStorage("playerGrid.v6") private var grid=true
@@ -268,6 +298,17 @@ struct AccountPanel:View {
             if items.isEmpty {Text("没有匹配的游戏").font(.footnote).foregroundStyle(.secondary)}
         }
     }
+    private func missingData(_ title:String,rows:[Candidate])->some View {
+        NavigationLink {
+            List(rows) {game in
+                HStack(spacing:10) {
+                    game.artwork(profile.site,resolution:.thumbnail).frame(width:74,height:42).clipShape(.rect(cornerRadius:6))
+                    Text(game.title).lineLimit(2)
+                }.padding(.vertical,2)
+            }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        } label:{LabeledContent(title,value:rows.count.formatted())}
+        .disabled(rows.isEmpty)
+    }
     private var dataCoverage:some View {
         let games=profile.library
         let total=games.count
@@ -283,6 +324,11 @@ struct AccountPanel:View {
                 LabeledContent("平台封面地址",value:nativeArt.formatted())
                 if profile.site == .steam {Text("无原始地址时可按 Steam AppID 尝试公共封面。").font(.caption)}
                 else {LabeledContent("匹配的 Steam 封面地址",value:derivedArt.formatted())}
+            }
+            Section("待核对") {
+                missingData("未提供时长",rows:games.filter{$0.minutes==nil})
+                missingData("未提供成就",rows:games.filter{$0.earned==nil || $0.total==nil})
+                missingData("缺少封面",rows:games.filter{$0.cover.isEmpty && (profile.site != .steam || Int($0.appId)==nil)})
             }
             if profile.site == .epic {
                 Section("Epic 订单商品") {
@@ -328,10 +374,15 @@ struct AccountPanel:View {
                         else if cataloguePaused {Button("继续"){cataloguePaused=false}.font(.caption)}
                     }
                 }
+                if lookup != nil {HStack {ProgressView();Text("正在读取公开游戏库");Spacer();Button("停止"){lookup=nil;publicAssociation=nil}}.font(.caption)}
                 if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
                 if let issue=profile.issue {Label(issue,systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)}
                 HStack {
-                    Button {web=true} label:{Label(profile.accessIssue == .signIn ? "重新登录":"更新",systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}
+                    Button {
+                        if profile.site == .gog,profile.hasPublicRefresh {lookup=profile.externalID}
+                        else {openWeb()}
+                    } label:{Label(lookup != nil ? "更新中…":(profile.accessIssue == .signIn ? "重新登录":"更新"),systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}
+                        .disabled(lookup != nil)
                         .buttonStyle(.borderedProminent).tint(profile.site.ink)
                     Button {manage=true} label:{Label("管理",systemImage:"slider.horizontal.3").frame(maxWidth:.infinity)}
                         .buttonStyle(.bordered)
@@ -438,10 +489,26 @@ struct AccountPanel:View {
             Group {
                 if profile.library.isEmpty || manage {
                     List {
-                        header.disabled(lookup != nil)
-                        publicSteam
+                        if manage {
+                            header.disabled(lookup != nil)
+                            publicLookup
+                        } else {
+                            if needsID && profile.externalID==nil {
+                                Section("玩家标识") {
+                                    TextField(profile.site == .psn ? "PSN 在线 ID 或主页链接":"Xbox 玩家代号或主页链接",text:$player)
+                                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                }
+                            }
+                            publicLookup
+                        }
                         if !message.isEmpty {Text(message).font(.footnote)}
                         actions.disabled(lookup != nil)
+                        if !manage {
+                            NavigationLink {
+                                List {header}.navigationTitle("账号资料").navigationBarTitleDisplayMode(.inline)
+                            } label:{Label("账号昵称与头像",systemImage:"person.crop.circle")}
+                            .disabled(lookup != nil)
+                        }
                     }
                 } else { dashboard }
             }.navigationTitle(manage ? "管理账号":profile.alias).navigationBarTitleDisplayMode(.inline)
@@ -475,6 +542,10 @@ struct AccountPanel:View {
                 catch {return false}
             }
         }
+        .alert("关联已有 GOG 账号？",isPresented:$askPublicAssociation) {
+            Button("确认是同一个玩家") {lookup=publicAssociation}
+            Button("取消",role:.cancel){publicAssociation=nil}
+        } message:{Text("将按 GOG 商品 ID 补充此账号已有游戏和公开时长。不同玩家请新建账号；不会清空历史记录。")}
         .alert("更新 \(profile.alias) 的本机游戏库？",isPresented:$confirm) {
             Button("保存已选变更") {commitImport(onlyArt:false)}
             if let plan,plan.covers>0 {
@@ -486,7 +557,7 @@ struct AccountPanel:View {
         .task(id:[String(web),String(artGeneration),String(cataloguePaused),String(describing:scene),profile.lastRead.map{String($0.timeIntervalSince1970)} ?? ""]) {
             await fillEpicArtwork()
         }
-        .task(id:lookup) {await checkSteam()}
+        .task(id:lookup) {await checkPublic()}
         .task(id:photo) {
             guard let photo else {return}
             do {

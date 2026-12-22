@@ -27,6 +27,7 @@ struct PortableAccount: Codable,Equatable {
     let nickname:String?
     let remoteName:String?
     let externalID:String?
+    let publicPlayerID:String?
     let portrait:Data?
     let games:[Candidate]
     let selected:[String]
@@ -36,20 +37,21 @@ struct PortableAccount: Codable,Equatable {
     init(_ account:BrowserProfile) {
         uid=account.transferID ?? SHA256.hash(data:Data(account.id.uuidString.utf8)).map{String(format:"%02x",$0)}.joined()
         site=account.site;alias=account.alias;nickname=account.nickname;remoteName=account.remoteName
-        externalID=account.externalID;portrait=account.portrait;games=account.library
+        externalID=account.externalID;publicPlayerID=account.publicPlayerID;portrait=account.portrait;games=account.library
         selected=account.checked.sorted();lastRead=account.lastRead;lastImport=account.lastImport
     }
     var valid:Bool {
         guard uid.count==64,uid.allSatisfy({$0.isHexDigit}),!alias.isEmpty,alias.count<=128,
               !alias.contains("\u{0}"),(portrait?.count ?? 0)<=500_000,games.count<=10000,
               [nickname,remoteName,externalID].allSatisfy({($0?.count ?? 0)<=200}),
+              publicPlayerID==nil || (site == .gog && publicPlayerID?.range(of:"^[1-9][0-9]{0,19}$",options:.regularExpression) != nil),
               games.allSatisfy(\.valid),Set(games.map(\.id)).count==games.count,
               Set(selected).isSubset(of:Set(games.map(\.id))) else {return false}
         return true
     }
     func local(_ current:BrowserProfile?=nil) -> BrowserProfile {
         var p=current ?? BrowserProfile(site:site,alias:alias,id:UUID())
-        p.transferID=uid;p.nickname=nickname;p.remoteName=remoteName;p.externalID=externalID
+        p.transferID=uid;p.nickname=nickname;p.remoteName=remoteName;p.externalID=externalID;p.publicPlayerID=publicPlayerID ?? current?.publicPlayerID
         p.portrait=portrait;p.games=games;p.count=games.count;p.selectedIDs=Set(selected)
         p.lastRead=lastRead;p.lastImport=lastImport
         // A portable snapshot is not a new provider read on this device.
@@ -129,7 +131,8 @@ struct TransferMerge {
             let old=previous?.accounts.first{$0.uid==account.uid}
             if let index=byKey[account.key] {
                 let local=PortableAccount(profiles[index])
-                if local.uid != account.uid || (local.externalID != nil && local.externalID != account.externalID) {
+                if local.uid != account.uid || (local.externalID != nil && local.externalID != account.externalID) ||
+                    (local.publicPlayerID != nil && account.publicPlayerID != nil && local.publicPlayerID != account.publicPlayerID) {
                     blocked.insert(account.key);conflicts.append("账号归属不同 · "+account.alias);continue
                 }
                 if local==account || old==account {continue}

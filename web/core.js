@@ -74,10 +74,10 @@ async function scopedHistoryGuard(response,scope){
  let data={};try{data=await response.json()}catch{}
  assertConnection(scope);pauseHistory(data.error==='history_changed');return true
 }
-async function scopedJSON(path,{method='GET',body,scope=captureConnection(),errorMessage='操作失败，请稍后重试',errors={}}={}){
+async function scopedJSON(path,{method='GET',body,scope=captureConnection(),errorMessage='操作失败，请稍后重试',errors={},timeoutMS=archiveTimeoutMS}={}){
  assertConnection(scope)
  if(!scope.key)throw Error('请先连接个人服务器')
- const response=await archiveFetch(path,{method,headers:protectedHeaders(scope.key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{body:JSON.stringify(body)})})
+ const response=await archiveFetch(path,{method,headers:protectedHeaders(scope.key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{body:JSON.stringify(body)})},deadlineSignal(timeoutMS))
  assertConnection(scope)
  if(await scopedHistoryGuard(response,scope)){
   const error=Error('档案连接已变更，请先确认同步');error.status=412;throw error
