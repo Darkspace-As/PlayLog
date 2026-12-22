@@ -239,3 +239,5 @@ PR #1 合入 main（5e1a8b2）。[首次流水线](https://github.com/Darkspace-
 首轮 Android 构建找不到 PATH 中的 sdkmanager，改用 SDK 绝对路径。打包时隔离 Storage.key 同名方法并拦截离线版服务器连接入口。
 
 iPhoneOS 编译与平台检测通过，修正 lipo 参数顺序。Android SDK 路径已确认，改用 JDK 8 API 编译 lambda，同时使用 Android 平台类路径。
+
+**2026-12-22 · 手机优先**　[移动预发布 v0.4.0-mobile.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1) 已基于 853b804 发布。[工作流](https://github.com/Darkspace-As/PlayLog/actions/runs/50945890224) 验证 Android 本地 WebView APK 的临时 v3 签名、入口与资源，以及 iPhoneOS 未签名 IPA 的 arm64 与归档。下一步按优先级验证 Android 真机离线新增、重启与导出恢复，确定长期签名，再用 Apple 开发团队签名验证 iPhone 真机及 TestFlight。未经验证不得宣称真机通过。详见 [安装说明](MOBILE.md)。

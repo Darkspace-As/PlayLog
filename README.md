@@ -1,4 +1,4 @@
-> **手机优先**　[Android 与 iOS 下载及安装说明](MOBILE.md) · [查看移动预发布](https://github.com/Darkspace-As/PlayLog/releases)　Android 为本地测试 APK，iOS 为未签名真机包。下方 rc.1 是电脑与服务器版本。
+> **手机优先**　[Android 与 iOS 下载及安装说明](MOBILE.md) · [下载移动版 v0.4.0-mobile.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1)　Android 为本地测试 APK，iOS 为未签名真机包。下方 rc.1 是电脑与服务器版本。
 
 <div align="center">
   <img src="web/app-icon.svg" alt="" width="92">
@@ -8,7 +8,7 @@
   <p><a href="#start">快速开始</a> · <a href="#home">定制首页</a> · <a href="#lab">安装小程序</a> · <a href="miniapps/README.md">开发手册</a> · <a href="RELEASE_NOTES.md">版本说明</a></p>
 </div>
 
-> **v0.4.0-rc.1 · 测试候选**　[下载预发布包](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) · [核对验收范围](M7_ACCEPTANCE.md)  
+> **电脑与服务器 · v0.4.0-rc.1**　[下载预发布包](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) · [核对验收范围](M7_ACCEPTANCE.md)  
 > Web 和桌面包使用 Python 3.12。iOS 提供 SwiftUI 源码，尚无签名安装包。iOS 请使用 main 分支，标签源码缺少后续修复。[模拟器 Release 编译已通过](https://github.com/Darkspace-As/PlayLog/actions/runs/50944312162)。
 
 <table>
