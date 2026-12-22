@@ -12,3 +12,23 @@ targets:
       SWIFT_VERSION: "5.0"
       MARKETING_VERSION: "0.4"
       CURRENT_PROJECT_VERSION: "3"
+  PlayLogTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - ../ios-tests
+    dependencies:
+      - target: PlayLog
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.playlog.tests
+      GENERATE_INFOPLIST_FILE: YES
+      SWIFT_VERSION: "5.0"
+schemes:
+  PlayLog:
+    build:
+      targets:
+        PlayLog: all
+        PlayLogTests: [test]
+    test:
+      targets: [PlayLogTests]

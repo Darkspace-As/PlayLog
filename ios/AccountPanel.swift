@@ -102,6 +102,30 @@ struct AccountPanel:View {
             else if profile.site.console { Text("在平台页面打开游戏列表后点读取。网页未显示数据时可从截图核对。仅保存本机记录，不验证账号所有权。") }
         }
     }
+    private func progressLabel(_ game:Candidate,_ earned:Int) -> String {
+        let name=profile.site == .psn ? "奖杯" : "成就"
+        let total=game.total.map { String($0) } ?? "—"
+        return "\(name) \(earned)/\(total)"
+    }
+    private func row(_ game:Candidate) -> some View {
+        HStack {
+            Button {
+                var copy=profile;var selected=copy.checked
+                if !selected.insert(game.id).inserted {selected.remove(game.id)}
+                copy.selectedIDs=selected;accept(copy)
+            } label: {
+                Label(game.title,systemImage:profile.checked.contains(game.id) ? "checkmark.circle.fill":"circle")
+            }.buttonStyle(.borderless)
+            Spacer()
+            VStack(alignment:.trailing) {
+                if let minutes=game.minutes { Text("\(minutes/60) 小时 \(minutes%60) 分") }
+                if let earned=game.earned {
+                    Text(progressLabel(game,earned))
+                }
+            }.font(.caption)
+            if profile.site.console { Button("编辑"){editingGame=game}.buttonStyle(.borderless) }
+        }
+    }
     @ViewBuilder private var games:some View {
         if !profile.library.isEmpty {
             Section("本机预览 · \(profile.library.count) 款") {
@@ -111,23 +135,7 @@ struct AccountPanel:View {
                     copy.selectedIDs=copy.checked.isEmpty ? Set(copy.library.map(\.id)) : []
                     accept(copy)
                 }
-                ForEach(filtered) {game in
-                    HStack {
-                        Button {
-                            var copy=profile;var selected=copy.checked
-                            if !selected.insert(game.id).inserted {selected.remove(game.id)}
-                            copy.selectedIDs=selected;accept(copy)
-                        } label: {
-                            Label(game.title,systemImage:profile.checked.contains(game.id) ? "checkmark.circle.fill":"circle")
-                        }.buttonStyle(.borderless)
-                        Spacer()
-                        VStack(alignment:.trailing) {
-                            if let minutes=game.minutes { Text("\(minutes/60) 小时 \(minutes%60) 分") }
-                            if let earned=game.earned {Text((profile.site == .psn ? "奖杯 ":"成就 ")+String(earned)+"/"+(game.total.map(String.init) ?? "—"))}
-                        }.font(.caption)
-                        if profile.site.console { Button("编辑"){editingGame=game}.buttonStyle(.borderless) }
-                    }
-                }
+                ForEach(filtered) {game in row(game)}
             }
         }
     }

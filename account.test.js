@@ -39,3 +39,31 @@ async function mobileLibrary(){
  assert.equal(await parse('GOG',gog,async()=>({ok:true,json:()=>({totalPages:0,products:[]})})), '[]')
 }
 mobileLibrary().catch(error=>{console.error(error);process.exitCode=1})
+
+async function consoleLibraries(){
+ const parse=new AsyncFunction('platform','location','fetch','document',require('fs').readFileSync('ios/AccountRead.js','utf8'))
+ function cards(key,id,caption){
+  return {querySelectorAll:()=>[{
+   getAttribute:k=>k===key?id:null,innerText:caption,
+   querySelector:q=>q.includes('a[href')?{href:'https://psnprofiles.com/trophies/45-game/player'}:{textContent:'Title'}
+  }]}
+ }
+ const psn={protocol:'https:',hostname:'psnprofiles.com',pathname:'/example'}
+ const xbox={protocol:'https:',hostname:'www.xbox.com',pathname:'/en-us/play/user/example'}
+ const nintendo={protocol:'https:',hostname:'accounts.nintendo.com',pathname:'/history'}
+ const [a]=JSON.parse(await parse('PSN',psn,assert.fail,cards('','', '12 of 50 Trophies')))
+ assert.equal(a.earned,12);assert.equal(a.total,50);assert.equal(a.appId,'45-game')
+ const [b]=JSON.parse(await parse('Xbox',xbox,assert.fail,cards('data-title-id','771','4/30 成就')))
+ assert.equal(b.earned,4);assert.equal(b.total,30);assert.equal(b.appId,'771')
+ const [c]=JSON.parse(await parse('Switch',nintendo,assert.fail,cards('data-nsa-id','101','1,200 小时')))
+ assert.equal(c.minutes,72000)
+ for(const platform of ['Switch','PSN','Xbox']){
+   await assert.rejects(parse(platform,{...psn,hostname:'example.org'},assert.fail,cards()),/origin/)
+ }
+ const steam={protocol:'https:',hostname:'steamcommunity.com',pathname:'/profiles/76561111111111111/games/'}
+ const list={querySelectorAll:()=>[{href:'https://store.steampowered.com/app/730/',closest:()=>({querySelector:q=>({textContent:q.includes('hours_played')?'1.5 hrs':'Game'})})}]}
+ const [row]=JSON.parse(await parse('Steam',steam,assert.fail,list))
+ assert.equal(row.minutes,90)
+ console.log('Account previews: Steam hours, PSN trophies, Xbox achievements, Switch and host checks passed')
+}
+consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})

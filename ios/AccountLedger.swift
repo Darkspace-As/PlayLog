@@ -122,7 +122,7 @@ struct AccountLedger {
         return book
     }
     func load(defaults:UserDefaults = .standard) throws -> Book {
-        do {return try read()} catch CocoaError.fileReadNoSuchFile {}
+        do {return try read()} catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError {}
         let key="site.profiles.v1."+scope
         var profiles=try defaults.data(forKey:key).map{try JSONDecoder().decode([BrowserProfile].self,from:$0)} ?? []
         for (site,prefix) in [(LibrarySite.psn,"psn.id."),(.xbox,"xbox.id.")] {

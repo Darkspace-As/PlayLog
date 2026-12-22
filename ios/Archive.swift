@@ -119,7 +119,7 @@ enum LocalJournal {
             let rows = try JSONDecoder().decode([Session].self,from:Data(contentsOf:url))
             guard Set(rows.map(\.id)).count == rows.count else { throw SyncProblem.rejected }
             return rows
-        } catch CocoaError.fileReadNoSuchFile { return [] }
+        } catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError { return [] }
     }
 
     static func save(_ changes: [Session]) throws -> [Session] {
@@ -148,7 +148,7 @@ enum PendingJournal {
             let queues = try JSONDecoder().decode([String:[Session]].self,from:Data(contentsOf:url))
             guard queues.values.allSatisfy({ Set($0.map(\.id)).count == $0.count }) else { throw SyncProblem.rejected }
             return queues
-        } catch CocoaError.fileReadNoSuchFile { return [:] }
+        } catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError { return [:] }
     }
     static func read(_ host:String) throws -> [Session] { try all()[host] ?? [] }
     static func otherCount(host:String,scope:String) throws -> Int {

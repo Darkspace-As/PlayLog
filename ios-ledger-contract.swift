@@ -1,3 +1,4 @@
+func exerciseLedger() throws {
 let tmp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 let domain=UUID().uuidString
 let defaults=UserDefaults(suiteName:domain)!
@@ -43,3 +44,6 @@ precondition(separate.accounts.isEmpty)
 try Data("corrupt".utf8).write(to:ledger.file)
 do {_=try ledger.load(defaults:defaults);fatalError()} catch is DecodingError {}
 print("P0_LEDGER_OK migration, cold reload, three accounts, identity, stats, stale writes and damage")
+
+}
+try exerciseLedger()

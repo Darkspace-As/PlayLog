@@ -58,7 +58,7 @@ private enum LocalPriceBook {
     static let url = URL.applicationSupportDirectory.appending(path:"price-watch-local.json")
     static func read() throws -> Book {
         do { return try JSONDecoder().decode(Book.self,from:Data(contentsOf:url)) }
-        catch CocoaError.fileReadNoSuchFile { return Book() }
+        catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError { return Book() }
     }
     static func write(_ book:Book) throws {
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
