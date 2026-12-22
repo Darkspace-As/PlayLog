@@ -1,6 +1,21 @@
-# iOS 0.4 · 构建 2 验收
+# iOS 0.4 · 构建 5 验收
 
-> **2026-12-22 · 移动构建 4**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503391457) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503397909) · [同步与升级指南](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iPhone 为未签名 IPA，Android 为临时签名测试 APK。先备份，勿直接卸载。iOS 支持前台文件夹交换，Android 支持手动文件交换。自动同步默认关闭。
+> **2026-12-22 · 移动构建 5**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504373402) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504964502) · [安装](MOBILE.md) · [同步与备份](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iOS 未签名，Android 临时签名。升级前请先导出并核对备份。
+
+## 构建 5 的实机核对
+
+以下步骤仍需要实际设备或平台授权。只记录设备型号、系统版本、平台、数量和去除个人标识后的错误，不提交真实账号文件或登录信息。
+
+| 场景 | 操作与通过条件 |
+|---|---|
+| Steam 多账号 | 添加三个不同玩家，至少一个通过公开链接。核对每个游戏库数量和累计时长。强退、离线重开，别名、头像、选择和预览仍各自独立。 |
+| 公开刷新 | 仅为其中两位启用。下拉时不请求第三位。刷新时切换到另一张卡片或停止，旧结果不得覆盖当前玩家。将其中一位暂设私密时，其他玩家仍能更新。 |
+| Epic 和 GOG | 各自从对应页面登录，核对实际域名、首末页数量。关闭后离线检查已保存内容，再联网打开同一张卡片验证网站是否仍允许使用登录状态。 |
+| PSN、Xbox、Switch | PSN 和 Xbox 分别输入 ID 与主页链接，核对玩家、游戏和奖杯或成就数字。Switch 进入购买记录主动读取。对空页面、换号以及仅显示部分条目的情况单独记录。 |
+| iCloud 与网盘 | 两台不同设备各留一份导出，互相配对。测试离线修改同一条记录、重复接收、文件损坏和撤销授权。原始文件和本机改动应保留，冲突提示跨重启可见。 |
+| Android 互通 | 导入 iPhone 样本，按原账号快速记录，重启后从系统目录导出，在 iPhone 预览核对。分别测试不支持重命名的提供程序和外部修改过的本机文件，确认停止替换。 |
+
+
 
 以下为构建 2 历史记录。此前 mobile.1 的 IPA 为构建 1，不含这些改动。使用 iOS 17 以上系统。升级时保留原签名身份、Bundle ID 与应用数据，不要为了重试登录先卸载应用。
 

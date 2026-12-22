@@ -1,6 +1,15 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
-> **2026-12-22 · 移动构建 4**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503391457) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503397909) · [同步与升级指南](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iPhone 为未签名 IPA，Android 为临时签名测试 APK。先备份，勿直接卸载。iOS 支持前台文件夹交换，Android 支持手动文件交换。自动同步默认关闭。
+> **2026-12-22 · 移动构建 5**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504373402) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504964502) · [安装](MOBILE.md) · [同步与备份](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iOS 未签名，Android 临时签名。升级前请先导出并核对备份。
+
+## 最新执行顺序 · 移动构建 5
+
+1. **账号实测优先。** 按 [iPhone 验收表](IOS_ACCEPTANCE.md) 分别记录冷启动、过期后重新授权、首次及重复入库。对数量偏差，先确认网页是否只加载了部分列表，再用去标识的最小样本补回归。
+2. **数据恢复。** 用两台设备完成互传、离线编辑冲突、撤销授权和网盘延迟测试。测试前手动导出双方数据。Android 接收继续要求预览，未验证恢复前避免自动覆盖现有记录。
+3. **平台接入。** 当前主机支持有限的网页可见数据和用户补录。取得各平台开发者授权与实际开放范围后再决定可用的官方接口，分别验证回调、授权撤销、数据缺失和更新频率。没有权限时保留现有导入方式。
+4. **发版准备。** 使用固定 Android 签名做覆盖升级测试，iOS 用开发团队签名和相同 Bundle ID 检查升级后的本机档案。确认可恢复后再分发，测试密钥与签名材料不得进入仓库。
+
+
 
 > **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](miniapps/README.md)。M7 已接入待玩、回忆、月报、年卡及快捷补录等功能。M6、M7 验收见 [验证记录](M7_ACCEPTANCE.md)。浏览器、iOS 编译与真机、真实公网及玩家任务仍待验证。
 

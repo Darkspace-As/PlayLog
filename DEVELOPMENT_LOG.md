@@ -332,3 +332,13 @@ iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与�
 ### 2026-12-22 · Android 重开验证
 - 首次进入快速记录并填写成功，强停后的第二次启动遇到系统桌面仍在前台。增加强停前已保存验证、旧进程退出检查、系统 Launcher 启动、窗口焦点与崩溃记录检查。强停后必须再次查到测试游戏名和 30 分钟时长。
 - Chrome 50957684328 已通过全部三种宽度、六套布局、双页面写入保护、断网重开、缓存升级与原记录保留测试。
+
+## 移动构建 5 · 验证记录
+
+- [iPhone 与 Android 构建](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022) 生成 iPhoneOS arm64 未签名 IPA 和临时签名 APK。Actions 归档有保留期限。历史 Release 保持不变。
+- [iOS 模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/50956097172) 9 项 XCTest 全部通过，覆盖独立网页存储、六平台合成样本、三类公开资料入口、刷新间隔、同目录两个设备标识、损坏文件保护、Android 样本解码和合并冲突。
+- [Android 35 模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022) 已安装本次 APK。原生快速记录后检查游戏名，强制停止进程后重新启动，核对游戏名、30 分钟时长和手动导入导出入口。系统文件提供程序和网盘仍需单独实测。
+- [Chrome](https://github.com/Darkspace-As/PlayLog/actions/runs/50957684328) 通过 320、390、1120 像素下的六套布局、双页面写入保护、离线重载、缓存升级和档案保留。
+- 本地通过 116 项 Python 测试、29 个 Node 脚本、Android 专项、六个 JavaScriptCore 合成流程、进程记录、HTTP 集成和性能回归。另用临时证书和临时数据库在回环 HTTPS 下运行两个移动快照测试。桌面、便携和 Web 三个自托管包重建并核对摘要，未部署外部服务。
+- iPhone ZIP 的 SHA-256 为 `0f8260e2cf217ae5ae179b874352f0c0d667c8e155488d963446a321b87135f8`。Android ZIP 为 `50b13622acfa9bcd886248e75b32db7576a7be35beca81a96660544c7335dd20`。摘要对应归档，解压后的文件摘要不同。
+- 待实测范围包括六平台真实登录与完整数据、主机官方授权、iCloud 双机、第三方网盘、设备签名升级、低端机性能和公网服务。按 [实机表](IOS_ACCEPTANCE.md) 保留脱敏结果。

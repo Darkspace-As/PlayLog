@@ -1,9 +1,3 @@
-> **2026-12-22 · 移动构建 4**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503391457) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50953791602/artifacts/17503397909) · [同步与升级指南](MOBILE_SYNC.md) · [账号说明](IOS_ACCOUNTS.md)。iPhone 为未签名 IPA，Android 为临时签名测试 APK。先备份，勿直接卸载。iOS 支持前台文件夹交换，Android 支持手动文件交换。自动同步默认关闭。
-
-
-
-> **上一版移动预发布**　[Android 与 iOS 下载及安装说明](MOBILE.md) · [下载移动版 v0.4.0-mobile.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1)　Android 为本地测试 APK，iOS 为未签名真机包。下方 rc.1 是电脑与服务器版本。
-
 <div align="center">
   <img src="web/app-icon.svg" alt="" width="92">
   <h1>PlayLog · 游迹</h1>
@@ -11,6 +5,17 @@
   <p>把散落在不同平台的游戏、场次和进度，收进一份自己的游玩档案。</p>
   <p><a href="#start">快速开始</a> · <a href="#home">定制首页</a> · <a href="#lab">安装小程序</a> · <a href="miniapps/README.md">开发手册</a> · <a href="RELEASE_NOTES.md">版本说明</a></p>
 </div>
+
+## 手机测试版 · 构建 5
+
+| 平台 | 下载 | 本轮重点 |
+|---|---|---|
+| iPhone · iOS 17+ | [未签名 IPA 归档](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504373402) | Steam 多账号、公开资料链接、刷新进度、冲突历史 |
+| Android · 9+ | [测试 APK 归档](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504964502) | 原生快速记录、最近五局、文件夹前台同步 |
+
+**先导出并核对备份，再考虑升级。** IPA 需要签名才能安装。APK 每次构建使用临时签名，无法覆盖时请保留旧应用。登录有仓库权限的 GitHub 账号下载归档，解压后使用。
+
+[安装说明](MOBILE.md) · [账号使用](IOS_ACCOUNTS.md) · [跨设备同步与验证](MOBILE_SYNC.md) · [实机验收](IOS_ACCEPTANCE.md) · [历史移动版](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1)
 
 > **电脑与服务器 · v0.4.0-rc.1**　[下载预发布包](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) · [核对验收范围](M7_ACCEPTANCE.md)  
 > Web 和桌面包使用 Python 3.12。iOS 提供 SwiftUI 源码，尚无签名安装包。iOS 请使用 main 分支，标签源码缺少后续修复。[模拟器 Release 编译已通过](https://github.com/Darkspace-As/PlayLog/actions/runs/50944312162)。
