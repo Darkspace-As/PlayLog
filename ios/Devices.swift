@@ -69,6 +69,22 @@ struct Devices: View {
         } catch { failure = "无法确认撤销结果，请下拉刷新。" }
     }
 
+    private func deviceRow(_ device: DeviceRow) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Text(device.name).bold()
+                Spacer()
+                Text(device.revoked == 1 ? "已撤销" : "有效").font(.caption).foregroundStyle(device.revoked == 1 ? Color.secondary : Color.teal)
+            }
+            let seen = Date(timeIntervalSince1970: Double(device.seen)).formatted(date: .abbreviated, time: .shortened)
+            Text(device.seen > 0 ? "最近连接 " + seen : "从未连接")
+                .font(.caption).foregroundStyle(.secondary)
+            if device.revoked == 0 {
+                Button("撤销连接",role:.destructive) { removal = device }.font(.caption)
+            }
+        }.padding(.vertical,4)
+    }
+
     var body: some View {
         List {
             if let role {
@@ -86,18 +102,7 @@ struct Devices: View {
                     Section("已授权设备") {
                         if devices.isEmpty { Text("暂无独立授权设备").foregroundStyle(.secondary) }
                         ForEach(devices) { device in
-                            VStack(alignment:.leading,spacing:6) {
-                                HStack {
-                                    Text(device.name).bold()
-                                    Spacer()
-                                    Text(device.revoked == 1 ? "已撤销" : "有效").font(.caption).foregroundStyle(device.revoked == 1 ? Color.secondary : Color.teal)
-                                }
-                                Text(device.seen > 0 ? "最近连接 "+Date(timeIntervalSince1970:Double(device.seen)).formatted(date:.abbreviated,time:.shortened) : "从未连接")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                if device.revoked == 0 {
-                                    Button("撤销连接",role:.destructive) { removal = device }.font(.caption)
-                                }
-                            }.padding(.vertical,4)
+                            deviceRow(device)
                         }
                     }
                 }
@@ -109,14 +114,14 @@ struct Devices: View {
          .sheet(item:$issued) { token in
             NavigationStack {
                 Form {
-                    Section("新设备连接码") {
+                    Section {
                         Text(token.name).bold()
                         Text(token.token).font(.system(.callout,design:.monospaced)).textSelection(.enabled)
                         Button(copied ? "已复制" : "复制连接码") {
                             UIPasteboard.general.setItems([["public.utf8-plain-text":token.token]],options:[.localOnly:true,.expirationDate:Date.now.addingTimeInterval(300)])
                             copied = true
                         }
-                    } footer: { Text("只显示一次，请妥善保管。若不慎泄漏，请撤销设备授权并生成新码。") }
+                    } header: { Text("新设备连接码") } footer: { Text("只显示一次，请妥善保管。若不慎泄漏，请撤销设备授权并生成新码。") }
                 }.navigationTitle("连接新设备").toolbar { Button("完成") { issued = nil } }
             }.presentationDetents([.medium,.large])
          }

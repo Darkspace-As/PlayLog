@@ -162,7 +162,7 @@ struct CachedAchievement: Decodable, Identifiable {
             guard generation==token,!Task.isCancelled,(shelfResponse as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
             persistState(profiles,try JSONDecoder().decode(SmartShelfSnapshot.self,from:shelfData))
             error = ""
-        } catch { if generation == token { error = "个人档案暂时无法同步，已保留原记录。" } }
+        } catch { if generation == token { self.error = "个人档案暂时无法同步，已保留原记录。" } }
     }
     func save(_ draft: PersonalProfile) async -> Bool {
         guard PersonalProfile.statuses.contains(draft.status),draft.collections.count<=12,draft.collections.allSatisfy({!$0.isEmpty && $0.count<=40}),draft.note.count<=2000,draft.challenges.count<=30,draft.challenges.allSatisfy({!$0.title.isEmpty && $0.title.count<=120}) else {
@@ -187,7 +187,7 @@ struct CachedAchievement: Decodable, Identifiable {
                 persist(profiles.filter { $0.identity != value.identity } + [value])
             }
             error = ""; return true
-        } catch { if generation == token { error = "保存未确认，草稿仍保留。" }; return false }
+        } catch { if generation == token { self.error = "保存未确认，草稿仍保留。" }; return false }
     }
     private func validShelves(_ items:[SmartShelf]) -> Bool {
         guard items.count<=50,Set(items.map(\.id)).count==items.count,Set(items.map{PersonalIdentity.normalized($0.name)}).count==items.count else {return false}
@@ -214,7 +214,7 @@ struct CachedAchievement: Decodable, Identifiable {
                 value.revision += 1;persistState(profiles,value)
             }
             error="";return true
-        } catch {if generation==token {error="未确认保存，原列表已保留。"};return false}
+        } catch {if generation==token {self.error="未确认保存，原列表已保留。"};return false}
     }
     private func validBundle(_ b:PersonalBundle) -> Bool {
         guard b.format=="playlog-personal",b.version==1,b.profiles.count<=10000,Set(b.profiles.map(\.identity)).count==b.profiles.count,validShelves(b.shelves) else {return false}

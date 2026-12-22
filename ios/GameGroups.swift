@@ -65,7 +65,7 @@ struct GroupSnapshot: Codable, Equatable {
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             persist(try JSONDecoder().decode(GroupSnapshot.self,from:data))
             error = ""
-        } catch { if id == generation { error = "版本暂时无法同步，已保留原有档案。" } }
+        } catch { if id == generation { self.error = "版本暂时无法同步，已保留原有档案。" } }
     }
 
     func replace(_ groups: [GameGroup],revision: Int) async -> Bool {
@@ -97,7 +97,7 @@ struct GroupSnapshot: Codable, Equatable {
             error = status == 409 ? "其他设备已修改版本，请重新选择。" : ""
             return status == 200
         } catch {
-            if id == generation { error = "暂时无法保存，请检查网络后重试。" }
+            if id == generation { self.error = "暂时无法保存，请检查网络后重试。" }
             return false
         }
     }

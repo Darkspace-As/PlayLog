@@ -72,6 +72,7 @@ func shortTime(_ seconds: Int) -> String {
 }
 
 struct PlayReport: View {
+    @Environment(\.playlogAccent) private var accent
     @EnvironmentObject private var versionGroups: GameGroupsModel
     let rows: [Session]
     var identityRows: [Session] = []

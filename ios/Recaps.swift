@@ -49,6 +49,17 @@ struct PlayRecaps: View {
         }
     }
 
+    private func recordTitle(_ entry: Session) -> String {
+        let account = entry.account.map { String($0.suffix(6)) } ?? "未标记"
+        return ["补录", entry.platform, entry.appId ?? entry.title, account].joined(separator: " · ")
+    }
+
+    private func visiblePicks(_ picks: [NextPlay]) -> [NextPlay] {
+        let start = offset % max(1, picks.count)
+        let rotated = Array(picks.dropFirst(start)) + Array(picks.prefix(start))
+        return Array(rotated.prefix(3))
+    }
+
     var body: some View {
         let identity = GameIdentity(rows,links:groups.snapshot.groups)
         let picks = NextPlay.picks(rows,profiles:personal.profiles,identity:identity)
@@ -58,10 +69,10 @@ struct PlayRecaps: View {
         List {
             Section("今晚玩什么") {
                 Text("待玩 \(picks.filter { $0.waiting }.count) 款 · 标记未玩或加入待玩收藏夹")
-                ForEach(Array((picks.dropFirst(offset % max(1,picks.count)) + picks.prefix(offset % max(1,picks.count))).prefix(3))) { game in
+                ForEach(visiblePicks(picks)) { game in
                     DisclosureGroup(game.title+" · "+game.reason) {
                         ForEach(game.versions) { entry in
-                            Button("补录 · "+entry.platform+" · "+(entry.appId ?? entry.title)+" · "+(entry.account.map { String($0.suffix(6)) } ?? "未标记")) { record(entry) }
+                            Button(recordTitle(entry)) { record(entry) }
                         }
                     }
                 }

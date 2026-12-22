@@ -91,6 +91,32 @@ struct Discover: View {
             }
         }.buttonStyle(.plain)
     }
+    @ViewBuilder private var followedBoard: some View {
+        Text("按收藏游戏最近一次 Steam 在线数据排序，不代表全站排行。").font(.caption).foregroundStyle(.secondary)
+        if base == nil {
+            ContentUnavailableView("尚未连接服务器",systemImage:"chart.line.uptrend.xyaxis",description:Text("连接个人服务器后可持续采集收藏游戏的在线人数。"))
+        } else {
+            if followIssue { Button("暂时无法读取 · 重试") { Task { await loadFollowed() } } }
+            ForEach(followed) { row in
+                NavigationLink {
+                    SteamDetail(seed:StoreItem(id:row.appid,name:row.name,image:row.image),entries:entries,base:base,key:key)
+                } label: {
+                    HStack(spacing:12) {
+                        StoreArt(address:row.image).frame(width:110).clipShape(.rect(cornerRadius:8))
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(row.name).font(.subheadline.bold()).foregroundStyle(.primary)
+                            Text((row.players.map{$0.formatted()} ?? "—")+" 在线").font(.subheadline.weight(.medium)).foregroundStyle(accent)
+                            if row.stale { Text("暂未更新").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                    }
+                }.buttonStyle(.plain)
+            }
+            if followed.isEmpty && !followIssue { Text("尚无关注游戏").font(.subheadline).foregroundStyle(.secondary) }
+        }
+        Link("Steam 官方全站在线排行 ↗",destination:URL(string:"https://store.steampowered.com/charts/mostplayed")!)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -122,29 +148,7 @@ struct Discover: View {
                             }
                         }
                         if query.isEmpty && board == "关注在线" {
-                            Text("按收藏游戏最近一次 Steam 在线数据排序，不代表全站排行。").font(.caption).foregroundStyle(.secondary)
-                            if base == nil {
-                                ContentUnavailableView("尚未连接服务器",systemImage:"chart.line.uptrend.xyaxis",description:Text("连接个人服务器后可持续采集收藏游戏的在线人数。"))
-                            } else {
-                                if followIssue { Button("暂时无法读取 · 重试") { Task { await loadFollowed() } } }
-                                ForEach(followed) { row in
-                                    NavigationLink {
-                                        SteamDetail(seed:StoreItem(id:row.appid,name:row.name,image:row.image),entries:entries,base:base,key:key)
-                                    } label: {
-                                        HStack(spacing:12) {
-                                            StoreArt(address:row.image).frame(width:110).clipShape(.rect(cornerRadius:8))
-                                            VStack(alignment:.leading,spacing:4) {
-                                                Text(row.name).font(.subheadline.bold()).foregroundStyle(.primary)
-                                                Text((row.players.map{$0.formatted()} ?? "—")+" 在线").font(.subheadline.weight(.medium)).foregroundStyle(accent)
-                                                if row.stale { Text("暂未更新").font(.caption).foregroundStyle(.secondary) }
-                                            }
-                                            Spacer()
-                                        }
-                                    }.buttonStyle(.plain)
-                                }
-                                if followed.isEmpty && !followIssue { Text("尚无关注游戏").font(.subheadline).foregroundStyle(.secondary) }
-                            }
-                            Link("Steam 官方全站在线排行 ↗",destination:URL(string:"https://store.steampowered.com/charts/mostplayed")!)
+                            followedBoard
                         }else{
                         let results = groups[query.isEmpty ? board : "搜索"] ?? []
                         if results.isEmpty && !loading && error.isEmpty { Text("没有找到游戏").foregroundStyle(.secondary) }

@@ -6,8 +6,8 @@
   <p><a href="#start">快速开始</a> · <a href="#home">定制首页</a> · <a href="#lab">安装小程序</a> · <a href="miniapps/README.md">开发手册</a> · <a href="RELEASE_NOTES.md">版本说明</a></p>
 </div>
 
-> **v0.4.0-rc.1 · 测试候选**　[查看 Releases](https://github.com/Darkspace-As/PlayLog/releases) · [核对验收范围](M7_ACCEPTANCE.md)  
-> Web 和桌面包使用 Python 3.12。iOS 提供 SwiftUI 源码，尚无签名安装包。若 Releases 暂无附件，可以直接从主分支运行。
+> **v0.4.0-rc.1 · 测试候选**　[下载预发布包](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) · [核对验收范围](M7_ACCEPTANCE.md)  
+> Web 和桌面包使用 Python 3.12。iOS 提供 SwiftUI 源码，尚无签名安装包。开发者请使用 main 分支的最新源码。
 
 <table>
 <tr><td width="33%" align="center"><img src="Accounts.svg" width="210" alt="游迹游戏账号选择界面设计稿"><br><sub>账号页设计稿</sub></td>

@@ -136,7 +136,7 @@ struct GameNewsView: View {
         busy=true;error=false
         defer { busy=false }
         do { let result = try await MarketService.news(id,base:base,key:key,archive:archive,proof:proof);if !Task.isCancelled { page=result } }
-        catch { if !Task.isCancelled { error=true } }
+        catch { if !Task.isCancelled { self.error=true } }
     }
     var body: some View {
         List {
