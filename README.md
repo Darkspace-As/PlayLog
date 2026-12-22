@@ -1,4 +1,6 @@
-> **手机优先**　[Android 与 iOS 下载及安装说明](MOBILE.md) · [下载移动版 v0.4.0-mobile.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1)　Android 为本地测试 APK，iOS 为未签名真机包。下方 rc.1 是电脑与服务器版本。
+> **2026-12-22 · iOS 优先，构建 2**　[下载 iPhone 构建 ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50949133107/artifacts/17501353644) · [账号与验收说明](IOS_ACCEPTANCE.md) · [构建记录](https://github.com/Darkspace-As/PlayLog/actions/runs/50949133107)。解压后是未签名 IPA，需自行签名。此前 mobile.1 未更新。真实平台账号登录、重启与导入仍需真机验证。
+
+> **上一版移动预发布**　[Android 与 iOS 下载及安装说明](MOBILE.md) · [下载移动版 v0.4.0-mobile.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1)　Android 为本地测试 APK，iOS 为未签名真机包。下方 rc.1 是电脑与服务器版本。
 
 <div align="center">
   <img src="web/app-icon.svg" alt="" width="92">

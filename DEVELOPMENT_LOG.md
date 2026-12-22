@@ -252,3 +252,10 @@ iPhoneOS 编译与平台检测通过，修正 lipo 参数顺序。Android SDK �
 第三批发现页从精选列表改为按榜单请求 Steam 公开搜索分页，失败时回退旧数据；支持手动刷新、换词取消、结果去重、别名与本地相关性补充。接入 Swift 分页和匹配夹具，iOS 构建号 2。
 
 第四批增加网页登录窗口跳转和网络错误反馈，GOG 首次列表请求失败时允许核对可见游戏卡片，Steam 自动预览，PSN、Xbox 分开保存 ID 并由用户主动打开外部资料页。首次三批编译、模拟器与 Swift 搜索夹具通过。追加可选公开商店分页联调。
+
+## 2026-12-22 构建验证
+
+- 源码 6f98c90。[iPhoneOS 编译、arm64、IPA 检查](https://github.com/Darkspace-As/PlayLog/actions/runs/50949133107) 与 [模拟器编译、Swift 夹具和公开商店测试](https://github.com/Darkspace-As/PlayLog/actions/runs/50949133082) 均通过。
+- 热销第一页 25 条，第二页 25 条且包含新增 AppID。别名老头环返回 25 条，包含 1245620。公开商店检查不涉及个人账号。
+- 114 个 Python 测试、29 个 Node 脚本、JS 语法、DST、进程、集成与性能检查通过。JavaScriptCoreGTK 六种模拟流程通过，不覆盖真实 WebKit 登录。
+- [构建 2 归档](https://github.com/Darkspace-As/PlayLog/actions/runs/50949133107/artifacts/17501353644) 是有保留期限的 GitHub Actions ZIP。下载归档 SHA-256 为 ec989f8c1f77bcda9b36eda192d9cbde5754ff88edd1c78f1cf0448922cd1feb。未覆盖旧 Release，无 Apple 分发签名。真实设备、真实账户及 iCloud 文件恢复未验收。
