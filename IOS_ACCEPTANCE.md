@@ -1,6 +1,8 @@
 # iOS 0.4 · 构建 2 验收
 
-本轮先处理 iPhone。此前 mobile.1 的 IPA 为构建 1，不含这些改动。使用 iOS 17 以上系统。升级时保留原签名身份、Bundle ID 与应用数据，不要为了重试登录先卸载应用。
+> **2026-12-22 · iOS 构建 3**　[下载 iPhone 构建 ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331715/artifacts/17502830864) · [多账号与主机导入说明](IOS_ACCOUNTS.md) · [测试记录](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331754)。解压后是未签名 IPA。升级请保留应用数据。每个本机账号独立保存预览、头像、昵称和更新状态。网页集成待真机验证，主机平台尚未接入完整官方授权同步。
+
+以下为构建 2 历史记录。此前 mobile.1 的 IPA 为构建 1，不含这些改动。使用 iOS 17 以上系统。升级时保留原签名身份、Bundle ID 与应用数据，不要为了重试登录先卸载应用。
 
 ## 账号使用
 

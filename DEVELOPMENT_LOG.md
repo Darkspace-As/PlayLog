@@ -268,3 +268,10 @@ iPhoneOS 编译与平台检测通过，修正 lipo 参数顺序。Android SDK �
 首轮真实 macOS Swift 运行在首次读取时抛 NSCocoaErrorDomain 260。仅将 Cocoa 的文件不存在错误按首次使用处理，其他读取失败仍拒绝覆盖，并把夹具生命周期收进函数。补充四个平台的网页样本测试。
 
 iPhone 编译反馈账号进度文本类型推断超时，已抽出行视图与格式化函数。新增真实 iOS 模拟器 XCTest 检查账号文件重载和 WKWebsiteDataStore 标识。
+
+## 2026-12-22 · iOS 构建 3 验证与交接
+
+- [iPhoneOS 构建](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331715) 基于 a6e1c08，通过 arm64、归档检测。[下载 ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331715/artifacts/17502830864) 解压后是未签名 IPA。归档 SHA-256 为 8c8d430a5e29365528bed3869bd9a6765406d9fa26007a617411331fc7eedf4b。Actions 附件有保留期限，旧 Release 保持原样。
+- [Swift 与模拟器检查](https://github.com/Darkspace-As/PlayLog/actions/runs/50951331754) 通过。Swift 测试从构建 2 格式迁移，重新读取文件，检查三份同名游戏的独立时长、身份变更、陈旧写入、数据损坏、账号范围隔离与奖杯计数。模拟器运行 PlayLogTests，覆盖浏览器数据存储标识、登录路由与 iOS 文件重载。使用隔离测试数据，没有操作真实用户账号。
+- 114 个 Python 测试、29 个 Node 脚本及集成、进程、性能、JavaScriptCoreGTK 模拟流程通过。网页夹具验证 Steam 时长、PSN 奖杯、Xbox 成就、Switch 时间、Epic/GOG 解析。网页夹具不能确认真实平台 DOM 或访问权限。
+- 待验收包括六平台真机登录及真实数据覆盖率、App 终止重开后的平台登录有效期、自动检查与大量游戏的性能、不同语言截图识别。依赖平台授权的完整奖杯和成就同步未完成。下一轮先核对实机再决定是否增加 iCloud、网盘、服务器及 Android。
