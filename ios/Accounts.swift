@@ -126,6 +126,12 @@ struct LoginSheet: View {
         }
     }
 
+    private var identityMessage:String {
+        let oldName=profile.remoteName ?? "未知"
+        let newName=identityReview?.reading.profile.remoteName ?? "未知"
+        return "此前为 \(oldName)，本次为 \(newName)。若已换号，请取消并新建账号；昵称不能证明玩家身份。"
+    }
+
     @MainActor private func reviewIdentity(accepted:Bool) {
         guard let review=identityReview else {return}
         identityReview=nil
@@ -288,12 +294,6 @@ struct LoginSheet: View {
                     }
                 }
             }
-            .alert("网页昵称发生变化",isPresented:$askingIdentity) {
-                Button("确认仍是同一玩家"){reviewIdentity(accepted:true)}
-                Button("取消，保留原账号",role:.cancel){reviewIdentity(accepted:false)}
-            } message: {
-                Text("此前为 "+(profile.remoteName ?? "未知")+"，本次为 "+(identityReview?.reading.profile.remoteName ?? "未知")+"。若已换号，请取消并新建账号；昵称不能证明玩家身份。")
-            }
             .navigationTitle(profile.alias+" · "+store).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("关闭") { loadTicket=UUID();dismiss() }.disabled(sending) }
@@ -329,7 +329,14 @@ struct LoginSheet: View {
                 alias = profile.alias
                 if browser.url == nil { visitLibrary() }
             }
-        }.interactiveDismissDisabled(sending)
+        }
+        .alert("网页昵称发生变化",isPresented:$askingIdentity) {
+            Button("确认仍是同一玩家"){reviewIdentity(accepted:true)}
+            Button("取消，保留原账号",role:.cancel){reviewIdentity(accepted:false)}
+        } message: {
+            Text(identityMessage)
+        }
+        .interactiveDismissDisabled(sending)
          .onDisappear {
             loadTicket=UUID();identityReview=nil;browser.stopLoading()
             if !items.isEmpty && !sending && profile.selectedIDs != selected {profile.selectedIDs=selected;_ = save(profile)}
