@@ -31,6 +31,24 @@ final class NavigationUITests: XCTestCase {
         button.tap()
     }
 
+    @MainActor func testRootTabsAndHelpHierarchy() {
+        let app=launch()
+        for title in ["今天","发现","游戏库","足迹","我的"] {
+            let tab=app.tabBars.buttons[title]
+            XCTAssertTrue(tab.waitForExistence(timeout:15))
+            tab.tap()
+            XCTAssertTrue(tab.isHittable,"Root tab must stay accessible")
+        }
+        tap(app,"profile.settings")
+        expectPage(app,"设置")
+        tap(app,"settings.help")
+        expectPage(app,"帮助与常见问题")
+        back(app)
+        expectPage(app,"设置")
+        back(app)
+        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout:10))
+    }
+
     @MainActor func testLibraryToolbarAndReturn() {
         let app = launch()
         let library = app.tabBars.buttons["游戏库"]
@@ -53,12 +71,12 @@ final class NavigationUITests: XCTestCase {
         tap(app,"today.record")
         let title=app.textFields["record.title"]
         if !title.exists {tap(app,"record.manual")}
-        if title.waitForExistence(timeout:4) {
-            title.tap()
-            title.typeText("PlayLog Sample")
-            tap(app,"record.save")
-            XCTAssertTrue(app.tabBars.buttons["今天"].waitForExistence(timeout:10))
-        }
+        XCTAssertTrue(title.waitForExistence(timeout:10),"Manual title must be editable")
+        title.tap()
+        title.typeText("PlayLog Sample")
+        XCTAssertTrue(app.buttons["record.save"].isEnabled)
+        tap(app,"record.save")
+        XCTAssertTrue(app.tabBars.buttons["今天"].waitForExistence(timeout:10))
         app.terminate()
         app.launch()
         tap(app,"today.record")

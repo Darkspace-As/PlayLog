@@ -421,7 +421,7 @@ struct Discover: View {
                         recommendations
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
-            }.onChange(of:category) { _,_ in featureIndex=0;hideOwned=false;deals=false }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
+            }.onChange(of:category) { _,_ in featureIndex=0;hideOwned=false;deals=false }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).modifier(PlayLogPageChrome(title:"发现",root:true))
              .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
                     NavigationLink {

@@ -1,5 +1,8 @@
 # PlayLog · AI 接手说明
 
+当前接续 fix/ios-unified-experience（基线 ec9ed7f）。先读 IOS_REDESIGN_PLAN.md、UI_SPEC.md 和 AGENTS.md。R1 首批源码尚未完成 Xcode/真机验证；下一步继续 R2–R5 并保持独立 iOS 验证，禁止把旧验证升级为当前状态。
+
+
 ## 最新接手点 · iOS Build 9
 
 先核对 fix/p0-p1-quality 远端 HEAD 以及 ios-only-release.yml 实际运行记录。前次 51123152845 取消且未开始；此次先设备编译上传 IPA，模拟器全部成功后自动创建预发行，其他端暂停。未经验证不宣称成功；#2 保持开放，未签名 IPA 需本人签名验收。

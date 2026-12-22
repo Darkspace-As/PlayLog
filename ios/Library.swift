@@ -348,7 +348,7 @@ struct GameShelf: View {
                     }.buttonStyle(.plain)
                 }
             }.padding(.horizontal,16).padding(.bottom)
-        }.background(layout.surface(palette)).navigationTitle("游戏库").navigationBarTitleDisplayMode(.inline)
+        }.background(layout.surface(palette)).modifier(PlayLogPageChrome(title:"游戏库",root:true))
          .environment(\.artworkRetry,retryArt)
          .task(id:input) {
              if !input.search.isEmpty {

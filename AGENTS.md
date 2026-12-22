@@ -1,5 +1,10 @@
 # PlayLog 开发协作说明 / Agent guide
 
+## 当前主线 · iOS 体验重整（2026-12-23；优先于旧阶段）
+用户确认 [Issue #5](https://github.com/Darkspace-As/PlayLog/issues/5) 的整体整改计划并明确：原生 Apple Liquid Glass 一级导航始终保留；二三级详情与管理隐藏；多级界面同一套 UI。以小黑盒的信息组织和交互逻辑为主要产品参考、开源项目为辅助，原创视觉。普通说明集中在「我的 → 设置 → 帮助与常见问题」，业务页只提供必要操作、状态和风险。每轮说明需要哪些参考或真实设备验证，不索取密码/凭据。
+本轮以 Build 9 分支 ec9ed7f 为基线，新审阅分支 fix/ios-unified-experience。先完成 R1，再账号/图片/发现/CI，保留用户数据、六布局八配色、全部现有平台接口。Android/Web/Desktop 暂停。未完成实机 UI 确认和真实账号验收前不合并、不发行。旧工作流任务已失败，不代表 IPA 编译失败。记录见 IOS_REDESIGN_PLAN.md、UI_SPEC.md、DEVELOPMENT_LOG.md、AI_HANDOFF.md。使用 [skip ci]；独立 iOS 验证流程待明确执行，无自动 Release。
+公开仓库不写入用户截图、账户标识、真实库明细及私人信息。
+
 ## 当前授权 · iOS Build 9（2026-12-23）
 
 用户明确授权优先 Apple 端 Build、Release 与 IPA；其他端暂缓。接续 fix/p0-p1-quality 5d6f2dd，仅构建 iOS 0.4 Build 9 候选；先校验设备 IPA，随后 Swift 契约、模拟器单元与导航测试，通过才发布预发行版，未签名。真实账号、签名及真机仍需本人验收，不宣称 1.0。#2 保持开放；此次未另行要求合并 main。

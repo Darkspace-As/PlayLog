@@ -6,6 +6,7 @@ struct EntryEditor: View {
     let library: [Session]
     let submit: (Session) async throws -> Void
     var canDelete = false
+    var localMode = false
     @State private var manual = false
     @State private var saving = false
     @State private var deleting = false
@@ -76,7 +77,7 @@ struct EntryEditor: View {
             Form {
                 Section("游戏") {
                     NavigationLink {
-                        RecordingPicker(rows:library) { choice in
+                        RecordingPicker(rows:library,localMode:localMode) { choice in
                             choice.apply(to:&entry)
                             manual = false
                         }
@@ -170,8 +171,11 @@ private struct RecordingPicker: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("steamRegion") private var region="cn"
     let rows: [Session]
+    let localMode: Bool
     let select: (RecordingChoice) -> Void
     @State private var catalog: [RecordingChoice]?
+    @State private var localReadIssue = false
+    @State private var retryLibrary = 0
     @State private var search = ""
     @State private var online = false
     @State private var hits=[StoreSearch.Hit]()
@@ -233,6 +237,8 @@ private struct RecordingPicker: View {
                 Button("搜索 Steam 商店") {search="";online=true}
             }
             ForEach(matches) {choice in choiceRow(choice)}
+        }else if localReadIssue {
+            Button("本机游戏库暂不可读 · 重试") {retryLibrary += 1}
         }else{ProgressView("正在整理游戏库")}
     }
     @ViewBuilder private var publicResults:some View {
@@ -267,6 +273,25 @@ private struct RecordingPicker: View {
         }
     }
 
+    @MainActor private func loadChoices() async {
+        localReadIssue=false
+        let snapshot=rows,readLocal=localMode
+        let worker=Task.detached(priority:.userInitiated) {
+            // The sheet can open before initial launch reload completes.
+            // Read the current local archive, never mix it with a remote one.
+            let source=readLocal ? try LocalJournal.read():snapshot
+            return RecordingChoice.catalog(source)
+        }
+        do {
+            let choices=try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
+            guard !Task.isCancelled else {return}
+            catalog=choices
+        } catch {
+            guard !Task.isCancelled else {return}
+            localReadIssue=true
+        }
+    }
+
     var body: some View {
         List {
             Picker("来源",selection:Binding(get:{online},set:{value in
@@ -280,13 +305,8 @@ private struct RecordingPicker: View {
         }
         .searchable(text:$search,prompt:online ? "Steam 游戏名称":"游戏名、平台、账号或商品 ID")
         .navigationTitle("选择游戏").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-        .task(id:rows) {
-            let snapshot=rows
-            let worker=Task.detached(priority:.userInitiated){RecordingChoice.catalog(snapshot)}
-            let choices=await withTaskCancellationHandler(operation:{await worker.value},onCancel:{worker.cancel()})
-            guard !Task.isCancelled else {return}
-            catalog=choices
-        }
+        .task(id:retryLibrary) {await loadChoices()}
+        .onChange(of:rows) {_,_ in retryLibrary += 1}
         .task(id:scope){await fetch()}
         .onDisappear {ticket=UUID();loading=false}
     }

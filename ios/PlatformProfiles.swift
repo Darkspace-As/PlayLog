@@ -143,6 +143,7 @@ extension LibrarySite {
         guard !raw.isEmpty,raw.count<=1024,!raw.contains("\\"),
               raw.rangeOfCharacter(from:.controlCharacters)==nil else {return nil}
         if self == .steam,raw.range(of:"^[0-9]{17}$",options:.regularExpression) != nil {return "profiles/"+raw}
+        if self == .steam,raw.range(of:"^(profiles/[0-9]{17}|id/[A-Za-z0-9_-]{1,64})$",options:.regularExpression) != nil {return raw}
         var player=raw
         if raw.contains("/") {
             guard let url=URL(string:raw),url.scheme=="https",url.user==nil,url.password==nil,
@@ -192,6 +193,6 @@ struct PlatformCapabilitiesPage:View {
                     }
                 }.padding(.vertical,4)
             }
-        }.navigationTitle("平台数据支持").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"平台数据支持"))
     }
 }

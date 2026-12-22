@@ -493,7 +493,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     todaySection(.reports)
                     todaySection(.recent)
                 }
-            }.modifier(PlayLogListChrome()).navigationTitle("今天")
+            }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"今天",root:true))
             .toolbar {
                 ToolbarItem(placement:.topBarLeading) {
                     if let toolScope {
@@ -553,7 +553,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     let unknown=rows.filter{$0.deleted != true && $0.kind=="library" && $0.start==0}.count
                     if unknown>0 {Text("\(unknown) 项旧库记录没有入库日期，不追溯虚构日期。").font(.caption).foregroundStyle(.secondary)}
                 }
-            }.modifier(PlayLogListChrome()).navigationTitle("足迹")
+            }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"足迹",root:true))
         }
     }
 
@@ -617,7 +617,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
     private var profileTab: some View {
         NavigationStack {
-            Form {
+            List {
                 playerHeader
                 Section {
                     NavigationLink { accountPage() } label: { Label("游戏账号",systemImage:"person.2.fill") }.accessibilityIdentifier("profile.accounts")
@@ -644,6 +644,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     } else { Text("小程序已暂停，请先确认档案连接。") }
                     NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
                         .accessibilityIdentifier("profile.appearance")
+                    NavigationLink { PlayLogSettingsHelp() } label: { Label("设置",systemImage:"gearshape") }
+                        .accessibilityIdentifier("profile.settings")
                 }
                 Section {
                     NavigationLink {
@@ -662,7 +664,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     } label: { Label("设备与平台统计",systemImage:"chart.pie") }
                 }
 
-            }.navigationTitle("我的")
+            }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"我的",root:true))
              .task(id:[toolScope ?? "",String(playerReload)]) { await loadPlayers(toolScope) }
              .navigationDestination(isPresented:Binding(get:{playerDestination != nil},set:{if !$0 {playerDestination=nil}})) {
                 accountPage(playerDestination)
@@ -774,7 +776,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             ForEach(NavigationGlyph.ordered(tabOrder),id:\.self) { tab in
                 page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { Label(tab.title,systemImage:tab.symbol) }.tag(tab)
             }
-        }.environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).environment(\.playlogGlass,appearanceGlass).preferredColorScheme(themeMode.scheme)
+        }.modifier(PlayLogNativeTabs()).environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).environment(\.playlogGlass,appearanceGlass).preferredColorScheme(themeMode.scheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}
@@ -805,7 +807,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             Button("取消",role:.cancel) {}
         } message: { Text("旧版本没有档案身份。只有确认这些记录原本就属于当前服务器档案时才恢复。") }
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
-            EntryEditor(entry:item,library:rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) },submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }))
+            EntryEditor(entry:item,library:rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) },submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }),localMode:!connected)
         }
         .onChange(of:folderSync.changed) {_,_ in if !connected {loadLocal()} }
         .task(id:mobilePhase) {

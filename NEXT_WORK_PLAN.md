@@ -1,5 +1,8 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
+下一轮以 [iOS 体验重整计划](IOS_REDESIGN_PLAN.md) 为准，旧 P0–P4 记录仅供追溯。
+
+
 ## P4 · iOS Build 9 优先发布
 
 上次模拟器 51123152845 最终取消，未开始执行；没有 Swift 编译日志。用户授权 iOS Build/Release/IPA，暂停其他端构建。独立 ios-only-release.yml 在单个 macOS job 先生成并校验 arm64 未签名 IPA、上传查验产物，再执行 Swift 契约、模拟器编译、单元/UI，全部成功才自动创建 v0.4.0-ios.9 预发行。保留真实账户/原签名升级及真机验收；未通过不标记完成。

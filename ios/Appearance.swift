@@ -217,14 +217,54 @@ struct PlayLogActionSurface:ViewModifier {
     }
 }
 
+/// Use Apple's system Liquid Glass rather than overriding its appearance.
+/// Keep the pre-iOS 26 material preference for older devices.
 struct PlayLogChrome: ViewModifier {
     let glass: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.playlogLayout) private var layout
-    func body(content:Content) -> some View {
+    @ViewBuilder func body(content:Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+        } else {
+            content
+                .toolbarBackground(PlayLogChromeSurface.style(glass,reduceTransparency:reduceTransparency,layout:layout),for:.navigationBar,.tabBar)
+                .toolbarBackground(.visible,for:.navigationBar,.tabBar)
+        }
+    }
+}
+
+struct PlayLogNativeTabs: ViewModifier {
+    @ViewBuilder func body(content:Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            content.tabBarMinimizeBehavior(.never)
+        } else {
+            content
+        }
+        #else
         content
-            .toolbarBackground(PlayLogChromeSurface.style(glass,reduceTransparency:reduceTransparency,layout:layout),for:.navigationBar,.tabBar)
-            .toolbarBackground(.visible,for:.navigationBar,.tabBar)
+        #endif
+    }
+}
+
+/// Apply to the actual page (not the NavigationStack), so a pushed page
+/// can hide the tab bar and popping restores the root preference.
+struct PlayLogPageChrome: ViewModifier {
+    let title: String
+    var root = false
+    func body(content:Content) -> some View {
+        content.navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(root ? .visible : .hidden,for:.tabBar)
+    }
+}
+
+struct PlayLogPageSurface: ViewModifier {
+    @Environment(\.playlogLayout) private var layout
+    @Environment(\.playlogPalette) private var palette
+    func body(content:Content) -> some View {
+        content.background(layout.surface(palette))
     }
 }
 
@@ -264,7 +304,7 @@ struct AppearanceSettings: View {
                 NavigationLink { shelfSettings } label: { Label("游戏库布局",systemImage:"square.grid.2x2") }.accessibilityIdentifier("appearance.shelf")
                 NavigationLink { BottomBarSettings() } label: { Label("底部导航顺序",systemImage:"arrow.up.arrow.down") }.accessibilityIdentifier("appearance.tabs")
             }
-        }.navigationTitle("外观与主题").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"外观与主题"))
     }
 
     private var layoutSettings: some View {
@@ -326,7 +366,7 @@ struct AppearanceSettings: View {
                     LabeledContent { Text(glass ? "开启":"关闭") } label: {Label("液态模糊",systemImage:"rectangle.on.rectangle.angled")}
                 }.accessibilityIdentifier("appearance.material")
             }
-        }.navigationTitle("配色与显示").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"配色与显示"))
     }
 
     private var paletteSettings:some View {
@@ -374,7 +414,7 @@ struct AppearanceSettings: View {
             Section {
                 Toggle("液态模糊",isOn:$glass).accessibilityIdentifier("appearance.glass")
             } footer: {
-                Text("顶部栏、底部栏及固定操作区采用系统半透明材质。关闭后使用不透明背景；开启辅助功能的降低透明度时也会自动使用不透明背景。")
+                Text("旧版 iOS 导航栏与固定操作区的材质偏好；iOS 26 及以后导航玻璃效果由系统设置控制。")
             }
             Section("材质预览") {
                 ZStack(alignment:.bottom) {
