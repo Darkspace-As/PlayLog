@@ -237,3 +237,5 @@ PR #1 合入 main（5e1a8b2）。[首次流水线](https://github.com/Darkspace-
 已加入独立移动工作流、Android 本地壳、系统文档选择与导出、iPhoneOS 构建和安装手册。两端均成功后才创建移动预发布。
 
 首轮 Android 构建找不到 PATH 中的 sdkmanager，改用 SDK 绝对路径。打包时隔离 Storage.key 同名方法并拦截离线版服务器连接入口。
+
+iPhoneOS 编译与平台检测通过，修正 lipo 参数顺序。Android SDK 路径已确认，改用 JDK 8 API 编译 lambda，同时使用 Android 平台类路径。

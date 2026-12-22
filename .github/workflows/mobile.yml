@@ -43,7 +43,7 @@ jobs:
           cp -R "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/PlayLog.app" Payload/
           app=Payload/PlayLog.app
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
-          xcrun lipo -verify_arch arm64 "$app/PlayLog"
+          xcrun lipo "$app/PlayLog" -verify_arch arm64
           zip -qry PlayLog-iOS-unsigned.ipa Payload
           unzip -tq PlayLog-iOS-unsigned.ipa
       - uses: actions/upload-artifact@v4
