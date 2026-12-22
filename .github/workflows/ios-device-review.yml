@@ -1,0 +1,44 @@
+name: PlayLog iOS device preview
+on:
+  workflow_dispatch:
+  push:
+    branches: ['fix/ios-*']
+    paths: ['.github/workflows/ios-device-review.yml', 'ios/**']
+permissions:
+  contents: read
+jobs:
+  iphone-preview:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Record Xcode version
+        run: xcodebuild -version
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Compile and verify independent iPhoneOS candidate
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -quiet -project PlayLog.xcodeproj -scheme PlayLog -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/review"
+          cp -R "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/PlayLog.app" "$RUNNER_TEMP/ipa/Payload/"
+          app="$RUNNER_TEMP/ipa/Payload/PlayLog.app"
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          expected=$(sed -n 's/.*CURRENT_PROJECT_VERSION: "\([0-9]*\)".*/\1/p' project.yml)
+          test -n "$expected"
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$expected"
+          test -s "$app/AccountRead.js"
+          xcrun lipo "$app/PlayLog" -verify_arch arm64
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/review/PlayLog-iOS-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP/review" && unzip -tq PlayLog-iOS-unsigned.ipa && shasum -a 256 PlayLog-iOS-unsigned.ipa > SHA256SUMS)
+          printf 'commit=%s\nworkflow=%s\nbuild=%s\nplatform=iphoneos arm64 unsigned\nvalidation=device-build-only; simulator tests separately required\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$expected" > "$RUNNER_TEMP/review/BUILD_INFO.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-preview
+          path: ${{ runner.temp }}/review/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,5 +1,11 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-22 · 独立 iPhoneOS 预览 Build
+
+- 61e30d6 的 [iOS CI 51069052192](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 三个 Swift 契约、Android 传输夹具、Release 模拟器编译均通过；iPhone 单元和导航测试长时间未退出，后续真机包尚未开始。
+- 按用户要求立即生成独立 Build 8，新增只读 `ios-device-review.yml` 审阅工作流，执行相同 iPhoneOS Release 编译、版本、资源、arm64、ZIP 和 SHA-256 核验，不依赖模拟器完成。生成的包明确为独立设备编译预览，并不等于完整模拟器、实机测试通过。
+- 原测试任务保持运行，合并 main 的完整验证门槛不变。不自动发布 Release。
+
 ## 2026-12-22 · GitHub runner 已恢复，进入实际编译修复
 
 - 用户主动将仓库公开。GitHub Actions 标准托管 runner 再次成功获分配；51064928900 第 2 次尝试的 Swift Session、Search、Ledger 契约及 Android 文件夹具生成全部成功。

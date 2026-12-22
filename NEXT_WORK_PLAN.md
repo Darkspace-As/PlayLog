@@ -2,6 +2,8 @@
 
 ## Build 8 · 最新构建与验证（2026-12-22）
 
+**独立 iPhoneOS Build：** Release 模拟器编译已通过，完整测试长时间未退出。独立设备构建工作流 `.github/workflows/ios-device-review.yml` 先生成编译验证预览，不代表模拟器全绿；完整测试通过后才合并 main。
+
 1. 用户已主动将仓库公开。独立 runner [51064536749](https://github.com/Darkspace-As/PlayLog/actions/runs/51064536749) 第二次尝试两平台均成功；标准托管 runner 恢复。诊断分支不合并。
 2. [实际 iOS 构建 51064928900](https://github.com/Darkspace-As/PlayLog/actions/runs/51064928900) 的三个 Swift 契约和 Android 传输夹具均通过，Xcode 编译暴露 LoginSheet.body 类型推断超时。已在 61e30d6 拆分视图和异步观察逻辑，保持原登录与入库保护；[复测 51069052192](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 等待结果。
 3. [Chromium 51054349985](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985)、[Android 51054349893](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 的 APK 构建和模拟器全部通过（7397a14；后续仅 iOS Accounts.swift 与文档修改）。61e30d6 本地全量回归通过。待 iOS 模拟器与设备 IPA 通过后，核对来源/版本/arm64/SHA256，合并 main 并复验统一候选。未签名 IPA 需用户沿用既有签名安装方式。
