@@ -26,7 +26,9 @@
 
 ## 下载与安装
 
-**当前候选 · 2026-12-22 · main 3f7898f**：所有平台已构建并通过各自自动化测试，五个包已下载并逐个核对 SHA-256。[构建与完整校验记录](docs/builds/3f7898f/README.md)。GitHub Actions 下载需要有仓库访问权限。
+> 新的 Build 8 正在 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4) 验证。本轮 CI 尚未获得 runner，暂未生成新的 IPA；下面链接仍是已验证的 Build 7。
+
+**最近已验证候选 · 2026-12-22 · main 3f7898f**：所有平台已构建并通过各自自动化测试，五个包已下载并逐个核对 SHA-256。[构建与完整校验记录](docs/builds/3f7898f/README.md)。GitHub Actions 下载需要有仓库访问权限。
 
 | 平台 | 安装文件 | 说明 |
 |---|---|---|

@@ -272,13 +272,23 @@ struct PlayerGamePage:View {
                     Text(game.trophyLabel).font(.title2.bold())
                     if let total=game.total,total>0 {ProgressView(value:Double(earned),total:Double(total)).tint(.orange)}
                 }
+                if profile.site == .epic,let value=game.epicStoreURL,let url=Candidate.epicProductURL(value) {
+                    Link(destination:url) {
+                        HStack(spacing:10) {
+                            PlatformMark(site:.epic,size:22)
+                            Text("Epic 商店").font(.subheadline.bold())
+                            Spacer()
+                            Image(systemName:"arrow.up.right.square")
+                        }.padding(14).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
+                    }.buttonStyle(.plain)
+                }
                 if let id=profile.site == .steam ? Int(game.appId):game.steamMetadataID,id>0 {
                     NavigationLink {
                         SteamDetail(seed:StoreItem(id:id,name:game.title),entries:rows,catalogPlatform:profile.site.rawValue)
                     } label:{
                         HStack {
                             PlatformMark(site:.steam,size:22)
-                            Text("游戏资料、DLC 与评测").font(.subheadline.bold())
+                            Text(profile.site == .steam ? "游戏资料、DLC 与评测":"Steam 公共资料、DLC 与评测").font(.subheadline.bold())
                             Spacer()
                             Image(systemName:"chevron.right").font(.caption)
                         }.padding(14).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))

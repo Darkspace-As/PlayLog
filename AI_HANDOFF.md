@@ -1,5 +1,11 @@
 # PlayLog · AI 接手说明
 
+## 当前接手点 · Build 8 / PR #4
+
+以 fix/ios-build7-quality 最新远端 HEAD 为准，用户已授权完成代码、Build、全量验证通过后合并 main 并交付 iOS IPA。#2 实机反馈保持打开。
+本轮已修订 iOS+Android Build 8、Epic 匹配检查点与前台续跑、保守匹配和平台商店链接、DLC 内部列表、跨端字段校验。重点审阅 BrowserProfile.catalogueCandidates/completeCatalogue/catalogueArtwork、StoreSearch.catalogueMatch、Accounts.refreshEpicCatalogue 及 AccountPanel.fillEpicArtwork。保持本机数据与账号归属，不能用平台元数据冒充拥有、时长、成就。未实现系统后台长期运行。
+CI 51049692847、51053062010、51053062131 runner_id=0、steps=[]；固定 macOS 15 后仍未启动，而且 Ubuntu 同样失败。优先恢复 GitHub Actions runner 分配，查看页面配置/原始诊断，不将其描述成 Swift 编译错误。恢复后按 NEXT_WORK_PLAN 的门槛验证最新 HEAD，Swift 契约、模拟器、Chromium、Android 及 IPA 全绿才合并，核对 main 产物版本/架构/来源/SHA-256 后交付。未签名包需沿用用户原签名方案。历史 Build 7 下载不是本轮交付。
+
 ## 当前审阅 · 真机反馈第二轮
 
 `fix/ios-build7-quality` 从 main 开始，#2 保持打开。优先看 NEXT_WORK_PLAN。新增的 Steam DOM / 自动本机入库 / Epic 精确匹配、搜索及导航尚须模拟器与真实账号复验。不以本次源码编辑冒充发布。匹配独立于付费权益、平台时长和商品身份；旧日期不造数。已增加单独平台与账号版本页、明确 DLC 分类和导入来源分步选择。真实 Steam 现代 DOM、全量数量、Epic 匹配覆盖率及全部设备布局仍待验；不自动发布。

@@ -641,24 +641,6 @@ struct SteamDetail: View {
             }
         }.onChange(of:pictures.count){_,count in if picture>=count {picture=0}}
     }
-    @ViewBuilder private var expansions:some View {
-        if !game.dlc.isEmpty {
-            Text("DLC 与扩展 · "+String(game.dlc.count)).font(.headline)
-            ScrollView(.horizontal,showsIndicators:false) {
-                LazyHStack(spacing:10) {
-                    ForEach(Array(Set(game.dlc.filter{$0>0})).sorted().prefix(12),id:\.self){ id in
-                        Link(destination:URL(string:"https://store.steampowered.com/app/\(id)/")!) {
-                            VStack(alignment:.leading) {
-                                GameCover(title:"DLC",steam:id).frame(width:154,height:77).clipShape(.rect(cornerRadius:9))
-                                Text("Steam · "+String(id)+" ↗").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     private var summary:some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
@@ -775,7 +757,6 @@ struct SteamDetail: View {
                 Text(ratingChecked.map{(ratingStale ? "总体 · 上次成功 ":"总体 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "总体评测暂未获取")
                 Text(recentRating?.checked.map{(recentStale ? "近30天 · 上次成功 ":"近30天 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "近30天评测暂未获取")
             }.font(.caption).foregroundStyle(.secondary)
-            expansions
             contentPanel {
                 HStack {
                     Text("游戏简介").font(.headline)
@@ -1094,9 +1075,17 @@ struct StoreCollectionScreen:View {
                 let ids=Array(Set(parent.dlc.filter{$0>0})).sorted()
                 for id in ids.dropFirst(cursor).prefix(12) {
                     try Task.checkCancellation()
-                    let item=try await SteamStore.details(id,region:region,gateway:gateway)
-                    try Task.checkCancellation()
-                    games.append(item);cursor+=1
+                    do {
+                        let item=try await SteamStore.details(id,region:region,gateway:gateway)
+                        try Task.checkCancellation()
+                        games.append(item)
+                    }catch {
+                        try Task.checkCancellation()
+                        // Keep the real product ID visible and navigable even when
+                        // one DLC is unavailable in this region or the store fails.
+                        games.append(StoreItem(id:id,name:"DLC · \(id) · 资料待加载"))
+                    }
+                    cursor+=1
                 }
                 finished=cursor>=ids.count
             }else{

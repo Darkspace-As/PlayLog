@@ -10,10 +10,17 @@ enum StoreSearch {
         return String(folded.lowercased().filter { $0.isLetter || $0.isNumber })
     }
     // Never match a merely similar title or collapse multiple Steam products.
+    // Preserve punctuation and edition words when matching product identity;
+    // normalize only case, width, whitespace and trademark marks.
+    static func catalogueTitleKey(_ value:String)->String {
+        let folded=value.folding(options:[.caseInsensitive,.widthInsensitive],locale:Locale(identifier:"en_US"))
+            .replacingOccurrences(of:"™",with:"").replacingOccurrences(of:"®",with:"")
+        return folded.lowercased().split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
+    }
     static func exactMatch(_ title:String,hits:[Hit])->Hit? {
-        let normalized=normalize(title)
+        let normalized=catalogueTitleKey(title)
         guard !normalized.isEmpty else {return nil}
-        let matches=hits.filter{normalize($0.name)==normalized}
+        let matches=hits.filter{catalogueTitleKey($0.name)==normalized}
         guard Set(matches.map(\.id)).count==1 else {return nil}
         return matches.first
     }
@@ -93,6 +100,23 @@ enum StoreSearch {
         }
         guard !hits.isEmpty || total<=start else { throw Issue.format }
         return Page(hits:hits,next:rows>0 && start+rows<total ? start+rows : nil)
+    }
+
+    static func catalogueMatch(_ title:String) async throws -> Hit? {
+        let chinese=title.unicodeScalars.contains{(0x3400...0x9fff).contains(Int($0.value))}
+        let language=chinese ? "schinese":"english"
+        var hits=[Hit](), start=0
+        for index in 0..<3 {
+            try Task.checkCancellation()
+            let page=try await self.page(board:"热销",query:title,region:"us",start:start,language:language)
+            hits.append(contentsOf:page.hits)
+            guard let next=page.next else {return exactMatch(title,hits:hits)}
+            guard next>start else {throw Issue.format}
+            start=next
+            if index<2 {try await Task.sleep(for:.milliseconds(450))}
+        }
+        // We did not exhaust all returned results. Do not claim uniqueness.
+        return nil
     }
 
     static func page(board:String,query:String,region:String,start:Int,tag:Int?=nil,language:String="schinese") async throws -> Page {

@@ -136,3 +136,16 @@ consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
  assert.deepEqual(result.map(x=>x.productKind),['game','dlc',undefined])
  console.log('Explicit Epic product kinds preserved; unknown order stays unknown')
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+;(async()=>{
+ const epic={protocol:'https:',hostname:'www.epicgames.com',pathname:'/account',href:'https://www.epicgames.com/account'}
+ const result=JSON.parse(await read('Epic',epic,async()=>({ok:true,json:()=>({orders:[{items:[
+  {description:'Explicit',catalogItemId:'url',productUrl:'https://store.epicgames.com/en-US/p/explicit?tracking=1#tag'},
+  {description:'Slug',catalogItemId:'slug',productSlug:'confirmed-slug'},
+  {description:'Bad URL',catalogItemId:'bad',storeUrl:'https://store.epicgames.com.invalid/p/game'},
+  {description:'No guess',catalogItemId:'missing'},
+  {description:'Bad slug',catalogItemId:'bad-slug',productSlug:'../evil'}
+ ]}]})})))
+ assert.deepEqual(result.map(x=>x.epicStoreURL),['https://store.epicgames.com/en-US/p/explicit','https://store.epicgames.com/p/confirmed-slug',undefined,undefined,undefined])
+ console.log('Epic explicit product link allowlist and no title guessing passed')
+})().catch(e=>{console.error(e);process.exitCode=1})

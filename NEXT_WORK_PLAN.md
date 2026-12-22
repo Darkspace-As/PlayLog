@@ -1,5 +1,19 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
+## 当前执行 · Build 8（2026-12-22，PR #4）
+
+本次获授权完成整改、Build、所有验证通过后合并 main，再提供 iOS 安装包。审阅分支 fix/ios-build7-quality；main 不提前合并。
+
+| 顺序 | 交付及门槛 | 状态 |
+|---|---|---|
+| P0-1 | 小屏/iPad、大字体、统一圆角；我的、今天、明细二三级导航和分享/时间弹层 | 源码完成；待模拟器/实机 |
+| P0-2 | Steam 全量读取/时长成就、选择账号后自动入库、Epic 精确匹配、应用内 DLC/类似游戏与搜索筛选 | 源码完成；600 游戏合成列表及 JS 契约通过；真实账号待验 |
+| P0-3 | 平台版本独立、入库足迹、匹配续跑、跨端文件保留元数据、不覆盖原封面 | 源码完成；新增 Swift 契约待运行 |
+| P1 | Epic 链接仅使用平台返回值；账号页前台自动补图分批保存、失败暂停恢复、未匹配 24 小时冷却 | 源码完成；真实覆盖率待验，系统后台任务未实现 |
+| 发布门槛 | iOS/Android Build 8 同步、Python/Node、Chromium、Swift 契约、iPhone 模拟器、arm64 IPA、Android 模拟器；全绿后合并并复验 main | 本地回归通过；GitHub runner 分配阻塞 |
+
+两次远端尝试（[旧 iOS](https://github.com/Darkspace-As/PlayLog/actions/runs/51049692847)、[固定 macOS 15 后](https://github.com/Darkspace-As/PlayLog/actions/runs/51053062010)）均在 runner_id=0、steps=[] 时失败；[同提交 Ubuntu Android](https://github.com/Darkspace-As/PlayLog/actions/runs/51053062131) 也如此。不是已观察到的 Swift 编译报错；查看 Actions 页面原始诊断，额度、账单、仓库策略或平台故障均尚未证实。恢复后对 PR #4 最新提交重跑全部 CI，查看失败日志并修复；不跳过验证或凭旧包当作新包。最终 iOS 未签名 IPA 仍需用户既有签名方式安装，固定签名与正式发布另行核验。
+
 ## 当前 · 真机反馈第二轮（审阅分支）
 
 来自 iPhone 实测：账号卡裁切、Steam 600 款只读取一部分、Epic 购买订单无图、重复确认、页面过度展开。以实机作为最终门槛。

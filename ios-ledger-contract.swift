@@ -67,3 +67,33 @@ let original=classified.automaticPlan(existing:[]).changes[0]
 precondition(original.appId=="epic-original" && original.platform=="Epic" && catalogueIndex.steamID(original)==11)
 var unrelated=original;unrelated.account="Other"
 precondition(catalogueIndex.steamID(unrelated)==nil)
+
+let checkedAt=Date(timeIntervalSince1970:100_000)
+var queued=BrowserProfile(site:.epic,alias:"Epic Queue",id:UUID())
+let native=Candidate(title:"Native",appId:"a",cover:"https://cdn1.epicgames.com/native.jpg",minutes:42,earned:2,total:5,epicStoreURL:"https://store.epicgames.com/p/native")
+let missing=Candidate(title:"Missing",appId:"b",cover:"",minutes:17)
+let noMatch=Candidate(title:"No match",appId:"c",cover:"")
+try queued.receive([native,missing,noMatch,extensionItem],now:checkedAt)
+let previousRows=queued.additions(existing:[])
+precondition(queued.catalogueCandidates(now:checkedAt).map(\.id)==["a","b","c"])
+try queued.completeCatalogue(native,steamID:21,now:checkedAt)
+try queued.completeCatalogue(noMatch,steamID:nil,now:checkedAt)
+precondition(queued.library.first?.cover==native.cover && queued.library.first?.steamMetadataID==21 && queued.library.first?.minutes==42)
+precondition(queued.library.first?.epicStoreURL==native.epicStoreURL)
+let restored=try JSONDecoder().decode(BrowserProfile.self,from:JSONEncoder().encode(queued))
+precondition(restored.catalogueCandidates(now:checkedAt).map(\.id)==["b"])
+precondition(restored.catalogueCandidates(now:checkedAt,force:true).map(\.id)==["b","c"])
+precondition(restored.catalogueCandidates(now:checkedAt.addingTimeInterval(86400)).map(\.id)==["b","c"])
+try queued.completeCatalogue(missing,steamID:22,artwork:"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/22/hash/capsule_sm_120.jpg",now:checkedAt)
+let repaired=queued.catalogueArtwork(existing:previousRows,product:missing.id)
+precondition(repaired.count==1 && repaired[0].appId==missing.id && repaired[0].minutes==17 && repaired[0].cover?.contains("/22/")==true)
+precondition(queued.catalogueArtwork(existing:repaired,product:missing.id).isEmpty)
+precondition(repaired[0].cover?.contains("/hash/")==true)
+let nativeRow=previousRows.first(where:{$0.appId==native.id})!
+precondition(CatalogueVersionIndex([queued]).epicURL(nativeRow)?.absoluteString==native.epicStoreURL)
+do {try queued.completeCatalogue(native,steamID:23,now:checkedAt);fatalError("must not replace identity")} catch LedgerError.invalid {}
+do {try queued.completeCatalogue(extensionItem,steamID:23,now:checkedAt);fatalError("DLC not a base game")} catch LedgerError.stale {}
+precondition(Candidate.epicProductURL("https://store.epicgames.com/en-US/p/native") != nil)
+precondition(Candidate.epicProductURL("https://store.epicgames.com.evil.example/p/native")==nil)
+precondition(Candidate.epicProductURL("https://store.epicgames.com/p/native?q=1")==nil)
+print("Epic checkpoints, cooldown, durable metadata, original artwork and explicit store URL contracts passed")

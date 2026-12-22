@@ -27,11 +27,14 @@ const MobileTransfer = (() => {
    a.portrait.length/4*3-(a.portrait.endsWith('==')?2:a.portrait.endsWith('=')?1:0)<=500000)
   requireValid(Array.isArray(raw.games)&&raw.games.length<=10000&&Array.isArray(raw.selected))
   a.games=raw.games.map(game=>{
-   const g=select(game,'title appId cover minutes earned total')
+   const g=select(game,'title appId cover minutes earned total steamMetadataID productKind epicStoreURL')
    requireValid(bounded(g.title,300,true)&&bounded(g.appId,200,true)&&/^[A-Za-z0-9_.:-]+$/.test(g.appId))
    requireValid(bounded(g.cover,2000)&&(!g.cover||g.cover.startsWith('https://')))
    for(const k of ['minutes','earned','total'])requireValid(g[k]==null||Number.isSafeInteger(g[k])&&g[k]>=0&&g[k]<=(k==='minutes'?100000000:100000))
    requireValid(g.total==null||(g.earned||0)<=g.total)
+   requireValid(g.steamMetadataID==null||Number.isSafeInteger(g.steamMetadataID)&&g.steamMetadataID>=1&&g.steamMetadataID<=4294967295)
+   requireValid(g.productKind==null||['game','dlc','other'].includes(g.productKind))
+   requireValid(g.epicStoreURL==null||bounded(g.epicStoreURL,1000)&&/^https:\/\/store\.epicgames\.com\/(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?p\/[A-Za-z0-9_-]+\/?$/.test(g.epicStoreURL))
    return g
   })
   const ids=new Set(a.games.map(g=>g.appId))

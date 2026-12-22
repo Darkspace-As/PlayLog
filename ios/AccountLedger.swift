@@ -15,6 +15,15 @@ struct Candidate: Codable, Identifiable, Equatable {
     // Shared catalogue metadata is not ownership or platform identity.
     var steamMetadataID: Int?
     var productKind:String?
+    // Link only when the provider actually returned an Epic product page.
+    var epicStoreURL:String?
+    static func epicProductURL(_ value:String)->URL? {
+        guard value.count<=1000,let url=URL(string:value),url.scheme=="https",
+            url.host=="store.epicgames.com",url.user==nil,url.password==nil,url.port==nil,
+            url.query==nil,url.fragment==nil,
+            url.path.range(of:"^/(?:[a-z]{2}(?:-[A-Za-z]{2})?/)?p/[A-Za-z0-9_-]+/?$",options:.regularExpression) != nil else {return nil}
+        return url
+    }
     var id: String { appId }
     var valid:Bool {
         !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && title.count<=300 &&
@@ -23,6 +32,7 @@ struct Candidate: Codable, Identifiable, Equatable {
         (0...100000).contains(total ?? 0) && (total == nil || (earned ?? 0) <= (total ?? 0)) &&
         (steamMetadataID == nil || (1...Int(UInt32.max)).contains(steamMetadataID ?? 0)) &&
         (productKind == nil || ["game","dlc","other"].contains(productKind ?? "")) &&
+        (epicStoreURL == nil || Self.epicProductURL(epicStoreURL ?? "") != nil) &&
         cover.count<=2000 && (cover.isEmpty || URL(string:cover)?.scheme=="https")
     }
 }
@@ -66,6 +76,11 @@ enum ProfileAccess: String, Codable {
     }
 }
 
+struct CatalogueCheckpoint:Codable,Equatable {
+    let title:String
+    let checkedAt:Date
+}
+
 struct BrowserProfile: Codable, Identifiable {
     let site: LibrarySite
     let alias: String
@@ -85,6 +100,9 @@ struct BrowserProfile: Codable, Identifiable {
     var transferID:String?
     var observedFields: [String:ObservedFields]?
     var chosenCovers: Set<String>?
+    // Durable, account-scoped no-match checkpoints. Network failures do not
+    // consume a product, enabling the next foreground cycle to resume.
+    var catalogueChecks:[String:CatalogueCheckpoint]?
     // The preview can keep a chosen picture after it has been written. Only
     // an unapplied choice is allowed to replace another confirmed picture.
     var pendingCovers: Set<String>?
@@ -143,6 +161,7 @@ struct BrowserProfile: Codable, Identifiable {
                 if game.cover.isEmpty || chosenCovers?.contains(game.id)==true {game.cover=old.cover}
                 if game.title==old.title {game.steamMetadataID=old.steamMetadataID}
                 game.productKind=game.productKind ?? old.productKind
+                game.epicStoreURL=game.epicStoreURL ?? old.epicStoreURL
                 game.minutes=game.minutes ?? old.minutes
                 if game.earned==nil && game.total==nil {game.earned=old.earned;game.total=old.total}
                 merged[i]=game
@@ -161,6 +180,60 @@ struct BrowserProfile: Codable, Identifiable {
         accessIssue=nil
         games=merged;selectedIDs=checkedIDs;lastAttempt=now;lastRead=now;count=rows.count;issue=nil
     }
+    func catalogueCandidates(now:Date=Date(),force:Bool=false,limit:Int=10000) -> [Candidate] {
+        guard site == .epic,limit>0 else {return []}
+        let checks=catalogueChecks ?? [:], selected=checked
+        let due=library.filter { game in
+            guard selected.contains(game.id),game.productKind != "dlc",game.productKind != "other",
+                  game.steamMetadataID==nil || game.cover.isEmpty else {return false}
+            guard !force,let check=checks[game.id],check.title==game.title else {return true}
+            let elapsed=now.timeIntervalSince(check.checkedAt)
+            return elapsed<0 || elapsed>=86400
+        }.sorted {a,b in
+            let first=checks[a.id].flatMap{$0.title==a.title ? $0.checkedAt:nil} ?? .distantPast
+            let second=checks[b.id].flatMap{$0.title==b.title ? $0.checkedAt:nil} ?? .distantPast
+            return first==second ? a.id<b.id:first<second
+        }
+        return Array(due.prefix(limit))
+    }
+
+    // A catalogue result never changes an account ID, product ID, selection,
+    // existing native artwork, or any platform playtime/achievement.
+    mutating func completeCatalogue(_ candidate:Candidate,steamID:Int?,artwork:String?=nil,now:Date=Date()) throws {
+        guard site == .epic,checked.contains(candidate.id),
+              let index=library.firstIndex(where:{$0.id==candidate.id && $0.title==candidate.title}),
+              library[index].productKind != "dlc",library[index].productKind != "other" else {throw LedgerError.stale}
+        var next=library
+        if let steamID {
+            guard (1...Int(UInt32.max)).contains(steamID),
+                  next[index].steamMetadataID==nil || next[index].steamMetadataID==steamID else {throw LedgerError.invalid}
+            next[index].steamMetadataID=steamID
+            if next[index].cover.isEmpty {
+                if let artwork,let url=URL(string:artwork),url.scheme=="https",
+                   url.user==nil,url.password==nil,url.port==nil,
+                   url.host?.hasSuffix(".steamstatic.com")==true,url.path.contains("/apps/\(steamID)/") {
+                    next[index].cover=artwork
+                } else {
+                    next[index].cover="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/\(steamID)/library_600x900.jpg"
+                }
+            }
+        }
+        guard next[index].valid else {throw LedgerError.invalid}
+        var checks=catalogueChecks ?? [:]
+        checks[candidate.id]=CatalogueCheckpoint(title:candidate.title,checkedAt:now)
+        games=next;catalogueChecks=checks
+    }
+
+    // Update only an existing empty cover, never a historical time or user art.
+    func catalogueArtwork(existing:[Session],product:String) -> [Session] {
+        guard site == .epic,checked.contains(product),
+              let game=library.first(where:{$0.id==product}),!game.cover.isEmpty,game.steamMetadataID != nil else {return []}
+        let matches=existing.filter{$0.kind=="library" && $0.platform==site.rawValue && $0.account==alias && $0.appId==product}
+        guard matches.count==1,var row=matches.first,row.deleted != true,(row.cover ?? "").isEmpty else {return []}
+        row.cover=game.cover
+        return [row]
+    }
+
     func additions(existing:[Session],onlyKnown:Bool=false,observed:[Candidate]?=nil) -> [Session] {
         importPlan(existing:existing,onlyKnown:onlyKnown,observed:observed).changes
     }
@@ -276,7 +349,10 @@ struct AccountLedger {
                   Set(accounts.map{[$0.site.rawValue,$0.alias]}).count==accounts.count else {throw LedgerError.invalid}
             for a in accounts {
                 guard !a.alias.isEmpty, a.library.count<=10000, a.library.allSatisfy(\.valid),
-                      Set(a.library.map(\.id)).count==a.library.count else {throw LedgerError.invalid}
+                      Set(a.library.map(\.id)).count==a.library.count,
+                      (a.catalogueChecks?.count ?? 0)<=10000,
+                      (a.catalogueChecks ?? [:]).values.allSatisfy({$0.title.count<=300 && $0.checkedAt.timeIntervalSince1970.isFinite})
+                else {throw LedgerError.invalid}
             }
         }
     }
@@ -341,13 +417,19 @@ extension BrowserProfile {
 struct CatalogueVersionIndex {
     private struct Key:Hashable {let platform,account,product:String}
     private var matches=[Key:Int]()
+    private var epicURLs=[Key:URL]()
     init(_ profiles:[BrowserProfile]) {
         for profile in profiles {
             for game in profile.library {
-                guard let id=game.steamMetadataID else {continue}
-                matches[Key(platform:profile.site.rawValue,account:profile.alias,product:game.id)]=id
+                let key=Key(platform:profile.site.rawValue,account:profile.alias,product:game.id)
+                if let id=game.steamMetadataID {matches[key]=id}
+                if profile.site == .epic,let value=game.epicStoreURL,let url=Candidate.epicProductURL(value) {epicURLs[key]=url}
             }
         }
+    }
+    func epicURL(_ row:Session)->URL? {
+        guard row.platform=="Epic",let product=row.appId else {return nil}
+        return epicURLs[Key(platform:row.platform,account:row.account ?? "",product:product)]
     }
     func steamID(_ row:Session)->Int? {
         guard let product=row.appId else {return nil}

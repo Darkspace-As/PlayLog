@@ -242,6 +242,21 @@ if(consolePage){
       ['dlc','addon','expansion'].includes(rawKind)?'dlc':
       ['currency','consumable','subscription','inapp'].includes(rawKind)?'other':undefined
     if(kind)games.get(String(item.catalogItemId||item.offerId)).productKind=kind
+    // Only provider-returned product URL/slug, never infer an Epic store page
+    // from a Steam title or an opaque order id.
+    const entry=games.get(String(item.catalogItemId||item.offerId))
+    const rawURL=item.productUrl||item.storeUrl
+    const slug=item.productSlug
+    const raw=typeof rawURL==='string'?rawURL:typeof slug==='string'&&/^[A-Za-z0-9_-]+$/.test(slug)?'https://store.epicgames.com/p/'+slug:undefined
+    if(raw){
+     try{
+      const url=new URL(raw)
+      if(url.origin==='https://store.epicgames.com'&&!url.username&&!url.password&&
+        /^\/(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?p\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)){
+       entry.epicStoreURL=url.origin+url.pathname
+      }
+     }catch{}
+    }
    }
   }
   token=data.nextPageToken

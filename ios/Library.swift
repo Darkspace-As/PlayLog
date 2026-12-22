@@ -490,6 +490,7 @@ private struct GameProfile: View {
     @State private var tab = "概览"
     @State private var catalogueID:Int?
     @State private var linkedVersions=[Session]()
+    @State private var catalogueIndex=CatalogueVersionIndex([])
     private var related:[Session] {linkedVersions.isEmpty ? game.versions:linkedVersions}
     var body: some View {
         ScrollView {
@@ -538,7 +539,7 @@ private struct GameProfile: View {
                         }.buttonStyle(.plain)
                     }
                     NavigationLink {
-                        GamePlatformVersions(title:game.title,versions:related,catalogueID:catalogueID,allEntries:allEntries,base:base,key:key)
+                        GamePlatformVersions(title:game.title,versions:related,catalogueID:catalogueID,allEntries:allEntries,base:base,key:key,index:catalogueIndex)
                     } label:{
                         Label("平台与账号版本",systemImage:"square.stack")
                     }
@@ -580,6 +581,7 @@ private struct GameProfile: View {
         }.navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
          .task(id:game.id) {
              let index=CatalogueVersionIndex((try? AccountLedger(scope:base==nil ? "local":archive ?? "unverified").read().accounts) ?? [])
+             catalogueIndex=index
              let ids=Set((game.versions+game.sessions).compactMap{index.steamID($0)})
              guard ids.count==1,let id=ids.first else {catalogueID=nil;linkedVersions=[];return}
              catalogueID=id
@@ -607,6 +609,7 @@ private struct GamePlatformVersions:View {
     let allEntries:[Session]
     let base:URL?
     let key:String
+    let index:CatalogueVersionIndex
     @State private var selection=""
     private var platforms:[String] {
         let owned=Set(versions.map(\.platform))
@@ -627,6 +630,9 @@ private struct GamePlatformVersions:View {
                             LabeledContent("账号",value:row.account ?? "未标记")
                             LabeledContent("商品标识",value:row.appId ?? "未提供")
                             SteamPlatformActivityCard(row:row,observation:nil)
+                            if let url=index.epicURL(row) {
+                                Link(destination:url) {HStack {PlatformMark(site:.epic,size:20);Text("Epic 商店");Spacer();Image(systemName:"arrow.up.right.square")}}
+                            }
                             if row.start>0 && row.start==row.end {LabeledContent("入库日期",value:row.date.formatted(date:.abbreviated,time:.shortened))}
                         }.navigationTitle(row.platform+" · "+(row.account ?? ""))
                     } label:{

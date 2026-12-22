@@ -1,5 +1,15 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-22 · Build 8 整改与构建排障（进行中）
+
+- 继续 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4)，前序源码提交 914c72e 后追加 CI 修订 af478cf：固定 macOS 15、记录 Xcode/Swift、保留 xcresult、审阅分支模拟器通过后构建 unsigned iphoneos arm64 IPA，验证 Build、资源、ZIP、SHA-256 和来源。
+- GitHub Jobs API：旧 iOS 51049692847 各重试无 runner、无 steps；新 iOS 51053062010 和 Android 51053062131 同样在分配前失败。没有实际编译日志；已请求仓库所有者查看 Actions 页面的原始诊断。无法确认是账单、额度或其他策略。保持 PR 为 draft，不跳过门槛。
+- 本地候选检查发现 iOS Build 8 与 Android Build 7 不一致；统一 Android versionCode 为 8，Python 120 项重新通过。
+- Epic：唯一精确匹配保留标点、版本词；分页最多 3 页，未穷尽不假定唯一。每商品持久化检查点，24 小时冷却，优先未尝试项目，账号管理页前台每 60 秒续跑小批次，账号详情可暂停/继续，3 次连续失败停止。保留返回的 Steam 图片，不覆盖原封面、成就、时长或原始商品 ID；仅明确 Epic 商品链接/slug 才展示商店入口。
+- DLC：删除概览重复的直接外跳卡，统一应用内三级导航；单个详情不可用时保留真实 ID 并继续其他项目。平台与账号版本页可打开明确的 Epic 链接。Android 文件传输新增目录 ID、商品类型和链接校验。
+- 本地完整命令 python3 verify_source.py --integration --recorder --performance 返回 0：Python 120，Node 30 个脚本、JS 语法、真实进程记录器冒烟、环回 HTTP 集成及性能基准均通过；Android transfer 独立新增测试也通过。
+- Swift 新增续跑、隔离、保真及严格匹配契约；JS 新增 URL 白名单、禁止猜测、跨端元数据；600 项合成 Steam 虚拟列表通过。Swift、模拟器、真实浏览器、iOS IPA 尚未执行当前提交的验证（Linux 本地无 Xcode/Swift、远端 runner 未获分配）。旧构建不能当作 Build 8。
+
 ## 2026-12-22 · 真机反馈第二轮（开发中）
 
 - 基于 main 建立 `fix/ios-build7-quality`。修复今日列表样式、账号卡裁切风险、独立时间编辑及年度分享弹层。
