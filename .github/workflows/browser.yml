@@ -1,8 +1,8 @@
 name: PlayLog isolated browser tests
 on:
   push:
-    branches: [main]
-    paths: ['.github/workflows/browser.yml', 'web/**', 'web_shell.py', 'web-theme-browser.smoke.js', 'verify_source.py']
+    branches: [main, 'fix/ios-*']
+    paths: ['.github/workflows/browser.yml', 'web/**', 'web_shell.py', 'web-theme-browser.smoke.js', 'verify_source.py', 'ios/AccountRead.js', 'account-browser.smoke.js']
   workflow_call:
   workflow_dispatch:
 permissions:
