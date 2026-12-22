@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: playlog-ios-build-9
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   iphone:
     if: github.ref == 'refs/heads/fix/p0-p1-quality'

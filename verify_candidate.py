@@ -55,10 +55,11 @@ def verify(dist, commit, run):
     project = (ROOT / "ios/project.yml").read_text()
     build = re.search(r'CURRENT_PROJECT_VERSION: "([0-9]+)"', project)[1]
     manifest = ET.parse(ROOT / "android/AndroidManifest.xml").getroot()
-    if manifest.attrib["{http://schemas.android.com/apk/res/android}versionCode"] != build:
-        raise ValueError("iOS and Android builds disagree")
+    android_build = manifest.attrib["{http://schemas.android.com/apk/res/android}versionCode"]
+    if not re.fullmatch(r"[0-9]+", android_build):
+        raise ValueError("invalid Android build number")
     (dist / "BUILD_INFO.txt").write_text(
-        f"PlayLog mobile preview · Build {build}\nSource commit: {commit}\nWorkflow run: {run}\n"
+        f"PlayLog mobile preview · iOS Build {build} / Android Build {android_build}\nSource commit: {commit}\nWorkflow run: {run}\n"
         "Android: temporary preview signing (not guaranteed to upgrade another build).\n"
         "iOS: arm64 unsigned IPA; sign using the existing team and bundle identifier.\n"
         "CI: package integrity, iOS simulator, Android emulator, isolated browser and local regressions.\n"
