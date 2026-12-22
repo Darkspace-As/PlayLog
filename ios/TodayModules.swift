@@ -147,6 +147,23 @@ struct ResumeRail:View {
     let record:(Session)->Void
     @State private var games:[Session]=[]
     @Environment(\.dynamicTypeSize) private var type
+    let recordNew:()->Void
+    private func tile(_ row:Session)->some View {
+        let width:CGFloat=type.isAccessibilitySize ? 300 : 218
+        let title=["记录",row.title,row.platform,row.account ?? ""].joined(separator:" ")
+        return Button(action:{record(row)}) {
+            ResumeTile(game:row).frame(width:width)
+        }.buttonStyle(.plain).accessibilityLabel(Text(title))
+    }
+
+    private var carousel:some View {
+        ScrollView(.horizontal,showsIndicators:false) {
+            LazyHStack(spacing:10) {
+                ForEach(games) {row in tile(row)}
+            }.scrollTargetLayout()
+        }.scrollTargetBehavior(.viewAligned)
+    }
+
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
@@ -158,16 +175,7 @@ struct ResumeRail:View {
                 Button {recordNew()} label: {Label("记录第一次游玩",systemImage:"plus.circle.fill")}
                     .buttonStyle(.borderless)
             } else {
-                ScrollView(.horizontal,showsIndicators:false) {
-                    LazyHStack(spacing:10) {
-                        ForEach(games) {row in
-                            Button {record(row)} label: {
-                                ResumeTile(game:row).frame(width:type.isAccessibilitySize ? 300:218)
-                            }.buttonStyle(.plain)
-                             .accessibilityLabel("记录 "+row.title+" "+row.platform+" "+(row.account ?? ""))
-                        }
-                    }.scrollTargetLayout()
-                }.scrollTargetBehavior(.viewAligned)
+                carousel
             }
         }.listRowBackground(Color.clear).listRowSeparator(.hidden)
         .task(id:rows) {
@@ -176,5 +184,4 @@ struct ResumeRail:View {
             if !Task.isCancelled {games=result.games}
         }
     }
-    let recordNew:()->Void
 }
