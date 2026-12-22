@@ -117,7 +117,8 @@ struct AccountPanel:View {
             if let date=profile.lastRead {LabeledContent("最近读取",value:date.formatted())}
             if let date=profile.lastImport {LabeledContent("最近入库",value:date.formatted())}
             Button {web=true} label:{
-                Label(profile.site == .psn ? "打开 PSNProfiles 公开奖杯页" : "打开网页并更新",systemImage:"arrow.clockwise")
+                Label(profile.site == .psn ? "打开 PSNProfiles 公开奖杯页" :
+                    (profile.site == .nintendo ? "登录 Nintendo 并读取购买记录" : "打开网页并更新"),systemImage:"arrow.clockwise")
             }.disabled(profile.page==nil)
             if profile.site == .steam && base==nil && profile.externalID != nil {
                 Toggle("自动更新公开游戏",isOn:Binding(get:{profile.automatic ?? false},set:{ enabled in
@@ -128,7 +129,7 @@ struct AccountPanel:View {
             if profile.site.console && base==nil {
                 Button {editingGame=Candidate(title:"",appId:"",cover:"")} label:{
                     Label("从截图识别或手动补充",systemImage:"text.viewfinder")
-                }.disabled(needsID && profile.externalID==nil)
+                }.disabled(needsID && profile.externalID==nil).accessibilityIdentifier("account.manual")
             }
             if base==nil && !profile.library.isEmpty {
                 Button("核对已选的 \(profile.checked.count) 款游戏") {reviewImport()}
@@ -429,7 +430,7 @@ private struct ConsoleEntry:View {
                     }
                 } footer:{Text("截图只在本机识别。点游戏名或 12/30 形式的进度填入下方，核对后保存。")}
                 Section("核对数据") {
-                    TextField("游戏名称",text:$title)
+                    TextField("游戏名称",text:$title).accessibilityIdentifier("console.title")
                     TextField("累计分钟（可选）",text:$minutes).keyboardType(.numberPad)
                     if site != .nintendo {
                         TextField(site == .psn ? "已获得奖杯":"已解锁成就",text:$earned).keyboardType(.numberPad)
@@ -439,7 +440,7 @@ private struct ConsoleEntry:View {
                 }
             }.navigationTitle(site.rawValue).toolbar {
                 ToolbarItem(placement:.cancellationAction) {Button("取消"){dismiss()}}
-                ToolbarItem(placement:.confirmationAction) {Button("保存"){save()}}
+                ToolbarItem(placement:.confirmationAction) {Button("保存"){save()}.accessibilityIdentifier("console.save")}
             }.onAppear {
                 title=game.title;minutes=game.minutes.map(String.init) ?? ""
                 earned=game.earned.map(String.init) ?? "";total=game.total.map(String.init) ?? ""
@@ -490,7 +491,7 @@ struct ImportSummary:View {
                         .font(.subheadline.bold()).frame(maxWidth:.infinity)
                 }.buttonStyle(.borderedProminent).tint(site.ink).accessibilityIdentifier("account.review")
             } else {
-                Text(selected==0 ? "选择游戏后可以核对入库。" : "已选游戏与本机一致").font(.footnote).foregroundStyle(.secondary)
+                Text(selected==0 ? "选择游戏后可以核对入库。" : "已选游戏无需更新").font(.footnote).accessibilityIdentifier("account.synced").foregroundStyle(.secondary)
             }
         }.padding(15).background(site.ink.opacity(0.08),in:.rect(cornerRadius:16))
     }

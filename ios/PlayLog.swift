@@ -598,7 +598,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             Form {
                 playerHeader
                 Section {
-                    NavigationLink { accountPage() } label: { Label("游戏账号",systemImage:"person.2.fill") }
+                    NavigationLink { accountPage() } label: { Label("游戏账号",systemImage:"person.2.fill") }.accessibilityIdentifier("profile.accounts")
                     NavigationLink { PersonalAchievementCenter(rows:rows.filter { $0.deleted != true }) } label: { Label("成就与里程碑",systemImage:"trophy") }
                     NavigationLink {
                         PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })

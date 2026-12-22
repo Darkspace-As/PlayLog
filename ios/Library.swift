@@ -411,6 +411,66 @@ struct SteamPlatformActivityCard: View {
     }
 }
 
+/// Resolve progress through an exact platform, account and product match.
+/// A title match alone may belong to a different edition or a different player.
+struct SavedProgress:Identifiable,Equatable {
+    let id:String
+    let platform,alias:String
+    let earned:Int
+    let total:Int?
+    static func resolve(_ versions:[Session],profiles:[BrowserProfile])->[Self] {
+        versions.compactMap {row in
+            guard row.deleted != true,row.kind=="library",let alias=row.account,let product=row.appId,
+                  let site=LibrarySite(rawValue:row.platform),
+                  let account=AccountRoute.existing(in:profiles,site:site,alias:alias),
+                  let candidate=account.library.first(where:{$0.id==product}),
+                  let earned=candidate.earned else {return nil}
+            return Self(id:row.id,platform:row.platform,alias:alias,earned:earned,total:candidate.total)
+        }
+    }
+}
+
+private struct AccountProgressList:View {
+    let versions:[Session]
+    let manualCount:Int
+    @State private var values:[SavedProgress]?
+    @State private var failed=false
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            if failed {
+                Text("账号进度暂不可读，手动记录仍可查看。").foregroundStyle(.secondary)
+            } else if let values {
+                if values.isEmpty && manualCount==0 {Text("账号未提供进度，也没有手动记录。").foregroundStyle(.secondary)}
+                ForEach(values) {item in
+                    VStack(alignment:.leading,spacing:9) {
+                        Label(item.platform+" · "+item.alias,systemImage:"trophy.fill").font(.subheadline.bold())
+                        let unit=item.platform=="PSN" ? "奖杯" : "成就"
+                        let total=item.total.map{String($0)} ?? "—"
+                        LabeledContent(unit,value:"\(item.earned) / "+total).monospacedDigit()
+                        if let maximum=item.total,maximum>0 {
+                            ProgressView(value:Double(item.earned),total:Double(maximum)).tint(.orange)
+                        }
+                    }.padding(14).background(.thinMaterial,in:.rect(cornerRadius:14))
+                }
+                if !values.isEmpty {Text("来自本机保存的账号预览。").font(.caption).foregroundStyle(.secondary)}
+            } else {ProgressView("读取账号进度")}
+            if manualCount>0 {Text("手动记录的成就").font(.headline)}
+        }.task(id:versions) {
+            guard !versions.isEmpty else {values=[];return}
+            let input=versions
+            failed=false;values=nil
+            do {
+                let progress=try await Task.detached(priority:.userInitiated) {
+                    let ledger=AccountLedger(scope:"local")
+                    do {return SavedProgress.resolve(input,profiles:try ledger.read().accounts)}
+                    catch let error as CocoaError where error.code == .fileReadNoSuchFile {return [SavedProgress]()}
+                }.value
+                if !Task.isCancelled {values=progress}
+            } catch {if !Task.isCancelled {failed=true}}
+        }
+    }
+}
+
 private struct GameProfile: View {
     @Environment(\.playlogLayout) private var layout
     @Environment(\.playlogPalette) private var palette
@@ -479,12 +539,15 @@ private struct GameProfile: View {
                     let steam = game.versions.filter { row in
                         row.platform == "Steam" && (row.account ?? "").range(of:"^[0-9]{17}$",options:.regularExpression) != nil && UInt32(row.appId ?? "") != nil
                     }
+                    if tab == "成就",base==nil {
+                        AccountProgressList(versions:game.versions,manualCount:game.medals.count)
+                    }
                     if tab == "成就",let base,!steam.isEmpty {
                         SteamAchievements(base:base,key:key,versions:steam)
                         if !game.medals.isEmpty { Text("手动记录的成就").font(.headline) }
                     }
                     let items = tab == "成就" ? game.medals : game.sessions
-                    if items.isEmpty && !(tab == "成就" && base != nil && !steam.isEmpty) { Text(tab == "成就" ? "尚未记录成就" : "还没有游玩记录").foregroundStyle(.secondary) }
+                    if items.isEmpty && !(tab == "成就" && (base == nil || !steam.isEmpty)) { Text(tab == "成就" ? "尚未记录成就" : "还没有游玩记录").foregroundStyle(.secondary) }
                     ForEach(items) { row in
                         Button { open(row) } label: {
                             HStack {

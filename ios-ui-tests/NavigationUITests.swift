@@ -12,7 +12,8 @@ final class NavigationUITests: XCTestCase {
 
     @MainActor private func tap(_ app:XCUIApplication,_ id:String) {
         let target = app.descendants(matching:.any).matching(identifier:id).firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout:10),"Missing \(id)")
+        if !target.waitForExistence(timeout:5) { app.swipeUp() }
+        XCTAssertTrue(target.waitForExistence(timeout:8),"Missing \(id)")
         if !target.isHittable { app.swipeUp() }
         target.tap()
     }
@@ -102,6 +103,33 @@ final class NavigationUITests: XCTestCase {
             back(app)
             XCTAssertTrue(profile.waitForExistence(timeout:5))
         }
+    }
+    // A synthetic Switch entry exercises both stores without contacting a provider.
+    @MainActor func testWrittenSwitchAccountSurvivesRestart() {
+        let app=launch()
+        let profile=app.tabBars.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        tap(app,"profile.accounts")
+        tap(app,"account.add.Switch")
+        tap(app,"account.manual")
+        let field=app.textFields["console.title"]
+        XCTAssertTrue(field.waitForExistence(timeout:10))
+        field.tap()
+        field.typeText("PlayLog Switch Sample")
+        tap(app,"console.save")
+        tap(app,"account.review")
+        let save=app.alerts.buttons["保存已选变更"]
+        XCTAssertTrue(save.waitForExistence(timeout:8))
+        save.tap()
+        XCTAssertTrue(app.staticTexts["account.synced"].waitForExistence(timeout:10))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        tap(app,"player.Switch")
+        XCTAssertTrue(app.staticTexts["account.synced"].waitForExistence(timeout:12))
+        XCTAssertTrue(app.navigationBars["Switch1"].exists)
     }
 }
 #endif

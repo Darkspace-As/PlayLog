@@ -77,4 +77,17 @@ final class AccountImportTests:XCTestCase {
         XCTAssertNil(account.accessIssue)
         XCTAssertNil(account.issue)
     }
+    func testProgressUsesAllThreeAccountKeysAndIgnoresUnknownValues() throws {
+        var first=BrowserProfile(site:.psn,alias:"Player",id:UUID())
+        var second=BrowserProfile(site:.xbox,alias:"Player",id:UUID())
+        try first.receive([Candidate(title:"Title",appId:"1",cover:"",earned:14,total:70)])
+        try second.receive([Candidate(title:"Title",appId:"1",cover:"",earned:0,total:50)])
+        let rows=first.additions(existing:[])+second.additions(existing:[])
+        var other=rows[0];other.account="Player2"
+        var wrong=rows[1];wrong.appId="22"
+        let values=SavedProgress.resolve(rows+[other,wrong],profiles:[second,first])
+        XCTAssertEqual(values.map(\.earned),[14,0])
+        XCTAssertEqual(values.map(\.platform),["PSN","Xbox"])
+        XCTAssertTrue(SavedProgress.resolve(rows,profiles:[]).isEmpty)
+    }
 }

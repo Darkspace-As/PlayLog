@@ -202,6 +202,11 @@ struct LoginSheet: View {
                     List {
                         Section {
                             LabeledContent("账号",value:alias)
+                            if let name=profile.remoteName {LabeledContent("页面昵称",value:name)}
+                            if profile.site == .epic || profile.site == .gog {
+                                Text("请确认网页中的玩家属于这个账号。切换玩家时请另建账号，以免合并游戏。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
                             LabeledContent("本次读取",value:"\(observed.count) 项")
                             if items.count>observed.count {
                                 LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
@@ -451,7 +456,9 @@ struct Accounts: View {
     @MainActor func fetchImports() async {
         guard let base else {
             do {
-                let local = try LocalJournal.read().filter { $0.kind == "library" && ["Epic","GOG","Steam"].contains($0.platform) }
+                let local = try LocalJournal.read().filter {
+                    $0.kind == "library" && $0.deleted != true && LibrarySite(rawValue:$0.platform) != nil
+                }
                 let grouped = Dictionary(grouping:local) { [$0.platform,$0.account ?? "主账号"] }
                 imported = grouped.map { pair in
                     ImportedLibrary(platform:pair.key[0],account:pair.key[1],source:"local",synced:0,games:pair.value.count)
@@ -476,7 +483,11 @@ struct Accounts: View {
             HStack {
                 Text(item.platform).font(.headline)
                 Spacer()
-                if (item.source == "web-login" || item.source == "local") && (item.platform != "Steam" || base == nil) {
+                if let site=LibrarySite(rawValue:item.platform),site.console {
+                    if let saved=AccountRoute.existing(in:browsers,site:site,alias:item.account) {
+                        Button("查看账号") {route=AccountRoute(saved)}.font(.subheadline).buttonStyle(.borderless)
+                    }
+                } else if (item.source == "web-login" || item.source == "local") && (item.platform != "Steam" || base == nil) {
                     Button("更新") { if let site=LibrarySite(rawValue:item.platform) { open(site,alias:item.account) } }
                         .font(.subheadline).buttonStyle(.borderless)
                 }
@@ -488,8 +499,12 @@ struct Accounts: View {
                 Text("上次导入 "+Date(timeIntervalSince1970:Double(item.synced)).formatted())
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text(item.source == "heroic" ? "在电脑端更新 · 非持续授权" : "更新时沿用本机网页登录，过期后需重新登录")
-                .font(.caption).foregroundStyle(.secondary)
+            if let site=LibrarySite(rawValue:item.platform),site.console {
+                Text(site.hint).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(item.source == "heroic" ? "在电脑端更新 · 非持续授权" : "更新时沿用本机网页登录，过期后需重新登录")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }.padding(.vertical,4)
     }
     @State private var removal: SteamLink?
