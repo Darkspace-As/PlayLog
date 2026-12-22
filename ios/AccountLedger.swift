@@ -22,6 +22,36 @@ struct Candidate: Codable, Identifiable, Equatable {
     }
 }
 
+/// Only fields actually present in the latest read can overwrite an existing
+/// library record. Older previews can still fill a missing image or add a game.
+struct ObservedFields: Codable {
+    let minutes: Bool
+    let artwork: Bool
+}
+
+struct AccountImport: Equatable {
+    var saved = 0
+    var inserted = 0
+    var updated = 0
+    var covers = 0
+    var conflicts = 0
+    var artworkOnly: [Session] = []
+    var changes: [Session] = []
+    var summary: String { "新增 \(inserted) 款，更新 \(updated) 款，其中 \(covers) 款更新封面" }
+}
+
+enum ProfileAccess: String, Codable {
+    case signIn, unavailable, differentPlayer, noResults
+    var title: String {
+        switch self {
+        case .signIn: return "需要重新登录"
+        case .unavailable: return "读取失败，可重试"
+        case .differentPlayer: return "玩家不匹配"
+        case .noResults: return "未读到列表"
+        }
+    }
+}
+
 struct BrowserProfile: Codable, Identifiable {
     let site: LibrarySite
     let alias: String
@@ -39,6 +69,35 @@ struct BrowserProfile: Codable, Identifiable {
     var automatic:Bool?
     var selectedIDs:Set<String>?
     var transferID:String?
+    var observedFields: [String:ObservedFields]?
+    var chosenCovers: Set<String>?
+    var accessIssue: ProfileAccess?
+    var readStatus: String {
+        if let accessIssue { return accessIssue.title }
+        if issue != nil { return "等待重试" }
+        if lastRead != nil { return "已读取" }
+        if !library.isEmpty { return "本机已保存" }
+        return externalID == nil ? "尚未读取" : "已保存玩家 ID"
+    }
+    mutating func failed(_ reason:ProfileAccess, message:String, now:Date = Date()) {
+        lastAttempt=now
+        issue=message
+        accessIssue=reason
+        observedFields=[:]
+    }
+    mutating func matchCovers(_ artwork:[String:String]) throws {
+        var next=library
+        var chosen=chosenCovers ?? []
+        for i in next.indices {
+            let id=next[i].id
+            guard let address=artwork[id], !address.isEmpty else {continue}
+            next[i].cover=address
+            guard next[i].valid else {throw LedgerError.invalid}
+            chosen.insert(id)
+        }
+        games=next
+        chosenCovers=chosen
+    }
     var display:String {
         for name in [nickname,remoteName,externalID] {
             if let name,!name.isEmpty { return name }
@@ -48,6 +107,7 @@ struct BrowserProfile: Codable, Identifiable {
     var library:[Candidate] {games ?? []}
     var checked:Set<String> { selectedIDs ?? Set(library.map(\.id)) }
     var status:String {
+        if let accessIssue {return accessIssue.title}
         if let issue {return issue}
         if let read=lastRead {return "上次读取 "+read.formatted(date:.abbreviated,time:.shortened)}
         return "尚未读取游戏"
@@ -55,15 +115,13 @@ struct BrowserProfile: Codable, Identifiable {
     mutating func receive(_ rows:[Candidate], owner:String?=nil, name:String?=nil, now:Date=Date()) throws {
         guard rows.count<=10000, !rows.isEmpty, rows.allSatisfy(\.valid),Set(rows.map(\.id)).count==rows.count else {throw LedgerError.invalid}
         if let owner, let old=externalID, owner != old {throw LedgerError.identity}
-        if let owner {externalID=owner}
-        if let name,!name.isEmpty {remoteName=String(name.prefix(64))}
         var merged=library
         var positions=Dictionary(uniqueKeysWithValues:merged.enumerated().map{($0.element.id,$0.offset)})
         var checkedIDs=checked
         for var game in rows {
             if let i=positions[game.id] {
                 let old=merged[i]
-                if game.cover.isEmpty {game.cover=old.cover}
+                if game.cover.isEmpty || chosenCovers?.contains(game.id)==true {game.cover=old.cover}
                 game.minutes=game.minutes ?? old.minutes
                 if game.earned==nil && game.total==nil {game.earned=old.earned;game.total=old.total}
                 merged[i]=game
@@ -74,30 +132,62 @@ struct BrowserProfile: Codable, Identifiable {
             }
         }
         guard merged.count<=10000 else {throw LedgerError.invalid}
+        if let owner {externalID=owner}
+        if let name,!name.isEmpty {remoteName=String(name.prefix(64))}
+        observedFields=Dictionary(uniqueKeysWithValues:rows.map {
+            ($0.id,ObservedFields(minutes:$0.minutes != nil,artwork:!$0.cover.isEmpty))
+        })
+        accessIssue=nil
         games=merged;selectedIDs=checkedIDs;lastAttempt=now;lastRead=now;count=rows.count;issue=nil
     }
     func additions(existing:[Session],onlyKnown:Bool=false,observed:[Candidate]?=nil) -> [Session] {
+        importPlan(existing:existing,onlyKnown:onlyKnown,observed:observed).changes
+    }
+
+    func importPlan(existing:[Session],onlyKnown:Bool=false,observed:[Candidate]?=nil) -> AccountImport {
         var previous=[String:Session]()
+        var duplicate=Set<String>()
+        let occupied=Set(existing.map(\.id))
         for row in existing where row.kind=="library" && row.platform==site.rawValue && row.account==alias {
-            if let app=row.appId {previous[app]=row}
+            guard let app=row.appId else {continue}
+            if row.deleted == true || previous.updateValue(row,forKey:app) != nil {duplicate.insert(app)}
         }
         let selection=checked
-        var changes=[Session]()
-        for game in (observed ?? library) where selection.contains(game.id) {
+        var plan=AccountImport()
+        for game in (observed ?? library) {
+            if duplicate.contains(game.id) {plan.conflicts+=1;continue}
             if var row=previous[game.id] {
+                plan.saved+=1
+                guard selection.contains(game.id) else {continue}
                 let old=row
-                row.title=game.title
-                if !game.cover.isEmpty {row.cover=game.cover}
-                if let minutes=game.minutes {row.minutes=minutes}
-                if row != old {changes.append(row)}
-            } else if !onlyKnown {
+                let fields=observedFields?[game.id]
+                if fields != nil {row.title=game.title}
+                if fields?.minutes == true, let minutes=game.minutes {row.minutes=minutes}
+                let manual=chosenCovers?.contains(game.id)==true
+                if !game.cover.isEmpty && ((row.cover ?? "").isEmpty || manual || fields?.artwork==true) {
+                    row.cover=game.cover
+                }
+                if row != old {
+                    plan.updated+=1
+                    if row.cover != old.cover {
+                        var art=old
+                        art.cover=row.cover
+                        plan.artworkOnly.append(art)
+                        plan.covers+=1
+                    }
+                    plan.changes.append(row)
+                }
+            } else if !onlyKnown && selection.contains(game.id) {
                 let input=Data([site.rawValue,alias,game.id].joined(separator:"\u{0}").utf8)
                 let hash=SHA256.hash(data:input).map{String(format:"%02x",$0)}.joined()
-                changes.append(Session(id:"lib-"+hash,title:game.title,platform:site.rawValue,device:"导入",
+                let id="lib-"+hash
+                guard !occupied.contains(id) else {plan.conflicts+=1;continue}
+                plan.inserted+=1
+                plan.changes.append(Session(id:id,title:game.title,platform:site.rawValue,device:"导入",
                     start:0,end:0,rev:0,account:alias,cover:game.cover,kind:"library",appId:game.id,minutes:game.minutes))
             }
         }
-        return changes
+        return plan
     }
 }
 
@@ -113,7 +203,8 @@ struct AccountReading {
         self.rows=rows
     }
     func updates(existing:[Session])->[Session] {
-        profile.additions(existing:existing,onlyKnown:true,observed:rows)
+        let ids=Set(rows.map(\.id))
+        return profile.additions(existing:existing,onlyKnown:true,observed:profile.library.filter{ids.contains($0.id)})
     }
 }
 

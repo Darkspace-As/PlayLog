@@ -93,14 +93,18 @@ struct LoginSheet: View {
         } catch {
             guard !Task.isCancelled,loadTicket==ticket else {return}
             let message:String
+            let reason:ProfileAccess
             switch error {
-            case LedgerError.identity: message="与此前的玩家 ID 不同，请使用另一个账号入口。"
-            case ProfileReadIssue.empty: message="未识别到可读取的游戏，请确认已进入游戏列表。保留上次结果。"
-            default: message="网页尚未就绪或需要重新登录。未覆盖已保存的游戏。"
+            case ProfileReadIssue.signIn:
+                reason = .signIn
+                message="平台要求重新登录。此账号的预览和游戏库已保留。"
+            case LedgerError.identity: reason = .differentPlayer; message="与此前的玩家 ID 不同，请使用另一个账号入口。"
+            case ProfileReadIssue.empty: reason = .noResults; message="未识别到可读取的游戏，请确认已进入游戏列表。保留上次结果。"
+            default: reason = .unavailable; message="网页暂时无法读取，请稍后重试。未覆盖已保存的游戏。"
             }
-            profile.lastAttempt=Date();profile.issue=message
+            profile.failed(reason,message:message)
             if !save(profile) {self.error="账号状态写入失败。"}
-            else if !automatic || profile.site.console || error is LedgerError {self.error=message}
+            else if reason == .signIn || !automatic || profile.site.console || error is LedgerError {self.error=message}
         }
     }
 
@@ -149,8 +153,9 @@ struct LoginSheet: View {
         guard save(profile) else {error="账号状态写入失败";return}
         do {
             guard let base else {
-                let changes=profile.additions(existing:try LocalJournal.read())
-                if !changes.isEmpty {_ = try LocalJournal.save(changes)}
+                let plan=profile.importPlan(existing:try LocalJournal.read())
+                guard plan.conflicts==0 else {error="同一游戏有多条记录，请先核对本机游戏库。";return}
+                if !plan.changes.isEmpty {_ = try LocalJournal.save(plan.changes)}
                 profile.lastImport=Date()
                 if save(profile) {dismiss()} else {error="游戏已保存，但账号状态写入失败。"}
                 return
@@ -202,8 +207,8 @@ struct LoginSheet: View {
                                 LabeledContent("本次未显示，已保留",value:"\(items.count-observed.count) 项")
                                 Text("已选数量包含历史勾选，可在下方分开核对。").font(.caption)
                             }
+                            LabeledContent("本次含封面地址",value:"\(observedCovers) / \(observed.count) 项")
                             if profile.site == .epic {
-                                LabeledContent("本次含封面地址",value:"\(observedCovers) / \(observed.count) 项")
                                 Text("按订单商品 ID 去重。未返回的封面沿用已保存的图片。").font(.caption).foregroundStyle(.secondary)
                             }
                             if profile.site != .epic {
@@ -432,8 +437,9 @@ struct Accounts: View {
                 guard current() else {return}
                 readProfiles()
                 guard revision==started,revision != nil else {progress="账号已变更，已中止过期结果。";return}
-                failures+=1;updated=initial;updated.lastAttempt=Date()
-                updated.issue = error is LedgerError ? "玩家标识或数据不符，已保留旧记录" : "公开页暂不可用，已保留上次数据"
+                failures+=1;updated=initial
+                updated.failed(error is LedgerError ? .differentPlayer : .unavailable,
+                    message:error is LedgerError ? "玩家标识或数据不符，已保留旧记录" : "公开页暂不可用，已保留上次数据")
             }
             guard update(updated) else {progress="账号已变化，请重新读取。";return}
         }

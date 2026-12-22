@@ -51,6 +51,10 @@ struct PortableAccount: Codable,Equatable {
         p.transferID=uid;p.nickname=nickname;p.remoteName=remoteName;p.externalID=externalID
         p.portrait=portrait;p.games=games;p.count=games.count;p.selectedIDs=Set(selected)
         p.lastRead=lastRead;p.lastImport=lastImport
+        // A portable snapshot is not a new provider read on this device.
+        p.observedFields=nil
+        p.chosenCovers=nil
+        p.accessIssue=nil
         if current==nil {p.automatic=false;p.issue="已从文件恢复，更新前需登录或确认玩家 ID"}
         return p
     }

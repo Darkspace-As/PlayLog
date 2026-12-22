@@ -73,7 +73,16 @@ extension BrowserProfile {
         guard let url=browser.url,site.accepts(url),
               let file=Bundle.main.url(forResource:"AccountRead",withExtension:"js") else {throw LedgerError.invalid}
         let js=try String(contentsOf:file,encoding:.utf8)
-        let result=try await browser.callAsyncJavaScript(js,arguments:["platform":site.rawValue],in:nil,contentWorld:.defaultClient)
+        let script="""
+        try {
+        \(js)
+        } catch (error) {
+            if (error.message === 'playlog-sign-in-required') return 'sign-in-required';
+            throw error;
+        }
+        """
+        let result=try await browser.callAsyncJavaScript(script,arguments:["platform":site.rawValue],in:nil,contentWorld:.defaultClient)
+        if (result as? String)=="sign-in-required" {throw ProfileReadIssue.signIn}
         guard let text=result as? String,text.utf8.count<=16_000_000 else {throw LedgerError.invalid}
         let rows=try JSONDecoder().decode([Candidate].self,from:Data(text.utf8))
         let nameScript = """
@@ -90,7 +99,7 @@ extension BrowserProfile {
         return try AccountReading(self,rows:rows,owner:owner,name:name)
     }
 }
-enum ProfileReadIssue:Error {case empty}
+enum ProfileReadIssue:Error {case empty,signIn}
 
 struct AccountBadge:View {
     let profile:BrowserProfile
