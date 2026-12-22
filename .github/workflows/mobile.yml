@@ -10,13 +10,13 @@ jobs:
   android:
     uses: ./.github/workflows/android-review.yml
   iphone:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: brew install xcodegen
+      - run: command -v xcodegen || brew install xcodegen
       - working-directory: ios
         run: |
           set -eo pipefail
