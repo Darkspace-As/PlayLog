@@ -491,6 +491,7 @@ private func metric(_ number:String,_ label:String,secondary:Color = .secondary)
 }
 
 struct SteamPlatformActivityCard: View {
+    @Environment(\.playlogLayout) private var layout
     let row: Session
     let observation: SteamObservation?
     var body: some View {
@@ -540,6 +541,7 @@ struct SavedProgress:Identifiable,Equatable {
 }
 
 private struct AccountProgressList:View {
+    @Environment(\.playlogLayout) private var layout
     let versions:[Session]
     let manualCount:Int
     @State private var values:[SavedProgress]?

@@ -2,7 +2,7 @@ name: PlayLog iOS unified validation
 on:
   workflow_dispatch:
   workflow_call:
-  # V4-07 branch-only validation. No device packaging or release is triggered.
+  # V4 branch validation; only a successful same-SHA gate permits an unsigned candidate.
   push:
     branches: ['fix/ios-v4-ui-foundation']
     paths: ['.github/workflows/ios-unified-validation.yml', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift']
@@ -144,8 +144,18 @@ jobs:
             ${{ runner.temp }}/P4Navigation.xcresult
           if-no-files-found: ignore
 
+      - name: Check native verification evidence
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/P4Compile.log"
+          test -s "$RUNNER_TEMP/P4Unit.log"
+          test -d "$RUNNER_TEMP/P4Unit.xcresult"
+          test -s "$RUNNER_TEMP/P4Navigation.log"
+          test -d "$RUNNER_TEMP/P4Navigation.xcresult"
+
   device:
-    if: github.ref != 'refs/heads/fix/ios-v4-ui-foundation'
+    # This job is never entered on a failed, cancelled, or skipped dependency.
+    if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation')
     needs: [shared-source, iphone]
     uses: ./.github/workflows/ios-unified-device-candidate.yml
     with:
