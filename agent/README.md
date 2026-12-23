@@ -1,6 +1,6 @@
 # PlayLog Agent · Windows 采集器
 
-独立于手机界面的轻量 Windows 游戏活动采集工程，和 PlayLog 手机端共享同一 Git 仓库，但独立开发、测试、构建及发布。当前状态：**工程初始化与规划，尚无独立可执行程序**。
+独立于手机界面的轻量 Windows 游戏活动采集工程，和 PlayLog 手机端共享同一 Git 仓库，但独立开发、测试、构建及发布。当前状态：**A0 已在 main 整合，A1–A9 详细实施与验收计划已提出；尚无独立可执行程序**。
 
 ## 产品边界
 
@@ -18,6 +18,6 @@
 
 ## 现有代码与后续策略
 
-主仓库已有 `tracker.py`、`tracker_store.py`、`desktop.pyw`、`journal_schema.py`、`steam.py`、`tests/integration/recorder_smoke.py` 及相关测试。它们是现有产品兼容基线，不是新 Agent 的独立实现；先复用经过验证的思路及契约，再决定 Python 原型或 Rust/C# 原生实现。不要搬迁、覆盖或删除这些文件。本工程首次开发只动 `agent/`；共享接口和手机导入器需要单独协调。
+主仓库已有 `tracker.py`、`tracker_store.py`、`desktop.pyw`、`journal_schema.py`、`steam.py`、`tests/integration/recorder_smoke.py` 及相关测试。它们是现有产品兼容基线，不是新 Agent 的独立实现；先复用经过验证的思路及契约；新 Agent 优先评估 Rust + Win32 + SQLite 的独立轻量原生实现，A1 以实际 Windows 测试确认选型。不要搬迁、覆盖或删除这些文件。本工程首次开发只动 `agent/`；共享接口和手机导入器需要单独协调。
 
 运行时数据应放在用户选定的目录或 Windows 本机应用数据目录，不放 Git 工作区。不提交真实游戏列表、截图、存档、设备名字、账号凭据或真实数据库。
