@@ -1,5 +1,8 @@
 # PlayLog · AI 接手说明
 
+## V4-03 接续 · 平台数据（2026-12-23）
+基于 V4-02（1354c31）更新 Steam 受限 DOM 回退：可信 CDN App ID、单游戏祖先、可见总时长/成就标志、内部滚动容器、4 次零项无进展/10 次已有项无新增截止，原位置恢复。登录页 Steam 自动读取最多两次后交给用户；零项映射 noResults。GOG 读取限定购买库入口，不从商店首页或设置读取。Epic 移除总览匹配任务，详情页自动顺序匹配，可暂停/继续/重试；原生封面命中后仍查 Steam，已确认 App ID 后请求简中详情，新增可选 steamMetadataTitle，仅在账号视图使用，保留原始商品名/ID/时长/成就。历史无本地化名的记录可逐步补齐，24h 冷却防止重复。两套 Node 夹具通过，Swift 契约/XCTest 新增但未运行；实际账号、游戏数量、国区网页和覆盖率待验。不改 main、不构建、不发布，V4-04 继续首页、发现、搜索与统一详情，后续整合游戏库中文名称显示和真实成就。
+
 ## V4-02 接续 · 原生导航（2026-12-23）
 以 V4-01 提交 40cc25e 续接 fix/ios-v4-ui-foundation；main f428792 未改。已迁移实际五根导航栈和根级首次推入：NavigationGlyph.swift PlayLogRootRoute、PlayLogRootStack、PlayLogRootLink、PlayLogTabVisibility 和 PlayLogTabPolicy；PlayLog.swift（含账号卡片程序化入栈）、Discover.swift、Library.swift、RecorderStatus.swift。深层原生 NavigationLink 与 item/isPresented 保留，根路由仍在时系统底栏请求隐藏；根 path 清空显式恢复，避免仅靠每页的局部偏好。外观与主题新增滚动时收缩悬浮栏（默认关闭、iOS 26 iPhone 支持），顺序设置及旧 SDK 降级不变。新增 NavigationTests 与 NavigationUITests 回归，账户管理与收藏测试用标识；统一工作流 V4 分支可手动模拟器编译/测试，V4 分支禁 device 作业和正式发行。仅静态差异与路由迁移检查，未执行 Xcode/模拟器/真机；切忌把预期写成实际成功。下一阶段 V4-03 真实 Steam/Epic/GOG 读库与来源匹配；候选阶段需补齐 V4-01/02 实际测试，保留用户隐私和旧数据，其他端暂停。
 

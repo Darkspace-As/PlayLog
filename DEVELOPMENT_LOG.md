@@ -1,5 +1,11 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · V4-03 平台读取与 Epic 匹配
+- Steam：不依赖固定 CSS 类名的可信图片 App ID + 单游戏容器回退；无进展即截止，零项返回未识别，历史记录不清空；登录页自动尝试次数受限。含 600 条合成虚拟滚动、跨来源、混合容器、零进展测试。
+- Epic：账号总览移除自动资料任务；详情页内按原身份匹配、暂停/继续及重试，原生封面和 Steam 资料不再互相阻塞；新增可选 Steam 公共名称，账号内双语搜索及原始商品身份保持；缺封面优先原生或同 App ID 竖图地址。未把公共成就当个人完成。
+- GOG：明确限于购买库页面，拒绝首页/设置读取，保留账号独立持久 WebKit 存储。
+- 实际执行 node account.test.js、node account-recovery.test.js 通过；新增 Swift 契约及 ProfileTests 待 macOS；没有真实账户、Xcode、IPA 或实际图片命中率证据。后续 V4-04。
+
 ## 2026-12-23 · V4-02 原生栈与 Liquid Glass 底栏
 - 接续 40cc25e；main 仍 f428792，未覆盖本地旧工作。以用户截图的账号详情/游戏详情/收藏及此前导航失败为回归对象。
 - 五根页面分别采用 PlayLogRootStack 的 NavigationPath；所有根级入口（含 Today 报告/组件/同步/设备、Discover 游戏/搜索/收藏、Library 游戏/筛选/版本/收藏夹、Mine 管理/收藏/账号卡片/设置等）转值式首次路由；子页面沿用原生 push、返回和 modal，路径清空才恢复可见。根路径使用临时 view factory、不保存路线或账户资料；避免将直接深层 NavigationLink 混作根级路线。Apple 公共 toolbarVisibility（旧 SDK 兼容 toolbar）及原生 tabBarMinimizeBehavior，未使用私有 API 或手绘底栏。

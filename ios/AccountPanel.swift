@@ -31,7 +31,7 @@ struct AccountPanel:View {
     private var needsID:Bool {profile.site == .psn || profile.site == .xbox}
     private var filtered:[Candidate] {
         if search.isEmpty {return profile.library}
-        return profile.library.filter{StoreSearch.score($0.title,query:search)>0}
+        return profile.library.filter{StoreSearch.score($0.title,query:search)>0 || StoreSearch.score($0.displayTitle,query:search)>0}
     }
     @discardableResult private func accept(_ value:BrowserProfile) -> Bool {
         guard value.id == profile.id,save(value) else {message="保存失败，请重新进入账号页。";return false}
@@ -198,22 +198,22 @@ struct AccountPanel:View {
         var solved=0,failures=0
         defer {matchingArt=false}
         for (index,candidate) in candidates.enumerated() {
-            guard !Task.isCancelled,!web,scene == .active,profile.lastRead==read else {return}
+            guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read else {return}
             artMessage="自动匹配资料 \(index+1)/\(candidates.count) · 已匹配 \(solved)"
             do {
-                let (id,image,native)=try await candidate.resolveEpicCatalogue()
-                guard !Task.isCancelled,!web,scene == .active,profile.lastRead==read else {return}
+                let (id,image,native,name)=try await candidate.resolveEpicCatalogue()
+                guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read else {return}
                 failures=0
                 var copy=profile
-                try copy.completeCatalogue(candidate,steamID:id,artwork:image,nativeArtwork:native)
+                try copy.completeCatalogue(candidate,steamID:id,artwork:image,nativeArtwork:native,steamTitle:name)
                 let artwork=copy.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
                 if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
                 guard accept(copy) else {return}
-                if id != nil || native != nil {solved+=1}
+                if (id != nil && candidate.steamMetadataID==nil) || (name != nil && candidate.steamMetadataTitle==nil) || native != nil {solved+=1}
             }catch{
                 if Task.isCancelled {return}
                 failures+=1
-                if failures>=3 {artMessage="匹配暂停（网络或保存不可用），已匹配 \(solved) 款。重试时会继续。";return}
+                if failures>=3 {artMessage="匹配暂停（网络或保存不可用），已匹配 \(solved) 款。可重试。";return}
             }
             do {try await Task.sleep(for:.milliseconds(500))}catch{return}
         }
@@ -226,7 +226,7 @@ struct AccountPanel:View {
     private var results:[Candidate] {
         switch ordering {
         case "成就":return filtered.sorted{($0.earned ?? -1)>($1.earned ?? -1)}
-        case "名称":return filtered.sorted{$0.title.localizedStandardCompare($1.title) == .orderedAscending}
+        case "名称":return filtered.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}
         default:return filtered.sorted{($0.minutes ?? -1)>($1.minutes ?? -1)}
         }
     }
@@ -301,7 +301,7 @@ struct AccountPanel:View {
             List(rows) {game in
                 HStack(spacing:10) {
                     game.artwork(profile.site,resolution:.thumbnail).frame(width:74,height:42).clipShape(.rect(cornerRadius:6))
-                    Text(game.title).lineLimit(2)
+                    Text(game.displayTitle).lineLimit(2)
                 }.padding(.vertical,2)
             }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         } label:{LabeledContent(title,value:rows.count.formatted())}
@@ -370,8 +370,9 @@ struct AccountPanel:View {
                         if matchingArt {ProgressView()}
                         Text(artMessage).font(.caption).foregroundStyle(.secondary)
                         Spacer(minLength:4)
-                        if matchingArt {Button("暂停"){cataloguePaused=true;artMessage="已暂停；可继续匹配。"}.font(.caption)}
+                        if matchingArt && !cataloguePaused {Button("暂停"){cataloguePaused=true;artMessage="已暂停；可继续匹配。"}.font(.caption)}
                         else if cataloguePaused {Button("继续"){cataloguePaused=false}.font(.caption)}
+                        else if profile.site == .epic {Button("重试"){artGeneration+=1}.font(.caption)}
                     }
                 }
                 if lookup != nil {HStack {ProgressView();Text("正在读取公开游戏库");Spacer();Button("停止"){lookup=nil;publicAssociation=nil}}.font(.caption)}
@@ -399,7 +400,7 @@ struct AccountPanel:View {
                             Button {selectedGame=game} label:{
                                 HStack {
                                     game.artwork(profile.site).frame(width:80,height:45).clipShape(.rect(cornerRadius:8))
-                                    Text(game.title)
+                                    Text(game.displayTitle)
                                     Spacer()
                                     Text(game.productKind=="dlc" ? "DLC":"其他").font(.caption).foregroundStyle(.secondary)
                                 }
@@ -561,6 +562,10 @@ struct AccountPanel:View {
         } message:{ Text((plan?.summary ?? "")+"。不删除旧游戏，不改动游玩场次。") }
         .task(id:comparison) {await compareLibrary()}
         .task(id:[String(web),String(artGeneration),String(cataloguePaused),String(describing:scene),profile.lastRead.map{String($0.timeIntervalSince1970)} ?? ""]) {
+            while matchingArt && !Task.isCancelled {
+                do {try await Task.sleep(for:.milliseconds(100))}catch{return}
+            }
+            guard !Task.isCancelled else {return}
             await fillEpicArtwork()
         }
         .task(id:lookup) {await checkPublic()}

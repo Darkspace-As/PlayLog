@@ -224,7 +224,7 @@ struct AccountGameTile:View {
             Color.clear.aspectRatio(0.72,contentMode:.fit).overlay {game.artwork(site,.poster)}
                 .overlay(alignment:.bottomLeading) {
                     VStack(alignment:.leading,spacing:4) {
-                        Text(game.title).lineLimit(2).font(.caption.bold())
+                        Text(game.displayTitle).lineLimit(2).font(.caption.bold())
                         if game.minutes != nil {Text(game.timeLabel).font(.caption2.monospacedDigit())}
                         bar
                     }.foregroundStyle(.white).padding(8).padding(.top,24)
@@ -235,7 +235,7 @@ struct AccountGameTile:View {
             HStack(spacing:12) {
                 game.artwork(site,resolution:.thumbnail).frame(width:109,height:61).clipShape(.rect(cornerRadius:8))
                 VStack(alignment:.leading,spacing:7) {
-                    Text(game.title).font(.subheadline.bold()).lineLimit(2)
+                    Text(game.displayTitle).font(.subheadline.bold()).lineLimit(2)
                     HStack {
                         Text(game.timeLabel)
                         Spacer()
@@ -277,7 +277,7 @@ struct PlayerGamePage:View {
                 .aspectRatio(1.78,contentMode:.fit)
                 .overlay(alignment:.bottomLeading){
                     VStack(alignment:.leading,spacing:6) {
-                        Text(game.title).font(.title2.bold())
+                        Text(game.displayTitle).font(.title2.bold())
                         Text(profile.alias+"   /   "+profile.display).font(.caption)
                     }.foregroundStyle(.white).frame(maxWidth:.infinity,alignment:.leading).padding().padding(.top,48)
                         .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
@@ -305,7 +305,7 @@ struct PlayerGamePage:View {
                 }
                 if let id=profile.site == .steam ? Int(game.appId):game.steamMetadataID,id>0 {
                     NavigationLink {
-                        SteamDetail(seed:StoreItem(id:id,name:game.title),entries:rows,catalogPlatform:profile.site.rawValue)
+                        SteamDetail(seed:StoreItem(id:id,name:game.displayTitle),entries:rows,catalogPlatform:profile.site.rawValue)
                     } label:{
                         HStack {
                             PlatformMark(site:.steam,size:22)

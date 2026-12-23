@@ -359,12 +359,22 @@ struct LoginSheet: View {
         guard accountPage,!browsingMore,profile.site != .nintendo else {return}
         if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
         let ticket=loadTicket
+        var attempts=0
         for _ in 0..<6 {
             do {try await Task.sleep(for:.seconds(2))} catch {return}
             guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty,
                   identityReview==nil,!identityDeclined else {return}
-            if !busy && !browser.isLoading {await read(automatic:true)}
+            if !busy && !browser.isLoading {
+                attempts+=1
+                await read(automatic:true)
+            }
             if profile.accessIssue == .signIn {return}
+            if profile.site == .steam,attempts>=2,items.isEmpty,!busy {
+                if profile.accessIssue == .noResults || profile.accessIssue == .unavailable {
+                    error="未能读取当前 Steam 游戏列表，已保留旧数据。请确认列表加载完成后手动重试。"
+                    return
+                }
+            }
         }
         if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,identityReview==nil,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
     }
@@ -598,54 +608,6 @@ struct Accounts: View {
         guard current() else {return}
         progress="更新成功 \(due.count-failures) 个 · 待重试 \(failures) 个"
         await reload();await fetchImports()
-    }
-
-    // Continue small batches in the foreground account hub. Account panels
-    // own their own task while open; the shared revision/token prevents races.
-    @MainActor private func refreshEpicCatalogue(manual:Bool=false) async {
-        guard base==nil,route==nil,refreshingID==nil,scene == .active else {return}
-        readProfiles()
-        guard revision != nil else {return}
-        let token=UUID(),startScope=scope
-        refreshToken=token
-        func current()->Bool {
-            !Task.isCancelled && refreshToken==token && scene == .active &&
-            scope==startScope && route==nil
-        }
-        defer {if refreshToken==token {refreshingID=nil}}
-        let work=browsers.filter{$0.site == .epic}.flatMap {profile in
-            profile.catalogueCandidates(force:manual,limit:8).map{(profile.id,$0)}
-        }
-        if work.isEmpty {return}
-        var matched=0,failures=0,stored=0
-        for (owner,candidate) in work.prefix(8) {
-            guard current(),let started=revision,let profile=browsers.first(where:{$0.id==owner}) else {return}
-            refreshingID=owner
-            progress="资料匹配 · \(profile.alias) · \(stored+1)/\(min(work.count,8))"
-            do {
-                let (id,image,native)=try await candidate.resolveEpicCatalogue()
-                guard current() else {return}
-                readProfiles()
-                guard revision==started,let latest=browsers.first(where:{$0.id==owner}) else {return}
-                var updated=latest
-                try updated.completeCatalogue(candidate,steamID:id,artwork:image,nativeArtwork:native)
-                let artwork=updated.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
-                if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
-                guard update(updated) else {return}
-                stored+=1
-                if id != nil || native != nil {matched+=1}
-                failures=0
-            }catch{
-                guard current() else {return}
-                failures+=1
-                if failures>=3 {progress="自动匹配暂停，下次刷新继续";return}
-            }
-            do {try await Task.sleep(for:.milliseconds(500))}catch{return}
-        }
-        if current() {
-            progress="资料匹配 · 已匹配 \(matched) 款，本次检查 \(stored) 款"
-            await reload();await fetchImports()
-        }
     }
 
     @MainActor func fetchImports() async {
@@ -946,16 +908,15 @@ struct Accounts: View {
             if !presented,let id=initialPlayer,let item=browsers.first(where:{$0.id==id}) {
                 presented=true;route=AccountRoute(item)
             }
-            await fetchImports();await fetchLinks();await refreshPublic();await refreshEpicCatalogue()
+            await fetchImports();await fetchLinks();await refreshPublic()
             while !Task.isCancelled && base==nil {
                 do {try await Task.sleep(for:.seconds(60))} catch {return}
                 await refreshPublic()
-                await refreshEpicCatalogue()
             }
         }
         .onChange(of:route?.id) { _,_ in stopRefresh() }
         .onDisappear {stopRefresh()}
-        .refreshable {readProfiles();await fetchLinks();await fetchImports();await reload();await refreshPublic(manual:true);await refreshEpicCatalogue(manual:true)}
+        .refreshable {readProfiles();await fetchLinks();await fetchImports();await reload();await refreshPublic(manual:true)}
         .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in
             Button("解绑",role:.destructive) { Task { await manage(item,"unlink") } }
             Button("取消",role:.cancel) {}
@@ -980,7 +941,7 @@ struct Accounts: View {
         .navigationDestination(isPresented:Binding(get:{route != nil},set:{visible in
             if !visible {
                 route=nil
-                Task {await reload();await fetchImports();await refreshEpicCatalogue()}
+                Task {await reload();await fetchImports()}
             }
         })) {
             if let item=route {
@@ -1007,7 +968,7 @@ struct Accounts: View {
             }
         }
         .onChange(of:scene) { _,phase in
-            if phase == .active { Task { if !attempt.isEmpty {await checkLogin()} else {await refreshPublic();await refreshEpicCatalogue()} } } else {stopRefresh()}
+            if phase == .active { Task { if !attempt.isEmpty {await checkLogin()} else {await refreshPublic()} } } else {stopRefresh()}
         }
     }
 }
