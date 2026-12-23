@@ -2,6 +2,21 @@
 
 2026-12-22（北京时间）。这是当前源码契约，不是未来功能承诺。用户数据、凭据、真实 SQLite 库不进入 Git。
 
+## 当前 iOS 审阅基线
+
+- UIKit/SwiftUI 目标由 `ios/project.yml` 生成，最低系统 iOS 17。iOS 26 的 `TabView` 使用系统底栏，导航状态集中在各根页的栈；平台账号、图片和同步分别由 `AccountPanel`、`ArtworkCache`、`MobileTransfer/FolderSync` 实现。
+- 共享协议继续使用原事件、作品与平台商品区分，P3 个人档案的可选 `pastCompletions` 与 GOG 公开来源已覆盖 iOS、Web、Python 和 Android 数据转换。审阅分支的 Web 壳为 v34；下文 v30 描述保留为历史策略，部署代次以 `web_shell.py` 和同提交的静态资源为准。
+- 本地工具链和完整回归入口见 [开发日志](DEVELOPMENT_LOG.md)，iOS 26.2 的 Xcode 26.3 设备候选与模拟器结果按提交记录。参见 [任务看板](TASK_BOARD.md)。
+
+| 领域 | 现有能力与源码入口 | 验证和边界 |
+|---|---|---|
+| 原生界面 | `PlayLog.swift`、`Appearance.swift`、`NavigationGlyph.swift` 提供根导航与样式；`TodayModules.swift`、`Insights.swift` 与 `HelpCenter.swift` 提供首页模块、报告及帮助 | iOS 26 编译已验证。导航、真实屏幕尺寸、动态字体、低透明度仍按当前提交核对。 |
+| 账号与读取 | `Accounts.swift`、`AccountPanel.swift`、`AccountRead.js`、`PlatformProfiles.swift`。Steam 与 GOG 有公开玩家路径，Epic/GOG 有隔离网页读取，PSN/Xbox 识别公开档案，Switch 支持可见记录与手工录入 | 部分实现。离线 DOM/Swift 契约加真实平台逐项验收。有帐号条目仅表示本地身份已保存。 |
+| 游戏资料 | `Discover.swift`、`StoreSearch.swift`、`SteamStore.swift`、`ArtworkCache.swift`。地区、分页、DLC、候选封面及分辨率缓存已有实现 | 公共 Steam 三地和离线夹具已覆盖；实际图片覆盖、App 内切区、千条/万条滚动与内存待验。外部备选提供方待选型。 |
+| 数据与记录 | `Archive.swift`、`FolderSync.swift` 和 `MobileTransfer.swift` 支持本地与文件传输，服务端与 Web 有增量、冲突与恢复。通关历史字段跨端兼容，统计与平台累计分别计算 | 离线和 HTTP 回归有证据。双机、原签名升级和受限文件提供程序需实机。CloudKit 数据库同步尚未实施。 |
+| 扩展 | `ToolManifest.swift`、`ToolShelf.swift`、`miniapps/` 可导入声明式工具、配置及逐工具授权；仓库附可运行示例 | 功能与权限有合成回归。扩展尺寸、第三方目录及 App Store 发行评估仍待推进。 |
+| 已退役入口 | 旧 `ios-only-release.yml` 自动发布路径保留于 Git 历史及原审阅分支 | 后续由同一 SHA 的统一验证和人工发布决策承接。历史标签和资产用于追溯。 |
+
 ## Web 模块与加载顺序
 
 | 文件 | 当前职责 | 约束 |

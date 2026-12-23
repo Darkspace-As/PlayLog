@@ -1,5 +1,33 @@
 # 游迹开源调研 · 从聚合到个人游戏日记
 
+## S2 / S5 · 资料来源与扩展发行
+
+| 来源 | 下一步选型 |
+|---|---|
+| Steam | 保持已验证 Steam 商品 ID 与公共商店资料的关联。只有接口文档允许的用途才接入额外 Web API，需要密钥的调用留在受控服务端；线上区域冒烟只查公开商店，账号库权限独立。[Steamworks Web API](https://partner.steamgames.com/doc/webapi_overview) |
+| IGDB | 适合用已验证的作品外部 ID 查询候选元数据。官方文档要求 Twitch 应用凭据，限制每秒 4 个请求及 8 个并行请求，并区分非商业使用与合作许可。优先先做无凭据的候选解析与匹配夹具，再评估可配置服务端接入，核查素材缓存、展示与再分发条件。[IGDB 文档](https://api-docs.igdb.com/) |
+| SteamGridDB | 可按已知平台 ID 查询处于相同身份的封面候选。真实接入前逐项确认 API 权限、限额和素材许可，用户生成图片尤其需要单独核验。证据不足时保留默认占位及手工选择。[SteamGridDB 官方客户端](https://github.com/SteamGridDB/node-steamgriddb) · [官方变更记录](https://changelog.steamgriddb.com/) |
+| Ludusavi / RomM | 保留此前关于恢复预览与多来源元数据的取舍。下一批先用 PlayLog 自身备份描述恢复目标与影响，给缺资料游戏按来源重试。不复制上游代码或图像。[Ludusavi 备份结构](https://github.com/mtkennerly/ludusavi/blob/master/docs/help/backup-structure.md) · [RomM](https://github.com/rommapp/romm) |
+| Apple 扩展 | 当前维持有限声明式 JSON 和逐工具授权。提交 App Store 前按 2.5.2 与 4.7 复核下载软件、隐私同意、原生 API、索引、内容治理与年龄限制；若引入其他执行能力，先做独立设计审查。[Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/) |
+
+按 `Cleanight` 精确名称查找后，尚无可确认的对应项目地址。保留为待确认的调研项，当前资料策略先用已确证的上游来源。
+
+## 2026-12-23 · P3 收尾的已采纳项
+
+- Yamtrack：独立设计 history 字段保留多轮完成日期，进度不生成时长；用户可在个人档案二级历史和年度/里程碑查看。完整周目目标与提示仍按原本本机功能处理。
+- Syncthing：只借鉴比较和保留副本交互；iOS/Web 比较经已有档案校验的服务器版本，不自动覆盖冲突。Android 文件保留已存在的个人档案，同时报告差异。
+- Playnite/Heroic/RomM：平台能力说明、独立重试、最近读取覆盖范围与缺项列表。已绑定 Steam/GOG 公开玩家直接更新；其余渠道按实际可见字段与访问权限处理。
+- 未复用外部软件源码、素材、登录数据或私有授权，不宣称完整功能对等。
+
+## 2026-12-23 · 用户确认 P3 导入优先后的取舍
+
+| 参考 | 本轮采纳 | 不直接移植 |
+|---|---|---|
+| [GOG 库速览](https://gog.bot.cd/) | GOG 公开用户名、原站游戏统计接口、分钟与封面 | 不经过参考站代理；估值、价格和中文名待后续精确数据源 |
+| [IRI GOG client](https://github.com/graynk/iri/blob/main/lib/iri/integrations/gog/client.ex) 与 [测试](https://github.com/graynk/iri/blob/main/test/iri/integrations/gog/client_test.exs) | 公开 JSON 分页和 stats 的字段依据、检查重复和玩家归属 | AGPL-3.0：独立 Swift/Python 实现，无源码/素材复制 |
+| Playnite、Heroic、RomM（下表） | 来源能力说明、逐来源失败保留、缺资料三级清单 | 暂不移植插件体系、会话或自动猜测身份 |
+| Yamtrack、Syncthing（下表） | 保留下一阶段候选 | 多轮进度、增强冲突比较待当前导入真实验证之后 |
+
 2026-12-22 北京时间。对应 [未来规划](FUTURE_PLAN.md)。此前 [0.2 选型](OPEN_SOURCE_REVIEW.md) 保留历史。此次重点检查已有功能之后仍缺的体验，包括独立来源、玩家进度历史、冲突解释、批量操作和回顾。选择直接同类、桌面数据源和跨领域成熟设计进行对照。
 
 ## 证据和决策

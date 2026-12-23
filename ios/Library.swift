@@ -52,15 +52,9 @@ struct ShelfGame: Identifiable {
     let versions, sessions: [Session]
     let recent, total: Int
     let activity: [String:SteamObservation]
-    var platformRecent: Int? { activity.values.compactMap { $0.game.recentMinutes }.max() }
-    var platformLast: Int? { activity.values.compactMap { $0.game.lastPlayed }.max() }
-    var knownPlatformMinutes: [Int] {
-        versions.compactMap { row in
-            if let observation = activity[row.id] { return observation.game.minutes }
-            return row.minutes
-        }
-    }
-    var platformMinutes: Int? { knownPlatformMinutes.max() }
+    let platformRecent:Int?,platformLast:Int?
+    let knownPlatformMinutes:[Int]
+    let platformMinutes:Int?
     var preferredTime: String { platformMinutes.map { (knownPlatformMinutes.count > 1 ? "平台最长 " : "平台 ")+hours($0*60) } ?? (sessions.isEmpty ? "已入库" : "记录 "+hours(total)) }
     let cover: URL?
     let platforms: String
@@ -73,6 +67,13 @@ struct ShelfGame: Identifiable {
         self.title = title ?? items.first(where:{ $0.kind == "library" })?.title ?? items.first?.title ?? ""
         versions = items.filter { $0.kind == "library" }
         self.activity = activity
+        platformRecent=activity.values.compactMap{$0.game.recentMinutes}.max()
+        platformLast=activity.values.compactMap{$0.game.lastPlayed}.max()
+        let known=items.filter{$0.kind=="library"}.compactMap{row -> Int? in
+            if let observation=activity[row.id] {return observation.game.minutes}
+            return row.minutes
+        }
+        knownPlatformMinutes=known;platformMinutes=known.max()
         let plays = items.filter { $0.kind != "library" }.sorted { $0.end > $1.end }
         sessions = plays
         recent = playedSeconds(plays,since:since)
@@ -143,7 +144,8 @@ struct ShelfQuery:Equatable {
             if order == "平台时长",a.platformMinutes != b.platformMinutes { return (a.platformMinutes ?? -1) > (b.platformMinutes ?? -1) }
             if order == "记录时长",a.total != b.total { return a.total > b.total }
             if order == "最近活动",a.last != b.last { return a.last > b.last }
-            return a.title == b.title ? a.id < b.id : a.title.localizedStandardCompare(b.title) == .orderedAscending
+            let comparison=a.title.localizedStandardCompare(b.title)
+            return comparison == .orderedSame ? a.id<b.id : comparison == .orderedAscending
         }
     }
 }
@@ -168,7 +170,7 @@ struct GameShelf: View {
     @EnvironmentObject private var versionGroups: GameGroupsModel
     @EnvironmentObject private var personal: PlayerJournalModel
     @Environment(\.playlogAccent) private var accent
-    private enum Destination: Hashable { case shelves, versions }
+    private enum Destination: Hashable { case shelves, versions, filters }
     @State private var destination: Destination?
     @State private var progressFilter = ""
     @State private var collectionFilter = ""
@@ -228,8 +230,10 @@ struct GameShelf: View {
                     HStack(spacing:20) {
                         ForEach(["全部"]+Set(entries.map(\.platform)+(platform=="全部" ? []:[platform])).sorted(),id:\.self) { name in
                             Button { platform = name; account = "" } label: {
-                                Text(name).font(.subheadline.bold())
-                                    .foregroundStyle(platform == name ? layout.heroInk : layout.heroSecondary)
+                                HStack(spacing:6) {
+                                    if let site=LibrarySite(rawValue:name) {PlatformMark(site:site,size:15)}
+                                    Text(name).font(.subheadline.bold())
+                                }.foregroundStyle(platform == name ? layout.heroInk : layout.heroSecondary)
                                     .padding(.bottom,9)
                                     .overlay(alignment:.bottom) {
                                         if platform == name { Capsule().fill(accent).frame(height:3) }
@@ -272,17 +276,21 @@ struct GameShelf: View {
                     Image(systemName:grid ? "list.bullet" : "square.grid.2x2").frame(width:44,height:44)
                 }.accessibilityLabel(grid ? "切换列表" : "切换封面墙")
             }.padding(.horizontal,16)
-            HStack {
-                Menu { Picker("游戏进度",selection:$progressFilter) {
-                    Text("全部进度").tag("")
-                    ForEach(PersonalProfile.statuses+["收藏"],id:\.self) {Text($0).tag($0)}
-                }} label: {Label(progressFilter.isEmpty ? "全部进度":progressFilter,systemImage:"line.3.horizontal.decrease.circle").font(.caption)}
+            HStack(spacing:10) {
+                Button { destination = .filters } label:{
+                    Label("筛选"+((!progressFilter.isEmpty || !collectionFilter.isEmpty) ? " · 已启用":""),systemImage:"line.3.horizontal.decrease.circle")
+                        .font(.subheadline.weight(.medium)).frame(minHeight:44)
+                }.accessibilityIdentifier("library.filters")
                 Spacer()
-                Menu { Picker("收藏夹",selection:$collectionFilter) {
-                    Text("全部收藏夹").tag("")
-                    ForEach(Set(personal.profiles.flatMap(\.collections)).sorted(),id:\.self) {Text($0).tag($0)}
-                }} label: {Label(collectionFilter.isEmpty ? "收藏夹":collectionFilter,systemImage:"folder").font(.caption)}
+                if !progressFilter.isEmpty || !collectionFilter.isEmpty {
+                    Button("清除筛选"){progressFilter="";collectionFilter=""}.font(.caption)
+                }
             }.padding(.horizontal,16)
+            if !progressFilter.isEmpty || !collectionFilter.isEmpty {
+                Text([progressFilter,collectionFilter].filter{!$0.isEmpty}.joined(separator:" · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,16)
+            }
             if observationScope == scope && observationError {
                 Text("平台活动暂时无法刷新，保留最近已读取的数据。")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal,16)
@@ -290,7 +298,16 @@ struct GameShelf: View {
             if ready == nil {
                 ProgressView("正在整理游戏库").padding()
             } else if games.isEmpty {
-                ContentUnavailableView("暂无匹配游戏",systemImage:"gamecontroller",description:Text("试试切换平台、进度或收藏夹。"))
+                if entries.isEmpty {
+                    ContentUnavailableView("游戏库为空",systemImage:"books.vertical",description:Text("在「我的」登录游戏账号，或在「今天」记录一场游戏。"))
+                } else {
+                    VStack(spacing:8) {
+                        ContentUnavailableView("暂无匹配游戏",systemImage:"magnifyingglass",description:Text("试试切换平台、进度或收藏夹。"))
+                        Button("清除搜索与筛选") {
+                            search="";platform="全部";account="";progressFilter="";collectionFilter=""
+                        }.buttonStyle(.bordered)
+                    }
+                }
             }
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:columns),spacing:layout.gap) {
                 ForEach(games) { game in
@@ -307,7 +324,7 @@ struct GameShelf: View {
                                             .background(LinearGradient(colors:[.clear,.black.opacity(0.8)],startPoint:.top,endPoint:.bottom))
                                     }.clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
                                 Text(game.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                Text(game.platforms).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                PlatformCaption(name:game.platforms).lineLimit(2)
                             }.padding(8).frame(maxWidth:.infinity,alignment:.leading)
                              .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
                         } else {
@@ -315,7 +332,7 @@ struct GameShelf: View {
                                 Artwork(game:game,portrait:false,fallback:metadataCover(game)).frame(width:layout == .focus ? 70 : layout == .stream ? 86 : 110).clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
                                 VStack(alignment:.leading,spacing:5) {
                                     Text(game.title).font(.subheadline.bold()).lineLimit(2)
-                                    Text(game.platforms).font(.caption2).foregroundStyle(.secondary)
+                                    PlatformCaption(name:game.platforms)
                                     HStack {
                                         Text(game.preferredTime).bold()
                                         Spacer()
@@ -331,7 +348,7 @@ struct GameShelf: View {
                     }.buttonStyle(.plain)
                 }
             }.padding(.horizontal,16).padding(.bottom)
-        }.background(layout.surface(palette)).navigationTitle("游戏库").navigationBarTitleDisplayMode(.inline)
+        }.background(layout.surface(palette)).modifier(PlayLogPageChrome(title:"游戏库",root:true))
          .environment(\.artworkRetry,retryArt)
          .task(id:input) {
              if !input.search.isEmpty {
@@ -373,8 +390,35 @@ struct GameShelf: View {
                  }
              case .versions:
                  VersionGroupsView(entries:entries)
+             case .filters:
+                 ShelfFilterPage(progress:$progressFilter,collection:$collectionFilter,
+                                 collections:Set(personal.profiles.flatMap(\.collections)).sorted())
              }
          }
+    }
+}
+
+private struct ShelfFilterPage:View {
+    @Binding var progress:String
+    @Binding var collection:String
+    let collections:[String]
+    var body:some View {
+        Form {
+            Section {
+                Picker("游戏进度",selection:$progress) {
+                    Text("全部进度").tag("")
+                    ForEach(PersonalProfile.statuses+["收藏"],id:\.self){Text($0).tag($0)}
+                }.pickerStyle(.inline)
+            }
+            Section {
+                Picker("收藏夹",selection:$collection) {
+                    Text("全部收藏夹").tag("")
+                    ForEach(collections,id:\.self){Text($0).tag($0)}
+                    if !collection.isEmpty && !collections.contains(collection) {Text("已删除的收藏夹").tag(collection)}
+                }.pickerStyle(.inline)
+            }
+            Button("清除筛选"){progress="";collection=""}
+        }.navigationTitle("筛选游戏").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
     }
 }
 
@@ -634,7 +678,7 @@ private struct GamePlatformVersions:View {
                                 Link(destination:url) {HStack {PlatformMark(site:.epic,size:20);Text("Epic 商店");Spacer();Image(systemName:"arrow.up.right.square")}}
                             }
                             if row.start>0 && row.start==row.end {LabeledContent("入库日期",value:row.date.formatted(date:.abbreviated,time:.shortened))}
-                        }.navigationTitle(row.platform+" · "+(row.account ?? ""))
+                        }.modifier(PlayLogPageChrome(title:row.platform+" · "+(row.account ?? "")))
                     } label:{
                         LabeledContent(row.account ?? "未标记",value:row.minutes.map{hours($0*60)} ?? "未提供")
                     }

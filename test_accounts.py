@@ -1,3 +1,4 @@
+from contextlib import closing
 from test import server,url,post
 from unittest import TestCase
 from unittest.mock import patch
@@ -18,7 +19,7 @@ class Accounts(TestCase):
         recent.start();self.addCleanup(recent.stop)
         profile=patch.object(server.steam_login,"steam_profile",return_value=None)
         profile.start();self.addCleanup(profile.stop)
-        with sqlite3.connect(server.DB) as db:db.execute('delete from linked_steam')
+        with closing(sqlite3.connect(server.DB)) as db, db:db.execute('delete from linked_steam')
         self.raw=[dict(title='Game '+str(i),platform='Steam',appId=str(i),minutes=i) for i in range(205)]
         server.link_steam(server.steam_login.records(self.raw,self.uid))
 
@@ -45,7 +46,7 @@ class Accounts(TestCase):
             info=self.request('accounts')[0]
             self.assertEqual((info['games'],info['failed']),(205,1))
             read.return_value=self.raw[:3]
-            with sqlite3.connect(server.DB) as c:c.execute('update linked_steam set attempted=0')
+            with closing(sqlite3.connect(server.DB)) as c, c:c.execute('update linked_steam set attempted=0')
             self.assertEqual(server.refresh_steam(self.uid,True),200)
             self.assertEqual(self.request('accounts')[0]['failed'],0)
 

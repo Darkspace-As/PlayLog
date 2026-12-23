@@ -4,13 +4,17 @@ import UIKit
 
 final class NavigationTests: XCTestCase {
     @MainActor func testTabSymbolsAndPreferences() {
+        XCTAssertEqual(NavigationGlyph.ordered(""),[.today,.discover,.library,.footprint,.profile])
         let tabs = NavigationGlyph.ordered("profile,footprint,library,discover,today")
-        XCTAssertEqual(tabs.first,.profile)
+        XCTAssertEqual(tabs,[.profile,.footprint,.library,.discover,.today])
         XCTAssertEqual(Set(tabs.map(\.symbol)).count,5)
         for tab in tabs { XCTAssertNotNil(UIImage(systemName:tab.symbol)) }
         XCTAssertEqual(NavigationGlyph.ordered("profile,profile"),NavigationGlyph.standard)
         XCTAssertEqual(PlayLogLayout.allCases.count,6)
         XCTAssertEqual(PlayLogPalette.allCases.count,8)
+        XCTAssertTrue(PlayLogChromeSurface.usesMaterial(true,reduceTransparency:false))
+        XCTAssertFalse(PlayLogChromeSurface.usesMaterial(true,reduceTransparency:true))
+        XCTAssertFalse(PlayLogChromeSurface.usesMaterial(false,reduceTransparency:false))
     }
 
     func testAllBundledToolsCanBeInstalledOpenedAndRevoked() throws {

@@ -1,5 +1,12 @@
 # PlayLog 0.4 — 验收及升级指南
 
+## iOS 统一验证与发行
+
+1. 合并前从已在默认分支登记的 `PlayLog release candidate` 手动运行 `fix/ios-unified-experience`。待工作流进入 main 后，在 main 手动运行 `PlayLog iOS unified validation`。同 SHA 已有完整有效结果时直接取证。
+2. 核对同一 SHA 的 Swift 契约、iOS 26 测试目标、XCTest 单元和导航、独立 iPhoneOS arm64。下载实际 `PlayLog-iOS-unsigned.ipa`、`SHA256SUMS` 和 `BUILD_INFO.txt`，核对 Xcode、SDK、最低系统、版本、Build、bundle ID、归档资源、架构及签名状态。
+3. 按 [iOS 验收](IOS_ACCEPTANCE.md) 完成对应真实场景。签名安装与原签名升级需要可用的开发团队或用户签名。设备专用候选可用于验收准备，保留其自动化实际范围。
+4. 发行门槛与授权满足后，从已验证的 main SHA 创建未使用的版本标签。上传实际 IPA 与校验文件，写明已知不足及安装方式；从 GitHub Release 重新下载并核对，不覆盖历史发行。
+
 ## 2026-12-22 · 0.4 构建 7
 
 从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](DEVELOPMENT_LOG.md)、[预发布说明](RELEASE_NOTES.md) 和 [实机验收](IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。

@@ -1,4 +1,5 @@
 """Recorder-local state and bounded network operations. No process paths leave the PC."""
+from contextlib import closing
 import hashlib, json, re, sqlite3, time, uuid
 import archive_history
 from journal_schema import event_receipt_matches
@@ -99,7 +100,7 @@ def import_legacy(url,archive=None):
     if marker.exists(): raise FileExistsError(marker)
     target.touch(exist_ok=False)
     try:
-        with sqlite3.connect(legacy.resolve().as_uri()+'?mode=ro',uri=True) as src,sqlite3.connect(target) as dst:
+        with closing(sqlite3.connect(legacy.resolve().as_uri()+'?mode=ro',uri=True)) as src, src, closing(sqlite3.connect(target)) as dst, dst:
             src.backup(dst)
         marker.write_text(target.name,encoding="utf-8")
     except Exception:
@@ -116,7 +117,7 @@ def recover_legacy(url,archive):
     marker=source.with_suffix(source.suffix+".migrated")
     if marker.exists():raise FileExistsError(marker)
     target=database(url,archive)
-    with sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True) as src:
+    with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True)) as src, src:
         rows=dict(src.execute('SELECT id,body FROM queue'))
         for body, in src.execute('SELECT body FROM active'):
             row=json.loads(body)
@@ -153,7 +154,7 @@ def local_archive():
     items=[]
     path=database()
     if path.is_file():
-        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db, db:
             if db.execute("select 1 from sqlite_master where name='queue'").fetchone():
                 items.extend(json.loads(body) for body, in db.execute('select body from queue order by rowid'))
     path=Path('local-library.json')
@@ -204,7 +205,7 @@ def set_history(db,proof):
 def saved_history(url,archive):
     path=database(url,archive)
     if not path.exists():return None
-    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db, db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tracker_meta'").fetchone():return None
         return history_guard(db)
 

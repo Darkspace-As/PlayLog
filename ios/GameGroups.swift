@@ -152,7 +152,7 @@ struct GroupSnapshot: Codable, Equatable {
             Button("合并所选版本（\(selection.count)）") { confirmMerge = true }
                 .buttonStyle(.borderedProminent).frame(maxWidth:.infinity).padding(12)
                 .disabled(selection.count < 2 || model.busy || index?.source != input)
-                .background(.regularMaterial)
+                .modifier(PlayLogActionSurface())
         }
         .navigationTitle("版本管理").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         .disabled(model.busy)
@@ -161,7 +161,8 @@ struct GroupSnapshot: Codable, Equatable {
             guard index?.source != source else { return }
             selection = []
             confirmMerge = false
-            let result = await Task.detached(priority:.userInitiated) { VersionIndex(source) }.value
+            let worker = Task.detached(priority:.userInitiated) { VersionIndex(source) }
+            let result = await withTaskCancellationHandler(operation:{await worker.value},onCancel:{worker.cancel()})
             guard !Task.isCancelled, source == input else { return }
             index = result
         }
@@ -182,7 +183,7 @@ struct GroupSnapshot: Codable, Equatable {
             else { selection.append(item.id) }
         } label: {
             HStack {
-                GameCover(title:item.title,source:item.cover,steam:item.steam)
+                GameCover(title:item.title,source:item.cover,steam:item.steam,resolution:.thumbnail)
                     .frame(width:62,height:36).clipShape(.rect(cornerRadius:6))
                 VStack(alignment:.leading,spacing:4) {
                     Text(item.title).font(.subheadline.bold()).foregroundStyle(.primary)

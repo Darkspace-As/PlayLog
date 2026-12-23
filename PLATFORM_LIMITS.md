@@ -1,5 +1,9 @@
 # PlayLog · 平台接入难点与攻坚记录（0.1）
 
+## P0/P1 · 数据可信度复验
+
+Steam Deck 通过公开商店兼容报告读取，严格核验商品 ID 和分类；接口非稳定官方开发者契约，缺失/失败不代表不支持。DLC 使用公开 appdetails 独立解析，不混入本体搜索。Epic 本机订单只保留实际可见字段，重复订单以最新明确值为准，旧值仅补缺；Steam 匹配不得声称 Epic 权益或时长。GOG 原封面地址优先，已知域名可回退扩展。Nintendo 可打开实际登录页面而非承诺完整活动权限。Amazon Games 保持已导入来源可查看，仍无原生通用账号授权。SteamDB/SLiMD 全量实时抓取尚未落实，现有官方公开数据与本地价格观察不可称全站历史。
+
 ## 2026-12-22 · 主机平台官方接入评估
 
 - Xbox：[Microsoft GDK Xbox 服务概览](https://learn.microsoft.com/en-us/xbox/gdk/docs/services/fundamentals/live-xbl-overview?view=gdk-2604) 和 [网站接入说明](https://learn.microsoft.com/en-us/gaming/gdk/docs/services/fundamentals/s2s-auth-calls/service-authentication/live-website-authentication?view=gdk-2604) 描述开发者服务及注册认证。PlayLog 尚无自己的获批应用身份，因此现阶段使用玩家 ID 的可见网页和本机导入，不把普通 Microsoft 登录等同于完整游戏库授权。

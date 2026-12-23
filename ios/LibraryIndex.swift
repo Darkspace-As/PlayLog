@@ -13,11 +13,13 @@ struct RecordingChoice: Identifiable {
     let keywords: String
 
     static func catalog(_ rows: [Session]) -> [Self] {
+        guard !Task.isCancelled else {return []}
         let live = rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) }
         let grouped = Dictionary(grouping: live) {
             Key(game: PersonalIdentity($0), account: $0.account ?? "")
         }
         return grouped.compactMap { key, versions -> Self? in
+            guard !Task.isCancelled else {return nil}
             let recent = versions.filter(\.countsAsPlay).max { $0.end < $1.end }
             guard var game = versions.first(where: { $0.kind == "library" }) ?? recent else { return nil }
             if game.cover?.isEmpty != false {
@@ -31,6 +33,15 @@ struct RecordingChoice: Identifiable {
             let order = $0.game.title.localizedStandardCompare($1.game.title)
             return order == .orderedSame ? $0.game.id < $1.game.id : order == .orderedAscending
         }
+    }
+
+    /// Public store selection is a game reference, never an ownership or account
+    /// assertion. The existing draft keeps its ID, interval, note and revision.
+    static func publicSteam(id:Int,title:String,cover:String?) -> Self? {
+        guard id>0,id<=Int(UInt32.max),!title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return nil}
+        let row=Session(id:"steam-catalogue-\(id)",title:title,platform:"Steam",device:"",start:0,end:0,rev:0,
+                        cover:cover,appId:String(id))
+        return Self(id:Key(game:PersonalIdentity(row),account:""),game:row,lastPlayed:0,keywords:title)
     }
 
     func apply(to draft: inout Session) {
@@ -77,6 +88,7 @@ struct VersionIndex {
         let rows = source.entries.filter { $0.deleted != true }
         let identity = GameIdentity(rows, links: source.snapshot.groups)
         choices = identity.groups(rows).compactMap { key, versions -> Choice? in
+            guard !Task.isCancelled else {return nil}
             let members = Set(versions.compactMap { identity.member($0) })
             guard !members.isEmpty else { return nil }
             let title = identity.title(versions)

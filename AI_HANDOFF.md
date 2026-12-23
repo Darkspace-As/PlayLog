@@ -1,5 +1,38 @@
 # PlayLog · AI 接手说明
 
+## 当前接续 · S0
+
+先核对 `main` 与 `fix/ios-unified-experience` 实际远端。以 [任务看板](TASK_BOARD.md) 分配下一批工作，优先处理 iOS 导航、CI 与共享数据回归。已核验 `5856875` 的 [iOS 26 设备 IPA](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768)。同 SHA 的 [模拟器运行](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917) 54 项单元通过，导航失败。保留真实设备和账号、原签名升级的验收门槛，完成后再合并与发行。下方记录供历史追溯。
+
+当前在 `fix/ios-unified-experience` 继续 Build 9。已获授权运行 iOS Actions 和交付 IPA，沿用既有测试与发布门槛。旧 arm64 作业因 runner 容量未启动，现用 Intel runner 进行验证。工作流、结果与 Windows 限制见 [开发日志](DEVELOPMENT_LOG.md)。以实际提交和 Actions 产物为准。
+
+当前接续 fix/ios-unified-experience（基线 ec9ed7f）。先读 IOS_REDESIGN_PLAN.md、UI_SPEC.md 和 AGENTS.md。R1–R4 首批源码及 R5 验证流程已准备，等待明确授权启动 release.yml（选择 fix/ios-unified-experience，独立 iOS 验证、不发布）。先核对真实 HEAD、固定 Xcode 26.3 与 iOS 26 模拟器；先契约/单元/导航通过才生成未签名候选 IPA。真实账号、设备、完整 UI 与图片命中均未验收；禁止把旧验证升级为当前状态。
+
+
+## 最新接手点 · iOS Build 9
+
+先核对 fix/p0-p1-quality 远端 HEAD 以及 ios-only-release.yml 实际运行记录。前次 51123152845 取消且未开始；此次先设备编译上传 IPA，模拟器全部成功后自动创建预发行，其他端暂停。未经验证不宣称成功；#2 保持开放，未签名 IPA 需本人签名验收。
+
+## 最新接手点 · P4 受限验收
+
+用户已授权按 P3 报告进入 P4。接续远端 fix/p0-p1-quality 的 5ad6ff8；先查 p4-simulator.yml 的独立编译、单元与导航日志，以及 Chromium。只执行测试编译并处理真实失败，不生成 IPA、APK、portable，不合并、不发版。132 Python、30 Node 与实际 HTTP/记录器/性能已通过；[5a2fb92 的 Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51123497384) 全部通过，修正 GOG 原封面地址的旧 DOM 断言并新增第二页失败数据保护。[扩展真实浏览器](https://github.com/Darkspace-As/PlayLog/actions/runs/51124929249)（00f7f6a）八色深浅、模糊开关及全部回归通过。iOS 070dc57 的 [独立测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 仍待运行。真实六平台账号/设备/签名升级留在 IOS_ACCEPTANCE.md，Issue #2 继续开放。
+
+## 最新接手点 · P3 核心源码收尾
+
+2026-12-23 接续审阅分支 `8e03c01`，用户确认完成 P3。Steam/GOG 已绑定公开玩家直接更新、来源覆盖与失败状态；个人档案新增可选 `pastCompletions`，server/iOS/Web/Android 文件口径兼容，重复读/旧客户端提交不抹去旧轮次；年度通关次数和里程碑纳入历史。iOS 本地缓存损坏阻止写入；Web 冲突比较仅取经保护 GET 的记录，重载继续读取，iOS 从 confirmedRows 展示，Android 无配对冲突提示。Web 壳 v34。同一源码版本测试、更新 Issue #2，未构建、发行或合并。下一轮先核对远端、计划/日志，再由用户明确授权受限模拟器测试。真实账号、真实平台、浏览器、签名升级、双机尚待验证；不可宣称 1.0 已完成。
+
+## 最新接手点 · P2/P3 六平台导入优先
+
+2026-12-23 接续 `fix/p0-p1-quality` 的 addf9e5。新增 `ios/GOGPublic.swift`、`library_sync.public_gog_games`、`POST /gog/public/import`、原子来源回执与可选公开玩家 ID，iOS 本机/服务器与 Web 更新入口；原 GOG 购买库不移除。Android transfer 对可选 ID 保真。Steam 未知总量滚动、PSN 显式连续分页、PSN/Xbox 简化 ID 流程，Switch 不自动认定所有权；资料能力及待核对二三级页。Web v33 全套资源一起变更，旧用户存档仍保持。不启动 Build/Release/合并；独立模拟器测试仍需明确许可。先查远端、Issue #2 和最新回归记录，实际账号、iOS 与 Chromium 尚未验证。
+
+## 最新接手点 · P2 源码精修
+
+接续远端 fix/p0-p1-quality 18c285e 并更新审阅分支；先核对实际 HEAD。P2 源码实现首页/七天/年度任务隔离、日区间扫过、排行预计算、外观三级导航、共享半透明材质、库筛选、账号/商店自适应、图像分辨率缓存和评价字段。122 Python、30 Node、HTTP/记录器/性能、Android transfer、静态清单、YAML/Git 检查通过。iOS 和 Chromium 未执行。仅在用户明确允许后，手动 dispatch 已存在 release.yml 到 fix/p0-p1-quality；该分支只编译模拟器测试目标，测试与结果分离，禁止 portable/IPA，不合并、不 Release。#2 继续打开。详见 [计划](NEXT_WORK_PLAN.md)、[验收](IOS_ACCEPTANCE.md)、[规范](UI_SPEC.md)。
+
+## 最新接手点 · P0/P1 源码审阅
+
+用户已授权 P0/P1 开发，仍未授权新 Build/Release。从 main f5d275a 派生 fix/p0-p1-quality，先核对远端实际提交与 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[验收](IOS_ACCEPTANCE.md)。本轮公共 Steam 搜索/详情分页、DLC/Deck、七天、选库、图片、Epic 覆盖与导航源码已整改；122 Python、30 Node、进程/HTTP/性能与 Android transfer 通过。无 Swift/Xcode 且 Chromium 二进制缺失，新增原生测试待运行。不能拿既往 Build 8 自动化结果作为本轮结果。保护真实账号、签名与历史数据；不自动启动 CI、合并或发布，#2 未关闭。
+
 ## 最新接手点 · Build 8 暂停构建 / PR #4
 
 用户最新要求只归并本轮产品改动至默认分支 main 并重写 README，暂不 Build、不发布。先核对实际 main 与 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4)。此授权替代旧「全部验证通过才合并」门槛，但不替代发布/实机验收。#2 保持打开，诊断分支不合并。

@@ -1,0 +1,91 @@
+name: PlayLog P4 simulator validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Record toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - name: Swift Foundation contracts
+        run: |
+          set -euo pipefail
+          cat ios/Session.swift ios/PlayDays.swift ios/ToolManifest.swift ios-session-contract.swift ios-tool-contract.swift | swift -
+          cat ios/StoreSearch.swift ios-search-contract.swift | swift -
+          cat ios/Session.swift ios/AccountLedger.swift ios-ledger-contract.swift | swift -
+      - name: Generate cross-platform fixture
+        run: node android/transfer.test.js "$RUNNER_TEMP/original-android.json" ios-tests/android-recorded-packet.json
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Boot an available iPhone simulator
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,items in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in items if d["name"].startswith("iPhone")))')
+          echo "PLAYLOG_SIM_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+      - name: Compile simulator test targets
+        timeout-minutes: 15
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee "$RUNNER_TEMP/P4Compile.log"
+      - name: Preserve compiler log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-compile-log
+          path: ${{ runner.temp }}/P4Compile.log
+          if-no-files-found: ignore
+      - name: Run iPhone unit tests
+        timeout-minutes: 10
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
+            -only-testing:PlayLogTests -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
+            -resultBundlePath "$RUNNER_TEMP/P4Unit.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Unit.log"
+      - name: Preserve unit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-unit-results
+          path: |
+            ${{ runner.temp }}/P4Unit.log
+            ${{ runner.temp }}/P4Unit.xcresult
+          if-no-files-found: ignore
+      - name: Run iPhone navigation tests
+        timeout-minutes: 18
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
+            -only-testing:PlayLogUITests -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 \
+            -resultBundlePath "$RUNNER_TEMP/P4Navigation.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Navigation.log"
+      - name: Preserve navigation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-navigation-results
+          path: |
+            ${{ runner.temp }}/P4Navigation.log
+            ${{ runner.temp }}/P4Navigation.xcresult
+          if-no-files-found: ignore

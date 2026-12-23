@@ -1,5 +1,108 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · S0 全面开发基线
+
+- GitHub 与本地核对完成。`main f5d275a`，候选 `5856875` 超前 23 个提交，完整包含 `ec9ed7f` 的 14 个。8 个分支、3 个已合并 PR、3 个标签、150 个可达提交，#2 和 #5 开放。看板登记 S0–S8、工作组、依赖和验收标准。
+- [设备构建](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030) 已成功。实际下载校验了 `5856875` 的 Build 9、arm64、iOS SDK 26.2、最低 iOS 17、bundle ID 和 SHA-256 `b1146c189fd43b64ac60034c341d368530545dc69e25e67dcf35086653072ab1`。iOS Release 仍为 Build 7。
+- [模拟器验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917) 的 Swift 契约、测试编译和 54 项单元测试通过。导航日志记录五个二级页面仍报告可点底栏、根标签在立即断言时不可点击、Switch 手动录入行不可点击及一次启动超时。旧 `record.choice` 失败在本次运行被前序页面断言阻断，等待下一次实际回归。在隔离工作树推进导航、CI 调度和 Windows SQLite 文件占用。
+
+- Windows 现有工具为 Git 2.56.1、Python 3.12/3.13、Node 24 和 Chrome。测试使用 Python 3.12 隔离环境，按 `requirements.txt` 安装 psutil，Chrome smoke 使用 Playwright 1.56.1。复现入口为 `python -m unittest discover -p "test*.py"`、`python verify_source.py --integration --performance --browser`；`--recorder` 的隔离实进程测试在 Linux 运行。浏览器环境设置 `NODE_PATH` 和 `CHROMIUM_PATH`，其余工具保持仓库现有版本。Windows 没有 Xcode。
+- 本轮基线通过 30 个 Node 脚本、DST、Web 语法和性能、Android 互传；Chrome 实际通过离线六平台 DOM、三宽六布局、八配色深浅色、双标签锁及 Service Worker 升级。
+- Windows 实网用现有 `store_catalog.browse` 请求 Steam CN、JP、US 精选，各返回热销 10、特惠 10、新品 30、即将推出 10 条，回包耗时约 0.78–2.02 秒。该次采样验证公共商店后端路径；iOS 显示、切区、指标内容与真实授权仍按独立场景验证。
+- 下一批源码审查定位账号三段写入确认的恢复缺口、外部图片加载路径与统一加载器的策略差异，以及 Files 外发文件写入和回执持久化之间的窗口。已纳入 S1–S3 可复现任务。项目当前没有 CloudKit 容器或 entitlement，现有 iCloud Drive 通过用户选择的 Files 目录访问。
+- `33bc967` 为短期 SQLite 连接补充事务结束后的显式关闭，覆盖服务端、记录器、设备授权、游戏分组、市场提醒及相关测试。Windows 132 项 Python 全通过，无临时文件清理异常；30 个 Node 脚本、HTTP/备份恢复、离线队列与性能测试通过。
+- `6966683` 去除旧审阅分支的自动发布入口，合并统一模拟器与设备构建的校验逻辑。候选分支与 main 支持显式触发，保留版本、SDK、来源和签名状态。候选验证包含 Linux 共享回归与真实记录器冒烟，不打包其他平台。全工作流通过 actionlint 1.7.12。
+- 本轮依赖初查：psutil 7.2.2（BSD-3-Clause）为 Python 运行依赖，Playwright 1.56.1（Apache-2.0）用于浏览器测试，XcodeGen 2.46.0（MIT）用于生成工程。OSV 按已安装版本查询 psutil、playwright 与 playwright-core，当前未返回匹配告警。XcodeGen 保留上游固定二进制与 SHA-256 检查。[psutil](https://pypi.org/project/psutil/7.2.2/) · [Playwright](https://github.com/microsoft/playwright) · [XcodeGen](https://github.com/yonaskolb/XcodeGen/releases/tag/2.46.0) · [OSV](https://osv.dev/)
+- 草稿 [PR #6](https://github.com/Darkspace-As/PlayLog/pull/6) 从统一体验分支进入审查。候选 `f859c17` 的 [同 SHA 验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51247406122) 保留 Linux 共享回归与隔离实进程结果，Swift 契约、iOS 26 测试目标和 [54 项单元测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51247406122/artifacts/17628410419) 均通过。
+- S1 的 `4b47cc3`、S2 的 `3926bc0` 与 S3 的 `433d5e8` 各自在本地工作分支，已执行静态检查并添加 XCTest，未纳入 S0 候选。三项分别处理自动入库回执写失败后的旧字段重放、外部 HTTPS 封面的有界下载与降采样、目录外发在跨存储写入中断时的摘要恢复。
+- 阶段收尾只同步文档，原生验证继续对应 `f859c17`。本次快照中导航测试仍在执行，新设备 IPA 尚待该门槛。正式分支仍为 `f5d275a`，PR #6 保持草稿，公开预发行仍为 Build 7；后续合并取决于导航结果、真机、账号和签名验收。
+
+## 2026-12-23 · Windows 接续 iOS 验证
+
+- 核对远端 `main f5d275a`、已合并的 PR #4 与开放的 #2、#5。从包含最新统一界面的 `fix/ios-unified-experience ad4587a` 继续。前序 [Build 9](https://github.com/Darkspace-As/PlayLog/actions/runs/51138492403) 的设备包、Swift 契约与 54 项单元测试通过，导航 8 项中 2 项失败，预发布跳过。
+- 最新两次 [模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51151069979) 与 [设备](https://github.com/Darkspace-As/PlayLog/actions/runs/51153510502) 作业均未获 macOS ARM runner，检查注释注明容量限制。将独立设备编译转到 macOS 15 Intel 并继续交叉编译 arm64，模拟器验证转到 macOS 26 Intel。保留 Xcode 26.3 和 iOS 26 SDK，并在模拟器编译前使用既有 Android 脚本再生成互传夹具。
+- 本地使用 Python 3.12 隔离环境、psutil 和 Node 24。工作流结构及 Android 互传夹具生成通过。原生 Windows 的基线 Python 测试运行 132 项，27 项出现 SQLite 临时文件清理的 WinError 32；主分支也可复现。原生 iOS 编译与 XCTest 由 Actions 执行。
+
+## 2026-12-23 · 独立 iOS 设备候选
+- 经明确授权，设备 IPA 与模拟器验收独立执行：固定 Xcode 26.3/iOS 26 SDK，Swift Foundation 契约通过后直接编译 arm64 unsigned IPA，保留 bundle ID、Build 9、资源及 ZIP/SHA-256 检查。产物明确标记未执行单元和导航 UI 测试，不签名、不发行、不合并。
+- 触发提交 57df166；[设备候选运行 51153510502](https://github.com/Darkspace-As/PlayLog/actions/runs/51153510502)，原模拟器验证 #51151069979 保留。启动时尚未分配 runner，未生成 IPA。
+
+## 2026-12-23 · iOS 整改候选构建
+- 已授权仅构建 iOS 候选安装包，禁止 Release、合并与其他平台。源码基线 bbd90ba，触发提交 fec6687，运行 [51149717522](https://github.com/Darkspace-As/PlayLog/actions/runs/51149717522)。
+- 首次运行已确认 Xcode 26.3 / iOS 26.2 SDK、固定 XcodeGen 与 Swift Foundation 契约通过；iPhone 17 Pro 模拟器在 Waiting on BackBoard 卡住，5 分钟启动超时。编译、单元/导航测试与 IPA 全部跳过。
+- 修复提交 352365b：改用 macOS 26，明确选择 iOS 26.2 可用 iPhone，先编译测试目标，交由 xcodebuild 管理测试时启动；保留全部测试门槛，无 Release。第二次运行 [51151069979](https://github.com/Darkspace-As/PlayLog/actions/runs/51151069979)。真实账号及真机待验收。
+
+## 2026-12-23 · iOS 重整 R2–R5 首批源码
+- 接续 R1 1347a3f，增加 Steam 公开页/登录状态分类和有限 SPA 重试，Epic 合规原生图优先回退，发现页隔离缓存/超时/同区榜单回退，补充深层页面导航修饰器。
+- iOS 独立手动验证固定 Xcode 26.3、iOS 26，所有测试通过才生成候选 IPA；只读权限，无自动发布。静态检查通过，Swift 及真机未运行。详见 IOS_REDESIGN_PLAN.md。
+
+## 2026-12-23 · iOS 重整 R0/R1
+- Build 9 运行 51138492403：Xcode 16.4，设备 IPA 与单元测试通过；导航测试中的记录选择、手动 Switch 录入失败，Release 跳过。
+- 创建审阅分支 fix/ios-unified-experience，以 ec9ed7f 为基线，不合并、不发布。原生玻璃导航合同、统一页面修饰器、账号详情/管理分层与帮助页、独立来源更新保护、记录选择新鲜度和导航测试已进入源码。详情见 IOS_REDESIGN_PLAN.md。
+- 当前仅源码及静态检查，真实 Apple Liquid Glass 与实际账号仍待验证。
+
+
+## 2026-12-23 · iOS Build 9 发布准备
+
+用户批准苹果端优先；上次 P4 iOS 任务取消、无编译步骤。独立 iOS 发布流程先设备编译、校验 bundle/版本/arm64/ZIP/SHA256，上传 IPA，随后原生测试，成功才发布预发行。版本号由 8 升为 9，bundle ID 与资料格式保持。其他端不构建，真实设备和账号仍待验收。
+- 本地首轮发现旧跨平台汇总器强制 iOS 与 Android 构建号相同；改为分别记录构建号，仍保留归档/数量/哈希/来源核验，不提升 Android 版本。
+- 实际 Mac [51129414924](https://github.com/Darkspace-As/PlayLog/actions/runs/51129414924) 已执行 iPhoneOS Release 编译，失败于 PendingJournal.update 的非 throwing 闭包和 PlayerJournal catch 中 error 遮蔽；改为 throwing 闭包（抛出不保存半成品）及 self.error，新增原生回归。
+- [51129996947 首次尝试](https://github.com/Darkspace-As/PlayLog/actions/runs/51129996947/attempts/1) 页面明确标注 hosted runner 多次未分配、macOS arm64 容量受限及 GitHub internal server error，未运行编译；先重试，再改用官方 macos-15-intel 队列，设备 SDK 显式 ARCHS=arm64，仍验证 iphoneos/arm64/哈希，模拟器使用宿主架构，不跳过测试。
+- Intel [51137332867](https://github.com/Darkspace-As/PlayLog/actions/runs/51137332867) 成功分配、检出及检查 Xcode，但 Homebrew XcodeGen 安装持续数分钟无步骤完成；改为缺失时直接下载官方固定 2.46.0 预编译包，核对独立公开 SHA-256 后才运行，限定安装耗时。
+
+## 2026-12-23 · P4.5 全部配色和模糊实际渲染回归
+
+- 扩展 Chromium 界面验收：320/390/1120px 下分别操作 8 种配色 × 浅色/深色，每个实际按钮选中、CSS 变量唯一且无横向溢出；同时验证可见底部导航启用 blur 与关闭后的 computed backdrop-filter。保留全部既有六布局、隔离、离线及升级验证。[扩展 Chromium 51124929249](https://github.com/Darkspace-As/PlayLog/actions/runs/51124929249)（00f7f6a）真实执行全部通过；Mac 受限模拟器 51123152845 截至 01:37 CST 仍排队，无原生执行结果。
+
+## 2026-12-23 · P4 Web 与共享数据回归通过
+
+- 5a2fb92 的 [隔离 Chromium 51123497384](https://github.com/Darkspace-As/PlayLog/actions/runs/51123497384) 实际全部通过：六平台离线 DOM／分页／图片／登录状态，320、390、1120 像素六布局，偏好与记录隔离，真实两页 Web Locks，Service Worker 控制、离线及合成下一代升级保留记录；不能推断私人平台登录通过。
+- 同一提交本地完整 verify_source.py --integration --recorder --performance 返回 0：132 Python、30 Node、万条模型统计、时间/进程/实际 HTTP 双客户端冲突、回执、恢复和设备令牌撤销。新增 GOG 真实回环 HTTP 第二页中断用例通过。
+- 整理 IOS_ACCEPTANCE.md 的 P4 六平台、双设备及小屏/平板/辅助功能验收清单。iPhone 模拟器任务仍排队，尚无原生测试结果、分发包或发布。
+
+## 2026-12-23 · P4 第一轮浏览器回归与分页容错
+
+- 首轮 [Chromium 51123152630](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152630) 实际执行，断言失败：P2 改为保留 GOG 扩展名为空的原始封面 URL，旧真实 DOM 夹具仍期待直接附加 .jpg。核对 AccountRead.js、ArtworkCache.swift 及既有 VM/原生回归；修正真实 DOM 预期，仍严格检查原始 URL，备用 .jpg 由现有加载器处理。
+- 新增实际回环 HTTP GOG 刷新回归：第二页模拟断网，已导入的游戏、时长、来源回执均不变，新游戏不提前写入；完整重试后保存新数据，区分零分钟和未知。
+- 070dc57 的独立 [iPhone 模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 已触发。首次本地全量回归 131 Python、30 Node、HTTP 联合/记录器/性能全部通过。
+
+## 2026-12-23 · P4 受限验收启动
+
+- 用户明确要求根据 P3 完成报告继续 P4。远端 5ad6ff8 与 fix/p0-p1-quality 一致，相比 main f5d275a 超前 4 个提交、落后 0。逐个核对 72 个差异文件的 blob 哈希并同步源码。
+- 独立 p4-simulator.yml 分阶段执行 Swift 契约、设备启动、测试编译、XCTest 单元和导航测试；分别上传编译日志、单元与 UI 测试报告，设置步骤和测试超时，避免等待上一轮单个长任务。Chromium 允许 P4 分支运行离线 DOM 与实际渲染。两者仅测试，不构建分发包。
+- 本轮不合并、不打包、不发布，真实账号、设备、签名与完整周目目标仍待验。
+
+## 2026-12-23 · P3 核心源码收尾
+
+- 从 `8e03c01` 接续。Steam 公开玩家与 GOG 一样直接更新，网页 Steam 登录的入口保留，GOG 不混合无身份对应的私有购买库；覆盖页新增最近成功读取数量及时间，失败重试单账号隔离。
+- 个人档案新增可选历史字段 pastCompletions，最多 100 项历史日期：再次开玩保留已完成日期，修改当前日期不是新一轮，年度和里程碑按次数展示，不产生游玩事件。服务器通过原有 revision CAS 合并旧客户端省略的历史；旧 v1 JSON 可读，新版导出跨端保真。iOS 个人缓存损坏先停止写，校验保存回执；Android 无配对文件仍以新增为主，个人档案差异保留本机并计数。
+- iOS 同步记录增加二级字段比较，只读取已验证的 confirmedRows；Web 409 响应不会当成历史，重载重新读取保护历史用于比较，保留原队列与服务器版本。另存独立场次有统计影响警示；不自动覆盖冲突、不传播删除。配对文件仍仅给出冲突清单。
+- 验证命令：`python verify_source.py --integration --recorder --performance`、`node android/transfer.test.js`、`git diff --check`。覆盖 131 Python 项、30 Node 脚本，跨轮日期、旧客户端、revision 冲突、无效日期、超限、Web 冲突重载、Android 保真/不覆盖。两项新增 XCTest 待 Xcode。实机、真实平台和真实浏览器尚未执行；当前 Chromium 启动器报实际二进制缺失，Swift/Xcode 不存在。Web v34 统一代次。未 Build、Release 或 main 合并、未改变正式版本和六布局八配色。
+- 下一步 P4 依授权安排模拟器测试、真实账号和设备验收。不使用用户密码、验证码或未授权接口。Issue #2 保持开放。
+
+## 2026-12-23 · P2/P3 六平台导入优先
+
+- 基线 `addf9e5`，用户要求 GOG 参考公开库站、先完善六个平台。GOG 匿名直读、分母/分页/重复/玩家身份检查、已提供分钟与未知区分；保留已存在的网页登录购买库，已有 GOG 购买账号可显式关联同一公开玩家。服务器新增独立来源回执和事务写入，身份不一致/档案历史变化拒绝写入，旧标题与封面保持；iOS 云端和 Web 提供独立添加及刷新。Android 文件可选玩家标识兼容与冲突保护。Web 壳统一升级至 v33。
+- Steam 无已知总量时尝试收集滚动项；PSN 仅跟随同域同玩家显式连续页；PSN/Xbox 填 ID 一步打开并自动入库实际可见项，Switch 缺可靠玩家 ID 仍需确认。账号资料、能力范围和缺数据分层，六布局八配色不变。
+- 参考 [GOG 库速览](https://gog.bot.cd/) 与 [IRI GOG 解析](https://github.com/graynk/iri/blob/main/lib/iri/integrations/gog/client.ex)；独立实现，无第三方登录代理、无代码许可证引入。不伪造 Epic/主机时长、成就与拥有权，不自动访问私人库；手机商店后置。
+- 回归：129 Python（新增 7 个 GOG 测试，包括 HTTP 档案校验、原子回执、600 项、不同玩家/重复页/失败）、30 Node 脚本及 DST/JS 语法、独立 HTTP 联合恢复、真实 Linux recorder、性能、Android transfer 均通过。Web 测试包含新 GOG 页与账号源、过期响应、缓存代次。新增 4 项 iOS XCTest 未执行。当前无 Swift/Xcode，实际 Chromium 二进制缺失，公开 GOG JSON 实网在检索环境不可达，未使用任何真实私人账号。未 Build、Release、合并；Issue #2 不关闭。
+- 下一步：明确授权受限模拟器测试；六平台本人账号真实数量/时长/图片与账号隔离，服务器部署/双机原签名升级。GOG 估值/价格、其他平台完整私有数据与原生 Android 网络读取待单独推进；1.0 发布前仍需实测。
+
+## 2026-12-22 · P2 源码精修与模拟器测试路径
+
+- 基线远端 fix/p0-p1-quality 18c285e，main f5d275a。重排外观三级页面，主题配色和显示/材质独立，原 AppStorage 偏好和六布局八配色保持；顶部、底部固定操作区遵守模糊开关与降低透明度，无新版本数据迁移。
+- 库筛选进入原生二级，区分空库与筛选空结果，品牌标识复用于库/足迹；账号卡适配大字体。商店列表展示实际返回的 Steam 好评和年份，限制 review-summary 元素，去重折扣标识；DLC 离开页面停止继续发起旧请求。
+- 日历统计以合并时段扫过日期边界（跨 DST）；首页/七天/年度快照在 worker 构建，拒绝旧输入；排行和库排序复用每个游戏的已知时长。图像按 384/768/1200 像素需求下采样，缓存按 URL+分辨率标识，保留公开缓存规则与错误回退。
+- 本地 `python3 verify_source.py --integration --recorder --performance` 退出 0，122 Python/30 Node/记录器/HTTP 等通过；Android transfer 和静态清单重验通过，YAML 解析/Git diff 检查通过。新增 Swift DST/统计/缓存键及第三层 UI 导航测试未执行。无 Xcode/Swift 且 Chromium 二进制缺失，未做实机或公网上游账号验收。
+- 为避免旧 iOS 长时间组合测试以及手动 dispatch 连带 portable 打包，release.yml 针对 fix/p0-p1-quality 使用独立受限时长 build-for-testing、unit、navigation 步骤和两个 XCResult；该分支排除 portable、预览包和设备 IPA。未触发工作流；需用户单独授权测试编译。不更新版本号、不合并、不发版。
+
+## 2026-12-22 · P0/P1 源码整改
+
+- 基线 main f5d275a，审阅分支 fix/p0-p1-quality。修复直角卡片、原生七天入口、空库也可选游戏、公共 Steam 搜索、自动分页、返回路径、废弃任务取消、图片回退、Switch 登录与导入来源无效按钮；原品牌资源、主题及用户存档保持。
+- iOS 和网关接受真实 DLC 单品详情（搜索仍只列游戏/应用），保留本体 AppID、跨平台多人标签，并按确切 AppID 验证 Deck 兼容报告。Epic 重复订单保留已知字段，来源覆盖页不把未知变成零，不把 Steam 元数据当成 Epic 权益。公开搜索独立临时会话，不发送本机账号搜索词。
+- 本地全量 `python3 verify_source.py --integration --recorder --performance` 返回 0：122 Python、30 Node、DST、JS 语法、真实 Linux 记录器、HTTP 复演和性能基准。Android transfer 脚本返回 0；新增网关 2 项测试及 Epic 订单夹具通过。Chromium 复测因二进制缺失在启动阶段失败。新增 Swift 与 UI 测试尚未运行；无新 Build/Release、无真实平台账号或物理设备验收。
+- 不宣称彻底解决真机卡死或所有平台完整授权；#2 继续打开，详见 NEXT_WORK_PLAN 与 IOS_ACCEPTANCE。
+
 ## 2026-12-22 · 用户指示暂停构建，归并源码
 
 - 最新指示：将当前产品修改通过 PR #4 归并默认分支 main，重写 README，暂不 Build 或发布。采用合并提交的 `[skip ci]`，避免合并自动启动新构建；不改变全局 Actions 或分支保护设置。

@@ -4,7 +4,9 @@ import tempfile
 import unittest
 import zipfile
 
-from verify_candidate import MOBILE, PORTABLE, verify
+from verify_candidate import MOBILE, PORTABLE, verify, ROOT
+import re
+import xml.etree.ElementTree as ET
 
 
 class CandidateTest(unittest.TestCase):
@@ -23,7 +25,11 @@ class CandidateTest(unittest.TestCase):
     def test_complete_candidate(self):
         verify(self.dist, "a"*40, "123")
         self.assertEqual(len((self.dist / "SHA256SUMS").read_text().splitlines()), 5)
-        self.assertIn("a"*40, (self.dist / "BUILD_INFO.txt").read_text())
+        info = (self.dist / "BUILD_INFO.txt").read_text()
+        self.assertIn("a"*40, info)
+        ios = re.search(r'CURRENT_PROJECT_VERSION: "([0-9]+)"', (ROOT / "ios/project.yml").read_text())[1]
+        android = ET.parse(ROOT / "android/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionCode"]
+        self.assertIn(f"iOS Build {ios} / Android Build {android}", info)
 
     def test_missing_or_unexpected_inputs(self):
         (self.dist / MOBILE[0]).unlink()

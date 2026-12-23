@@ -118,3 +118,27 @@ for(const change of [{steamMetadataID:-1},{productKind:'wrong'},{epicStoreURL:'h
  assert.throws(()=>run('MobileTransfer.plan({...p,rows:[],accounts:[{...metadataAccount,games:[{...metadataAccount.games[0],...change}]}]},state)'))
 }
 console.log('Epic shared metadata, explicit product type and store URL transfer validation passed')
+
+// Public GOG numeric identity is optional on older packets and preserved;
+// a same-alias/same-UID packet for a different player is blocked.
+context.gogPacket={...p,accounts:[{...p.accounts[0],site:'GOG',alias:'GOG1',externalID:'sample',publicPlayerID:'918'}],rows:[]}
+assert.equal(run('MobileTransfer.plan(gogPacket,blankArchive()).next.mobileAccounts[0].publicPlayerID'),'918')
+assert.equal(run('MobileTransfer.plan(gogPacket,blankArchive()).next.mobileAccounts[0].publicPlayerID'),'918')
+assert.throws(()=>run('MobileTransfer.plan({...gogPacket,accounts:[{...gogPacket.accounts[0],publicPlayerID:"invalid"}]},blankArchive())'))
+assert.equal(run('MobileTransfer.plan({...gogPacket,accounts:[{...gogPacket.accounts[0],publicPlayerID:"919"}]},MobileTransfer.plan(gogPacket,blankArchive()).next).next.mobileAccounts[0].publicPlayerID'),'918')
+console.log('GOG public identity round-trip and conflict guard passed')
+
+
+// Personal completion history is portable and differing unpaired profiles
+// remain untouched with a conflict count (including old-client snapshots).
+context.roundsPacket=run(`({...p,rows:[],accounts:[],personal:{...p.personal,profiles:[{
+ identity:{platform:'steam',kind:'id',value:'730'},revision:'',status:'在玩',
+ favorite:false,rating:null,collections:[],note:'',completedAt:null,challenges:[],pastCompletions:[100,200]
+}]}})`)
+const roundsState=run('MobileTransfer.plan(roundsPacket,blankArchive()).next')
+assert.deepEqual(Array.from(roundsState.personalProfiles[0].pastCompletions),[100,200])
+context.roundsState=roundsState
+const retained=run('MobileTransfer.plan({...roundsPacket,personal:{...roundsPacket.personal,profiles:[{...roundsPacket.personal.profiles[0],pastCompletions:[100]}]}},roundsState)')
+assert.deepEqual(Array.from(retained.next.personalProfiles[0].pastCompletions),[100,200])
+assert.match(retained.summary,/冲突 1/)
+console.log('Android completion history preserved with divergent profile conflict')

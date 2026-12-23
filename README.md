@@ -3,7 +3,7 @@
   <h1>PlayLog · 游迹</h1>
   <p><strong>你的游戏，你的回忆，你的档案。</strong></p>
   <p>一个跨平台、以个人数据为中心的游戏库与游玩记录工具。</p>
-  <p><strong>iOS · Android · Web · Desktop</strong> &nbsp;|&nbsp; 0.4 / Build 8 源码候选</p>
+  <p><strong>iOS · Android · Web · Desktop</strong> &nbsp;|&nbsp; 0.4 / iOS Build 9 候选</p>
   <p>
     <a href="#下载与安装">下载</a> ·
     <a href="#核心体验">功能</a> ·
@@ -15,7 +15,7 @@
 <p align="center">
   <img src="docs/images/ios-preview.jpg" width="100%" alt="游迹的游戏账号、封面游戏库、商店发现与深色首页界面" />
   <br />
-  <sub>早期 iPhone 模拟器实测预览 · 使用合成玩家档案与公开商店图片，非 Build 8 的实机截图。</sub>
+  <sub>早期 iPhone 模拟器预览 · 使用合成玩家档案与公开商店图片。</sub>
 </p>
 
 ## 核心体验
@@ -37,7 +37,9 @@
 
 ## 下载与安装
 
-> **当前状态：Build 8 源码归并，暂停新 Build。** 已通过本地回归、Chromium、Android 构建与模拟器、Swift 契约和 iOS Release 模拟器编译；最终 iPhone 单元/导航测试与独立设备构建取消，暂无 Build 8 IPA。不将旧安装包标记为新版本。
+> **iOS Build 9 统一体验候选**。审阅提交 `5856875` 的 iOS 26.2、arm64 未签名设备包已核验。模拟器编译与 54 项单元测试通过，导航测试仍待修复；真机、真实账号与签名升级待验收。[设备 IPA 与校验文件（Actions ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768) · [模拟器测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917)
+
+正式产品分支为 `main`。当前公开预发行仍是 [v0.4.0-rc.2（Build 7）](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)。开发与验收进度见 [任务看板](TASK_BOARD.md)、[统一体验审阅](https://github.com/Darkspace-As/PlayLog/pull/6) 和 [当前验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51247406122)。
 
 以下为 **历史 Build 7** 已验证候选，供需要原版本的用户使用。
 

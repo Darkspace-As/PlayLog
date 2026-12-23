@@ -16,7 +16,7 @@ extension LibrarySite {
         switch self {
         case .steam: return "独立登录 · 可见游戏与累计时长"
         case .epic: return "购买与领取记录 · 可排除 DLC"
-        case .gog: return "个人游戏库 · 分页读取"
+        case .gog: return "公开游戏与时长 · 或登录读取购买库"
         case .nintendo: return "Nintendo 网页 · 购买记录与游玩时间"
         case .xbox: return "玩家代号 · 游戏与成就"
         case .psn: return "PlayStation 在线 ID · 游戏与奖杯"
@@ -72,6 +72,12 @@ extension BrowserProfile {
     @MainActor func preview(in browser:WKWebView) async throws -> AccountReading {
         guard let url=browser.url,site.accepts(url),
               let file=Bundle.main.url(forResource:"AccountRead",withExtension:"js") else {throw LedgerError.invalid}
+        if site == .steam {
+            let privatePage = try? await browser.callAsyncJavaScript(
+                "return Boolean(document.querySelector('.profile_private_info, .profile_private_info_text'))",
+                arguments:[:],in:nil,contentWorld:.defaultClient) as? Bool
+            if privatePage == true {throw ProfileReadIssue.privateProfile}
+        }
         let js=try String(contentsOf:file,encoding:.utf8)
         let script="""
         try {
@@ -101,7 +107,7 @@ extension BrowserProfile {
         return try AccountReading(self,rows:rows,owner:owner,name:name,expected:expected)
     }
 }
-enum ProfileReadIssue:Error {case empty,signIn}
+enum ProfileReadIssue:Error {case empty,signIn,privateProfile}
 
 struct AccountBadge:View {
     let profile:BrowserProfile
@@ -128,9 +134,17 @@ extension BrowserProfile {
         view.load(URLRequest(url:url,timeoutInterval:12))
         for index in 0..<8 {
             try await Task.sleep(for:.seconds(2))
-            guard !view.isLoading,site.accepts(view.url) else {continue}
+            guard !view.isLoading else {continue}
+            if view.url?.host=="steamcommunity.com",view.url?.path.hasPrefix("/login")==true {
+                throw ProfileReadIssue.signIn
+            }
+            guard site.accepts(view.url) else {continue}
             do {return try await preview(in:view)}
             catch ProfileReadIssue.empty where index<7 {continue}
+            catch let error as NSError where error.domain == WKError.errorDomain && index<7 {
+                // A navigation or SPA can replace the document during a read.
+                continue
+            }
         }
         throw ProfileReadIssue.empty
     }
@@ -143,6 +157,7 @@ extension LibrarySite {
         guard !raw.isEmpty,raw.count<=1024,!raw.contains("\\"),
               raw.rangeOfCharacter(from:.controlCharacters)==nil else {return nil}
         if self == .steam,raw.range(of:"^[0-9]{17}$",options:.regularExpression) != nil {return "profiles/"+raw}
+        if self == .steam,raw.range(of:"^(profiles/[0-9]{17}|id/[A-Za-z0-9_-]{1,64})$",options:.regularExpression) != nil {return raw}
         var player=raw
         if raw.contains("/") {
             guard let url=URL(string:raw),url.scheme=="https",url.user==nil,url.password==nil,
@@ -164,5 +179,50 @@ extension LibrarySite {
               player != ".",player != "..",!player.contains("/"),!player.contains("\\"),
               !player.contains(":"),player.rangeOfCharacter(from:.controlCharacters)==nil else {return nil}
         return player
+    }
+}
+
+
+// Read-only capability overview; the actual account page separately reports
+// per-field coverage and last successful read. No simulated zero statistics.
+struct PlatformCapabilitiesPage:View {
+    private func capability(_ site:LibrarySite)->String {
+        switch site {
+        case .steam:return "游戏官网公开库或服务器授权。读取游戏、可见时长与成就；游戏隐私会影响覆盖率。"
+        case .epic:return "官方购买与领取记录、桌面 Heroic。时长与成就没有从订单获得；未分类商品保留原 ID。"
+        case .gog:return "公开游戏和分钟、图片；另有网页登录购买库。公开页无法包含全部私有资产，公开资料也不是账号认证。"
+        case .xbox:return "官方玩家页面中可见的游戏与成就，视实际页面和隐私而定。"
+        case .psn:return "PSNProfiles 公开玩家页；支持读取可见奖杯进度，未接入 Sony 私有接口。"
+        case .nintendo:return "Nintendo 官方网页可见的购买或游戏记录；不保证覆盖卡带或全部时长。"
+        }
+    }
+    var body:some View {
+        List {
+            ForEach(LibrarySite.allCases,id:\.self) {site in
+                HStack(alignment:.top,spacing:12) {
+                    PlatformMark(site:site,size:24).foregroundStyle(site.ink).frame(width:38,height:38)
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(site == .nintendo ? "Nintendo Switch":site.rawValue).font(.headline)
+                        Text(capability(site)).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }.padding(.vertical,4)
+            }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"平台数据支持"))
+    }
+}
+
+// Catalogue enrichment is separate from authenticated account reading.
+extension Candidate {
+    func resolveEpicCatalogue() async throws -> (id:Int?,image:String?,native:String?) {
+        if cover.isEmpty,let link=epicStoreURL,let page=Self.epicProductURL(link) {
+            if let native=try? await StoreSearch.epicPublicArtwork(page:page,title:title) {
+                try Task.checkCancellation()
+                return (steamMetadataID,nil,native)
+            }
+        }
+        try Task.checkCancellation()
+        if let known=steamMetadataID {return (known,nil,nil)}
+        let hit=try await StoreSearch.catalogueMatch(title)
+        return (hit?.id,hit?.image,nil)
     }
 }

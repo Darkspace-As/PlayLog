@@ -20,7 +20,7 @@ let exactHits = [StoreSearch.Hit(id:11,name:"Example Game",price:nil),StoreSearc
 precondition(StoreSearch.exactMatch("Example Game",hits:exactHits)?.id==11)
 precondition(StoreSearch.exactMatch("Example",hits:exactHits)==nil)
 precondition(StoreSearch.exactMatch("Example Game",hits:exactHits+[.init(id:13,name:"Example Game",price:nil)])==nil)
-let filtered = try StoreSearch.parse(#"<a class="search_result_row" data-ds-appid="11"><span class="title">Example</span><div class="col search_released">2022 年 3 月 1 日</div><span data-tooltip-html="92% 的用户好评"></span></a>"#,start:0,total:1)
+let filtered = try StoreSearch.parse(#"<a class="search_result_row" data-ds-appid="11"><span class="title">Example</span><div class="col search_released">2022 年 3 月 1 日</div><span class="search_review_summary positive" data-tooltip-html="92% 的用户好评"></span></a>"#,start:0,total:1)
 precondition(filtered.hits.first?.year==2022 && filtered.hits.first?.positivePercent==92)
 let punctuated=[StoreSearch.Hit(id:31,name:"Example: Game™",price:nil),StoreSearch.Hit(id:32,name:"Example Game",price:nil)]
 precondition(StoreSearch.exactMatch("ＥＸＡＭＰＬＥ: game",hits:punctuated)?.id==31)
@@ -28,3 +28,13 @@ precondition(StoreSearch.exactMatch("Example Game",hits:punctuated)?.id==32)
 precondition(StoreSearch.exactMatch("Example: Game Deluxe",hits:punctuated)==nil)
 precondition(StoreSearch.exactMatch("Example: Game",hits:punctuated+[.init(id:33,name:"Example: Game®",price:nil)])==nil)
 print("Conservative catalogue matching: punctuation, editions, trademarks and ambiguity")
+
+let unrelated=try StoreSearch.parse(#"<a class="search_result_row" data-ds-appid="12"><span class="title">No review</span><span data-tooltip-html="90% off"></span></a>"#,start:0,total:1)
+precondition(unrelated.hits.first?.positivePercent==nil)
+
+let epicOG = #"<meta content='Example Game | Epic Games Store' property='og:title'><meta property="og:image" content="https://cdn1.epicgames.com/sample.jpg?width=600&amp;height=900">"#
+precondition(StoreSearch.epicImage(in:epicOG,title:"Example Game")=="https://cdn1.epicgames.com/sample.jpg")
+precondition(StoreSearch.epicImage(in:epicOG,title:"Example Game Deluxe")==nil)
+precondition(StoreSearch.epicImage(in:epicOG.replacingOccurrences(of:"cdn1.epicgames.com",with:"cdn1.epicgames.com.example.org"),title:"Example Game")==nil)
+precondition(StoreSearch.epicImage(in:epicOG+#"<meta property="og:image" content="https://cdn1.epicgames.com/other.jpg">"#,title:"Example Game")==nil)
+print("Epic product page artwork validation passed")

@@ -5,7 +5,16 @@ function profilePage(games,list){
  if(profilePane==='backup')return backupPage()
  if(profilePane==='milestones')return back+'<h1>成就与里程碑</h1><div id="milestoneContent">'+milestonePanel(Object.values(state.data).filter(x=>!x.deleted))+'</div>'
  if(profilePane==='appearance')return back+'<h1>外观与主题</h1>'+appearancePanel()
- if(profilePane==='accounts')return back+'<h1>游戏账号</h1>'+(archiveCredential()?'<div id="steamLinks" aria-live="polite"><p>正在读取已连接账号…</p></div><div class="actionRow"><button class="primary" data-steam="start">登录 Steam</button><button id="refreshAccounts">刷新账号</button></div>':'<p>连接个人服务器后可登录 Steam。</p><button data-profile-pane="sync">连接个人服务器 ›</button>')+'<div class="prefBlock"><h2>其他平台</h2><div id="librarySources" aria-live="polite">'+(archiveCredential()?'正在读取已导入来源…':'未连接服务器。')+'</div><p>Epic、GOG 通过 iPhone 登录页面读取或通过桌面 Heroic 游戏库同步，Amazon Games 通过桌面游戏库同步；记录器可尝试自动识别 Heroic 已安装游戏，记录此后的游玩。网页版当前只开放 Steam 直接登录。</p></div>'
+ if(profilePane==='gogPublic')return '<button class="backLink" data-profile-pane="accounts">‹ 游戏账号</button><h1>添加 GOG</h1><div class="prefBlock"><h2>公开游戏库与时长</h2><p>请输入 GOG 用户名或公开主页链接。请在 GOG 隐私设置中公开游戏，不需要密码或 Cookie。</p><label for="gogProfile">GOG 玩家</label><input id="gogProfile" maxlength="1024" autocomplete="off" spellcheck="false" placeholder="用户名或 gog.com/u/…"><button class="primary" id="gogImport">导入游戏与时长</button><p id="gogStatus" role="status" aria-live="polite"></p></div>'
+ if(profilePane==='accounts')return back+'<h1>游戏账号</h1>'+(archiveCredential()?'<div id="steamLinks" aria-live="polite"><p>正在读取已连接账号…</p></div><div class="actionRow"><button class="primary" data-steam="start">登录 Steam</button><button id="refreshAccounts">刷新账号</button></div><button class="row" data-profile-pane="gogPublic">GOG · 添加公开游戏库 ›</button>':'<p>连接个人服务器后可登录 Steam 或读取 GOG 公开游戏。</p><button data-profile-pane="sync">连接个人服务器 ›</button>')+'<div class="prefBlock"><h2>其他平台</h2><div id="librarySources" aria-live="polite">'+(archiveCredential()?'正在读取已导入来源…':'未连接服务器。')+'</div><p id="gogStatus" role="status" aria-live="polite"></p><button class="row" data-profile-pane="sourceCapabilities">平台数据支持范围 ›</button><p>Epic、GOG 购买库可通过 iPhone 网页读取或桌面 Heroic 同步；Amazon Games 可通过桌面游戏库同步。</p></div>'
+ if(profilePane==='sourceCapabilities')return '<button class="backLink" data-profile-pane="accounts">‹ 游戏账号</button><h1>平台数据支持范围</h1>'+[
+  ['Steam','网页登录或公开资料','服务器授权与公开游戏、时长；成就视隐私'],
+  ['Epic','iPhone 登录或 Heroic','购买与领取记录；不等于完整授权库，时长、成就未提供'],
+  ['GOG','公开主页或 iPhone 网页登录','公开游戏、图片、可见分钟；登录购买库补充未公开商品'],
+  ['Xbox','iPhone 玩家代号','网页可见的游戏与成就；累计时长未保证'],
+  ['PSN','iPhone 公开在线 ID','PSNProfiles 可见的奖杯与游戏，不代表官方完整资产'],
+  ['Switch','iPhone Nintendo 登录','可见购买/游玩记录；完整历史和时长不保证']
+ ].map(([name,method,fields])=>'<div class="prefBlock"><h2>'+name+'</h2><strong>'+method+'</strong><p>'+fields+'</p></div>').join('')
  if(profilePane==='sync')return back+'<h1>连接与同步</h1>'+profileSyncCard()+'<div class="prefBlock"><h2>个人服务器</h2><p>使用当前网站对应的服务器及其同步密钥。连接后仍保留本机独立档案。</p><label for="key">同步密钥</label><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="输入同步密钥"><div class="actionRow"><button class="primary" id="connect">验证并连接</button>'+ (archiveCredential()?'<button id="stop">切回本机</button>':'')+'</div></div><button class="row" data-profile-pane="advanced"><div>冲突、恢复与本机档案<small>查看原始备份和待处理修改</small></div>›</button>'
  if(profilePane==='devices')return back+'<h1>设备与授权</h1><div class="prefBlock"><h2>电脑记录器</h2><div id="liveRecorder">'+(archiveCredential()?recorderMarkup(true)||'<p>正在确认电脑状态…</p>':'<p>尚未连接服务器。</p>')+'</div></div><div class="prefBlock"><h2>同步设备授权</h2>'+(archiveCredential()?'<button id="loadDevices">刷新授权列表</button><div id="deviceAccess" aria-live="polite"><p>正在确认设备权限…</p></div><div id="issuedDevice" aria-live="polite"></div>':'<p>连接个人服务器后可管理单独的设备连接码。</p><button data-profile-pane="sync">连接服务器 ›</button>')+'</div>'
  if(profilePane==='advanced')return back+'<h1>高级设置</h1>'+profileSyncCard()+
@@ -15,7 +24,7 @@ function profilePage(games,list){
  (activeArchive&&hasLocalArchive()?'<div class="prefBlock"><h2>本机档案</h2><p>'+localArchiveRows().length+' 条本机条目</p><button id="copyLocal">合并本机档案</button>'+(archiveNote?'<p>'+esc(archiveNote)+'</p>':'')+'</div>':'')+
  (activeArchive&&localArchiveReadFailure?'<div class="prefBlock"><h2>本机档案需要恢复</h2><p>当前云端缓存仍可使用；无法读取的本机原始文件未修改。</p><button id="recoverLocalArchive">查看恢复选项</button></div>':'')+corruptBackupsMarkup()+
  (localStorage.playlogRecovery?'<div class="prefBlock"><h2>旧版档案备份</h2><p>旧版同步归属无法确认，已保留原始缓存与待同步数据。</p><button id="recoverArchive">导出旧版档案</button></div>':'')+
- (Object.keys(state.conflicts||{}).length?'<div class="prefBlock"><h2>待处理同步记录</h2>'+Object.entries(state.conflicts).map(([id,code])=>'<div class="row"><div>'+esc(state.queue[id]?.title||'记录')+'<small>'+ (code===409?'其他设备已修改':'记录格式需要修正')+'</small>'+(typeof comparePending==='function'?comparePending(id,code):'')+'</div>'+(code===409&&!state.queue[id]?.deleted?'<button data-copy-pending="'+esc(id)+'">另存副本</button>':'')+'<button data-discard-pending="'+esc(id)+'">放弃修改</button></div>').join('')+'</div>':'')+'<button class="row" data-profile-pane="backup">备份与导出 ›</button>'
+ '<div id="pendingComparisons">'+pendingComparisonsMarkup()+'</div>'+'<button class="row" data-profile-pane="backup">备份与导出 ›</button>'
  const platforms=[...new Set(list.map(x=>x.platform))].sort()
  const entry=(pane,label,caption)=>'<button data-profile-pane="'+pane+'"><div><strong>'+label+'</strong><small>'+caption+'</small></div><span aria-hidden="true">›</span></button>'
  return '<h1>我的</h1><div class="hero profileHero"><small>PlayLog 实际记录</small><b>'+fmt(total(list))+'</b><div class="profileCounts"><span><strong>'+games.size+'</strong><small>游戏</small></span><span><strong>'+list.length+'</strong><small>游玩记录</small></span><span><strong>'+platforms.length+'</strong><small>记录平台</small></span></div></div>'+profileSyncCard()+
@@ -38,7 +47,20 @@ function profileSyncContent(){
 function profileSyncCard(){
  return '<div class="prefBlock profileSyncCard"><div id="profileSyncSummary" role="status" aria-live="polite">'+profileSyncContent()+'</div><div class="actionRow">'+(archiveCredential()?'<button class="primary" id="syncNow">立即同步</button>':'')+(profilePane==='sync'?'<button data-profile-pane="advanced">维护与恢复 ›</button>':'<button data-profile-pane="sync">'+(archiveCredential()?'连接设置':'连接服务器')+' ›</button>')+'</div></div>'
 }
-function paintProfileSync(){const host=$('#profileSyncSummary');if(host){const value=profileSyncContent();if(host.innerHTML!==value)host.innerHTML=value}const button=$('#syncNow');if(button)button.disabled=busy||archiveImporting||groupSaving}
+function pendingComparisonsMarkup(){return Object.keys(state.conflicts||{}).length?'<div class="prefBlock"><h2>待处理同步记录</h2>'+Object.entries(state.conflicts).filter(([id])=>state.queue[id]).map(([id,code])=>'<div class="row"><div>'+esc(state.queue[id]?.title||'记录')+'<small>'+ (code===409?'其他设备已修改':'记录格式需要修正')+'</small>'+(typeof comparePending==='function'?comparePending(id,code):'')+'</div>'+(code===409&&!state.queue[id]?.deleted?'<button data-copy-pending="'+esc(id)+'">另存副本</button>':'')+'<button data-discard-pending="'+esc(id)+'">放弃修改</button></div>').join('')+'</div>':''}
+function paintProfileSync(){const host=$('#profileSyncSummary');if(host){const value=profileSyncContent();if(host.innerHTML!==value)host.innerHTML=value}const button=$('#syncNow');if(button)button.disabled=busy||archiveImporting||groupSaving
+ const pending=$('#pendingComparisons')
+ if(pending){
+  const value=pendingComparisonsMarkup()
+  // Keep any open comparison panel when a sync updates this section.
+  if(pending.dataset.markup!==value){
+   const opened=[...(pending.querySelectorAll?.('details')||[])].map(d=>d.open)
+   pending.innerHTML=value;pending.dataset.markup=value
+   ;[...(pending.querySelectorAll?.('details')||[])].forEach((d,i)=>{d.open=opened[i]===true})
+  }
+  for(const action of pending.querySelectorAll?.('button')||[])action.disabled=busy||!canWriteArchive()
+ }
+}
 function pauseProfileViews(){
  if(tab!==3)return
  for(const id of ['#steamLinks','#librarySources','#deviceAccess','#milestoneContent']){
@@ -58,7 +80,7 @@ function clearSteamAttempt(){delete sessionStorage.steamAttempt;delete sessionSt
 async function steamAPI(path,method='GET',scope=captureConnection()){
  return scopedJSON('/steam/'+path,{method,scope,errorMessage:'操作失败，请检查连接或游戏隐私设置',errors:{503:'服务器尚未配置 Steam 登录',401:'连接已失效，请重新连接',403:'当前连接无权限操作'}})
 }
-let sourceViewEpoch=0,accountViewEpoch=0,steamOperation=null
+let sourceViewEpoch=0,accountViewEpoch=0,steamOperation=null,gogOperation=null
 async function showLibrarySources(){
  const host=$('#librarySources'),scope=captureConnection(),epoch=++sourceViewEpoch
  if(!host||!scope.key)return
@@ -67,7 +89,12 @@ async function showLibrarySources(){
   const sources=await scopedJSON('/library/sources',{scope})
   if(!current())return
   if(!Array.isArray(sources))throw Error()
-  host.innerHTML=sources.map(a=>'<div class="steamAccount"><strong>'+esc(a.platform)+' · '+esc(a.account)+'</strong><p>'+(Number.isSafeInteger(a.games)&&a.games>=0?a.games+' 个条目':'条目数未确认')+' · '+(a.source==='heroic'?'电脑游戏库':'网页登录读取')+'<br>上次导入 '+(Number.isSafeInteger(a.synced)&&a.synced>0?esc(local(a.synced).replace('T',' ')):'未提供')+'<br>非持续授权 · '+(a.source==='heroic'?'在电脑端更新':'在 iPhone 重新登录更新')+'</p></div>').join('')||'<p>暂无其他平台导入记录。</p>'
+  host.innerHTML=sources.map(a=>{
+   const pub=a.platform==='GOG'&&a.source==='gog-public'
+   const method=pub?'公开游戏与时长':a.source==='heroic'?'电脑游戏库':'网页登录读取'
+   const action=pub&&typeof a.profile==='string'?'<button data-gog-profile="'+esc(a.profile)+'">更新公开游戏</button>':''
+   return '<div class="steamAccount"><strong>'+esc(a.platform)+' · '+esc(a.account)+'</strong><p>'+(Number.isSafeInteger(a.games)&&a.games>=0?a.games+' 个条目':'条目数未确认')+' · '+method+'<br>上次导入 '+(Number.isSafeInteger(a.synced)&&a.synced>0?esc(local(a.synced).replace('T',' ')):'未提供')+'<br>'+(pub?'公开资料 · 不需要登录':'非持续授权 · '+(a.source==='heroic'?'在电脑端更新':'在 iPhone 重新登录更新'))+'</p>'+action+'</div>'
+  }).join('')||'<p>暂无其他平台导入记录。</p>'
  }catch{if(current())host.textContent='暂未确认最新导入状态，可刷新重试。'}
 }
 function steamAccountCard(a){
@@ -130,6 +157,32 @@ document.addEventListener('click',async event=>{
   if(connectionCurrent(scope))await sync()
  }catch(e){if(visible()){alert(e.message);await showAccounts()}}
  finally{if(steamOperation===operation)steamOperation=null;button.disabled=false}
+})
+// Separate source operation: a GOG failure must not disable Steam or modify
+// its account state. The server verifies archive history again before commit.
+document.addEventListener('click',async event=>{
+ const b=event.target.closest('button')
+ if(!b||!(b.id==='gogImport'||b.dataset.gogProfile!==undefined)||!canWriteArchive()||gogOperation)return
+ const profile=(b.id==='gogImport'?$('#gogProfile')?.value:b.dataset.gogProfile)?.trim()
+ const status=$('#gogStatus'),scope=captureConnection(),pane=profilePane
+ if(!status||!scope.key)return
+ if(!profile){status.textContent='请输入 GOG 用户名或公开主页链接。';return}
+ const operation={};gogOperation=operation;b.disabled=true
+ const visible=()=>connectionCurrent(scope)&&tab===3&&profilePane===pane
+ status.textContent='正在读取完整公开游戏库…'
+ try{
+  const receipt=await scopedJSON('/gog/public/import',{method:'POST',body:{profile},scope,timeoutMS:110000,
+   errorMessage:'公开游戏库暂不可读取，原记录保留。请检查 GOG 隐私和网络。',
+   errors:{400:'用户名或主页链接无效',409:'玩家或账号归属不符，已保留原记录',429:'正在读取另一个 GOG 账号，稍后重试',502:'公开游戏库未完整返回，原记录保留',404:'请更新个人服务器至支持公开 GOG 的版本'}})
+  if(!Number.isSafeInteger(receipt.games)||receipt.games<1||!Number.isSafeInteger(receipt.withMinutes)||receipt.withMinutes<0||receipt.withMinutes>receipt.games)throw Error('未确认读取结果，可重新检查')
+  if(connectionCurrent(scope))await sync()
+  if(visible()){
+   await showLibrarySources()
+   const label=$('#gogStatus')
+   if(label)label.textContent='已同步 '+receipt.games+' 款，'+receipt.withMinutes+' 款提供时长。'
+  }
+ }catch(e){if(visible()){const label=$('#gogStatus');if(label)label.textContent=e.message}}
+ finally{if(gogOperation===operation)gogOperation=null;b.disabled=false}
 })
 async function deviceAPI(path,body,scope=captureConnection()){
  return scopedJSON('/devices'+path,{method:body===undefined?'GET':'POST',body,scope,errorMessage:'暂时无法管理设备授权',errors:{403:'仅档案所有者可以管理设备授权',401:'连接已失效，请重新连接'}})

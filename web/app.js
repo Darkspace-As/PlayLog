@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s),main=$('main'),editor=$('#editor'),modal=$('dialog')
-if((document.currentScript&&(typeof handleRecap!=='function'||typeof PlayLogLab!=='object'||typeof localToolsPage!=='function'||typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v32'||!document.currentScript.src.endsWith('/app.js?shell=v32')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
+if((document.currentScript&&(typeof handleRecap!=='function'||typeof PlayLogLab!=='object'||typeof localToolsPage!=='function'||typeof miniPage!=='function'||typeof homeWidgets!=='function'||document.documentElement.dataset.shell!=='v34'||!document.currentScript.src.endsWith('/app.js?shell=v34')))||typeof scopedJSON!=='function'||typeof sync!=='function'||typeof profilePage!=='function'||typeof checkedBundle!=='function'||typeof libraryPage!=='function'||typeof parseArchive!=='function'){main.innerHTML='<h1>需要更新 PlayLog</h1><p>应用文件未完整加载。请联网后重新读取页面；不要清除站点数据。</p>';if($('#add'))$('#add').disabled=true;throw Error('Incomplete PlayLog application shell')}
 const tabs=['今天','游戏库','足迹','我的','游玩统计','发现']
 let homeDraft=null,homeDrag=null
 let activeArchive='',editingScope=''
@@ -297,9 +297,9 @@ document.onclick=e=>{
  if(b.id==='backStats'){day='';draw()}
  if(id)edit(state.data[id])
  const pending=b.dataset.copyPending||b.dataset.discardPending
- if(pending&&!busy&&state.queue[pending]&&confirm(b.dataset.copyPending?'保存为独立记录，保留服务器版本？':'放弃未提交的修改？')){
+ if(pending&&!busy&&state.queue[pending]&&canWriteArchive()&&confirm(b.dataset.copyPending?'另存为独立场次？服务器原记录保留，两条独立记录可能影响场次统计。':'仅放弃此设备未提交的修改？服务器记录不会删除。')){
   const next={...state,data:{...state.data},queue:{...state.queue},conflicts:{...state.conflicts},cursor:0}
-  if(b.dataset.copyPending){const copy={...next.queue[pending],id:crypto.randomUUID(),rev:0,deleted:false};next.queue[copy.id]=next.data[copy.id]=copy}
+  if(b.dataset.copyPending){if(state.conflicts?.[pending]!==409||state.queue[pending].deleted)return;const copy={...next.queue[pending],id:crypto.randomUUID(),rev:0,deleted:false};next.queue[copy.id]=next.data[copy.id]=copy}
   delete next.queue[pending];delete next.data[pending];delete next.conflicts[pending]
   try{commitState(next)}catch(e){alert(e.message);return}
   draw();sync();return

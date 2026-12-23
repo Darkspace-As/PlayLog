@@ -76,7 +76,7 @@ struct PlayRecaps: View {
                     NavigationLink {
                         List(game.versions) { entry in
                             Button(recordTitle(entry)) { record(entry) }
-                        }.navigationTitle(game.title)
+                        }.modifier(PlayLogPageChrome(title:game.title))
                     } label:{Text(game.title+" · "+game.reason)}
                 }
                 if picks.count > 3 { Button("换一批") { offset = (offset+3)%picks.count } }

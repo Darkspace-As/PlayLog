@@ -76,7 +76,7 @@ consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
  assert.equal(result[0].cover,'https://cdn1.epicgames.com/t.jpg')
  assert.equal(result[1].cover,'')
  const gog=JSON.parse(await read('GOG',{...epic,hostname:'www.gog.com',href:'https://www.gog.com/account'},async()=>({ok:true,json:()=>({totalPages:1,products:[{id:1,title:'Known',image:'//images.gog-statics.com/hash'}]})})))
- assert.equal(gog[0].cover,'https://images.gog-statics.com/hash.jpg')
+ assert.equal(gog[0].cover,'https://images.gog-statics.com/hash')
  console.log('Epic and GOG art selection and source filtering passed')
 })().catch(e=>{console.error(e);process.exitCode=1})
 
@@ -148,4 +148,19 @@ consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
  ]}]})})))
  assert.deepEqual(result.map(x=>x.epicStoreURL),['https://store.epicgames.com/en-US/p/explicit','https://store.epicgames.com/p/confirmed-slug',undefined,undefined,undefined])
  console.log('Epic explicit product link allowlist and no title guessing passed')
+})().catch(e=>{console.error(e);process.exitCode=1})
+
+;(async()=>{
+ const epic={protocol:'https:',hostname:'www.epicgames.com',pathname:'/account',href:'https://www.epicgames.com/account'}
+ const [entry]=JSON.parse(await read('Epic',epic,async()=>({ok:true,json:()=>({orders:[
+  {items:[{title:'Example',catalogItemId:'stable',productType:'BASE_GAME',productSlug:'new',keyImages:[{type:'OtherPublicArt',url:'https://cdn1.epicgames.com/new.jpg?private=1'}]}]},
+  {items:[{title:'Example',catalogItemId:'stable',imageUrl:'https://cdn1.epicgames.com/old.jpg'}]},
+  {items:[{title:'Example',catalogItemId:'stable',productType:'DLC',productSlug:'old'}]}
+ ]})})))
+ assert.equal(entry.appId,'stable')
+ assert.equal(entry.cover,'https://cdn1.epicgames.com/new.jpg')
+ assert.equal(entry.productKind,'game')
+ assert.equal(entry.epicStoreURL,'https://store.epicgames.com/p/new')
+ assert.equal(entry.minutes,undefined)
+ console.log('Repeated Epic purchases preserve latest explicit metadata; no invented time')
 })().catch(e=>{console.error(e);process.exitCode=1})

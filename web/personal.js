@@ -43,6 +43,18 @@ function chosenPersonalVersion(members){
 function versionLabel(row){
  return row.platform+' · '+row.title+(row.appId?' · '+row.appId:' · 手动名称')
 }
+function completionDates(p){return [...new Set([...(p.pastCompletions||[]),p.completedAt].filter(t=>Number.isSafeInteger(t)&&t>0))].sort((a,b)=>a-b)}
+function retainPastRounds(draft,prior){
+ const history=new Set([...(draft.pastCompletions||[]),...(prior.pastCompletions||[])])
+ if(prior.status==='通关'&&draft.status!=='通关'&&prior.completedAt!=null)history.add(prior.completedAt)
+ if(history.size>100)throw Error('历史通关已达到 100 次上限，草稿已保留。')
+ if(history.size)draft.pastCompletions=[...history].sort((a,b)=>a-b)
+ return draft
+}
+function roundsMarkup(p){
+ const dates=completionDates(p)
+ return dates.length?'<details class="prefBlock"><summary>通关历史 · '+dates.length+' 次</summary>'+dates.slice().reverse().map(d=>'<p>'+esc(local(d).slice(0,10))+'</p>').join('')+'<small>再次游玩不会删除历史，也不会增加游玩时长。</small></details>':''
+}
 function personalSummary(p){return '个人档案 · '+p.status+(p.favorite?' · 已收藏':'')}
 function profilePanel(members){
  const options=personalVersions(members),chosen=chosenPersonalVersion(members)
@@ -53,7 +65,7 @@ function profilePanel(members){
  '<div class="personalFieldGrid"><label>进度<select name="status">'+personalStatuses.map(v=>'<option '+(v===p.status?'selected':'')+'>'+v+'</option>').join('')+'</select></label><label>个人评分<select name="rating"><option value="">未评分</option>'+Array.from({length:10},(_,i)=>'<option value="'+(i+1)+'" '+(p.rating===i+1?'selected':'')+'>'+(i+1)+' / 10</option>').join('')+'</select></label></div>'+
  '<label class="personalCheck"><input type="checkbox" name="favorite" '+(p.favorite?'checked':'')+'> 收藏游戏</label>'+
  '<label>通关日期（首次未填使用当天）<input name="completed" type="date" max="'+local(now()).slice(0,10)+'" value="'+(p.completedAt?local(p.completedAt).slice(0,10):'')+'"></label>'+
- '<label>收藏夹<input name="collections" maxlength="400" value="'+esc(p.collections.join('，'))+'" placeholder="待玩，周末游玩"></label><label>个人笔记<textarea name="note" maxlength="2000">'+esc(p.note)+'</textarea></label>'+
+ '<div id="roundHistory">'+roundsMarkup(p)+'</div><label>收藏夹<input name="collections" maxlength="400" value="'+esc(p.collections.join('，'))+'" placeholder="待玩，周末游玩"></label><label>个人笔记<textarea name="note" maxlength="2000">'+esc(p.note)+'</textarea></label>'+
  '<h3>个人挑战 <small id="personalChallengeCount">'+p.challenges.filter(c=>c.doneAt).length+' / '+p.challenges.length+' 已完成</small></h3><div id="personalChallenges">'+p.challenges.map(challengeMarkup).join('')+'</div><div class="challengeLine"><input id="newChallenge" aria-label="新增挑战" maxlength="120" placeholder="新增挑战"><button type="button" id="addChallenge">添加</button></div>'+
  '<div class="actionRow"><button class="primary" type="submit">保存档案</button> <button type="button" id="reloadPersonal">重新读取</button></div></fieldset><p id="personalMessage" role="status" aria-live="polite"></p></form></details>'
 }
@@ -94,7 +106,7 @@ function personalDraft(form){
  const completed=form.elements.completed.value,previous=profileFor(identity).completedAt
  // Do not turn an unchanged completion timestamp into local midnight.
  const completedAt=status==='通关'?(completed?(previous&&completed===local(previous).slice(0,10)?previous:Math.floor(new Date(completed+'T00:00:00')/1000)):(previous||now())):null
- const draft={identity,revision:form.dataset.revision,status,favorite:form.elements.favorite.checked,rating:rating?Number(rating):null,collections,note:form.elements.note.value,completedAt,challenges}
+ const draft=retainPastRounds({identity,revision:form.dataset.revision,status,favorite:form.elements.favorite.checked,rating:rating?Number(rating):null,collections,note:form.elements.note.value,completedAt,challenges},profileFor(identity))
  return {...checkedBundle({format:'playlog-personal',version:1,profiles:[draft],shelves:[]}).profiles[0],revision:draft.revision}
 }
 function checkedPersonalReceipt(result,value,conflict=false){
@@ -137,6 +149,7 @@ async function savePersonalForm(form){
   for(const row of form.querySelectorAll?.('[data-challenge]')||[])row.dataset.done=savedChallenges.get(row.dataset.challenge)||''
   if(form.elements?.completed)form.elements.completed.value=saved.completedAt?local(saved.completedAt).slice(0,10):''
   if(form.elements?.note)form.elements.note.value=saved.note
+  const history=form.querySelector?.('#roundHistory');if(history)history.innerHTML=roundsMarkup(saved)
   setPersonalDirty(form,false)
   const summary=$('#personalSummary');if(summary)summary.textContent=personalSummary(saved)
   message().textContent='已保存。'
@@ -179,14 +192,14 @@ function annualPanel(list,archive){
  const peak=Math.max(1,...months)
  let current=0,streak=0
  for(const d of r.days){current=d.seconds?current+1:0;streak=Math.max(streak,current)}
- const completed=profilesFor(archive).filter(p=>p.completedAt>=a&&p.completedAt<b).length
- return '<button data-tab="0">‹ 今天</button><h1>年度游戏报告</h1><section class="period"><button data-personal-year="-1">‹</button><b>'+y+' 年</b><button data-personal-year="1" '+(y>=new Date().getFullYear()?'disabled':'')+'>›</button></section><div class="hero">全年游玩<b>'+fmt(r.seconds)+'</b>'+r.active+' 天活跃 · '+r.ranking.length+' 款游戏 · '+sessions.length+' 场<div class="bars reportBars">'+months.map((n,i)=>'<span><i style="height:'+(4+85*n/peak)+'px"></i>'+(i+1)+'</span>').join('')+'</div></div><div class="prefBlock"><h2>个人年度足迹</h2><div class="row"><div>通关档案</div>'+completed+'</div><div class="row"><div>最长连续活跃</div>'+streak+' 天</div><div class="row"><div>最长单场</div>'+fmt(Math.max(0,...sessions.map(x=>Math.min(b,x.end)-Math.max(a,x.start))))+'</div></div>'+(typeof yearExport==='function'?yearExport(y,r,months):'')+'<h2>年度活动日历</h2><div class="heat year">'+r.days.map(d=>'<button class="level'+(d.seconds?Math.min(4,Math.ceil(d.seconds/3600)):0)+'" aria-label="'+esc(local(d.day/1000).slice(0,10)+' '+fmt(d.seconds))+'" data-annual-day="'+local(d.day/1000).slice(0,10)+'"></button>').join('')+'</div><p>只统计实际记录，时间重叠只计一次。</p><h2>年度游戏排行</h2>'+r.ranking.slice(0,15).map(x=>'<button class="row" data-game="'+esc(x.id)+'"><div>'+esc(x.title)+'</div>'+fmt(x.seconds)+'</button>').join('')
+ const completed=profilesFor(archive).reduce((n,p)=>n+completionDates(p).filter(t=>t>=a&&t<b).length,0)
+ return '<button data-tab="0">‹ 今天</button><h1>年度游戏报告</h1><section class="period"><button data-personal-year="-1">‹</button><b>'+y+' 年</b><button data-personal-year="1" '+(y>=new Date().getFullYear()?'disabled':'')+'>›</button></section><div class="hero">全年游玩<b>'+fmt(r.seconds)+'</b>'+r.active+' 天活跃 · '+r.ranking.length+' 款游戏 · '+sessions.length+' 场<div class="bars reportBars">'+months.map((n,i)=>'<span><i style="height:'+(4+85*n/peak)+'px"></i>'+(i+1)+'</span>').join('')+'</div></div><div class="prefBlock"><h2>个人年度足迹</h2><div class="row"><div>通关次数</div>'+completed+'</div><div class="row"><div>最长连续活跃</div>'+streak+' 天</div><div class="row"><div>最长单场</div>'+fmt(Math.max(0,...sessions.map(x=>Math.min(b,x.end)-Math.max(a,x.start))))+'</div></div>'+(typeof yearExport==='function'?yearExport(y,r,months):'')+'<h2>年度活动日历</h2><div class="heat year">'+r.days.map(d=>'<button class="level'+(d.seconds?Math.min(4,Math.ceil(d.seconds/3600)):0)+'" aria-label="'+esc(local(d.day/1000).slice(0,10)+' '+fmt(d.seconds))+'" data-annual-day="'+local(d.day/1000).slice(0,10)+'"></button>').join('')+'</div><p>只统计实际记录，时间重叠只计一次。</p><h2>年度游戏排行</h2>'+r.ranking.slice(0,15).map(x=>'<button class="row" data-game="'+esc(x.id)+'"><div>'+esc(x.title)+'</div>'+fmt(x.seconds)+'</button>').join('')
 }
 function milestonePanel(archive, games=[]){
  const labels=new Map(archive.map(x=>[personalKey(personalIdentity(x)),x.title]))
  const timeline=[]
  for(const p of state.personalProfiles||[]){const title=labels.get(personalKey(p.identity));if(!title)continue
-  if(p.completedAt)timeline.push({name:title,detail:'个人通关',time:p.completedAt})
+  for(const t of completionDates(p))timeline.push({name:title,detail:'个人通关',time:t})
   for(const c of p.challenges)if(c.doneAt)timeline.push({name:c.title,detail:title+' · 个人挑战',time:c.doneAt})
  }
  for(const r of archive)if(r.kind!=='library'&&r.achievement)timeline.push({name:r.achievement,detail:r.title+' · 手动记录',time:r.end})
@@ -230,7 +243,10 @@ function checkedBundle(b){
   if(ids.has(key))throw Error('档案存在重复游戏')
   ids.add(key);const challengeIDs=new Set()
   const challenges=p.challenges.map(c=>{if(!c||typeof c.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(c.id)||challengeIDs.has(c.id)||!bounded(c.title,120,true)||!validDate(c.doneAt??null))throw Error('个人挑战格式无效');challengeIDs.add(c.id);return {id:c.id,title:c.title.trim(),doneAt:c.doneAt??null}})
-  return {identity,revision:'',status:p.status,favorite:p.favorite,rating:p.rating,collections:[...new Set(p.collections.map(v=>v.trim()))],note:p.note.trim(),completedAt:p.completedAt,challenges}
+  const history=Object.hasOwn(p,'pastCompletions')?p.pastCompletions:[]
+  if(!Array.isArray(history)||history.length>100||!history.every(t=>t!==null&&validDate(t)))throw Error('通关历史格式无效')
+  const pastCompletions=[...new Set(history)].sort((a,b)=>a-b)
+  return {identity,revision:'',status:p.status,favorite:p.favorite,rating:p.rating,collections:[...new Set(p.collections.map(v=>v.trim()))],note:p.note.trim(),completedAt:p.completedAt,challenges,...(pastCompletions.length?{pastCompletions}:{})}
  })
  const shelves=b.shelves.map(s=>{
   if(!s||typeof s.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(s.id)||sids.has(s.id)||!bounded(s.name,40,true)||names.has(normalizedGameValue(s.name))||!bounded(s.platform,120)||!['','收藏',...personalStatuses].includes(s.progress)||!bounded(s.collection,40)||!bounded(s.search,120))throw Error('收藏夹格式无效')

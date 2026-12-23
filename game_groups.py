@@ -1,4 +1,5 @@
 """Explicit, reversible cross-platform versions. No journal rows are rewritten."""
+from contextlib import closing
 import json, re, sqlite3, unicodedata
 
 def init(db):
@@ -10,7 +11,7 @@ def snapshot(db):
     return dict(revision=rev,groups=json.loads(body))
 
 def get(path):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         return snapshot(db)
 
 def validate(payload):
@@ -38,7 +39,7 @@ def validate(payload):
 
 def replace(path,payload,guard=None):
     groups=validate(payload)
-    with sqlite3.connect(path,timeout=10) as db:
+    with closing(sqlite3.connect(path,timeout=10)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         if guard:guard(db)
         old=snapshot(db)

@@ -3,6 +3,25 @@ import SwiftUI
 @testable import PlayLog
 
 final class ArtworkTests:XCTestCase {
+    func testDLCAndDeckPublicMetadata() throws {
+        let raw:[String:Any]=["steam_appid":123,"name":"Expansion","type":"dlc","fullgame":["appid":"456"]]
+        XCTAssertNil(SteamStore.item(raw))
+        let item=try XCTUnwrap(SteamStore.item(raw,includeDLC:true))
+        XCTAssertEqual(item.productType,"dlc")
+        XCTAssertEqual(item.parentAppID,456)
+        let valid:[String:Any]=["success":1,"results":["appid":123,"resolved_category":3]]
+        XCTAssertEqual(try SteamStore.deckReport(valid,id:123).category,3)
+        XCTAssertThrowsError(try SteamStore.deckReport(valid,id:124))
+        XCTAssertThrowsError(try SteamStore.deckReport(["success":1,"results":["appid":123,"resolved_category":9]],id:123))
+    }
+    func testArtworkResolutionKeepsCacheIdentitiesSeparate() throws {
+        let url=try XCTUnwrap(URL(string:"https://images.gog-statics.com/asset.jpg"))
+        let thumb=ArtworkKey(url:url,resolution:.thumbnail)
+        let hero=ArtworkKey(url:url,resolution:.hero)
+        XCTAssertNotEqual(thumb,hero)
+        XCTAssertNotEqual(thumb.cacheKey,hero.cacheKey)
+        XCTAssertLessThan(ArtworkResolution.thumbnail.rawValue,ArtworkResolution.hero.rawValue)
+    }
     func testOfflineArtworkOnlyReusesPermittedPublicImages() throws {
         let cache=URLCache(memoryCapacity:1024*1024,diskCapacity:0,diskPath:nil)
         let url=try XCTUnwrap(URL(string:"https://images.gog-statics.com/first.jpg"))
@@ -39,6 +58,14 @@ final class ArtworkTests:XCTestCase {
         XCTAssertEqual(GameImages.sources(known,steam:730,shape:.wide).first?.absoluteString,known)
         let posters=GameImages.sources(known,steam:nil,shape:.poster)
         XCTAssertTrue(posters.first?.path.hasSuffix("600x900.jpg")==true)
+        XCTAssertEqual(posters.first?.absoluteString,"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/abc/library_600x900.jpg")
+        let wrong=GameImages.sources(known,steam:620,shape:.wide)
+        XCTAssertFalse(wrong.contains{ $0.absoluteString==known })
+        XCTAssertTrue(wrong.allSatisfy{ !$0.path.contains("/apps/730/") })
+        let gog="https://images.gog-statics.com/asset"
+        XCTAssertEqual(GameImages.sources(gog,steam:nil,shape:.wide).first?.absoluteString,gog)
+        XCTAssertTrue(GameImages.sources(gog,steam:nil,shape:.wide).contains{ $0.absoluteString==gog+".jpg" })
+
         XCTAssertEqual(Set(posters).count,posters.count)
         XCTAssertNil(GameImages.steamID("https://example.net/apps/730/header.jpg"))
         XCTAssertTrue(GameImages.sources("",steam:nil,shape:.hero).isEmpty)

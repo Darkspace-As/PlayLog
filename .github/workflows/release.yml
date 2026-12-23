@@ -3,14 +3,14 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: ['fix/ios-*']
+    branches: ['fix/ios-*', '!fix/ios-unified-experience']
     paths: [.github/workflows/release.yml, "ios/**", "ios-tests/**", "ios-ui-tests/**", "ios-*.swift", "android/transfer.js", "android/transfer.test.js"]
 permissions:
   contents: read
 
 jobs:
   packages:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.4.0-rc.2' || github.event_name == 'workflow_dispatch'
+    if: github.ref != 'refs/heads/fix/ios-unified-experience' && github.ref != 'refs/heads/fix/p0-p1-quality' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.4.0-rc.2' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -37,9 +37,16 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
 
+  ios-unified:
+    # This workflow already exists on main and can dispatch the candidate before
+    # the dedicated iOS workflow is available there.
+    if: github.ref == 'refs/heads/fix/ios-unified-experience' && github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/ios-unified-validation.yml
+
   ios-simulator:
+    if: github.ref != 'refs/heads/fix/ios-unified-experience'
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6
         with:
@@ -58,12 +65,15 @@ jobs:
       - name: Generate Android recording fixture
         run: node android/transfer.test.js "$RUNNER_TEMP/original-android.json" ios-tests/android-recorded-packet.json
       - run: command -v xcodegen || brew install xcodegen
-      - working-directory: ios
+      - name: Compile release simulator for release and earlier review branches
+        if: github.ref != 'refs/heads/fix/p0-p1-quality'
+        working-directory: ios
         run: |
           xcodegen generate
           xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Release \
             -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
       - name: Run iPhone unit and navigation tests
+        if: github.ref != 'refs/heads/fix/p0-p1-quality'
         working-directory: ios
         run: |
           set -eo pipefail
@@ -77,6 +87,7 @@ jobs:
             -path '*/Documents/PlayLogPreview/*.png' -exec cp {} player-previews/ \;
           test -s player-previews/grid.png && test -s player-previews/list.png && test -s player-previews/start.png && test -s player-previews/discover.png
       - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/fix/p0-p1-quality'
         with:
           name: ios-player-previews
           path: ios/player-previews/*.png
@@ -89,6 +100,50 @@ jobs:
         with:
           name: ios-test-result
           path: ${{ runner.temp }}/PlayLogTests.xcresult
+          if-no-files-found: ignore
+
+      # Manual review of the P0/P1/P2 branch: distinct steps and result bundles.
+      # No portable bundle, IPA, signing, store release or branch merge.
+      - name: P2 — select device and compile test targets
+        if: github.ref == 'refs/heads/fix/p0-p1-quality'
+        timeout-minutes: 15
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,items in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in items if d["name"].startswith("iPhone")))')
+          echo "PLAYLOG_SIM_DEVICE=$device" >> "$GITHUB_ENV"
+          xcodegen generate
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/p2" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO build-for-testing
+      - name: P2 — unit tests
+        if: github.ref == 'refs/heads/fix/p0-p1-quality'
+        timeout-minutes: 13
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/p2" \
+            -parallel-testing-enabled NO -only-testing:PlayLogTests \
+            -resultBundlePath "$RUNNER_TEMP/P2Unit.xcresult" test-without-building
+      - name: P2 — navigation tests
+        if: github.ref == 'refs/heads/fix/p0-p1-quality'
+        timeout-minutes: 17
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/p2" \
+            -parallel-testing-enabled NO -only-testing:PlayLogUITests \
+            -resultBundlePath "$RUNNER_TEMP/P2Navigation.xcresult" test-without-building
+      - name: P2 — preserve separate test reports
+        if: always() && github.ref == 'refs/heads/fix/p0-p1-quality'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2-simulator-test-results
+          path: |
+            ${{ runner.temp }}/P2Unit.xcresult
+            ${{ runner.temp }}/P2Navigation.xcresult
           if-no-files-found: ignore
 
       # Review builds verify iphoneos on the same commit, after simulator tests.

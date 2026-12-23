@@ -1,4 +1,5 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
+from contextlib import closing
 import archive_history, presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, player_journal, game_metadata, threading
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +11,7 @@ DB = os.getenv("DB", "playlog.db")
 KEY = os.environ["PLAYLOG_KEY"]
 if len(KEY)<24 or not KEY.isascii():
     raise ValueError("Set a random ASCII PLAYLOG_KEY (24+ characters)")
-with sqlite3.connect(DB) as db:
+with closing(sqlite3.connect(DB)) as db, db:
     db.execute("CREATE TABLE IF NOT EXISTS mobile_snapshots(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,saved INTEGER NOT NULL,body BLOB NOT NULL)")
     game_groups.init(db)
     watchlist.init(db)
@@ -31,6 +32,7 @@ with sqlite3.connect(DB) as db:
     db.execute("""CREATE TABLE IF NOT EXISTS library_sources(
         platform TEXT, account TEXT, source TEXT, synced INTEGER, games INTEGER,
         PRIMARY KEY(platform,account,source))""")
+    db.execute("CREATE TABLE IF NOT EXISTS gog_public_players(account TEXT PRIMARY KEY,username TEXT NOT NULL,player TEXT)")
     db.execute("""CREATE TABLE IF NOT EXISTS steam_activity(
         uid TEXT NOT NULL, appid TEXT NOT NULL, minutes INTEGER,
         recent INTEGER, last_played INTEGER, PRIMARY KEY(uid,appid))""")
@@ -45,7 +47,7 @@ class WriteRejected(Exception):
 def import_library(items,guard=None):
     if not isinstance(items,list) or len(items)>100: raise ValueError()
     changed=0
-    with sqlite3.connect(DB,timeout=10) as c:
+    with closing(sqlite3.connect(DB,timeout=10)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         if guard:guard(c)
         return write_games(c,items)
@@ -105,7 +107,7 @@ def library_snapshot(payload,guard=None):
     for item in batch: counts[item['platform']]=counts.get(item['platform'],0)+1
     if source=='web-login' and len(counts)!=1: raise ValueError()
     stamp=int(time.time())
-    with sqlite3.connect(DB,timeout=15) as c:
+    with closing(sqlite3.connect(DB,timeout=15)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         if guard:guard(c)
         changed=write_games(c,batch)
@@ -116,11 +118,57 @@ def library_snapshot(payload,guard=None):
                       (platform,account,source,stamp,count))
     return dict(changed=changed,games=len(batch),synced=stamp)
 
+_gog_read_lock=threading.Lock()
+def gog_public_import(value,guard=None):
+    """Read provider data on the server, not client-supplied playtime.
+    A single complete response is committed with its source and identity.
+    """
+    from library_sync import gog_username,public_gog_games,records
+    if not isinstance(value,dict) or set(value)!={'profile'}:raise ValueError()
+    owner=gog_username(value['profile'])
+    account='GOG:'+owner.casefold()
+    if len(account)>120:raise ValueError()
+    if not _gog_read_lock.acquire(blocking=False):raise WriteRejected(429,'gog_busy')
+    try:
+        # No network while holding a database write transaction.
+        rows,player=public_gog_games(owner)
+        batch=records(rows,account)
+        stamp=int(time.time())
+        with closing(sqlite3.connect(DB,timeout=15)) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            if guard:guard(c)
+            previous=c.execute('SELECT player FROM gog_public_players WHERE account=?',(account,)).fetchone()
+            if previous and previous[0] and previous[0]!=player:
+                raise WriteRejected(409,'gog_player_changed')
+            if not previous:
+                # Keep legacy/manual account identities separate; do not claim
+                # someone else's existing records under a colliding alias.
+                existing=c.execute("SELECT 1 FROM library_sources WHERE platform='GOG' AND account=? AND source!='gog-public'",(account,)).fetchone()
+                if existing or c.execute("SELECT 1 FROM events WHERE json_extract(body,'$.platform')='GOG' AND json_extract(body,'$.account')=? LIMIT 1",(account,)).fetchone():
+                    raise WriteRejected(409,'gog_account_conflict')
+            c.execute('INSERT INTO gog_public_players VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET username=excluded.username,player=coalesce(excluded.player,gog_public_players.player)',(account,owner,player))
+            for item in batch:
+                prior=c.execute('SELECT body FROM events WHERE id=? ORDER BY seq DESC LIMIT 1',(item['id'],)).fetchone()
+                if prior:
+                    old=json.loads(prior[0])
+                    # Do not undo a corrected display title or chosen cover.
+                    item['title']=old.get('title') or item['title']
+                    if old.get('cover'):item['cover']=old['cover']
+            changed=write_games(c,batch)
+            c.execute("""INSERT INTO library_sources VALUES('GOG',?,'gog-public',?,?)
+                ON CONFLICT(platform,account,source) DO UPDATE SET synced=excluded.synced,games=excluded.games""",(account,stamp,len(batch)))
+        return dict(account=account,games=len(batch),changed=changed,synced=stamp,withMinutes=sum('minutes' in r for r in rows))
+    finally:_gog_read_lock.release()
+
 def library_sources():
-    with sqlite3.connect(DB) as c:
+    with closing(sqlite3.connect(DB)) as c, c:
         c.row_factory=sqlite3.Row
-        return [dict(r) for r in c.execute(
-            'select platform,account,source,synced,games from library_sources order by platform,account,synced desc,source')]
+        rows=[]
+        for r in c.execute("select s.platform,s.account,s.source,s.synced,s.games,p.username as profile from library_sources s left join gog_public_players p on s.platform='GOG' and s.source='gog-public' and s.account=p.account order by s.platform,s.account,s.synced desc,s.source"):
+            values=dict(r)
+            if values['profile'] is None:values.pop('profile')
+            rows.append(values)
+        return rows
 
 def archive_id(c):
     return c.execute("select value from archive_meta where key='id'").fetchone()[0]
@@ -155,7 +203,7 @@ def import_archive(payload,headers=None,guard=None):
         if item['id'] in batch and normalized(batch[item['id']])!=normalized(item):raise ValueError()
         batch[item['id']]=item
     counts=dict(added=0,existing=0,retained=0,total=len(batch))
-    with sqlite3.connect(DB,timeout=15) as c:
+    with closing(sqlite3.connect(DB,timeout=15)) as c, c:
         c.execute('begin immediate')
         if guard:guard(c)
         if archive_id(c)!=target:return 409,{}
@@ -187,7 +235,7 @@ def replace_steam_activity(c,uid,batch):
                   (uid,appid,number('minutes',0,100000000),number('steamRecentMinutes',0,20160),number('steamLastPlayed',1,4102444800)))
 
 def steam_activity(appid=None):
-    with sqlite3.connect(DB) as c:
+    with closing(sqlite3.connect(DB)) as c, c:
         c.row_factory=sqlite3.Row
         c.execute('begin')
         accounts=c.execute('select uid,synced,failed,automatic from linked_steam order by uid').fetchall()
@@ -207,7 +255,7 @@ def link_steam(batch,uid=None,profile=None,check=None,expiry=None):
     uid=uid or (batch[0]['account'] if batch else '')
     if not re.fullmatch('[0-9]{17}',uid) or (batch and any(x['account']!=uid or x['platform']!='Steam' for x in batch)): raise ValueError()
     stamp=int(time.time())
-    with sqlite3.connect(DB,timeout=15) as c:
+    with closing(sqlite3.connect(DB,timeout=15)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         if (expiry is not None and expiry<time.monotonic()) or (check is not None and not check()):
             raise ValueError('login no longer valid')
@@ -231,7 +279,7 @@ def link_steam(batch,uid=None,profile=None,check=None,expiry=None):
         return changed
 
 def accounts():
-    with sqlite3.connect(DB) as c:
+    with closing(sqlite3.connect(DB)) as c, c:
         c.row_factory=sqlite3.Row
         return [dict(row) for row in c.execute(
             """select a.uid,a.synced,a.attempted,a.games,a.failed,a.automatic,
@@ -240,7 +288,7 @@ def accounts():
 
 def refresh_steam(uid,scheduled=False,guard=None):
     with refresh_lock:
-        with sqlite3.connect(DB,timeout=15) as c:
+        with closing(sqlite3.connect(DB,timeout=15)) as c, c:
             old=c.execute('select generation,automatic,attempted from linked_steam where uid=?',(uid,)).fetchone()
             if not old: return 404
             if scheduled and (not old[1] or old[2]+21600>time.time()): return 204
@@ -280,7 +328,7 @@ def achievement_snapshot(uid,appid):
     from library_sync import records
     identity=records([dict(title='Steam',platform='Steam',appId=appid)],uid)[0]['id']
     with achievement_lock:
-        with sqlite3.connect(DB) as c:
+        with closing(sqlite3.connect(DB)) as c, c:
             link=c.execute('select generation from linked_steam where uid=?',(uid,)).fetchone()
             game=c.execute('select body from events where id=? order by seq desc limit 1',(identity,)).fetchone()
             if not link or not game or json.loads(game[0]).get('deleted'):
@@ -294,12 +342,12 @@ def achievement_snapshot(uid,appid):
             result=steam_achievements.fetch(uid,appid,os.environ['STEAM_WEB_KEY'])
         except Exception:
             # Keep a previously confirmed snapshot, explicitly labelled stale.
-            with sqlite3.connect(DB) as c:
+            with closing(sqlite3.connect(DB)) as c, c:
                 current=c.execute('select generation from linked_steam where uid=?',(uid,)).fetchone()
             if current != link: return 409,{}
             return (200,dict(entries=json.loads(cached[1]),updated=cached[0],stale=True)) if cached else (502,{})
         stamp=int(time.time())
-        with sqlite3.connect(DB) as c:
+        with closing(sqlite3.connect(DB)) as c, c:
             c.execute('begin immediate')
             current=c.execute('select generation from linked_steam where uid=?',(uid,)).fetchone()
             if current != link: return 409,{}
@@ -379,7 +427,7 @@ class API(BaseHTTPRequestHandler):
         match=re.fullmatch(r'/mobile/snapshots/([0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})',self.path)
         uid=match[1] if match else None
         if self.command=='GET':
-            with sqlite3.connect(DB,timeout=15) as c:
+            with closing(sqlite3.connect(DB,timeout=15)) as c, c:
                 c.execute('BEGIN')
                 if not self.guard_archive(c):return
                 if self.path=='/mobile/snapshots':
@@ -416,7 +464,7 @@ class API(BaseHTTPRequestHandler):
             if len({r['id'] for r in packet['rows']})!=len(packet['rows']):raise ValueError()
         except (ValueError,TypeError,KeyError,UnicodeError,RecursionError):
             return self.reply(400,dict(error='invalid_snapshot'))
-        with sqlite3.connect(DB,timeout=15) as c:
+        with closing(sqlite3.connect(DB,timeout=15)) as c, c:
             c.execute('BEGIN IMMEDIATE')
             self.write_guard(c)
             previous=c.execute('select revision from mobile_snapshots where id=?',(uid,)).fetchone()
@@ -475,7 +523,7 @@ class API(BaseHTTPRequestHandler):
             data,mime=shell
             return self.reply(200,data,mime)
         if not self.authorized(): return self.reply(401,{})
-        with sqlite3.connect(DB) as c:
+        with closing(sqlite3.connect(DB)) as c, c:
             if not self.guard_archive(c):return
         if self.path=='/mobile/snapshots' or self.path.startswith('/mobile/snapshots/'):return self.mobile_snapshot()
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
@@ -488,6 +536,7 @@ class API(BaseHTTPRequestHandler):
                 route=parsed.path
                 if route=='/store/browse':return self.reply(200,store_catalog.browse(q.get('region','cn'),q.get('q','')))
                 if route=='/store/details':return self.reply(200,store_catalog.details(q['id'],q.get('region','cn')))
+                if route=='/store/deck':return self.reply(200,store_catalog.deck(q['id'],q.get('region','cn')))
                 if route=='/store/activity':return self.reply(200,market_monitor.activity(DB,q['id']))
                 if route=='/store/followed':return self.reply(200,market_monitor.followed(DB))
                 if route=='/store/news':return self.reply(200,store_catalog.news(q['id']))
@@ -505,7 +554,7 @@ class API(BaseHTTPRequestHandler):
             result=steam_login.outcome(status_match[1],self.principal)
             return self.reply(200,result) if result else self.reply(404,{})
         if self.path in ('/personal/profiles','/personal/achievements','/personal/shelves','/personal/bundle'):
-            with sqlite3.connect(DB) as c:
+            with closing(sqlite3.connect(DB)) as c, c:
                 c.execute('BEGIN')
                 if not self.guard_archive(c):return
                 reader={'profiles':player_journal.listing,'achievements':player_journal.achievements,'shelves':player_journal.shelves,'bundle':player_journal.bundle}[self.path.rsplit('/',1)[1]]
@@ -531,7 +580,7 @@ class API(BaseHTTPRequestHandler):
             return self.reply(200,steam_activity(match[1]))
         if self.path=='/library/sources': return self.reply(200,library_sources())
         if self.path=='/archive/info':
-            with sqlite3.connect(DB) as c:
+            with closing(sqlite3.connect(DB)) as c, c:
                 c.execute('BEGIN')
                 if not self.guard_archive(c):return
                 return self.reply(200,dict(id=archive_id(c),**archive_history.get(c)))
@@ -541,7 +590,7 @@ class API(BaseHTTPRequestHandler):
             return self.reply(status,result)
         match=re.fullmatch(r'/events\?after=([0-9]{1,18})',self.path)
         if not match: return self.reply(404,{})
-        with sqlite3.connect(DB) as c:
+        with closing(sqlite3.connect(DB)) as c, c:
             c.execute('BEGIN')
             if not self.guard_archive(c):return
             after=int(match[1])
@@ -557,7 +606,7 @@ class API(BaseHTTPRequestHandler):
 
     def post_routes(self):
         if not self.authorized(): return self.reply(401,{})
-        with sqlite3.connect(DB) as c:
+        with closing(sqlite3.connect(DB)) as c, c:
             if not self.guard_archive(c):return
         if self.path=='/mobile/snapshots' or self.path.startswith('/mobile/snapshots/'):return self.mobile_snapshot()
         if self.path=='/devices' or self.path.startswith('/devices/'):return self.device_routes()
@@ -566,7 +615,7 @@ class API(BaseHTTPRequestHandler):
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=(8000000 if self.path=='/personal/import' else 131072):raise ValueError()
                 value=json.loads(self.rfile.read(n))
-                with sqlite3.connect(DB,timeout=15) as c:
+                with closing(sqlite3.connect(DB,timeout=15)) as c, c:
                     c.execute('BEGIN IMMEDIATE')
                     self.write_guard(c)
                     if self.path.endswith('profiles'):status,result=player_journal.put(c,value)
@@ -607,7 +656,7 @@ class API(BaseHTTPRequestHandler):
         if action:
             uid,verb=action.groups()
             if verb=='refresh': return self.reply(refresh_steam(uid,guard=self.write_guard),{})
-            with sqlite3.connect(DB,timeout=15) as c:
+            with closing(sqlite3.connect(DB,timeout=15)) as c, c:
                 c.execute('BEGIN IMMEDIATE')
                 self.write_guard(c)
                 if verb=='unlink':
@@ -621,14 +670,14 @@ class API(BaseHTTPRequestHandler):
         if self.path=='/steam/start':
             try:
                 principal=self.principal
-                with sqlite3.connect(DB,timeout=15) as c:
+                with closing(sqlite3.connect(DB,timeout=15)) as c, c:
                     c.execute('BEGIN IMMEDIATE')
                     self.write_guard(c)
                     pinned=archive_id(c)
                 # HTTPMessage lookup is case-insensitive; preserve canonical keys.
                 proof={name:self.headers.get(name) for name in (archive_history.CURSOR,archive_history.TOKEN)}
                 def check():
-                    with sqlite3.connect(DB) as c:
+                    with closing(sqlite3.connect(DB)) as c, c:
                         if archive_id(c)!=pinned or not archive_history.matches(c,proof):return False
                     return principal=='owner' or device_access.active(DB,principal)
                 url=steam_login.begin(check,principal)
@@ -642,6 +691,18 @@ class API(BaseHTTPRequestHandler):
                 return self.reply(status,result)
             except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):
                 return self.reply(400,{})
+        if self.path=='/gog/public/import':
+            from library_sync import GOGUnavailable
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=4096:raise ValueError()
+                # Unlike legacy imports, this new endpoint requires a pinned
+                # archive and history proof before starting a provider request.
+                if not all(self.headers.get(k) for k in ('X-PlayLog-Archive','X-PlayLog-Cursor','X-PlayLog-Checkpoint')):
+                    return self.reply(412,dict(error='missing_archive_proof'))
+                return self.reply(200,gog_public_import(json.loads(self.rfile.read(n)),guard=self.write_guard))
+            except GOGUnavailable:return self.reply(502,dict(error='gog_unavailable'))
+            except (ValueError,TypeError,KeyError,UnicodeError,AttributeError):return self.reply(400,{})
         if self.path=='/library/snapshot':
             try:
                 n=int(self.headers['Content-Length'])
@@ -659,7 +720,7 @@ class API(BaseHTTPRequestHandler):
             x=clean_event(x)
         except (ValueError,TypeError,KeyError,AttributeError):
             return self.reply(400,{})
-        with sqlite3.connect(DB,timeout=10) as c:
+        with closing(sqlite3.connect(DB,timeout=10)) as c, c:
             c.execute('BEGIN IMMEDIATE')
             self.write_guard(c)
             old=c.execute('SELECT seq,body FROM events WHERE id=? ORDER BY seq DESC LIMIT 1',(x['id'],)).fetchone()

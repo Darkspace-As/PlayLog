@@ -35,6 +35,10 @@ class ArchiveReadError extends Error{
 }
 const objectMap=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const validCachedRow=(id,row)=>objectMap(row)&&row.id===id&&typeof row.title==='string'&&typeof row.platform==='string'&&Number.isFinite(row.start)&&Math.abs(row.start)<=8640000000000&&Number.isFinite(row.end)&&Math.abs(row.end)<=8640000000000&&Number.isSafeInteger(row.rev)&&row.rev>=0
+function validPastCompletions(p){
+ const h=p.pastCompletions
+ return !Object.hasOwn(p,'pastCompletions')||Array.isArray(h)&&h.length<=100&&h.every(t=>Number.isSafeInteger(t)&&t>0&&t<=Math.floor(Date.now()/1000)+300)
+}
 function parseArchive(raw,key){
  try{
   const value=JSON.parse(raw)
@@ -50,7 +54,7 @@ function parseArchive(raw,key){
   for(const groups of [value.groups,value.localGroups]){
    if(groups!=null&&(!objectMap(groups)||!Array.isArray(groups.groups)||!groups.groups.every(g=>objectMap(g)&&Array.isArray(g.members)&&g.members.every(objectMap))))throw Error()
   }
-  if(value.personalProfiles!=null&&(!Array.isArray(value.personalProfiles)||!value.personalProfiles.every(p=>objectMap(p)&&objectMap(p.identity)&&Array.isArray(p.collections)&&Array.isArray(p.challenges)&&p.challenges.every(objectMap))))throw Error()
+  if(value.personalProfiles!=null&&(!Array.isArray(value.personalProfiles)||!value.personalProfiles.every(p=>objectMap(p)&&objectMap(p.identity)&&Array.isArray(p.collections)&&Array.isArray(p.challenges)&&p.challenges.every(objectMap)&&validPastCompletions(p))))throw Error()
   if(value.personalShelves!=null&&(!objectMap(value.personalShelves)||!Array.isArray(value.personalShelves.items)||!value.personalShelves.items.every(objectMap)))throw Error()
   return value
  }catch{throw new ArchiveReadError(key)}
@@ -74,10 +78,10 @@ async function scopedHistoryGuard(response,scope){
  let data={};try{data=await response.json()}catch{}
  assertConnection(scope);pauseHistory(data.error==='history_changed');return true
 }
-async function scopedJSON(path,{method='GET',body,scope=captureConnection(),errorMessage='操作失败，请稍后重试',errors={}}={}){
+async function scopedJSON(path,{method='GET',body,scope=captureConnection(),errorMessage='操作失败，请稍后重试',errors={},timeoutMS=archiveTimeoutMS}={}){
  assertConnection(scope)
  if(!scope.key)throw Error('请先连接个人服务器')
- const response=await archiveFetch(path,{method,headers:protectedHeaders(scope.key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{body:JSON.stringify(body)})})
+ const response=await archiveFetch(path,{method,headers:protectedHeaders(scope.key,body===undefined?{}:{'Content-Type':'application/json'}),...(body===undefined?{}:{body:JSON.stringify(body)})},deadlineSignal(timeoutMS))
  assertConnection(scope)
  if(await scopedHistoryGuard(response,scope)){
   const error=Error('档案连接已变更，请先确认同步');error.status=412;throw error

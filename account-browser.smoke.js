@@ -51,7 +51,9 @@ async function run() {
     const gog = await parse('GOG','https://www.gog.com/en/account/games',
       '<article class="product-tile" data-product-id="33"><b class="product-tile__title">GOG Title</b>' +
       '<img data-src="//images.gog-statics.com/box"></article>',[{status:503}])
-    assert.deepEqual(gog,[{title:'GOG Title',appId:'33',cover:'https://images.gog-statics.com/box.jpg'}])
+    // Preserve the provider URL first. ArtworkCache separately tries a .jpg
+    // variant if the original fails; do not rewrite every extensionless image.
+    assert.deepEqual(gog,[{title:'GOG Title',appId:'33',cover:'https://images.gog-statics.com/box'}])
     await assert.rejects(parse('GOG','https://www.gog.com/en/account/games',
       '<article class="product-tile" data-product-id="33"><b class="product-tile__title">Old cached game</b></article>',[{status:401}]),/sign-in-required/)
 

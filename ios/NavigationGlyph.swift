@@ -28,7 +28,7 @@ enum NavigationGlyph: String, CaseIterable {
 }
 
 extension NavigationGlyph {
-    static let standard: [Self] = [.today,.discover,.footprint,.library,.profile]
+    static let standard: [Self] = [.today,.discover,.library,.footprint,.profile]
     static func ordered(_ value:String) -> [Self] {
         let tabs = value.split(separator:",").compactMap { Self(rawValue:String($0)) }
         return tabs.count == allCases.count && Set(tabs) == Set(allCases) ? tabs : standard

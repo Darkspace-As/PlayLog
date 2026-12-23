@@ -1,4 +1,5 @@
 """Observed Steam online-player trend, independent of personal playtime."""
+from contextlib import closing
 import sqlite3
 import time
 import store_catalog
@@ -40,7 +41,7 @@ def record(db,ident,result):
     players=result.get('players')
     if type(stamp) is not int or not 0<stamp<=now+30 or stamp<now-RETENTION or type(players) is not int or players<0:
         raise store_catalog.Unavailable()
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('begin immediate')
         c.execute("""insert into market_apps(appid,checked,players,attempted,failed) values(?,?,?,?,0)
             on conflict(appid) do update set checked=excluded.checked,players=excluded.players,
@@ -54,7 +55,7 @@ def record(db,ident,result):
         prune(c,now)
 
 def failed(db,ident):
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('begin immediate')
         stamp=int(time.time())
         c.execute("""insert into market_apps(appid,attempted,failed) values(?,?,1)
@@ -63,7 +64,7 @@ def failed(db,ident):
 
 def read(db,ident):
     now=int(time.time())
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         row=c.execute('select * from market_apps where appid=?',(ident,)).fetchone()
         points=c.execute('select stamp,players from market_samples where appid=? and bucket>=? order by stamp',(ident,now-7*86400)).fetchall()
         daily=c.execute('select max(players) from market_samples where appid=? and stamp>=?',(ident,now-86400)).fetchone()[0]
@@ -86,7 +87,7 @@ def activity(db,ident):
 
 def refresh_one(db):
     now=int(time.time())
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('begin immediate')
         # A single game can be watched in several regions; player counts are global.
         row=c.execute("""select w.appid from (select distinct appid from watches) w
@@ -101,7 +102,7 @@ def refresh_one(db):
     return True
 
 def followed(db):
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         rows=c.execute("""select w.appid,max(w.name) name,max(w.image) image,m.players,m.checked,
             coalesce(m.failed,0) failed from watches w
             left join market_apps m on w.appid=m.appid group by w.appid

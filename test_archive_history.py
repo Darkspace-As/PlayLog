@@ -1,4 +1,5 @@
 """HTTP lineage protection and safe recovery, using isolated SQLite archive copies."""
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -64,7 +65,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotEqual(new['checkpoint'],q['checkpoint'])
         self.reject('/events',self.row('still-blocked'),q)
         self.reject('/archive/info',None,q)
-        with sqlite3.connect(old) as db:
+        with closing(sqlite3.connect(old)) as db, db:
             self.assertIsNone(db.execute("SELECT 1 FROM events WHERE id='recovery-still-blocked'").fetchone())
         server.DB=str(self.live)
         self.call('/events',self.row('recovered'),q)
@@ -85,13 +86,13 @@ class RecoveryTests(unittest.TestCase):
     def test_safe_restore_rekeys_and_revokes_without_mutating_source(self):
         token=device_access.issue(self.live,'old device')['token']
         self.call('/events',self.row('retained'))
-        with sqlite3.connect(self.live) as db:
+        with closing(sqlite3.connect(self.live)) as db, db:
             db.execute("INSERT OR REPLACE INTO linked_steam(uid,generation,synced,attempted,games,failed,automatic) VALUES('11111111111111111','x',0,0,1,0,1)")
             db.execute("INSERT OR REPLACE INTO recorder_presence VALUES('owner','demo','PC',1,1,0,'[]')")
         target=self.path/'recovered.db';copy_archive(self.live,target,restore=True)
         self.assertIsNotNone(device_access.authenticate(self.live,token))
         self.assertIsNone(device_access.authenticate(target,token))
-        with sqlite3.connect(self.live) as old,sqlite3.connect(target) as new:
+        with closing(sqlite3.connect(self.live)) as old, old, closing(sqlite3.connect(target)) as new, new:
             self.assertNotEqual(server.archive_id(old),server.archive_id(new))
             self.assertEqual(old.execute('SELECT * FROM events').fetchall(),new.execute('SELECT * FROM events').fetchall())
             self.assertEqual(history.get(old),history.get(new))
@@ -104,11 +105,11 @@ class RecoveryTests(unittest.TestCase):
         try:
             os.chdir(self.path)
             file=recorder.database(url,self.id)
-            with recorder.open_db(file) as db:
+            with closing(recorder.open_db(file)) as db, db:
                 recorder.verify_history(db,url,server.KEY,self.id)
                 row=self.row('pc-ack')
                 db.execute('INSERT INTO queue VALUES(?,?)',(row['id'],json.dumps(row)))
-            with recorder.open_db(file) as db:
+            with closing(recorder.open_db(file)) as db, db:
                 self.assertEqual(recorder.flush_one(db,url,server.KEY,archive=self.id,require_history=True),'sent')
                 guard=recorder.history_guard(db)
                 self.assertGreater(guard['cursor'],0)
@@ -116,13 +117,13 @@ class RecoveryTests(unittest.TestCase):
                 db.execute('INSERT INTO queue VALUES(?,?)',(pending['id'],json.dumps(pending)))
             server.DB=str(old)
             recorder.worker(file,url,server.KEY,'PC',threading.Event(),archive=self.id)
-            with recorder.open_db(file) as db:
+            with closing(recorder.open_db(file)) as db, db:
                 self.assertEqual(recorder.history_guard(db),guard)
                 self.assertEqual(db.execute("SELECT value FROM tracker_meta WHERE key='sync_status'").fetchone()[0],'history_changed')
                 self.assertEqual(db.execute('SELECT id FROM queue').fetchone()[0],pending['id'])
         finally:os.chdir(before)
     def test_legacy_checkpoint_backfill_and_manual_mutation(self):
-        with sqlite3.connect(':memory:') as db:
+        with closing(sqlite3.connect(':memory:')) as db, db:
             db.execute('CREATE TABLE events(seq INTEGER PRIMARY KEY,id TEXT,body TEXT)')
             db.execute("INSERT INTO events VALUES(1,'a','{}')")
             history.init(db);p=history.get(db)

@@ -9,11 +9,16 @@ struct StoreItem: Identifiable {
     var currency: String? = nil
     var original: String? = nil
     var discount = 0
+    // Present only on a public search result that actually supplies a review summary.
+    var searchPositivePercent:Int? = nil
+    var searchYear:Int? = nil
     var description = ""
     var fullDescription = ""
     var genres = [String]()
     var capabilities = [String]()
     var comingSoon: Bool?
+    var productType: String?
+    var parentAppID: Int?
     var checked: Date?
     var metadata: [(String,String)] = []
     var shots: [String] = []
@@ -88,6 +93,9 @@ enum SteamStore {
         game.genres=obj["genres"] as? [String] ?? []
         game.capabilities=obj["capabilities"] as? [String] ?? []
         game.comingSoon=obj["coming_soon"] as? Bool
+        game.productType=obj["product_type"] as? String
+        if game.productType=="dlc",let parent=obj["parent_app_id"] as? Int,
+           parent>0,parent<=Int(UInt32.max),parent != id {game.parentAppID=parent}
         game.shots=obj["shots"] as? [String] ?? []
         game.requirements=(obj["requirements"] as? [[String]] ?? []).compactMap { $0.count == 2 ? ($0[0],$0[1]) : nil }
         game.languages=obj["languages"] as? String ?? ""
@@ -114,6 +122,14 @@ enum SteamStore {
                            positive:obj["positive"] as? Int,label:obj["label"] as? String,checked:stamp)
     }
 
+    private static let publicSession:URLSession = {
+        let config=URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies=false;config.httpCookieStorage=nil;config.urlCredentialStorage=nil
+        config.httpMaximumConnectionsPerHost=4
+        config.timeoutIntervalForResource=25
+        return URLSession(configuration:config)
+    }()
+
     static func fetch(_ path: String,_ query: [String:String]) async throws -> Object {
         guard var parts = URLComponents(string:path) else { throw Failure.invalid }
         let safe = CharacterSet(charactersIn:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
@@ -121,10 +137,13 @@ enum SteamStore {
             $0.key+"="+($0.value.addingPercentEncoding(withAllowedCharacters:safe) ?? "")
         }.joined(separator:"&")
         guard let url = parts.url else { throw Failure.invalid }
-        let (body,response) = try await URLSession.shared.data(for:URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:16))
+        var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:16)
+        request.httpShouldHandleCookies=false
+        let (body,response) = try await publicSession.data(for:request)
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 429 { throw Failure.throttled }
-        guard status == 200, let object = try JSONSerialization.jsonObject(with:body) as? Object else { throw Failure.invalid }
+        guard status == 200,body.count<=8*1024*1024,
+              response.url?.host==url.host,let object = try JSONSerialization.jsonObject(with:body) as? Object else { throw Failure.invalid }
         return object
     }
 
@@ -145,12 +164,23 @@ enum SteamStore {
             .trimmingCharacters(in:.whitespacesAndNewlines)
     }
 
-    static func item(_ obj:Object) -> StoreItem? {
-        guard let id = (obj["steam_appid"] ?? obj["id"]) as? Int,id > 0,
-              let title = obj["name"] as? String else { return nil }
-        if let type = obj["type"] as? String,!["game","app"].contains(type) { return nil }
-        if let type = obj["type"] as? Int,type != 0 { return nil }
+    static func item(_ obj:Object) -> StoreItem? {item(obj,includeDLC:false)}
+
+    static func item(_ obj:Object,includeDLC:Bool) -> StoreItem? {
+        guard let id = (obj["steam_appid"] ?? obj["id"]) as? Int,id > 0,id<=Int(UInt32.max),
+              let title = obj["name"] as? String,!title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return nil }
+        if let raw=obj["type"] {
+            if let type=raw as? String {
+                guard (includeDLC ? ["game","app","dlc"] : ["game","app"]).contains(type) else {return nil}
+            }else if let type=raw as? Int { guard type==0 else {return nil} }
+            else {return nil}
+        }
         var game = StoreItem(id:id,name:title)
+        game.productType=obj["type"] as? String
+        if game.productType=="dlc",let full=obj["fullgame"] as? Object {
+            let parent=(full["appid"] as? Int) ?? (full["appid"] as? String).flatMap(Int.init)
+            if let parent,parent>0,parent<=Int(UInt32.max),parent != id {game.parentAppID=parent}
+        }
         game.image = (obj["header_image"] ?? obj["large_capsule_image"]) as? String
         let cost = (obj["price_overview"] ?? obj["price"]) as? Object ?? obj
         let code = cost["currency"] as? String ?? "CNY"
@@ -170,7 +200,7 @@ enum SteamStore {
         let categories = obj["categories"] as? [Object] ?? []
         game.features = categories.compactMap { $0["description"] as? String }
         let ids = Set(categories.compactMap { $0["id"] as? Int })
-        let groups: [([Int],String)] = [([2],"单人"),([1,9,20,36,37,38,39,47,48,49],"多人"),([20,36,38],"在线多人"),([9,38,39,48],"合作"),([24,37,39],"本地分屏"),([44],"远程同乐"),([23],"Steam 云存档"),([28],"完整控制器支持"),([18],"部分控制器支持"),([30],"创意工坊")]
+        let groups: [([Int],String)] = [([2],"单人"),([1,9,20,36,37,38,39,47,48,49],"多人"),([20,36,38],"在线多人"),([9,38,39,48],"合作"),([24,37,39],"本地分屏"),([44],"远程同乐"),([23],"Steam 云存档"),([27],"跨平台多人"),([28],"完整控制器支持"),([18],"部分控制器支持"),([30],"创意工坊")]
         game.capabilities = groups.compactMap { ids.isDisjoint(with:$0.0) ? nil : $0.1 }
         game.dlc = (obj["dlc"] as? [Int] ?? []).filter { $0 > 0 }
         game.achievementTotal = (obj["achievements"] as? Object)?["total"] as? Int
@@ -230,6 +260,24 @@ enum SteamStore {
         return groups
     }
 
+    // The featured-categories endpoint can be unavailable for some regions.
+    // Independent bounded requests retain partial same-region sections.
+    static func recommendationPages(region:String) async throws -> [String:[StoreItem]] {
+        func section(_ name:String) async -> [StoreItem] {
+            guard let page=try? await StoreSearch.page(board:name,query:"",region:region,start:0) else {return []}
+            return page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
+        }
+        async let hot=section("热销")
+        async let deals=section("特惠")
+        async let recent=section("新品")
+        async let coming=section("即将推出")
+        let (hotItems,dealItems,newItems,comingItems)=await (hot,deals,recent,coming)
+        let groups=["热销":hotItems,"特惠":dealItems,"新品":newItems,"即将推出":comingItems]
+        try Task.checkCancellation()
+        guard groups.values.contains(where:{!$0.isEmpty}) else {throw Failure.invalid}
+        return groups
+    }
+
     static func details(_ id:Int,region:String = "cn",gateway:Gateway? = nil) async throws -> StoreItem {
         if let gateway {
             let result=try await gateway.read("store/details",["id":String(id),"region":region])
@@ -239,9 +287,45 @@ enum SteamStore {
         var params = parameters(region)
         params["appids"] = String(id)
         let result = try await fetch("https://store.steampowered.com/api/appdetails",params)
-        guard let raw = result[String(id)] as? Object,raw["success"] as? Bool == true,let data = raw["data"] as? Object,var game = item(data),game.id == id else { throw Failure.invalid }
+        guard let raw = result[String(id)] as? Object,raw["success"] as? Bool == true,let data = raw["data"] as? Object,var game = item(data,includeDLC:true),game.id == id else { throw Failure.invalid }
         game.checked = .now
         return game
+    }
+
+    struct DeckReport {
+        let category:Int
+        let checked:Date?
+        var label:String {
+            switch category {
+            case 1:return "不支持"
+            case 2:return "可玩"
+            case 3:return "已验证"
+            default:return "尚未评估"
+            }
+        }
+    }
+    static func deckReport(_ raw:Object,id:Int,gateway:Bool=false) throws -> DeckReport {
+        let payload:Object
+        if gateway {payload=raw}
+        else {
+            guard raw["success"] as? Int == 1,let result=raw["results"] as? Object else {throw Failure.invalid}
+            payload=result
+        }
+        let field=payload[gateway ? "id":"appid"]
+        let actual=(field as? Int) ?? (field as? String).flatMap(Int.init)
+        guard actual==id,let category=payload[gateway ? "category":"resolved_category"] as? Int,
+              (0...3).contains(category) else {throw Failure.invalid}
+        let checked:Date?=gateway ? (raw["checked"] as? Int).flatMap{$0>0 ? Date(timeIntervalSince1970:Double($0)):nil} : Date.now
+        return DeckReport(category:category,checked:checked)
+    }
+    static func deck(_ id:Int,region:String,gateway:Gateway?) async throws -> DeckReport {
+        if let gateway {
+            let raw=try await gateway.read("store/deck",["id":String(id),"region":region])
+            return try deckReport(raw,id:id,gateway:true)
+        }
+        var params=parameters(region);params["nAppID"]=String(id)
+        let raw=try await fetch("https://store.steampowered.com/saleaction/ajaxgetdeckappcompatibilityreport",params)
+        return try deckReport(raw,id:id)
     }
 
     static func players(_ id:Int) async throws -> Int {

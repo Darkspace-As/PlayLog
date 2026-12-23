@@ -155,10 +155,11 @@ function comparePending(id,code){
  const row=state.queue[id],other=conflictViews.get(id)
  if(!row)return ''
  if(code===400)return row.deleted?'':'<button data-id="'+esc(id)+'">修正输入</button>'
- if(!other||other.scope!==activeArchive||other.row!==row)return '<small>暂无服务器快照，另存或放弃前请先核对。</small>'
- const fields={title:'游戏',platform:'平台',appId:'商品',device:'设备',account:'账号',start:'开始',end:'结束',note:'笔记',achievement:'成就',status:'进度',deleted:'删除'}
+ if(!other||!other.remote||other.scope!==activeArchive||other.row!==row)return '<small>暂无经验证的服务器快照，请先同步再比较。</small>'
+ const fields={title:'游戏',platform:'平台',appId:'商品',device:'设备',account:'账号',start:'开始',end:'结束',note:'笔记',achievement:'成就',status:'进度',cover:'封面地址',deleted:'删除'}
  const value=(x,k)=>k==='deleted'?(x.deleted?'是':'否'):['start','end'].includes(k)?local(x[k]).replace('T',' '):String(x[k]??'')
- return '<details><summary>比较本机与服务器</summary>'+Object.entries(fields).filter(([k])=>value(row,k)!==value(other.remote,k)).map(([k,label])=>'<p>'+label+'<br>本机 '+esc(value(row,k))+'<br>服务器 '+esc(value(other.remote,k))+'</p>').join('')+'</details>'
+ const diff=Object.entries(fields).filter(([k])=>value(row,k)!==value(other.remote,k))
+ return '<details><summary>比较本机与服务器 · '+diff.length+' 项差异</summary><small>服务器版本 '+esc(other.remote.rev)+' · 最近一次已验证读取</small>'+(diff.length?diff.map(([k,label])=>'<p>'+label+'<br>本机 '+esc(value(row,k))+'<br>服务器 '+esc(value(other.remote,k))+'</p>').join(''):'<p>字段内容相同，记录版本不同。</p>')+'</details>'
 }
 
 function yearImage(year,r,months,includeTitle=false){

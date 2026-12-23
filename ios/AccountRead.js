@@ -22,18 +22,20 @@ const add = (title,id,image) => {
      Switch:['nintendo.com','nintendo.net','nintendo.co.jp']}[platform]
    if(url.protocol==='https:' && !url.port && !url.username && !url.password && trusted.some(domain=>host.endsWith('.'+domain))){
     url.search='';url.hash=''
-    if(platform==='GOG'&&!/\.(?:png|jpe?g|webp|avif)$/i.test(url.pathname))url.pathname+='.jpg'
     if(url.href.length<=2000){cover=url.href;break}
    }
   }catch{}
  }
  const old=games.get(appId)
  if(old&&old.title!==title.trim())throw Error('conflicting identity')
- games.set(appId,{title:title.trim(),appId,cover:cover||old?.cover||''})
+ // Epic history is newest first. Repeated purchases/claims must not erase
+ // already observed product classification/link or replace a newer good image.
+ if(old)games.set(appId,{...old,cover:old.cover||cover})
+ else games.set(appId,{title:title.trim(),appId,cover})
  progress.count=games.size
  if(games.size>10000)throw Error('limit')
 }
-async function read(path){
+async function read(path,html=false){
  const remaining=deadline-Date.now()
  if(remaining<=0)throw Error('timeout')
  const controller=new AbortController()
@@ -48,8 +50,9 @@ async function read(path){
   if(typeof response.text==='function'){
    const body=await response.text()
    if(body.length>MAX_BYTES||new TextEncoder().encode(body).length>MAX_BYTES)throw Error('limit')
-   return JSON.parse(body)
+   return html?body:JSON.parse(body)
   }
+  if(html)throw Error('format')
   return await response.json()
  }finally{clearTimeout(timer)}
 }
@@ -73,7 +76,8 @@ if(consolePage){
  const selector=platform==='PSN' ? '#gamesTable tr, .game-row' : platform==='Xbox' ?
     '[data-testid="game-achievements"], a[href*="/achievements/"], [data-title-id]' :
     '[data-nsa-id], [data-software-id], .purchase-history-item, .transaction-item'
- for(const card of document.querySelectorAll(selector)){
+ function collectConsole(doc){
+ for(const card of doc.querySelectorAll(selector)){
   if(card.hidden||card.getAttribute('aria-hidden')==='true')continue
   const anchor=card.querySelector('a[href*="/trophies/"], a[href*="/products/"], a[href*="/store/"]')
   const title=(card.querySelector('.title, .game-title, .product-name, [data-testid="game-title"], h3')?.textContent||anchor?.textContent||card.querySelector('img')?.alt||'').trim()
@@ -85,7 +89,33 @@ if(consolePage){
   const text=card.innerText||card.textContent||''
   const count=text.match(/(\d{1,5})\s*(?:\/|of)\s*(\d{1,5})\s*(?:trophies|achievements|奖杯|成就)/i)
   if(platform!=='Switch' && count && +count[1]<=+count[2])Object.assign(games.get(id),{earned:+count[1],total:+count[2]})
-  if(platform==='Switch')games.get(id).minutes=minutes(text)
+  const timeText=card.querySelector?.('.playtime, .play-time, [data-testid="playtime"]')?.textContent
+  const reported=minutes(timeText)??(platform==='Switch'?minutes(text):undefined)
+  if(reported!=null)games.get(id).minutes=reported
+ }
+ }
+ collectConsole(document)
+ // Public PSNProfiles can expose explicit next links. Follow only sequential
+ // pages of this exact player, never a new origin or a different account.
+ if(platform==='PSN'&&typeof DOMParser==='function'&&typeof document.querySelector==='function'){
+  let doc=document,previous=Number(new URL(location.href).searchParams.get('page')||'1')
+  const origin='https://psnprofiles.com',owner=location.pathname.replace(/\/$/,'')
+  for(let step=1;step<100;step++){
+   const link=doc.querySelector('a[rel="next"], a.next, .pagination a[aria-label="Next"]')
+   if(!link)break
+   const raw=link.getAttribute('href')
+   if(!raw)throw Error('pagination')
+   const next=new URL(raw,origin+owner+'?page='+previous)
+   const page=Number(next.searchParams.get('page'))
+   if(next.origin!==origin||next.username||next.password||next.pathname.replace(/\/$/,'')!==owner||
+     !Number.isInteger(page)||page!==previous+1||page>100||[...next.searchParams.keys()].some(x=>x!=='page'))throw Error('pagination')
+   const count=games.size
+   doc=new DOMParser().parseFromString(await read(next.pathname+next.search,true),'text/html')
+   collectConsole(doc)
+   if(games.size===count)throw Error('incomplete page')
+   progress.page=page;previous=page
+   if(step===99&&doc.querySelector('a[rel="next"], a.next, .pagination a[aria-label="Next"]'))throw Error('limit')
+  }
  }
 }else if(steamPage){
  // Read only game cards rendered on the library page. No cookies or login fields.
@@ -165,11 +195,11 @@ if(consolePage){
    }
   }
  }
- if(scroll&&progress.expected>cards.size){
+ if(scroll&&(progress.expected>cards.size || (progress.expected==null&&scroll.scrollHeight>scroll.clientHeight+8))){
   const original=scroll.scrollTop
   let stalled=0
   try{
-   for(let page=2;page<=150&&Date.now()+600<deadline&&cards.size<progress.expected;page++){
+   for(let page=2;page<=150&&Date.now()+600<deadline&&(progress.expected==null||cards.size<progress.expected);page++){
     const before=cards.size,position=scroll.scrollTop
     scroll.scrollTop=Math.min(scroll.scrollHeight,position+Math.max(250,Math.floor(scroll.clientHeight*0.85)))
     await new Promise(resolve=>setTimeout(resolve,350))
@@ -234,14 +264,14 @@ if(consolePage){
     const images=Array.isArray(item.keyImages)?item.keyImages:[]
     const preferred=['DieselGameBoxTall','OfferImageTall','DieselGameBox','OfferImageWide','Thumbnail']
     const art=preferred.map(type=>images.find(i=>i?.type===type)?.url)
-    add(item.description||item.title,item.catalogItemId||item.offerId,[...art,item.imageUrl,item.image])
+    add(item.description||item.title,item.catalogItemId||item.offerId,[...art,item.imageUrl,item.image,...images.map(i=>i?.url)])
     // Only classify explicit product-type fields. A title is not evidence that
     // an order was for a base game, extension or consumable.
     const rawKind=String(item.productType||item.offerType||'').toLowerCase().replace(/[^a-z]/g,'')
     const kind=['game','basegame'].includes(rawKind)?'game':
       ['dlc','addon','expansion'].includes(rawKind)?'dlc':
       ['currency','consumable','subscription','inapp'].includes(rawKind)?'other':undefined
-    if(kind)games.get(String(item.catalogItemId||item.offerId)).productKind=kind
+    if(kind){const entry=games.get(String(item.catalogItemId||item.offerId));if(!entry.productKind)entry.productKind=kind}
     // Only provider-returned product URL/slug, never infer an Epic store page
     // from a Steam title or an opaque order id.
     const entry=games.get(String(item.catalogItemId||item.offerId))
@@ -253,7 +283,7 @@ if(consolePage){
       const url=new URL(raw)
       if(url.origin==='https://store.epicgames.com'&&!url.username&&!url.password&&
         /^\/(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?p\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)){
-       entry.epicStoreURL=url.origin+url.pathname
+       if(!entry.epicStoreURL)entry.epicStoreURL=url.origin+url.pathname
       }
      }catch{}
     }

@@ -14,39 +14,47 @@ private struct StoreArt: View {
 
 private struct PriceLine: View {
     let game:StoreItem
-    var body: some View {
-        HStack(spacing:5) {
-            if let price = game.price {
-                Text(price).bold()
-                if let original = game.original { Text(original).strikethrough().foregroundStyle(.secondary) }
-                if game.discount > 0 {
-                    Text("−\(game.discount)%").bold().foregroundStyle(.white).padding(.horizontal,5).padding(.vertical,2)
-                        .background(Color(red:0.02,green:0.44,blue:0.32),in:.rect(cornerRadius:4))
-                }
-            } else { Text("查看商店").foregroundStyle(.secondary) }
-        }.font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+    @ViewBuilder private var prices:some View {
+        if let price=game.price {
+            Text(price).fontWeight(.semibold)
+            if let original=game.original,original != price {
+                Text(original).strikethrough().foregroundStyle(.secondary)
+            }
+            if game.discount>0 {
+                Text("−\(game.discount)%").fontWeight(.semibold).foregroundStyle(.white)
+                    .padding(.horizontal,5).padding(.vertical,2)
+                    .background(Color(red:0.02,green:0.44,blue:0.32),in:.rect(cornerRadius:4))
+            }
+        }else{Text("查看商店").foregroundStyle(.secondary)}
+    }
+    var body:some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:5){prices}.fixedSize(horizontal:true,vertical:false)
+            VStack(alignment:.leading,spacing:4){prices}
+        }.font(.caption)
     }
 }
 
 struct DiscoverTile:View {
     @Environment(\.playlogAccent) private var accent
+    @Environment(\.dynamicTypeSize) private var type
     let item:StoreItem
     let row:Bool
     let isOwned:Bool
     var body:some View {
-        let layout=row ? AnyLayout(HStackLayout(spacing:12)):AnyLayout(VStackLayout(alignment:.leading,spacing:8))
+        let compact=row && !type.isAccessibilitySize
+        let layout=compact ? AnyLayout(HStackLayout(alignment:.top,spacing:12)):AnyLayout(VStackLayout(alignment:.leading,spacing:8))
         layout {
-            GameCover(title:item.name,source:item.header,steam:item.id)
-                .aspectRatio(2.0,contentMode:.fit).frame(width:row ? 112:nil)
-                .overlay(alignment:.topLeading) {
-                    if item.discount>0 {
-                        Text("−\(item.discount)%").font(.caption2.bold()).foregroundStyle(.white)
-                            .padding(.horizontal,6).padding(.vertical,4).background(Color(red:0,green:0.46,blue:0.29),in:.rect(bottomTrailingRadius:7))
-                    }
-                }.clipShape(.rect(cornerRadius:9))
+            GameCover(title:item.name,source:item.header,steam:item.id,resolution:compact ? .thumbnail:.display)
+                .aspectRatio(2.14,contentMode:.fit).frame(width:compact ? 112:nil)
+                .clipShape(.rect(cornerRadius:9))
             VStack(alignment:.leading,spacing:5) {
-                Text(item.name).font(.subheadline.bold()).lineLimit(row ? 2:1)
+                Text(item.name).font(.subheadline.bold()).lineLimit(type.isAccessibilitySize ? nil:2)
                 PriceLine(game:item)
+                if item.searchPositivePercent != nil || item.searchYear != nil {
+                    Text([item.searchPositivePercent.map{"Steam 好评 \($0)%"},item.searchYear.map{"\($0) 年"}].compactMap{$0}.joined(separator:" · "))
+                        .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                }
                 if isOwned {
                     Label("已入库",systemImage:"checkmark.circle.fill").font(.caption2.bold()).foregroundStyle(accent)
                 } else if !item.genres.isEmpty {
@@ -111,13 +119,27 @@ struct Discover: View {
     @State private var pages = PageWindow<Int>()
     @State private var fallback=false
     @State private var lastUpdate:Date?
-    @State private var direct=false
     @State private var retryMore=false
+    private struct CachedResults {
+        let groups:[String:[StoreItem]]
+        let updated:Date
+    }
+    @State private var resultsCache = [[String]:CachedResults]()
+    private func remember(_ scope:[String]) {
+        guard let lastUpdate else {return}
+        resultsCache[scope]=CachedResults(groups:groups,updated:lastUpdate)
+        if resultsCache.count>8,let oldest=resultsCache.min(by:{$0.value.updated<$1.value.updated})?.key {
+            resultsCache.removeValue(forKey:oldest)
+        }
+    }
+    private func stopLoading(_ message:String) {
+        ticket=UUID();loading=false;error=message
+    }
     private var paged:Bool { !query.isEmpty || category=="榜单" }
     private var following:Bool { query.isEmpty && category=="榜单" && board=="关注在线" }
     private var section:String { query.isEmpty ? board : "搜索" }
     private var serverScope:[String] { [base?.absoluteString ?? "local",archive ?? "local"] }
-    private var requestKey:[String] { [region,query,category,board,direct ? "direct":"default"]+serverScope }
+    private var requestKey:[String] { [region,query,category,board]+serverScope }
     private var visibleFollowed:[MarketFollowed] {followedScope==serverScope ? followed:[]}
 
     private func ranked(_ input:[StoreItem],term:String) -> [StoreItem] {
@@ -141,15 +163,23 @@ struct Discover: View {
         ticket=request; loading=true;error="";retryMore=more
         defer { if ticket==request {loading=false} }
         if following {await loadFollowed();return}
+        // The view may be left while a provider is slow. Invalidate the
+        // request at the deadline, so stale responses cannot replace results.
+        let deadline=Task { @MainActor in
+            do {try await Task.sleep(for:.seconds(35))} catch {return}
+            guard ticket==request,scope==requestKey else {return}
+            stopLoading("商店请求超时")
+        }
+        defer {deadline.cancel()}
         do {
             if delay && !term.isEmpty { try await Task.sleep(for:.milliseconds(350)) }
             try Task.checkCancellation()
             guard ticket==request,scope==requestKey else {return}
-            if paged && (base==nil || direct) {
+            if paged {
                 do {
                     let page=try await StoreSearch.page(board:board,query:term,region:shop,start:start)
                     guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
-                    let incoming=page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
+                    let incoming=page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount,searchPositivePercent:$0.positivePercent,searchYear:$0.year)}
                     let previous=more ? (groups[key] ?? []) : []
                     let combined=ranked(previous+incoming,term:term)
                     let oldIDs = Set(previous.map(\.id))
@@ -161,23 +191,36 @@ struct Discover: View {
                     pages.receive(start,next:page.next.flatMap { $0 > start ? $0 : nil },
                                   added:combined.count-previous.count,visibleGrowth:growth)
                     groups[key]=combined
-                    fallback=false;lastUpdate=Date()
+                    fallback=false;lastUpdate=Date();remember(scope)
                     return
                 } catch {
                     if more || Task.isCancelled || ticket != request || scope != requestKey {throw error}
                 }
             }
-            var fetched=try await SteamStore.browse(StoreSearch.term(term),region:shop,gateway:gateway)
+            var fetched:[String:[StoreItem]]
+            do {
+                fetched=try await SteamStore.browse(StoreSearch.term(term),region:shop,gateway:gateway)
+            } catch {
+                guard !paged,!Task.isCancelled,ticket==request,scope==requestKey else {throw error}
+                // Fallback uses the exact same region, never another region’s prices.
+                fetched=try await SteamStore.recommendationPages(region:shop)
+            }
             guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
             if !term.isEmpty {fetched[key]=ranked(fetched[key] ?? [],term:term)}
-            if paged && !((groups[key] ?? []).isEmpty) && (base==nil || direct) {
+            if paged && !((groups[key] ?? []).isEmpty) {
                 self.error="分页暂不可用，已保留原结果";return
             }
-            groups=fetched;pages=PageWindow();fallback=paged;lastUpdate=Date()
+            groups=fetched;pages=PageWindow();fallback=paged;lastUpdate=Date();remember(scope)
         } catch {
             guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
             if !term.isEmpty && groups[key]==nil { groups[key]=ranked([],term:term) }
-            self.error=more ? "下一页暂不可用" : "商店暂不可用，已有结果保留"
+            switch error {
+            case StoreSearch.Issue.httpStatus(429),SteamStore.Failure.throttled:self.error="商店请求过于频繁"
+            case StoreSearch.Issue.httpStatus(403):self.error="商店拒绝本次请求"
+            case let network as URLError where network.code == .timedOut:self.error="商店请求超时"
+            default:self.error=more ? "下一页暂不可用" : "商店暂不可用"
+            }
+            if !groups.isEmpty {self.error+="，已有结果保留"}
         }
     }
     @MainActor private func loadFollowed() async {
@@ -280,9 +323,7 @@ struct Discover: View {
             if let lastUpdate { Text(lastUpdate,style:.time).font(.caption).foregroundStyle(.secondary) }
         }
         if fallback {
-            if base != nil && !direct {
-                Button("当前为服务器精选，直接从 Steam 读取更多") {direct=true}.font(.footnote)
-            } else { Text("分页暂不可用，显示商店精选或搜索建议。").font(.caption).foregroundStyle(.secondary) }
+            Text("Steam 分页暂不可用，显示商店精选或搜索建议。").font(.caption).foregroundStyle(.secondary)
         }
         if results.isEmpty && !loading && error.isEmpty && pages.next == nil {
             Text(games.isEmpty ? "没有找到游戏":"没有符合筛选条件的游戏").foregroundStyle(.secondary)
@@ -299,7 +340,7 @@ struct Discover: View {
             Button(error+" · 重试") { Task { await load(delay:false,more:true) } }
                 .frame(maxWidth:.infinity)
         } else if loading && retryMore {
-            ProgressView("正在读取下一页").frame(maxWidth:.infinity)
+            EmptyView()
         } else if pages.paused {
             Button("连续两页没有匹配项，重置筛选") { hideOwned=false; deals=false }
         } else if pages.next != nil {
@@ -387,7 +428,13 @@ struct Discover: View {
                             Text("榜单").tag("榜单")
                         }.pickerStyle(.segmented)
                     }
-                    if loading && !retryMore { ProgressView().frame(maxWidth:.infinity) }
+                    if loading && !following {
+                        HStack {
+                            ProgressView(retryMore ? "正在读取下一页":"正在读取商店")
+                            Spacer()
+                            Button("停止") {stopLoading("已停止读取")}
+                        }
+                    }
                     if !error.isEmpty && !retryMore {
                         Button(error+" · 重试") { Task { await load(delay:false) } }
                     }
@@ -416,7 +463,7 @@ struct Discover: View {
                         recommendations
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
-            }.onChange(of:category) { _,_ in featureIndex=0;hideOwned=false;deals=false }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).navigationTitle("发现").navigationBarTitleDisplayMode(.inline)
+            }.onChange(of:category) { _,_ in featureIndex=0;hideOwned=false;deals=false }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).modifier(PlayLogPageChrome(title:"发现",root:true))
              .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
                     NavigationLink {
@@ -441,7 +488,9 @@ struct Discover: View {
                 }
              }
              .task(id:requestKey) {
-                groups=[:];pages=PageWindow();lastUpdate=nil;fallback=false;featureIndex=0
+                ticket=UUID();loading=false;error="";retryMore=false
+                let cached=resultsCache[requestKey]
+                groups=cached?.groups ?? [:];pages=PageWindow();lastUpdate=cached?.updated;fallback=cached != nil;featureIndex=0
                 followRequest=nil;followLoading=false
                 if followedScope != serverScope {followed=[];followIssue=false;followedScope=nil}
                 await load(delay:true)
@@ -481,6 +530,12 @@ struct SteamDetail: View {
     @State private var personalTicket = UUID()
     @State private var readingPlayers = false
     @State private var detail: StoreItem?
+    @State private var deckReport:SteamStore.DeckReport?
+    @State private var deckFailed=false
+    @State private var deckLoading=false
+    @State private var deckRequest:ScopedRequest?
+    private var deckScope:[String] {[String(seed.id),region,base?.absoluteString ?? "local",archive ?? "local"]}
+
     @State private var failed = false
     @State private var language = "all"
     @State private var order = 0
@@ -559,6 +614,40 @@ struct SteamDetail: View {
             detail = result
             failed = false
         } catch { if !Task.isCancelled { failed = true } }
+    }
+
+    @MainActor private func loadDeck() async {
+        let scope=deckScope
+        let request=ScopedRequest(scope:scope)
+        if deckRequest?.scope != scope {deckReport=nil;deckFailed=false}
+        deckRequest=request;deckLoading=true
+        defer {if deckRequest==request {deckLoading=false}}
+        do {
+            let result=try await SteamStore.deck(seed.id,region:region,gateway:gateway)
+            guard !Task.isCancelled,request.accepts(deckRequest,scope:deckScope) else {return}
+            deckReport=result;deckFailed=false
+        }catch {
+            guard !Task.isCancelled,request.accepts(deckRequest,scope:deckScope) else {return}
+            deckFailed=true
+        }
+    }
+
+    private var deckStatus:some View {
+        VStack(alignment:.leading,spacing:4) {
+            HStack {
+                LabeledContent("Steam Deck",value:deckReport?.label ?? (deckLoading ? "读取中":"未知"))
+                if deckFailed {
+                    Button {Task{await loadDeck()}} label:{Image(systemName:"arrow.clockwise")}
+                        .buttonStyle(.borderless).accessibilityLabel("重试兼容报告").disabled(deckLoading)
+                }
+            }.font(.subheadline)
+            if let checked=deckReport?.checked {
+                Text("Steam 商店报告 · "+(deckFailed ? "上次成功 ":"更新于 ")+checked.formatted(date:.abbreviated,time:.shortened))
+                    .font(.caption).foregroundStyle(.secondary)
+            }else if deckFailed {
+                Text("兼容报告暂不可用，不代表不支持").font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     @ViewBuilder private var automaticReviews: some View {
@@ -773,6 +862,15 @@ struct SteamDetail: View {
                 if !game.systems.isEmpty { LabeledContent("支持系统",value:game.systems.joined(separator:" / ")).font(.subheadline) }
                 if let coming=game.comingSoon { LabeledContent("发售状态",value:coming ? "即将推出" : "已发行").font(.subheadline) }
                 LabeledContent("游戏模式",value:game.capabilities.isEmpty ? "Steam 未标注" : game.capabilities.joined(separator:" · ")).font(.subheadline)
+                if game.productType=="dlc" {
+                    LabeledContent("商品类型",value:"DLC / 扩展").font(.subheadline)
+                    if let parent=game.parentAppID {
+                        NavigationLink {
+                            AnyView(SteamDetail(seed:StoreItem(id:parent,name:"本体游戏"),entries:entries,base:base,key:key,shopRegion:region))
+                        } label:{nextLabel("查看本体游戏","gamecontroller")}
+                    }
+                }else{deckStatus}
+
             }
             contentPanel {
                 VStack(spacing:0) {
@@ -925,6 +1023,7 @@ struct SteamDetail: View {
          .toolbar(.hidden,for:.tabBar)
          .toolbar { ShareLink(item:game.link) }
          .task { await loadDetail() }
+         .task(id:deckScope) {await loadDeck()}
          .task(id:scene) {
             guard scene == .active else {return}
             while !Task.isCancelled {
@@ -946,7 +1045,8 @@ struct SteamDetail: View {
             async let b: Void = loadDetail()
             async let c: Void = loadPlayers()
             async let d: Void = loadRecent()
-            _ = await (a,b,c,d)
+            async let e: Void = loadDeck()
+            _ = await (a,b,c,d,e)
             if tab == "我的数据" { await loadPersonal() }
          }
     }
@@ -965,61 +1065,89 @@ struct StoreSearchScreen:View {
     @State private var genre=""
     @State private var positive=0
     @State private var hits=[StoreSearch.Hit]()
-    @State private var next:Int?
+    @State private var pages=PageWindow<Int>()
+    @State private var loadedCriteria:String?
+    @State private var retryMore=false
     @State private var loading=false
     @State private var issue=""
     @State private var ticket=UUID()
     @State private var filter=false
     private var criteria:String { "\(query)|\(year)|\(genre)|\(positive)|\(region)" }
     private var matching:[StoreSearch.Hit] {
-        hits.filter { (year==0 || $0.year==year) && (positive==0 || ($0.positivePercent ?? -1)>=positive) }
+        guard loadedCriteria==criteria else {return []}
+        return hits.filter(matches)
+    }
+    private func matches(_ hit:StoreSearch.Hit)->Bool {
+        (year==0 || hit.year==year) && (positive==0 || (hit.positivePercent ?? -1)>=positive)
+    }
+    @ViewBuilder private var automaticPage:some View {
+        if let offset=pages.next,!loading,issue.isEmpty,!pages.paused,loadedCriteria==criteria {
+            let token=ticket,scope=criteria
+            Color.clear.frame(height:1).id(token).onAppear {
+                Task { @MainActor in
+                    guard token==ticket,scope==criteria,loadedCriteria==scope,!loading,
+                          issue.isEmpty,pages.canRequest(offset) else {return}
+                    await load(more:true)
+                }
+            }.accessibilityHidden(true)
+        }
     }
     @MainActor private func load(more:Bool=false) async {
+        if more {
+            guard !loading,loadedCriteria==criteria,let offset=pages.next,pages.canRequest(offset) else {return}
+        }
         let active=UUID(),scope=criteria
-        let start=more ? next ?? 0:0
-        ticket=active;loading=true;issue=""
-        if !more {hits=[];next=nil}
+        let start=more ? pages.next ?? 0:0
+        let term=query, tag=StoreSearch.genreTags[genre]
+        ticket=active;loading=true;issue="";retryMore=more
+        if !more {
+            if loadedCriteria != scope {hits=[];loadedCriteria=nil}
+            pages=PageWindow()
+        }
         defer {if ticket==active {loading=false}}
         do {
             if !more {try await Task.sleep(for:.milliseconds(350))}
-            let result=try await StoreSearch.page(board:"热销",query:query,region:region,start:start,tag:StoreSearch.genreTags[genre])
+            try Task.checkCancellation()
+            let result=try await StoreSearch.page(board:"热销",query:term,region:region,start:start,tag:tag)
             guard !Task.isCancelled,ticket==active,scope==criteria else {return}
-            var ids=Set(hits.map(\.id))
-            hits += result.hits.filter{ids.insert($0.id).inserted}
-            next=result.next
+            let previous=more ? hits : []
+            var ids=Set(previous.map(\.id))
+            let added=result.hits.filter{ids.insert($0.id).inserted}
+            hits=previous+added
+            loadedCriteria=scope
+            pages.receive(start,next:result.next.flatMap{$0>start ? $0:nil},added:added.count,
+                          visibleGrowth:added.contains(where:matches))
         }catch {
             guard !Task.isCancelled,ticket==active,scope==criteria else {return}
             issue="暂时无法读取搜索结果"
         }
     }
     var body:some View {
+        let ownedIDs=Set(entries.filter{$0.deleted != true && $0.kind=="library" && $0.platform=="Steam"}.compactMap{$0.appId})
         List {
             if year != 0 || !genre.isEmpty || positive != 0 {
                 Section {
                     Text([year==0 ? "" : String(year),genre,positive==0 ? "" : "好评 ≥ \(positive)%"].filter{!$0.isEmpty}.joined(separator:" · "))
                         .font(.subheadline)
-                    Text("年份与好评率仅筛选商店已返回的信息，可继续读取下一页。").font(.caption).foregroundStyle(.secondary)
+                    Text("年份与好评率仅筛选商店已返回的信息。").font(.caption).foregroundStyle(.secondary)
                 }
             }
             ForEach(matching,id:\.id) { hit in
-                let item=StoreItem(id:hit.id,name:hit.name,image:hit.image,price:hit.price,original:hit.original,discount:hit.discount)
+                let item=StoreItem(id:hit.id,name:hit.name,image:hit.image,price:hit.price,original:hit.original,discount:hit.discount,searchPositivePercent:hit.positivePercent,searchYear:hit.year)
                 NavigationLink {
                     SteamDetail(seed:item,entries:entries,base:base,key:key,shopRegion:region)
                 } label: {
-                    VStack(alignment:.leading,spacing:4){
-                        DiscoverTile(item:item,row:true,isOwned:entries.contains{$0.platform=="Steam" && $0.appId==String(hit.id)})
-                        if hit.year != nil || hit.positivePercent != nil {
-                            Text([hit.year.map(String.init),hit.positivePercent.map{"好评 \($0)%"}].compactMap{$0}.joined(separator:" · "))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+                    DiscoverTile(item:item,row:true,isOwned:ownedIDs.contains(String(hit.id)))
                 }
             }
             if loading {ProgressView("正在搜索")}
-            else if !issue.isEmpty {Button(issue+" · 重试"){Task{await load(more:!hits.isEmpty)}}}
-            else {
-                if matching.isEmpty {Text("当前已读取结果中没有匹配游戏").foregroundStyle(.secondary)}
-                if next != nil {Button("读取下一页"){Task{await load(more:true)}}}
+            else if !issue.isEmpty {Button(issue+" · 重试"){Task{await load(more:retryMore)}}}
+            else if pages.paused {
+                Text("连续两页没有符合筛选的游戏，已暂停自动搜索。").font(.caption).foregroundStyle(.secondary)
+                Button("调整筛选"){filter=true}
+            } else if pages.next != nil { automaticPage }
+            else if loadedCriteria==criteria && matching.isEmpty {
+                Text("没有匹配游戏").foregroundStyle(.secondary)
             }
         }.navigationTitle("搜索游戏").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
          .searchable(text:$query,prompt:"游戏名称或别名").autocorrectionDisabled()
@@ -1047,6 +1175,7 @@ struct StoreSearchScreen:View {
              }.presentationDetents([.medium,.large])
          }
          .task(id:criteria){await load()}
+         .onDisappear {ticket=UUID();loading=false}
     }
 }
 
@@ -1060,59 +1189,84 @@ struct StoreCollectionScreen:View {
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
     @State private var games=[StoreItem]()
-    @State private var cursor=0
+    @State private var pages=PageWindow<Int>()
+    @State private var firstPage=true
     @State private var finished=false
+    @State private var ticket=UUID()
     @State private var loading=false
     @State private var issue=""
     private var title:String {expansion ? "DLC 与扩展":"类似游戏"}
     private var gateway:SteamStore.Gateway? {base.map{SteamStore.Gateway(base:$0,key:key,archive:archive,proof:proof)}}
     @MainActor private func load() async {
-        guard !loading,!finished else {return}
-        loading=true;issue=""
-        defer{loading=false}
+        guard !loading,!finished,(firstPage || pages.next.map({pages.canRequest($0)})==true) else {return}
+        let cursor=firstPage ? 0 : pages.next ?? 0
+        let active=UUID()
+        ticket=active;loading=true;issue=""
+        defer{if ticket==active {loading=false}}
         do {
+            var incoming=[StoreItem]()
+            var next:Int?
             if expansion {
-                let ids=Array(Set(parent.dlc.filter{$0>0})).sorted()
+                let ids=Array(Set(parent.dlc.filter{$0>0 && $0 != parent.id})).sorted()
                 for id in ids.dropFirst(cursor).prefix(12) {
+                    guard ticket==active else {return}
                     try Task.checkCancellation()
                     do {
                         let item=try await SteamStore.details(id,region:region,gateway:gateway)
                         try Task.checkCancellation()
-                        games.append(item)
+                        incoming.append(item)
                     }catch {
                         try Task.checkCancellation()
                         // Keep the real product ID visible and navigable even when
                         // one DLC is unavailable in this region or the store fails.
-                        games.append(StoreItem(id:id,name:"DLC · \(id) · 资料待加载"))
+                        incoming.append(StoreItem(id:id,name:"DLC · \(id) · 资料待加载"))
                     }
-                    cursor+=1
                 }
-                finished=cursor>=ids.count
+                let end=cursor+incoming.count
+                next=end<ids.count ? end:nil
             }else{
                 guard let tag=StoreSearch.tag(parent.genres) else {
                     issue="未获取到可用于匹配的游戏类型";finished=true;return
                 }
                 let page=try await StoreSearch.page(board:"热销",query:"",region:region,start:cursor,tag:tag)
                 try Task.checkCancellation()
-                var seen=Set(games.map(\.id));seen.insert(parent.id)
-                games += page.hits.filter{seen.insert($0.id).inserted}.map{StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
-                if let next=page.next {cursor=next}else{finished=true}
+                incoming=page.hits.map{StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount,searchPositivePercent:$0.positivePercent,searchYear:$0.year)}
+                next=page.next
             }
-        }catch{if !Task.isCancelled{issue="部分数据暂未加载，已保留结果"}}
+            guard !Task.isCancelled,ticket==active else {return}
+            var seen=Set(games.map(\.id));seen.insert(parent.id)
+            let added=incoming.filter{seen.insert($0.id).inserted}
+            games += added
+            pages.receive(cursor,next:next.flatMap{$0>cursor ? $0:nil},added:added.count)
+            firstPage=false;finished=pages.next==nil
+        }catch{if !Task.isCancelled,ticket==active{issue="部分数据暂未加载，已保留结果"}}
+    }
+    @ViewBuilder private var automaticPage:some View {
+        if let offset=pages.next,!loading,issue.isEmpty,!finished {
+            let token=ticket
+            Color.clear.frame(height:1).id(token).onAppear {
+                Task { @MainActor in
+                    guard token==ticket,!loading,issue.isEmpty,pages.canRequest(offset) else {return}
+                    await load()
+                }
+            }.accessibilityHidden(true)
+        }
     }
     var body:some View {
+        let ownedIDs=Set(entries.filter{$0.deleted != true && $0.kind=="library" && $0.platform=="Steam"}.compactMap{$0.appId})
         List {
             if !expansion {Text("按同类型的 Steam 游戏查找，并非官方推荐。").font(.caption).foregroundStyle(.secondary)}
             ForEach(games) {game in
                 NavigationLink {
                     AnyView(SteamDetail(seed:game,entries:entries,base:base,key:key,shopRegion:region))
-                } label:{DiscoverTile(item:game,row:true,isOwned:entries.contains{$0.platform=="Steam" && $0.appId==String(game.id)})}
+                } label:{DiscoverTile(item:game,row:true,isOwned:ownedIDs.contains(String(game.id)))}
             }
             if loading {ProgressView()}
             else if !issue.isEmpty {Button(issue){Task{await load()}}.disabled(finished)}
-            else if !finished {Button("加载更多"){Task{await load()}}}
+            else if !finished {automaticPage}
             else if games.isEmpty {Text("暂无可显示的内容").foregroundStyle(.secondary)}
         }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-         .task{await load()}
+         .task{if firstPage {await load()}}
+         .onDisappear {ticket=UUID();loading=false}
     }
 }

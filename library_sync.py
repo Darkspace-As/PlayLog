@@ -86,6 +86,99 @@ def steam_profile(user,key):
         avatar=''
     return dict(name=name.strip()[:128],avatar=avatar)
 
+# Anonymous GOG profile API. Request destination is constructed, not supplied
+# by the player; redirects and cookies are deliberately unavailable.
+class GOGUnavailable(ValueError): pass
+
+def gog_username(value):
+    if not isinstance(value,str):raise ValueError('请输入 GOG 用户名')
+    value=value.strip()
+    if not value or len(value)>1024 or '\\' in value:raise ValueError('用户名无效')
+    if '/' in value:
+        from urllib.parse import unquote
+        u=urlsplit(value)
+        if u.scheme!='https' or u.netloc not in ('gog.com','www.gog.com','gog.com:443','www.gog.com:443') or u.query or u.fragment:
+            raise ValueError('GOG 主页链接无效')
+        parts=u.path.strip('/').split('/')
+        if len(parts) not in (2,3) or parts[0]!='u' or (len(parts)==3 and parts[2]!='games'):
+            raise ValueError('GOG 主页链接无效')
+        value=unquote(parts[1])
+    if value in ('.','..') or not 1<=len(value)<=100 or not all(c.isalnum() or c in '_.-' for c in value):
+        raise ValueError('用户名无效')
+    return value
+
+def public_gog_games(owner,fetch=None):
+    from urllib.parse import quote,urlunsplit
+    from urllib.request import build_opener,HTTPRedirectHandler
+    if gog_username(owner)!=owner:raise ValueError('用户名无效')
+    limit=4*1024*1024
+    deadline=time.monotonic()+90
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):return None
+    if fetch is None:
+        opener=build_opener(NoRedirect())
+        def fetch(url):
+            try:
+                with opener.open(Request(url,headers={'Accept':'application/hal+json, application/json'}),timeout=12) as response:
+                    if response.geturl()!=url or response.status!=200:raise GOGUnavailable('GOG 公开页不可用')
+                    body=response.read(limit+1)
+                if len(body)>limit:raise GOGUnavailable('GOG 响应过大')
+                return json.loads(body)
+            except (OSError,ValueError) as e:raise GOGUnavailable('GOG 公开页不可用') from e
+    def integer(value,maximum):
+        return value if type(value) is int and 0<=value<=maximum else None
+    def identifier(value):
+        if type(value) is int:value=str(value)
+        return value if isinstance(value,str) and re.fullmatch(r'[1-9][0-9]{0,19}',value) else None
+    def image(value):
+        if not isinstance(value,str) or len(value)>2000:return ''
+        try:
+            u=urlsplit('https:'+value if value.startswith('//') else value)
+            if u.scheme=='https' and u.hostname and u.hostname.endswith('.gog-statics.com') and u.netloc==u.hostname:
+                return urlunsplit((u.scheme,u.netloc,u.path,'',''))
+        except ValueError:pass
+        return ''
+    rows=[];ids=set();player=None;pages=None;total=None
+    for page in range(1,201):
+        if time.monotonic()>=deadline:raise GOGUnavailable('读取超时')
+        url='https://www.gog.com/u/'+quote(owner,safe='')+'/games/stats?'+urlencode(dict(sort='total_playtime',order='desc',page=page))
+        body=fetch(url)
+        if not isinstance(body,dict):raise GOGUnavailable('公开列表格式异常')
+        current=integer(body.get('page'),200);count=integer(body.get('pages'),200);expected=integer(body.get('total'),10000)
+        embedded=body.get('_embedded')
+        items=embedded.get('items') if isinstance(embedded,dict) else None
+        if current!=page or count is None or expected is None or not isinstance(items,list):
+            raise GOGUnavailable('公开列表格式异常')
+        if page==1:pages,total=count,expected
+        if pages!=count or total!=expected or not pages or not total or page>pages or not items:
+            raise GOGUnavailable('空库、隐私或分页发生变化')
+        for item in items:
+            game=item.get('game') if isinstance(item,dict) else None
+            if not isinstance(game,dict):raise GOGUnavailable('游戏资料异常')
+            app=identifier(game.get('id'));title=game.get('title')
+            if not app or app in ids or not isinstance(title,str) or not title.strip() or len(title.strip())>300:
+                raise GOGUnavailable('游戏标识或分页重复')
+            ids.add(app)
+            row=dict(platform='GOG',title=title.strip(),appId=app,cover=image(game.get('image')))
+            stats=item.get('stats')
+            if stats is not None and not isinstance(stats,dict):raise GOGUnavailable('统计格式异常')
+            if stats:
+                if len(stats)!=1:raise GOGUnavailable('玩家统计不明确')
+                uid,values=next(iter(stats.items()))
+                if not identifier(uid) or not isinstance(values,dict) or (player is not None and player!=uid):
+                    raise GOGUnavailable('玩家统计不一致')
+                player=uid
+                minutes=integer(values.get('playtime'),100000000)
+                if minutes is not None:row['minutes']=minutes
+            # Never guess ownership from title; only an explicit product type
+            # can exclude a non-game from the automatically imported library.
+            kind=str(game.get('productType','')).lower()
+            if kind not in ('dlc','addon','expansion','extra','soundtrack','other'):rows.append(row)
+            if len(ids)>total:raise GOGUnavailable('分页数量不一致')
+        if page==pages:break
+    if len(ids)!=total or not rows:raise GOGUnavailable('未完整读取公开游戏')
+    return rows,player
+
 def records(games,alias):
     results={}
     for g in games:

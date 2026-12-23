@@ -73,7 +73,7 @@ struct LoginSheet: View {
     private var accountPage: Bool { profile.site.accepts(browser.url) }
     private func visitLibrary() {
         error="";browsingMore=false
-        if let url=profile.page { browser.load(URLRequest(url:url)) }
+        if let url=profile.page { browser.load(URLRequest(url:url,timeoutInterval:15)) }
     }
 
     @MainActor func read(automatic: Bool = false) async {
@@ -101,6 +101,7 @@ struct LoginSheet: View {
                 reason = .signIn
                 message="平台要求重新登录。此账号的预览和游戏库已保留。"
             case LedgerError.identity: reason = .differentPlayer; message="与此前的玩家 ID 不同，请使用另一个账号入口。"
+            case ProfileReadIssue.privateProfile: reason = .privateProfile; message="公开游戏不可读取，请检查账户隐私。保留上次结果。"
             case ProfileReadIssue.empty: reason = .noResults; message="未识别到可读取的游戏，请确认已进入游戏列表。保留上次结果。"
             default: reason = .unavailable; message="网页暂时无法读取，请稍后重试。未覆盖已保存的游戏。"
             }
@@ -119,7 +120,9 @@ struct LoginSheet: View {
         error="";expectedCount=reading.expected;importResult=""
         // The player opened this account to import. Save only the currently
         // observed selection; never include retained rows from an old read.
-        if base==nil && !updated.site.console {
+        // PSN/Xbox routes have already checked the explicit player ID.
+        // Switch purchase pages lack a reliable player ID; retain confirmation.
+        if base==nil && updated.site != .nintendo {
             do {
                 let plan=reading.automaticPlan(existing:try LocalJournal.read())
                 guard plan.conflicts==0 else {throw LedgerError.invalid}
@@ -273,7 +276,7 @@ struct LoginSheet: View {
         if profile.site == .epic {
             Text("按订单商品 ID 去重。未返回的封面沿用已保存的图片。").font(.caption).foregroundStyle(.secondary)
         }else{
-            Text("数量偏少时，可返回网页加载更多游戏后再次读取。").font(.caption)
+            Text("网页没有暴露完整列表时，已保存的结果会保留；可以返回网页重试。").font(.caption)
             Button("继续浏览网页",action:continueReading)
         }
         if importResult.isEmpty {
@@ -356,10 +359,12 @@ struct LoginSheet: View {
         guard accountPage,!browsingMore,profile.site != .nintendo else {return}
         if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
         let ticket=loadTicket
-        for _ in 0..<2 {
+        for _ in 0..<6 {
             do {try await Task.sleep(for:.seconds(2))} catch {return}
-            guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty else {return}
-            if !busy {await read(automatic:true)}
+            guard !Task.isCancelled,!browsingMore,loadTicket==ticket,accountPage,items.isEmpty,
+                  identityReview==nil,!identityDeclined else {return}
+            if !busy && !browser.isLoading {await read(automatic:true)}
+            if profile.accessIssue == .signIn {return}
         }
         if !browsingMore,loadTicket==ticket,items.isEmpty,!busy,identityReview==nil,error.isEmpty {error="未读取到游戏。可重新读取，或确认网页登录已完成。"}
     }
@@ -409,16 +414,19 @@ struct SteamLink: Decodable, Identifiable {
 struct ImportedLibrary: Decodable, Identifiable {
     let platform, account, source: String
     let synced, games: Int
+    var profile:String?
     var id: [String] { [platform,account,source] }
 }
 
 /// The presentation owns its account and initial screen together. Selecting a
 /// second platform cannot inherit the previous sheet's web flag or web view.
 struct AccountRoute: Identifiable {
-    enum Start { case profile, login, publicSteam }
+    enum Start { case profile, login, publicSteam, publicGOG }
     let profile: BrowserProfile
     let start: Start
     var id: UUID { profile.id }
+    // Console accounts start at their native profile, where users can choose
+    // manual entry or explicitly open the platform's webpage.
     var startWeb: Bool { start == .login && !profile.site.console }
 
     init(_ profile: BrowserProfile, start: Start = .profile) {
@@ -441,16 +449,46 @@ struct Accounts: View {
     @State private var links = [SteamLink]()
     @State private var imported = [ImportedLibrary]()
     @State private var importError = false
+    @State private var gogSheet=false
+    @State private var gogInput=""
+    @State private var gogBusy=false
+
+    @MainActor private func importPublicGOG(_ input:String) async {
+        guard let base,let owner=GOGPublic.username(input),!gogBusy else {message="请输入 GOG 公开用户名或主页链接。";return}
+        gogBusy=true
+        defer {gogBusy=false}
+        let pinned=archive,startedScope=scope
+        do {
+            var request=URLRequest(url:base.appending(path:"gog/public/import"),timeoutInterval:110)
+            request.httpMethod="POST"
+            request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.httpBody=try JSONEncoder().encode(["profile":owner])
+            try Archive.protectVerified(&request,archive,proof)
+            let (data,response)=try await URLSession.shared.data(for:request)
+            guard !Task.isCancelled,scope==startedScope,archive==pinned else {return}
+            guard let http=response as? HTTPURLResponse,http.statusCode==200 else {throw SyncProblem.rejected}
+            struct Receipt:Decodable {let games,withMinutes:Int}
+            let receipt=try JSONDecoder().decode(Receipt.self,from:data)
+            message="GOG 已同步 \(receipt.games) 款，\(receipt.withMinutes) 款提供时长。"
+            gogSheet=false
+            await fetchImports();await reload()
+        } catch {
+            guard !Task.isCancelled,scope==startedScope,archive==pinned else {return}
+            message="GOG 未确认更新。请检查公开游戏、网络及服务器版本后重试；原记录保留。"
+        }
+    }
     @State private var route: AccountRoute?
     @State private var browsers: [BrowserProfile] = []
     @State private var forgetting: BrowserProfile?
     private var scope: String { base == nil ? "local" : (archive ?? "unverified") }
     private var ledger:AccountLedger {AccountLedger(scope:scope)}
     @State private var revision:Int?
+    @State private var loadedScope:String?
     @State private var refreshingID:UUID?
     @State private var refreshToken=UUID()
     @discardableResult private func persist(_ profiles:[BrowserProfile]) -> Bool {
-        guard let revision else {return false}
+        guard let revision,loadedScope==scope else {return false}
         do {
             self.revision=try ledger.commit(profiles,at:revision)
             browsers=profiles
@@ -465,8 +503,8 @@ struct Accounts: View {
     }
     private func open(_ site:LibrarySite,alias:String?=nil,publicOnly:Bool=false) {
         guard base == nil || archive != nil else {message="请先确认当前档案";return}
-        guard route == nil, !publicOnly || site == .steam else { return }
-        let start: AccountRoute.Start = publicOnly ? .publicSteam : .login
+        guard route == nil, !publicOnly || [.steam,.gog].contains(site) else { return }
+        let start: AccountRoute.Start = publicOnly ? (site == .gog ? .publicGOG:.publicSteam) : .login
         if let alias, let saved = AccountRoute.existing(in:browsers,site:site,alias:alias) {
             route=AccountRoute(saved,start:start)
             return
@@ -497,6 +535,7 @@ struct Accounts: View {
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     private func readProfiles() {
         guard route==nil else {return}
+        if loadedScope != scope {revision=nil;browsers=[];loadedScope=scope}
         do {
             let book=try ledger.load()
             if revision != book.revision {browsers=book.accounts;revision=book.revision}
@@ -515,7 +554,7 @@ struct Accounts: View {
             !Task.isCancelled && refreshToken==token && scene == .active && scope==startScope && route==nil
         }
         defer { if token==refreshToken {refreshingID=nil} }
-        let due=browsers.filter{$0.steamRefreshDue(now:Date(),manual:manual)}
+        let due=browsers.filter{$0.publicRefreshDue(now:Date(),manual:manual)}
         if due.isEmpty {
             if manual {progress="已读取本机记录，暂无可刷新的公开账号。"}
             return
@@ -528,7 +567,9 @@ struct Accounts: View {
             progress="正在更新 "+initial.alias+" · \(index+1)/\(due.count)"
             var updated=initial
             do {
-                let reading=try await initial.publicSteamPreview(owner:owner)
+                let reading:AccountReading
+                if initial.site == .gog {reading=try await initial.publicGOGPreview(owner:owner)}
+                else {reading=try await initial.publicSteamPreview(owner:owner)}
                 updated=reading.profile
                 guard current() else {return}
                 readProfiles()
@@ -542,8 +583,15 @@ struct Accounts: View {
                 readProfiles()
                 guard revision==started,revision != nil else {progress="账号已变更，已中止过期结果。";return}
                 failures+=1;updated=initial
-                updated.failed(error is LedgerError ? .differentPlayer : .unavailable,
-                    message:error is LedgerError ? "玩家标识或数据不符，已保留旧记录" : "公开页暂不可用，已保留上次数据")
+                let reason:ProfileAccess
+                switch error {
+                case LedgerError.identity:reason = .differentPlayer
+                case ProfileReadIssue.privateProfile:reason = .privateProfile
+                case ProfileReadIssue.signIn:reason = .signIn
+                case ProfileReadIssue.empty:reason = .noResults
+                default:reason = .unavailable
+                }
+                updated.failed(reason,message:"公开页暂不可用或玩家不符，已保留上次数据")
             }
             guard update(updated) else {progress="账号已变化，请重新读取。";return}
         }
@@ -575,19 +623,17 @@ struct Accounts: View {
             refreshingID=owner
             progress="资料匹配 · \(profile.alias) · \(stored+1)/\(min(work.count,8))"
             do {
-                let id:Int?,image:String?
-                if let known=candidate.steamMetadataID {id=known;image=nil}
-                else {let hit=try await StoreSearch.catalogueMatch(candidate.title);id=hit?.id;image=hit?.image}
+                let (id,image,native)=try await candidate.resolveEpicCatalogue()
                 guard current() else {return}
                 readProfiles()
                 guard revision==started,let latest=browsers.first(where:{$0.id==owner}) else {return}
                 var updated=latest
-                try updated.completeCatalogue(candidate,steamID:id,artwork:image)
+                try updated.completeCatalogue(candidate,steamID:id,artwork:image,nativeArtwork:native)
                 let artwork=updated.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
                 if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
                 guard update(updated) else {return}
                 stored+=1
-                if id != nil {matched+=1}
+                if id != nil || native != nil {matched+=1}
                 failures=0
             }catch{
                 guard current() else {return}
@@ -632,26 +678,31 @@ struct Accounts: View {
             HStack {
                 Text(item.platform).font(.headline)
                 Spacer()
-                if let site=LibrarySite(rawValue:item.platform),site.console {
+                if item.source == "gog-public",let owner=item.profile {
+                    Button(gogBusy ? "读取中…":"更新") {Task {await importPublicGOG(owner)}}
+                        .font(.subheadline).buttonStyle(.borderless).disabled(gogBusy)
+                } else if let site=LibrarySite(rawValue:item.platform),site.console {
                     if let saved=AccountRoute.existing(in:browsers,site:site,alias:item.account) {
                         Button("查看账号") {route=AccountRoute(saved)}.font(.subheadline).buttonStyle(.borderless)
                     }
-                } else if (item.source == "web-login" || item.source == "local") && (item.platform != "Steam" || base == nil) {
-                    Button("更新") { if let site=LibrarySite(rawValue:item.platform) { open(site,alias:item.account) } }
+                } else if let site=LibrarySite(rawValue:item.platform),(item.source == "web-login" || item.source == "local") && (item.platform != "Steam" || base == nil) {
+                    Button("更新") { open(site,alias:item.account) }
                         .font(.subheadline).buttonStyle(.borderless)
                 }
             }
             Text(item.account).font(.subheadline)
-            Text("\(item.games) 个条目 · "+(item.source == "heroic" ? "电脑游戏库" : item.source == "local" ? "本机游戏库" : "网页登录读取"))
+            Text("\(item.games) 个条目 · "+(item.source == "heroic" ? "电脑游戏库" : item.source == "local" ? "本机游戏库" : item.source == "gog-public" ? "公开游戏与时长":"网页登录读取"))
                 .font(.caption).foregroundStyle(.secondary)
             if item.synced > 0 {
                 Text("上次导入 "+Date(timeIntervalSince1970:Double(item.synced)).formatted())
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let site=LibrarySite(rawValue:item.platform),site.console {
+            if item.source == "gog-public" {
+                Text("公开资料 · 不需要登录").font(.caption).foregroundStyle(.secondary)
+            } else if let site=LibrarySite(rawValue:item.platform),site.console {
                 Text(site.hint).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(item.source == "heroic" ? "在电脑端更新 · 非持续授权" : "更新时沿用本机网页登录，过期后需重新登录")
+                Text(item.source == "heroic" || LibrarySite(rawValue:item.platform)==nil ? "导入来源 · 非持续授权" : "更新时沿用本机网页登录，过期后需重新登录")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.vertical,4)
@@ -808,16 +859,20 @@ struct Accounts: View {
                         ForEach(LibrarySite.allCases.filter {base==nil || !$0.console},id:\.self) { site in
                             Button {
                                 if site == .steam && base != nil { Task { await steam() } }
-                                else { open(site) }
+                                else if site == .gog && base != nil {message="";gogInput="";gogSheet=true}
+                                else { open(site,publicOnly:site == .gog && base==nil) }
                             } label: {PlatformTile(site:site,remote:base != nil)}
                             .buttonStyle(.plain).accessibilityIdentifier("account.add."+site.rawValue)
-                            .disabled(revision==nil || importError || (site == .steam && !attempt.isEmpty))
+                            .disabled(revision==nil || (site == .steam && !attempt.isEmpty))
                         }
                     }
 
-            if base==nil {
+            if base != nil {
+                Button {open(.gog)} label:{Label("GOG · 网页购买库",systemImage:"person.crop.circle")}
+                    .disabled(revision==nil)
+            } else {
                 Button { open(.steam,publicOnly:true) } label:{Label("Steam · 公开资料链接或 ID",systemImage:"link")}
-                    .disabled(revision==nil || importError)
+                    .disabled(revision==nil)
             }
         }
     }
@@ -832,7 +887,7 @@ struct Accounts: View {
                         if refreshingID != nil {
                             HStack {ProgressView();Text(progress);Spacer();Button("停止"){stopRefresh()}}
                         } else {
-                            Text(progress.isEmpty ? "左右滑动切换账号，下拉更新已开启自动检查的 Steam 玩家。":progress).font(.caption).foregroundStyle(.secondary)
+                            if !progress.isEmpty {Text(progress).font(.caption).foregroundStyle(.secondary)}
                         }
                     }
                 }
@@ -846,16 +901,24 @@ struct Accounts: View {
                             Button("移除",role:.destructive){forgetting=item}.buttonStyle(.borderless)
                         }
                     }
-                    }.navigationTitle("管理全部账号").toolbar(.hidden,for:.tabBar)
+                    }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"管理全部账号"))
                 } label:{Label("管理全部账号 · "+String(browsers.count),systemImage:"person.2")}
             }
             if !links.isEmpty {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
             }
             if !imported.isEmpty || importError {
-                Section("已导入的游戏库") {
-                    ForEach(imported) { item in importedRow(item) }
-                    if importError { Text("暂未确认最新导入状态，请下拉刷新。").font(.caption).foregroundStyle(.secondary) }
+                Section {
+                    NavigationLink {
+                        List {
+                            ForEach(imported) { item in importedRow(item) }
+                            if importError {
+                                Button("读取来源失败 · 重试") { Task {await fetchImports()} }
+                            }
+                        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"导入来源"))
+                    } label: {
+                        LabeledContent("导入来源",value:imported.count.formatted())
+                    }
                 }
             }
             if browsers.isEmpty && links.isEmpty {
@@ -865,18 +928,21 @@ struct Accounts: View {
                 }.listRowBackground(Color.clear)
             } else {
                 Section {
-                    NavigationLink { List {platformPicker} .navigationTitle("添加账号") }
+                    NavigationLink { List {platformPicker}.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"添加账号")) }
                     label:{Label("添加账号",systemImage:"plus.circle")}
                 }
             }
-            if !message.isEmpty { Text(message) }
-            if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
-            Section {
-                Text("每个账号独立保存预览和更新状态。打开卡片可离线查看、更新或入库。网页授权可能过期，列表只包含已读取的内容。").font(.footnote)
+            if revision == nil {
+                Section {
+                    Button {readProfiles()} label:{Label("账号暂不可写入 · 重试",systemImage:"arrow.clockwise")}
+                }
             }
-        }.navigationTitle("游戏账号").toolbar(.hidden,for:.tabBar)
+            if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
+            if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"游戏账号"))
         .task(id:scope) {
-            stopRefresh();revision=nil;browsers=[];readProfiles()
+            guard route==nil else {return}
+            stopRefresh();readProfiles()
             if !presented,let id=initialPlayer,let item=browsers.first(where:{$0.id==id}) {
                 presented=true;route=AccountRoute(item)
             }
@@ -896,11 +962,33 @@ struct Accounts: View {
         } message: { item in
             Text("停止同步 "+item.uid+"，保留所有已导入游戏和游玩记录。")
         }
-        .fullScreenCover(item:$route,onDismiss:{ Task { await reload(); await fetchImports(); await refreshEpicCatalogue() } }) { item in
-            AccountPanel(profile:item.profile,base:base,key:key,startWeb:item.startWeb) { value in
-                guard route?.id == item.id, item.matches(value) else { return false }
-                return update(value)
-            }.id(item.id)
+        .sheet(isPresented:$gogSheet) {
+            NavigationStack {
+                Form {
+                    Section("公开资料") {
+                        TextField("GOG 用户名或主页链接",text:$gogInput).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button {Task {await importPublicGOG(gogInput)}} label:{
+                            HStack {if gogBusy {ProgressView()};Text(gogBusy ? "正在同步…":"导入游戏与时长")}
+                        }.disabled(gogBusy || GOGPublic.username(gogInput)==nil)
+                        if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
+                    }
+                    Section {Text("服务器直接读取 GOG 公开资料，不经过第三方网站，不需要密码。请在 GOG 隐私设置中公开游戏。")}
+                }.navigationTitle("添加 GOG").navigationBarTitleDisplayMode(.inline)
+                 .toolbar {ToolbarItem(placement:.cancellationAction){Button("关闭"){gogSheet=false}.disabled(gogBusy)}}
+            }.interactiveDismissDisabled(gogBusy)
+        }
+        .navigationDestination(isPresented:Binding(get:{route != nil},set:{visible in
+            if !visible {
+                route=nil
+                Task {await reload();await fetchImports();await refreshEpicCatalogue()}
+            }
+        })) {
+            if let item=route {
+                AccountPanel(profile:item.profile,base:base,key:key,startWeb:item.startWeb) { value in
+                    guard route?.id == item.id,item.matches(value) else {return false}
+                    return update(value)
+                }.id(item.id)
+            }
         }
         .alert("移除本机网页登录？",isPresented:Binding(get:{forgetting != nil},set:{if !$0 {forgetting=nil}}),presenting:forgetting) { item in
             Button("移除",role:.destructive) {

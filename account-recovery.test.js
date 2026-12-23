@@ -42,3 +42,23 @@ async function main(){
  console.log('PASS: account cards, time formats, GOG page drift and interrupted Epic pages')
 }
 main().catch(error=>{console.error(error);process.exitCode=1})
+
+// PSN follows only a sequential explicit next link for the same player.
+;(async()=>{
+ const readPage=new AsyncFunction('platform','location','fetch','document','DOMParser',fs.readFileSync('ios/AccountRead.js','utf8'))
+ const url=new URL('https://psnprofiles.com/sample')
+ function doc(id,next){return {
+  querySelector:()=>next?{getAttribute:()=>next}:null,
+  querySelectorAll:()=>[{getAttribute:()=>null,innerText:'3 of 10 Trophies',
+   querySelector:q=>q.includes('a[href')?{href:'https://psnprofiles.com/trophies/'+id+'-game/sample'}:{textContent:'Fixture '+id}}]
+ }}
+ const two=doc(2,null),parser=class {parseFromString(){return two}}
+ let calls=0
+ const rows=JSON.parse(await readPage('PSN',url,async path=>{
+  assert.equal(path,'/sample?page=2');calls++;return {ok:true,text:async()=>'<html>fixture</html>'}
+ },doc(1,'?page=2'),parser))
+ assert.deepEqual(rows.map(x=>x.appId),['1-game','2-game']);assert.equal(calls,1)
+ await assert.rejects(readPage('PSN',url,assert.fail,doc(1,'https://other.invalid/sample?page=2'),parser),/pagination/)
+ await assert.rejects(readPage('PSN',url,assert.fail,doc(1,'/different?page=2'),parser),/pagination/)
+ console.log('Explicit PSN pagination and same-player route checks passed')
+})().catch(e=>{console.error(e);process.exitCode=1})

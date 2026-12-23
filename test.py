@@ -1,3 +1,4 @@
+from contextlib import closing
 import os,tempfile,threading,sqlite3,json,unittest
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
@@ -28,7 +29,7 @@ class Tests(unittest.TestCase):
             upload(batch,url,'wrong')
         with self.assertRaises(HTTPError):
             upload([dict(batch[0],minutes=120),dict(batch[0],end=1)],url,server.KEY)
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             data=json.loads(c.execute('select body from events where id=? order by seq desc limit 1',(batch[0]['id'],)).fetchone()[0])
             self.assertEqual(data['minutes'],90)
             self.assertEqual(data['start'],0)
@@ -41,7 +42,7 @@ class Tests(unittest.TestCase):
         self.assertGreater(n,0)
         self.assertEqual(copy_archive(path,restored),n)
         with self.assertRaises(FileExistsError): copy_archive(path,restored)
-        with sqlite3.connect(restored) as out,sqlite3.connect(server.DB) as original:
+        with closing(sqlite3.connect(restored)) as out, out, closing(sqlite3.connect(server.DB)) as original, original:
             self.assertEqual(out.execute('select * from events order by seq').fetchall(),original.execute('select * from events order by seq').fetchall())
 
     def test_steam(self):
