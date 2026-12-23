@@ -9,6 +9,8 @@
 
 - 19:13 CST：修复提交 6587b1a（[第二轮原生与共享验证 #51317703806](https://github.com/Darkspace-As/PlayLog/actions/runs/51317703806)），共享回归再次通过，原生编译中。新增独立 V4 gated iOS IPA candidate 工作流，固定检验 run ID、workflow ID、源码 SHA、成功的 shared-source / iPhone 单元和导航步骤及三个结果附件；失败、取消、缺附件、超时或 SHA 不符均阻断打包。门控脚本用六类本地合成响应测试通过，YAML/bash 语法通过。门控通过后仅用 Xcode 26.3/arm64 编译该精确源码，核验版本、Build、Bundle ID、签名状态、IPA 结构、SHA256，上传候选 ZIP；保留 0.4 Build 9 不变，不正式发布、不构建其他端、不改 main。此工作流提交只变更 CI 和记录，实际源仍是 6587b1a。真实设备与逐图视觉验收仍待进行。
 
+- [V4-08 自动门控候选 #51318347282](https://github.com/Darkspace-As/PlayLog/actions/runs/51318347282) 已实际启动（门控 job 正在运行，设备编译尚未开始）；CI 配置提交 f72d88c，验证目标仍为 6587b1a。后续先读原生结果，再检查候选任务与产物附件；如任何原生测试失败，门控将拒绝并跳过设备作业。
+
 ## V4-05 / V4-06 接续（2026-12-23）
 基于 V4-04 7865339。DayActivitySnapshot/DayActivityPage、RecordedPlatformStatistics、AchievementTotals 与成就中心为新增核心；真实时间、半开日边界、重叠区间并集、各账号版本计数、未知保持未知。游戏库根页菜单直筛并增加平台树（跨平台组只显示一次）；深层路由按原生栈隐藏底栏。我的去掉独立周报入口但保留小程序；收藏与提醒地区顶置；导入来源增加三级详情，地区为 BrowserProfile 可选自填字段（旧数据兼容，不推断，不承诺云端同步），本机成功入库用明确 lastImport，服务端保留原 source/synced。集中 FAQ，备份导入确认与合并保护不改。仅静态核对；新增 XCTest 与 UI 测试待 macOS，未运行真机、无新 IPA。下一阶段 V4-07；不合并、不发行。
 

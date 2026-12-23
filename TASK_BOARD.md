@@ -11,7 +11,7 @@
 | V4-05 | P1 | 待测试 | 真实足迹、个人成就/里程碑、菜单筛选/平台树、设备统计源码；XCTest、真机待验 |
 | V4-06 | P1 | 待测试 | 我的与收藏顺序、导入来源及地区、FAQ/备份层级；原生及恢复回归待验 |
 | V4-07 | P0 | 待测试 | 最终复查补丁 fda819b；132 Python / 30 Node、Swift 契约通过；[V4-07 Actions #51313141023](https://github.com/Darkspace-As/PlayLog/actions/runs/51313141023) 原生首次编译失败（成就中心 error 遮蔽）；6587b1a 修复，[复验 #51317703806](https://github.com/Darkspace-As/PlayLog/actions/runs/51317703806) 共享已通过、原生编译中；XCTest/截图与真机待验 |
-| V4-08 | P0 | 待测试 | 独立候选门控已准备；必须等待固定源码 SHA 6587b1a 原生与共享测试成功、结果附件存在后才打包 IPA，正式发行另确认 |
+| V4-08 | P0 | 待测试 | [V4-08 自动门控候选 #51318347282](https://github.com/Darkspace-As/PlayLog/actions/runs/51318347282) 已启动，等待固定源码 SHA 6587b1a 原生与共享测试成功、结果附件存在后才打包 IPA，正式发行另确认 |
 
 以下 S0–S8 是既有任务追踪，不删除；未合入的独立改动重新核对后安全衔接。
 
