@@ -12,10 +12,10 @@ on:
         description: Generate unsigned iOS IPA only after all verification lanes pass
         type: boolean
         default: false
-  # Historical branch trigger runs validation only. Main uses explicit dispatch.
+  # Historical branch trigger runs validation only. Main additionally supports an explicit request-document push.
   push:
-    branches: ['fix/ios-v4-ui-foundation']
-    paths: ['.github/workflows/ios-unified-validation.yml', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift']
+    branches: [main, 'fix/ios-v4-ui-foundation']
+    paths: ['.github/workflows/ios-unified-validation.yml', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift', 'docs/mobile/IOS_CANDIDATE_REQUEST.md']
 permissions:
   contents: read
 concurrency:
@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   shared-source:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation') && (github.event_name != 'push' || github.ref != 'refs/heads/main' || inputs.build_candidate == true || contains(github.event.head_commit.message, '[ios-candidate]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     outputs:
@@ -188,7 +188,7 @@ jobs:
 
   device:
     # Only an explicit request AND every same-SHA lane can permit device work.
-    if: success() && inputs.build_candidate == true && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation')
+    if: success() && (inputs.build_candidate == true || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[ios-candidate]'))) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation')
     needs: [shared-source, iphone]
     uses: ./.github/workflows/ios-unified-device-candidate.yml
     with:
