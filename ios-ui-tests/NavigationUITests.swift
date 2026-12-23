@@ -219,10 +219,18 @@ final class NavigationUITests: XCTestCase {
         // Selecting an action leaves the root navigation intact.
         tap(app,"清除筛选")
         expectRoot(app,"游戏库")
-        tap(app,"library.presentation")
-        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"平台树").firstMatch.waitForExistence(timeout:5))
-        tap(app,"平台树")
+        let layout = app.buttons["library.presentation"]
+        XCTAssertTrue(layout.waitForExistence(timeout:15))
+        layout.tap()
+        // Native menu buttons are direct actions, not another Picker hierarchy.
+        // Resolve by stable ID or native localized label; require a real action.
+        let tree = app.buttons.matching(NSPredicate(format:"identifier == %@ OR label == %@",
+            "library.presentation.tree","平台树")).firstMatch
+        XCTAssertTrue(tree.waitForExistence(timeout:15),"Missing platform tree action")
+        tree.tap()
         expectRoot(app,"游戏库")
+        XCTAssertTrue(layout.waitForExistence(timeout:15))
+        XCTAssertEqual(layout.value as? String,"平台树","Platform tree selection must be applied")
     }
 
     @MainActor func testDayStatisticsAndWishlistHierarchy() {

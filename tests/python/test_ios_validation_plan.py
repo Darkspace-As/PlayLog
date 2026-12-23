@@ -21,7 +21,7 @@ class IOSValidationPlanTests(unittest.TestCase):
             validate({**SUITES, "unit": ("PlayLogTests/OneOnly",)}, discovered)
 
     def test_evidence_requires_actual_pass_for_every_assigned_case(self):
-        suite = "navigation-roots"
+        suite = "navigation-resilience"
         lines = ["Test Case '-[PlayLogUITests.NavigationUITests " + n + "]' passed (1.0 seconds)."
                  for n in SUITES[suite]]
         verify_log(suite, "\n".join(lines))
