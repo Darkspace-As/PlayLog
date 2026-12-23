@@ -20,7 +20,7 @@
 
 ## iOS V4 开发进度
 
-目前专注 iOS，其他客户端暂停新增功能。审阅分支 `fix/ios-v4-ui-foundation` 已推进至 V4-04：共享 UI、五栏原生导航、平台读取/匹配、核心发现与搜索、多级游戏详情。源码尚待 Xcode 和实际 iPhone 验收，并无新的 V4 IPA 或正式发行。下阶段 V4-05 完善个人成就、足迹、游戏库和设备数据。
+目前专注 iOS，其他客户端暂停新增功能。审阅分支 `fix/ios-v4-ui-foundation` 已推进至 V4-06：共享 UI、五栏原生导航、平台读取/匹配、发现与搜索、游戏详情、真实足迹与成就、库内即时筛选及设备统计、账号导入来源及设置整理。源码尚待 Xcode 和实际 iPhone 验收，并无新的 V4 IPA 或正式发行。下阶段 V4-07 执行自动化及实机验收。
 
 [当前 V4 路线图](IOS_REDESIGN_PLAN.md) · [开发日志](DEVELOPMENT_LOG.md) · [任务看板](TASK_BOARD.md) · [设备验收](IOS_ACCEPTANCE.md)
 

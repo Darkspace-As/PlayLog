@@ -11,6 +11,7 @@ struct AccountPanel:View {
     let save:(BrowserProfile)->Bool
     @State private var web:Bool
     @State private var nickname:String
+    @State private var region:String
     @State private var player:String
     @State private var photo:PhotosPickerItem?
     @State private var message=""
@@ -25,6 +26,7 @@ struct AccountPanel:View {
         self.base=base;self.key=key;self.save=save
         _profile=State(initialValue:profile)
         _nickname=State(initialValue:profile.nickname ?? "")
+        _region=State(initialValue:profile.declaredRegion ?? "")
         _player=State(initialValue:profile.externalID ?? "")
         _web=State(initialValue:startWeb)
     }
@@ -43,6 +45,7 @@ struct AccountPanel:View {
     private func details() {
         var copy=profile
         copy.nickname=String(nickname.trimmingCharacters(in:.whitespacesAndNewlines).prefix(40))
+        copy.declaredRegion=BrowserProfile.regions.contains(region) ? region:nil
         if needsID && copy.externalID==nil {
             guard let id=profile.site.publicPlayer(player) else {message="请输入有效的玩家 ID 或个人主页链接";return}
             copy.externalID=id
@@ -140,6 +143,10 @@ struct AccountPanel:View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             TextField("为这个账号起个昵称",text:$nickname)
+            Picker("账号地区（自填）",selection:$region) {
+                Text("未提供").tag("")
+                ForEach(BrowserProfile.regions,id:\.self){Text($0).tag($0)}
+            }
             Button("保存昵称与资料") {details()}
             if profile.portrait != nil {
                 Button("恢复默认头像") {var copy=profile;copy.portrait=nil;accept(copy)}

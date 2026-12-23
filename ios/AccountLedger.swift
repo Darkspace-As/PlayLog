@@ -101,6 +101,11 @@ struct BrowserProfile: Codable, Identifiable {
     var portrait:Data?
     var externalID:String?
     var remoteName:String?
+    // Explicit user label only: never inferred from the nickname, price region,
+    // public profile or the IP address. Older ledger files decode this as nil.
+    var declaredRegion:String?
+    static let regions=["中国大陆","中国香港","中国台湾","日本","美国","其他"]
+    var regionLabel:String {declaredRegion.map{$0+"（自填）"} ?? "未提供"}
     // Optional stable numeric identity for GOG public stats; never a credential.
     var publicPlayerID:String?
     var games:[Candidate]?
@@ -372,6 +377,7 @@ struct AccountLedger {
                 guard !a.alias.isEmpty, a.library.count<=10000, a.library.allSatisfy(\.valid),
                       Set(a.library.map(\.id)).count==a.library.count,
                       (a.catalogueChecks?.count ?? 0)<=10000,
+                      a.declaredRegion==nil || BrowserProfile.regions.contains(a.declaredRegion ?? ""),
                       a.publicPlayerID==nil || (a.site == .gog && a.publicPlayerID?.range(of:"^[1-9][0-9]{0,19}$",options:.regularExpression) != nil),
                       (a.catalogueChecks ?? [:]).values.allSatisfy({$0.title.count<=300 && $0.checkedAt.timeIntervalSince1970.isFinite})
                 else {throw LedgerError.invalid}

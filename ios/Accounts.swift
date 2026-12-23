@@ -614,11 +614,14 @@ struct Accounts: View {
         guard let base else {
             do {
                 let local = try LocalJournal.read().filter {
-                    $0.kind == "library" && $0.deleted != true && LibrarySite(rawValue:$0.platform) != nil
+                    $0.kind == "library" && $0.deleted != true
                 }
                 let grouped = Dictionary(grouping:local) { [$0.platform,$0.account ?? "主账号"] }
                 imported = grouped.map { pair in
-                    ImportedLibrary(platform:pair.key[0],account:pair.key[1],source:"local",synced:0,games:pair.value.count)
+                    let profile=browsers.first{$0.site.rawValue==pair.key[0] && $0.alias==pair.key[1]}
+                    let date=profile?.lastImport
+                    let stamp=date.flatMap{Int(exactly:$0.timeIntervalSince1970.rounded(.down))} ?? 0
+                    return ImportedLibrary(platform:pair.key[0],account:pair.key[1],source:"local",synced:stamp,games:pair.value.count)
                 }.sorted { ($0.platform+"|"+$0.account) < ($1.platform+"|"+$1.account) }
                 importError = false
             } catch { importError = true }
@@ -635,39 +638,59 @@ struct Accounts: View {
         } catch { importError = true }
     }
 
-    @ViewBuilder func importedRow(_ item: ImportedLibrary) -> some View {
-        VStack(alignment:.leading,spacing:6) {
-            HStack {
-                Text(item.platform).font(.headline)
-                Spacer()
-                if item.source == "gog-public",let owner=item.profile {
-                    Button(gogBusy ? "读取中…":"更新") {Task {await importPublicGOG(owner)}}
-                        .font(.subheadline).buttonStyle(.borderless).disabled(gogBusy)
-                } else if let site=LibrarySite(rawValue:item.platform),site.console {
-                    if let saved=AccountRoute.existing(in:browsers,site:site,alias:item.account) {
-                        Button("查看账号") {route=AccountRoute(saved)}.font(.subheadline).buttonStyle(.borderless)
+    private func importType(_ item:ImportedLibrary)->String {
+        switch item.source {
+        case "heroic":return "电脑游戏库"
+        case "local":return "本机入库"
+        case "gog-public":return "GOG 公开资料"
+        case "web-login":return "网页登录读取"
+        default:return item.source.isEmpty ? "未提供":item.source
+        }
+    }
+    private func sourceProfile(_ item:ImportedLibrary)->BrowserProfile? {
+        browsers.first{$0.site.rawValue==item.platform && $0.alias==item.account}
+    }
+    @ViewBuilder private func importActions(_ item:ImportedLibrary)->some View {
+        if item.source=="gog-public",let owner=item.profile {
+            Button(gogBusy ? "读取中…":"更新公开资料"){Task{await importPublicGOG(owner)}}.disabled(gogBusy)
+        } else if let site=LibrarySite(rawValue:item.platform),site.console {
+            if let saved=sourceProfile(item) {Button("查看账号"){route=AccountRoute(saved)}}
+        } else if let site=LibrarySite(rawValue:item.platform),(item.source=="web-login" || item.source=="local"),(item.platform != "Steam" || base==nil) {
+            Button("更新账号"){open(site,alias:item.account)}
+        }
+    }
+    @ViewBuilder func importedRow(_ item:ImportedLibrary)->some View {
+        let profile=sourceProfile(item)
+        NavigationLink {
+            List {
+                Section("账号") {
+                    LabeledContent("平台",value:item.platform)
+                    LabeledContent("账号",value:item.account)
+                    LabeledContent("地区",value:profile?.regionLabel ?? "未提供")
+                    if let profile {
+                        LabeledContent("显示名称",value:profile.display)
+                        if let read=profile.lastRead {LabeledContent("最近成功读取",value:read.formatted(date:.abbreviated,time:.shortened))}
                     }
-                } else if let site=LibrarySite(rawValue:item.platform),(item.source == "web-login" || item.source == "local") && (item.platform != "Steam" || base == nil) {
-                    Button("更新") { open(site,alias:item.account) }
-                        .font(.subheadline).buttonStyle(.borderless)
                 }
-            }
-            Text(item.account).font(.subheadline)
-            Text("\(item.games) 个条目 · "+(item.source == "heroic" ? "电脑游戏库" : item.source == "local" ? "本机游戏库" : item.source == "gog-public" ? "公开游戏与时长":"网页登录读取"))
-                .font(.caption).foregroundStyle(.secondary)
-            if item.synced > 0 {
-                Text("上次导入 "+Date(timeIntervalSince1970:Double(item.synced)).formatted())
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if item.source == "gog-public" {
-                Text("公开资料 · 不需要登录").font(.caption).foregroundStyle(.secondary)
-            } else if let site=LibrarySite(rawValue:item.platform),site.console {
-                Text(site.hint).font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(item.source == "heroic" || LibrarySite(rawValue:item.platform)==nil ? "导入来源 · 非持续授权" : "更新时沿用本机网页登录，过期后需重新登录")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }.padding(.vertical,4)
+                Section("来源") {
+                    LabeledContent("导入类型",value:importType(item))
+                    LabeledContent("条目",value:item.games.formatted())
+                    LabeledContent("最近成功入库",value:item.synced>0 ? Date(timeIntervalSince1970:Double(item.synced)).formatted(date:.abbreviated,time:.shortened):"未记录")
+                }
+                Section {importActions(item)}
+            }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"导入详情"))
+        } label:{
+            HStack(spacing:PlayLogUI.small) {
+                if let site=LibrarySite(rawValue:item.platform) {PlatformMark(site:site,size:28)}
+                VStack(alignment:.leading,spacing:4) {
+                    Text(item.platform+" · "+item.account).font(.subheadline.bold())
+                    Text(importType(item)+" · "+(profile?.regionLabel ?? "地区未提供")).font(.caption).foregroundStyle(.secondary)
+                    Text(item.synced>0 ? Date(timeIntervalSince1970:Double(item.synced)).formatted(date:.abbreviated,time:.shortened):"成功时间未记录").font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(item.games.formatted()).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }.padding(.vertical,4)
+        }
     }
     @State private var removal: SteamLink?
     @State private var syncing = Set<String>()
@@ -869,10 +892,10 @@ struct Accounts: View {
             if !links.isEmpty {
                 Section("已绑定") { ForEach(links) { link in linkedRow(link) } }
             }
-            if !imported.isEmpty || importError {
-                Section {
+            Section {
                     NavigationLink {
                         List {
+                            if imported.isEmpty && !importError {Text("暂无导入来源").foregroundStyle(.secondary)}
                             ForEach(imported) { item in importedRow(item) }
                             if importError {
                                 Button("读取来源失败 · 重试") { Task {await fetchImports()} }
@@ -881,7 +904,6 @@ struct Accounts: View {
                     } label: {
                         LabeledContent("导入来源",value:imported.count.formatted())
                     }
-                }
             }
             if browsers.isEmpty && links.isEmpty {
                 Section {

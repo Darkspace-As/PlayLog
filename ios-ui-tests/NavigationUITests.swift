@@ -109,9 +109,7 @@ final class NavigationUITests: XCTestCase {
         let profile=app.tabBars.buttons["我的"]
         XCTAssertTrue(profile.waitForExistence(timeout:15))
         profile.tap()
-        tap(app,"profile.week")
-        expectPage(app,"我的七天")
-        back(app)
+        XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"profile.week").firstMatch.exists)
         tap(app,"profile.tools")
         tap(app,"tool.demo.week")
         expectPage(app,"我的七天")
@@ -165,9 +163,34 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(library.waitForExistence(timeout:5))
         library.tap()
         tap(app,"library.filters")
-        expectPage(app,"筛选游戏")
+        XCTAssertFalse(app.navigationBars["筛选游戏"].exists)
+        // Selecting an action leaves the root navigation intact.
+        tap(app,"清除筛选")
+        expectRoot(app,"游戏库")
+        tap(app,"library.presentation")
+        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"平台树").firstMatch.waitForExistence(timeout:5))
+        tap(app,"平台树")
+        expectRoot(app,"游戏库")
+    }
+
+    @MainActor func testDayStatisticsAndWishlistHierarchy() {
+        let app=launch()
+        app.tabBars.buttons["足迹"].tap()
+        expectRoot(app,"足迹")
+        tap(app,"footprint.day")
+        expectPage(app,"当天活动")
         back(app)
-        XCTAssertTrue(library.waitForExistence(timeout:5))
+        expectRoot(app,"足迹")
+        app.tabBars.buttons["我的"].tap()
+        tap(app,"profile.devices")
+        expectPage(app,"设备与平台统计")
+        back(app)
+        expectRoot(app,"我的")
+        tap(app,"profile.wishlist")
+        expectPage(app,"收藏与发行提醒")
+        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"wishlist.region").firstMatch.waitForExistence(timeout:5))
+        back(app)
+        expectRoot(app,"我的")
     }
 
     @MainActor func testTimeEditorIsPresentedSeparately() {

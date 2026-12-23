@@ -245,3 +245,93 @@ struct ResumeRail:View {
         }
     }
 }
+
+// A journal event has a real interval; imported cumulative playtime never
+// becomes a fabricated session. Day boundaries are half-open and calendar-aware.
+struct DayActivitySnapshot {
+    let plays, imports, achievementNotes: [Session]
+    init(rows:[Session],day:Date,calendar:Calendar = .current) {
+        let start=calendar.startOfDay(for:day)
+        let end=calendar.date(byAdding:.day,value:1,to:start) ?? start
+        let lower=start.timeIntervalSince1970,upper=end.timeIntervalSince1970
+        let live=rows.filter{$0.deleted != true}
+        plays=live.filter{$0.countsAsPlay && Double($0.start)<upper && Double($0.end)>lower}
+            .sorted{$0.start == $1.start ? $0.id<$1.id : $0.start>$1.start}
+        imports=live.filter{$0.kind=="library" && $0.start>0 && $0.start==$0.end && Double($0.start)>=lower && Double($0.start)<upper}
+            .sorted{$0.start == $1.start ? $0.id<$1.id : $0.start>$1.start}
+        achievementNotes=live.filter{$0.kind != "library" && $0.end>0 && Double($0.end)>=lower && Double($0.end)<upper && !($0.achievement ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
+            .sorted{$0.end == $1.end ? $0.id<$1.id : $0.end>$1.end}
+    }
+}
+
+struct DayActivityRows: View {
+    let rows:[Session]
+    enum Kind:Equatable { case play, imported, note }
+    let kind:Kind
+    var body: some View {
+        ForEach(rows) { row in
+            HStack(alignment:.center,spacing:PlayLogUI.small) {
+                GameCover(title:row.title,source:row.cover ?? "",steam:row.platform=="Steam" ? Int(row.appId ?? ""):nil,resolution:.thumbnail)
+                    .frame(width:76,height:43).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                VStack(alignment:.leading,spacing:4) {
+                    Text(kind == .note ? (row.achievement ?? "") : row.title).font(.subheadline.bold()).foregroundStyle(.primary)
+                    Text([kind == .note ? row.title:nil,row.platform,row.account].compactMap{$0}.filter{!$0.isEmpty}.joined(separator:" · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                    switch kind {
+                    case .play:
+                        Text(row.date.formatted(date:.abbreviated,time:.shortened)+" – "+Date(timeIntervalSince1970:Double(row.end)).formatted(date:.abbreviated,time:.shortened))
+                        Text(duration([row])).fontWeight(.medium)
+                    case .imported: Text("入库 · "+row.date.formatted(date:.omitted,time:.shortened))
+                    case .note: Text("记录场次结束 · "+Date(timeIntervalSince1970:Double(row.end)).formatted(date:.abbreviated,time:.shortened))
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength:0)
+            }.padding(.vertical,4)
+        }
+    }
+}
+
+struct DayActivityPage: View {
+    let snapshot:DayActivitySnapshot
+    let day:Date
+    @EnvironmentObject private var model:PlayerJournalModel
+    @State private var achievements:[CachedAchievement] = []
+    @State private var failed=false
+    @State private var loading=true
+    private var unlocked:[CachedAchievement] {
+        achievements.filter{game in game.recent.contains{event in event.time>0 && Calendar.current.isDate(Date(timeIntervalSince1970:Double(event.time)),inSameDayAs:day)}}
+    }
+    var body:some View {
+        List {
+            Section { Text(day.formatted(date:.complete,time:.omitted)).font(.headline) }
+            Section("游玩 · \(snapshot.plays.count)") {
+                if snapshot.plays.isEmpty {Text("暂无已记录场次").foregroundStyle(.secondary)}
+                DayActivityRows(rows:snapshot.plays,kind:.play)
+            }
+            Section("入库 · \(snapshot.imports.count)") {
+                if snapshot.imports.isEmpty {Text("暂无已知入库日期").foregroundStyle(.secondary)}
+                DayActivityRows(rows:snapshot.imports,kind:.imported)
+            }
+            Section("手动记录的成就") {
+                if snapshot.achievementNotes.isEmpty {Text("暂无手动记录").foregroundStyle(.secondary)}
+                DayActivityRows(rows:snapshot.achievementNotes,kind:.note)
+            }
+            Section("已同步的近期 Steam 解锁") {
+                if loading {ProgressView()}
+                else if failed {Button("读取失败 · 重试"){Task{await load()}}}
+                else if unlocked.isEmpty {Text("此日暂无已获取的解锁时间").foregroundStyle(.secondary)}
+                ForEach(unlocked) {game in
+                    ForEach(game.recent.filter{$0.time>0 && Calendar.current.isDate(Date(timeIntervalSince1970:Double($0.time)),inSameDayAs:day)}) {item in
+                        CachedAchievementRow(item:item,subtitle:game.title+" · Steam "+String(game.uid.suffix(6)))
+                    }
+                }
+            }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"当天活动"))
+            .task {await load()}.refreshable {await load()}
+    }
+    @MainActor private func load() async {
+        loading=true;defer{loading=false}
+        do { achievements=try await model.achievementCenter();failed=false }
+        catch {if !Task.isCancelled {failed=true}}
+    }
+}

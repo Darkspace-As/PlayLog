@@ -131,3 +131,69 @@ struct Devices: View {
          } message: { device in Text("将阻止 "+device.name+" 的后续同步请求，已同步的数据不会删除。") }
     }
 }
+
+// Library ownership counts and actual journal intervals are separate metrics.
+// In particular an imported library's "导入" device is never a hardware device.
+struct RecordedPlatformStatistics {
+    struct Bucket: Identifiable {
+        let id:String
+        let libraryCount,playCount,seconds:Int
+    }
+    let platforms,devices:[Bucket]
+    let libraryCount,playCount,seconds:Int
+    init(_ rows:[Session]) {
+        let live=rows.filter{$0.deleted != true}
+        let library=live.filter{$0.kind=="library"}
+        let plays=live.filter(\.countsAsPlay)
+        let identity=GameIdentity(live)
+        func count(_ library:[Session])->Int {
+            Set(library.map{[identity.key($0),$0.account ?? ""]}).count
+        }
+        func label(_ value:String)->String {
+            let clean=value.trimmingCharacters(in:.whitespacesAndNewlines)
+            return clean.isEmpty || clean=="导入" ? "未记录" : clean
+        }
+        platforms=Dictionary(grouping:library+plays){label($0.platform)}.map{ entry in
+            Bucket(id:entry.key,libraryCount:count(entry.value.filter{$0.kind=="library"}),playCount:entry.value.filter(\.countsAsPlay).count,seconds:playedSeconds(entry.value))
+        }.sorted{$0.seconds == $1.seconds ? $0.id<$1.id : $0.seconds>$1.seconds}
+        devices=Dictionary(grouping:plays){label($0.device)}.map{entry in
+            Bucket(id:entry.key,libraryCount:0,playCount:entry.value.count,seconds:playedSeconds(entry.value))
+        }.sorted{$0.seconds == $1.seconds ? $0.id<$1.id : $0.seconds>$1.seconds}
+        libraryCount=count(library);playCount=plays.count;seconds=playedSeconds(plays)
+    }
+}
+struct DevicePlatformStatistics: View {
+    let rows:[Session]
+    private func time(_ seconds:Int)->String {"\(seconds/3600) 小时 \(seconds%3600/60) 分"}
+    var body:some View {
+        let stats=RecordedPlatformStatistics(rows)
+        List {
+            Section {
+                PlayLogDetailMetrics(values:[(String(stats.libraryCount),"入库账号版本"),(time(stats.seconds),"记录时长"),(String(stats.playCount),"游玩场次")])
+                    .modifier(PlayLogModuleRow())
+            }
+            Section("按平台") {
+                if stats.platforms.isEmpty {Text("暂无入库或游玩记录").foregroundStyle(.secondary)}
+                ForEach(stats.platforms) {item in
+                    VStack(alignment:.leading,spacing:6) {
+                        Text(item.id).font(.headline)
+                        Text("\(item.libraryCount) 个入库版本 · \(item.playCount) 场").font(.caption).foregroundStyle(.secondary)
+                        if stats.seconds>0 {ProgressView(value:Double(item.seconds),total:Double(stats.seconds))}
+                        Text(time(item.seconds)).font(.subheadline.monospacedDigit())
+                    }.padding(.vertical,4)
+                }
+            }
+            Section("按设备") {
+                if stats.devices.isEmpty {Text("尚无设备游玩场次").foregroundStyle(.secondary)}
+                ForEach(stats.devices) {item in
+                    LabeledContent {Text(time(item.seconds)).monospacedDigit()} label:{
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(item.id).font(.subheadline.bold())
+                            Text("\(item.playCount) 场").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"设备与平台统计"))
+    }
+}

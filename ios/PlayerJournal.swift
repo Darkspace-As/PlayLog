@@ -447,51 +447,180 @@ struct GameMetadataCard: View {
         }.task(id:id) {await model.loadMetadata(id)}
     }
 }
+struct CachedAchievementRow: View {
+    let item:CachedAchievement.Entry
+    let subtitle:String
+    var body:some View {
+        HStack(alignment:.top,spacing:PlayLogUI.small) {
+            PublicArtwork(url:item.icon.hasPrefix("https://") ? URL(string:item.icon):nil,resolution:.thumbnail) {
+                Image(systemName:"trophy.fill").foregroundStyle(.orange)
+            }.frame(width:48,height:48).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+            VStack(alignment:.leading,spacing:4) {
+                Text(item.name).font(.subheadline.bold())
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(item.time>0 ? Date(timeIntervalSince1970:Double(item.time)).formatted(date:.abbreviated,time:.shortened):"解锁时间未提供")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let rarity=item.rarity {Text("全球解锁率 "+String(format:"%.1f%%",rarity)).font(.caption).foregroundStyle(.secondary)}
+            }
+            Spacer(minLength:0)
+        }.padding(.vertical,4)
+    }
+}
+
+struct AchievementTotals {
+    let unlocked,total,perfect,covered:Int
+    init(_ values:[(Int,Int)]) {
+        let valid=values.filter{$0.0>=0 && $0.1>=0 && $0.0<=$0.1}
+        unlocked=valid.reduce(0){$0+$1.0}
+        total=valid.reduce(0){$0+$1.1}
+        perfect=valid.filter{$0.1>0 && $0.0==$0.1}.count
+        covered=valid.count
+    }
+}
+
 struct PersonalAchievementCenter: View {
     @EnvironmentObject private var model: PlayerJournalModel
-    let rows: [Session]
-    @State private var games = [CachedAchievement]()
-    @State private var error = ""
-    private var titles: [PersonalIdentity:String] {
+    let rows:[Session]
+    let profiles:[BrowserProfile]
+    let base:URL?
+    let key:String
+    @State private var games=[CachedAchievement]()
+    @State private var error=""
+    @State private var loading=true
+    private var titles:[PersonalIdentity:String] {
         Dictionary(rows.map{(PersonalIdentity($0),$0.title)},uniquingKeysWith:{first,_ in first})
     }
     private struct Milestone: Identifiable {
-        let id,title,detail: String
-        let stamp: Int
+        let id,title,detail:String
+        let stamp:Int
     }
-    private var timeline: [Milestone] {
-        var items = [Milestone]()
+    private var timeline:[Milestone] {
+        var items=[Milestone]()
         for p in model.profiles {
             guard let title=titles[p.identity] else {continue}
-            for done in p.completionDates {items.append(Milestone(id:p.identity.platform+"/"+p.identity.kind+"/"+p.identity.value+"/"+String(done),title:title,detail:"个人通关",stamp:done))}
-            for c in p.challenges { if let done=c.doneAt {items.append(Milestone(id:title+c.id,title:c.title,detail:title+" · 个人挑战",stamp:done))} }
+            let identity=[p.identity.platform,p.identity.kind,p.identity.value].map{"\($0.utf8.count):"+$0}.joined()
+            for done in p.completionDates where done>0 {items.append(Milestone(id:identity+"/completion/"+String(done),title:title,detail:"个人通关",stamp:done))}
+            for c in p.challenges {if let done=c.doneAt,done>0 {items.append(Milestone(id:identity+"/challenge/"+c.id,title:c.title,detail:title+" · 个人挑战",stamp:done))}}
         }
-        for g in games {for a in g.recent {items.append(Milestone(id:g.id+a.id,title:a.name,detail:g.title+" · Steam "+String(g.uid.suffix(6)),stamp:a.time))}}
-        for r in rows where r.kind != "library" && !(r.achievement ?? "").isEmpty {items.append(Milestone(id:r.id,title:r.achievement ?? "",detail:r.title+" · 手动记录",stamp:r.end))}
-        return items.sorted{$0.stamp>$1.stamp}
+        for r in rows where r.kind != "library" && r.end>0 && !(r.achievement ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            items.append(Milestone(id:"record/"+r.id,title:r.achievement ?? "",detail:r.title+" · 手动记录（场次结束）",stamp:r.end))
+        }
+        return items.sorted{$0.stamp == $1.stamp ? $0.id<$1.id : $0.stamp>$1.stamp}
     }
-    var body: some View {
+    private var totals:AchievementTotals {AchievementTotals(games.map{($0.unlocked,$0.total)})}
+    private var cachedAccounts:[BrowserProfile] {profiles.filter{!$0.library.isEmpty}}
+    @ViewBuilder private func milestoneRow(_ value:Milestone)->some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(value.title).font(.subheadline.bold())
+            Text(value.detail+" · "+Date(timeIntervalSince1970:Double(value.stamp)).formatted(date:.abbreviated,time:.omitted)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func gameDetail(_ game:CachedAchievement)->some View {
+        let verified=rows.filter{$0.platform=="Steam" && $0.account==game.uid && $0.appId==game.appId}
+        return List {
+            if let base,!verified.isEmpty {
+                SteamAchievements(base:base,key:key,versions:Array(verified.prefix(1))).modifier(PlayLogModuleRow())
+            } else {
+                Section("已缓存的近期解锁") {
+                    if game.recent.isEmpty {Text("暂无已缓存解锁").foregroundStyle(.secondary)}
+                    ForEach(game.recent) {item in CachedAchievementRow(item:item,subtitle:game.title)}
+                }
+                Section {Text("完整成就需关联可验证的 Steam 账号版本。").font(.caption).foregroundStyle(.secondary)}
+            }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:game.title))
+    }
+    private func progressRow(_ game:Candidate,site:LibrarySite)->some View {
+        HStack(spacing:PlayLogUI.small) {
+            game.artwork(site,.wide).frame(width:76,height:43).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+            VStack(alignment:.leading,spacing:4) {
+                Text(game.displayTitle).font(.subheadline.bold())
+                if let earned=game.earned,let total=game.total,total>0 {
+                    ProgressView(value:Double(earned),total:Double(total))
+                }
+            }
+            Spacer()
+            Text((game.earned.map(String.init) ?? "—")+"/"+(game.total.map(String.init) ?? "—")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+    private func accountDetail(_ profile:BrowserProfile)->some View {
+        let totals=AchievementTotals(profile.library.compactMap{game in
+            guard let earned=game.earned,let total=game.total else{return nil}
+            return (earned,total)
+        })
+        return List {
+            Section {
+                PlayLogDetailMetrics(values:[(totals.covered>0 ? String(totals.unlocked):"—","已知解锁"),(totals.covered>0 ? String(totals.perfect):"—","已知全成就"),("\(totals.covered)/\(profile.library.count)","进度覆盖")]).modifier(PlayLogModuleRow())
+            }
+            Section("已读取的游戏进度") {
+                ForEach(profile.library) {game in progressRow(game,site:profile.site)}
+            }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:profile.display))
+    }
+    private func steamList()->some View {
         List {
-            Section("已读取的 Steam 成就") {
-                if games.isEmpty {Text("打开游戏详情的成就页后，这里将汇总已确认的快照。").foregroundStyle(.secondary)}
-                ForEach(games) {game in
+            ForEach(games) {game in
+                NavigationLink {gameDetail(game)} label:{
                     VStack(alignment:.leading,spacing:5) {
                         LabeledContent(game.title,value:"\(game.unlocked)/\(game.total)")
-                        if game.total>0 {ProgressView(value:Double(game.unlocked)/Double(game.total))}
-                        Text("Steam "+String(game.uid.suffix(6))+" · "+Date(timeIntervalSince1970:Double(game.updated)).formatted()).font(.caption).foregroundStyle(.secondary)
+                        if game.total>0 {ProgressView(value:Double(game.unlocked),total:Double(game.total))}
+                        Text("Steam "+String(game.uid.suffix(6))).font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
-            Section("个人里程碑") {
-                if timeline.isEmpty {Text("暂无里程碑").foregroundStyle(.secondary)}
-                ForEach(Array(timeline.prefix(300))) {m in
-                    VStack(alignment:.leading,spacing:4) {Text(m.title).font(.headline);Text(m.detail+" · "+Date(timeIntervalSince1970:Double(m.stamp)).formatted(date:.abbreviated,time:.omitted)).font(.caption).foregroundStyle(.secondary)}
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"Steam 成就"))
+    }
+    var body:some View {
+        List {
+            Section("已同步的 Steam 成就") {
+                if loading {ProgressView()}
+                if games.isEmpty && !loading {Text(error.isEmpty ? "暂无已读取的 Steam 成就快照":error).foregroundStyle(.secondary)}
+                if !games.isEmpty {
+                    PlayLogDetailMetrics(values:[
+                        (totals.covered>0 ? "\(totals.unlocked)/\(totals.total)":"—","已获取成就"),
+                        (totals.total>0 ? (Double(totals.unlocked)/Double(totals.total)).formatted(.percent.precision(.fractionLength(1))):"—","已知完成率"),
+                        (totals.covered>0 ? String(totals.perfect):"—","全成就账号版本")
+                    ]).modifier(PlayLogModuleRow())
+                    ForEach(Array(games.prefix(3))) {game in
+                        if let item=game.recent.first {
+                            NavigationLink {gameDetail(game)} label:{CachedAchievementRow(item:item,subtitle:game.title+" · Steam "+String(game.uid.suffix(6)))}
+                        } else {
+                            NavigationLink {gameDetail(game)} label:{LabeledContent(game.title,value:"\(game.unlocked)/\(game.total)")}
+                        }
+                    }
+                    NavigationLink {steamList()} label:{Label("全部 Steam 成就 · \(games.count) 个版本",systemImage:"trophy")}
+                }
+                if !error.isEmpty && !games.isEmpty {Text(error).font(.caption).foregroundStyle(.secondary)}
+            }
+            Section("游戏账号进度") {
+                if cachedAccounts.isEmpty {Text("暂无账号进度").foregroundStyle(.secondary)}
+                ForEach(cachedAccounts) {profile in
+                    let known=profile.library.filter{$0.earned != nil && $0.total != nil}.count
+                    NavigationLink {accountDetail(profile)} label:{
+                        HStack {
+                            PlatformMark(site:profile.site,size:24)
+                            VStack(alignment:.leading,spacing:4) {Text(profile.display).font(.subheadline.bold());Text(profile.site.rawValue+" · "+profile.alias).font(.caption).foregroundStyle(.secondary)}
+                            Spacer()
+                            Text("\(known)/\(profile.library.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
-            if !error.isEmpty {Text(error).font(.caption).foregroundStyle(.secondary)}
-        }.navigationTitle("成就与里程碑").toolbar(.hidden,for:.tabBar)
-            .task { do {games=try await model.achievementCenter()} catch {self.error="暂时无法读取平台成就。"} }
-            .refreshable { do {games=try await model.achievementCenter();error=""} catch {self.error="暂时无法刷新，保留最近数据。"} }
+            Section("个人里程碑 · \(timeline.count)") {
+                if timeline.isEmpty {Text("暂无里程碑").foregroundStyle(.secondary)}
+                ForEach(Array(timeline.prefix(3))){milestoneRow($0)}
+                if timeline.count>3 {
+                    NavigationLink {
+                        List {ForEach(timeline){milestoneRow($0)}}.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"全部里程碑"))
+                    } label:{Label("全部里程碑",systemImage:"flag.checkered")}
+                }
+            }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"成就与里程碑"))
+            .task {await load()}.refreshable {await load()}
+    }
+    @MainActor private func load() async {
+        loading=true;defer{loading=false}
+        do {games=try await model.achievementCenter();error=""}
+        catch {if !Task.isCancelled {error="暂时无法刷新平台成就，保留上次数据。"}}
     }
 }
 
@@ -528,9 +657,9 @@ struct PersonalBackupView: View {
                     }
                 } label:{Label("导出备份",systemImage:"square.and.arrow.up")}
                 Button {importing=true} label:{Label("导入备份",systemImage:"square.and.arrow.down")}
-            } footer:{Text("保存进度、评分、收藏、笔记、挑战和智能列表，不包含账号凭据、平台授权或游玩场次。导入只新增缺失条目。")}
+            }
             if !message.isEmpty {Text(message).font(.subheadline).foregroundStyle(.secondary)}
-        }.navigationTitle("个人档案备份").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.modifier(PlayLogPageChrome(title:"个人档案备份"))
         .disabled(model.busy)
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"PlayLog-个人档案") { result in
             if case .failure = result {message="未能导出备份。"}

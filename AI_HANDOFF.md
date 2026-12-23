@@ -1,5 +1,8 @@
 # PlayLog · AI 接手说明
 
+## V4-05 / V4-06 接续（2026-12-23）
+基于 V4-04 7865339。DayActivitySnapshot/DayActivityPage、RecordedPlatformStatistics、AchievementTotals 与成就中心为新增核心；真实时间、半开日边界、重叠区间并集、各账号版本计数、未知保持未知。游戏库根页菜单直筛并增加平台树（跨平台组只显示一次）；深层路由按原生栈隐藏底栏。我的去掉独立周报入口但保留小程序；收藏与提醒地区顶置；导入来源增加三级详情，地区为 BrowserProfile 可选自填字段（旧数据兼容，不推断，不承诺云端同步），本机成功入库用明确 lastImport，服务端保留原 source/synced。集中 FAQ，备份导入确认与合并保护不改。仅静态核对；新增 XCTest 与 UI 测试待 macOS，未运行真机、无新 IPA。下一阶段 V4-07；不合并、不发行。
+
 ## V4-04 接续 · 核心页（2026-12-23）
 基于 V4-03 ecf1028 继续 iOS。TodayModules/PlayLog：最近游玩按真实已记录场次倒序，前三项与独立全列表，原有首页组件顺序和数据保留。Appearance 新增共享 PlayLogSectionHeading/PlayLogDetailMetrics/PlayLogDetailArtwork；Discover 推荐/榜单/搜索统一价格块、真实类型或已知 Steam 标签、空词不请求榜单、搜索框下直接菜单筛选、请求票据与上限；公共 Steam 成就读取独立入口，无账号解锁语义，失效可重试/打开官方网页。Library 和 PlayerShelf 使用相同详情卡片、指标、页面 chrome；Epic 中文名仅按账号与商品 ID 展示及搜索，自定义组名/原始记录保留。已新增 Swift 搜索/成就与 UI/首页/账号名称契约，Python 仅验证源码与合成正则夹具，未运行 Swift/XCTest/实际渲染。公开成就页面是基于公开社区 DOM 结构参考的保守实现（实际接口未验证）。下一阶段 V4-05 足迹、真实个人成就/里程碑、游戏库交互和设备数据；不构建、不合并、不发布。
 

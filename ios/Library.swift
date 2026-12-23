@@ -224,7 +224,7 @@ struct GameShelf: View {
     @AppStorage("shelfPresentation") private var presentation = "automatic"
     private var grid:Bool {
         if presentation == "grid" {return true}
-        if presentation == "list" {return false}
+        if presentation == "list" || presentation == "tree" {return false}
         if let previous = UserDefaults.standard.object(forKey:"shelfGrid") as? Bool {return previous}
         return layout.defaultGrid
     }
@@ -233,6 +233,43 @@ struct GameShelf: View {
     private func metadataCover(_ game:ShelfGame) -> URL? {
         for row in game.versions+game.sessions {if let cover=personal.metadata[PersonalIdentity(row)]?.cover,!cover.isEmpty,let url=URL(string:cover) {return url}}
         return nil
+    }
+    private func gameLink(_ game:ShelfGame)->some View {
+            PlayLogRootLink {
+                GameProfile(game:game,base:base,key:key,record:record,open:open,allEntries:entries)
+            } label: {
+                if grid {
+                    VStack(alignment:.leading,spacing:5) {
+                        Artwork(game:game,portrait:layout != .cinema,fallback:metadataCover(game))
+                            .overlay(alignment:.bottomLeading) {
+                                Text(game.preferredTime)
+                                    .font(.caption.bold()).foregroundStyle(.white).padding(7)
+                                    .frame(maxWidth:.infinity,alignment:.leading)
+                                    .background(LinearGradient(colors:[.clear,.black.opacity(0.8)],startPoint:.top,endPoint:.bottom))
+                            }.clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
+                        Text(game.title).font(.subheadline.weight(.semibold)).lineLimit(2,reservesSpace:true)
+                        PlatformCaption(name:game.platforms).lineLimit(2,reservesSpace:true)
+                    }.padding(8).frame(maxWidth:.infinity,alignment:.leading)
+                     .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:layout.radius))
+                } else {
+                    HStack(spacing:layout.gap) {
+                        Artwork(game:game,portrait:false,fallback:metadataCover(game)).frame(width:layout == .focus ? 70 : layout == .stream ? 86 : 110).clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(game.title).font(.subheadline.bold()).lineLimit(2)
+                            PlatformCaption(name:game.platforms)
+                            HStack {
+                                Text(game.preferredTime).bold()
+                                Spacer()
+                                if !game.sessions.isEmpty { Text(game.platformMinutes != nil ? "记录 "+hours(game.total) : "记录两周 "+hours(game.recent)).foregroundStyle(.secondary) }
+                            }.font(.caption).monospacedDigit()
+                            if let recent = game.platformRecent {
+                                Text((game.activity.values.compactMap{ $0.game.recentMinutes }.count > 1 ? "Steam 近两周最长 " : "Steam 近两周 ")+hours(recent*60)).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }.padding(10).frame(maxWidth:.infinity,alignment:.leading)
+                     .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:layout.radius))
+                }
+            }.buttonStyle(.plain)
     }
     var body: some View {
         let input=ShelfQuery(entries:entries,groups:versionGroups.snapshot.groups,profiles:personal.profiles,
@@ -283,7 +320,7 @@ struct GameShelf: View {
                     metric(ready.map{String($0.count)} ?? "—","游玩场次",secondary:layout.heroSecondary)
                 }
             }.foregroundStyle(layout.heroInk).padding(layout.dashboard ? 13 : 18)
-             .background(layout.heroSurface(palette),in:.rect(cornerRadius:layout.radius)).padding(.horizontal,12)
+             .background(layout.heroSurface(palette),in:.rect(cornerRadius:layout.radius)).padding(.horizontal,PlayLogUI.pageMargin)
             HStack {
                 Text("我的游戏").font(.headline)
                 Spacer()
@@ -292,14 +329,31 @@ struct GameShelf: View {
                         ForEach(["最近活动","平台时长","平台近两周","记录时长","记录近两周","名称"],id:\.self) { Text($0).tag($0) }
                     }
                 } label: { Label(order,systemImage:"arrow.up.arrow.down").font(.caption) }
-                Button { presentation=grid ? "list" : "grid" } label: {
-                    Image(systemName:grid ? "list.bullet" : "square.grid.2x2").frame(width:44,height:44)
-                }.accessibilityLabel(grid ? "切换列表" : "切换封面墙")
+                Menu {
+                    Picker("布局",selection:$presentation) {
+                        Label("自动",systemImage:"rectangle.grid.2x2").tag("automatic")
+                        Label("列表",systemImage:"list.bullet").tag("list")
+                        Label("封面墙",systemImage:"square.grid.2x2").tag("grid")
+                        Label("平台树",systemImage:"list.bullet.indent").tag("tree")
+                    }
+                } label: {
+                    Image(systemName:presentation=="tree" ? "list.bullet.indent" : grid ? "square.grid.2x2":"list.bullet")
+                        .frame(width:44,height:44)
+                }.accessibilityLabel("游戏库布局").accessibilityIdentifier("library.presentation")
             }.padding(.horizontal,16)
             HStack(spacing:10) {
-                PlayLogRootLink {
-                    ShelfFilterPage(progress:$progressFilter,collection:$collectionFilter,
-                                    collections:Set(personal.profiles.flatMap(\.collections)).sorted())
+                Menu {
+                    Picker("游戏进度",selection:$progressFilter) {
+                        Text("全部进度").tag("")
+                        ForEach(PersonalProfile.statuses+["收藏"],id:\.self){Text($0).tag($0)}
+                    }
+                    Picker("收藏夹",selection:$collectionFilter) {
+                        Text("全部收藏夹").tag("")
+                        let collections=Set(personal.profiles.flatMap(\.collections)).sorted()
+                        ForEach(collections,id:\.self){Text($0).tag($0)}
+                        if !collectionFilter.isEmpty && !collections.contains(collectionFilter) {Text("已删除的收藏夹").tag(collectionFilter)}
+                    }
+                    Button("清除筛选"){progressFilter="";collectionFilter=""}
                 } label:{
                     Label("筛选"+((!progressFilter.isEmpty || !collectionFilter.isEmpty) ? " · 已启用":""),systemImage:"line.3.horizontal.decrease.circle")
                         .font(.subheadline.weight(.medium)).frame(minHeight:44)
@@ -332,45 +386,22 @@ struct GameShelf: View {
                     }
                 }
             }
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:columns),spacing:layout.gap) {
-                ForEach(games) { game in
-                    PlayLogRootLink {
-                        GameProfile(game:game,base:base,key:key,record:record,open:open,allEntries:entries)
-                    } label: {
-                        if grid {
-                            VStack(alignment:.leading,spacing:5) {
-                                Artwork(game:game,portrait:layout != .cinema,fallback:metadataCover(game))
-                                    .overlay(alignment:.bottomLeading) {
-                                        Text(game.preferredTime)
-                                            .font(.caption.bold()).foregroundStyle(.white).padding(7)
-                                            .frame(maxWidth:.infinity,alignment:.leading)
-                                            .background(LinearGradient(colors:[.clear,.black.opacity(0.8)],startPoint:.top,endPoint:.bottom))
-                                    }.clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
-                                Text(game.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                PlatformCaption(name:game.platforms).lineLimit(2)
-                            }.padding(8).frame(maxWidth:.infinity,alignment:.leading)
-                             .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
-                        } else {
-                            HStack(spacing:layout.gap) {
-                                Artwork(game:game,portrait:false,fallback:metadataCover(game)).frame(width:layout == .focus ? 70 : layout == .stream ? 86 : 110).clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
-                                VStack(alignment:.leading,spacing:5) {
-                                    Text(game.title).font(.subheadline.bold()).lineLimit(2)
-                                    PlatformCaption(name:game.platforms)
-                                    HStack {
-                                        Text(game.preferredTime).bold()
-                                        Spacer()
-                                        if !game.sessions.isEmpty { Text(game.platformMinutes != nil ? "记录 "+hours(game.total) : "记录两周 "+hours(game.recent)).foregroundStyle(.secondary) }
-                                    }.font(.caption).monospacedDigit()
-                                    if let recent = game.platformRecent {
-                                        Text((game.activity.values.compactMap{ $0.game.recentMinutes }.count > 1 ? "Steam 近两周最长 " : "Steam 近两周 ")+hours(recent*60)).font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }.padding(10).frame(maxWidth:.infinity,alignment:.leading)
-                             .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
-                        }
-                    }.buttonStyle(.plain)
-                }
-            }.padding(.horizontal,16).padding(.bottom)
+            if presentation=="tree" {
+                LazyVStack(spacing:layout.gap) {
+                    let grouped=Dictionary(grouping:games,by: \.platforms)
+                    ForEach(grouped.keys.sorted(),id:\.self) {name in
+                        DisclosureGroup {
+                            ForEach(grouped[name] ?? []) {game in gameLink(game)}
+                        } label:{
+                            HStack {Text(name.isEmpty ? "未记录平台":name).font(.headline);Spacer();Text(String(grouped[name]?.count ?? 0)).monospacedDigit().foregroundStyle(.secondary)}
+                        }.modifier(PlayLogCard(inset:PlayLogUI.small))
+                    }
+                }.padding(.horizontal,PlayLogUI.pageMargin).padding(.bottom)
+            } else {
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:columns),spacing:layout.gap) {
+                    ForEach(games) {game in gameLink(game)}
+                }.padding(.horizontal,PlayLogUI.pageMargin).padding(.bottom)
+            }
         }.background(layout.surface(palette)).modifier(PlayLogPageChrome(title:"游戏库",root:true))
          .environment(\.artworkRetry,retryArt)
          .task(id:input) {
@@ -414,30 +445,6 @@ struct GameShelf: View {
     }
 }
 
-private struct ShelfFilterPage:View {
-    @Binding var progress:String
-    @Binding var collection:String
-    let collections:[String]
-    var body:some View {
-        Form {
-            Section {
-                Picker("游戏进度",selection:$progress) {
-                    Text("全部进度").tag("")
-                    ForEach(PersonalProfile.statuses+["收藏"],id:\.self){Text($0).tag($0)}
-                }.pickerStyle(.inline)
-            }
-            Section {
-                Picker("收藏夹",selection:$collection) {
-                    Text("全部收藏夹").tag("")
-                    ForEach(collections,id:\.self){Text($0).tag($0)}
-                    if !collection.isEmpty && !collections.contains(collection) {Text("已删除的收藏夹").tag(collection)}
-                }.pickerStyle(.inline)
-            }
-            Button("清除筛选"){progress="";collection=""}
-        }.navigationTitle("筛选游戏").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-    }
-}
-
 private func metric(_ number:String,_ label:String,secondary:Color = .secondary) -> some View {
     VStack(spacing:4) {
         Text(number).font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
@@ -471,7 +478,7 @@ struct SteamPlatformActivityCard: View {
             } else {
                 Text("暂无平台活动快照，累计为已保存的历史数据。").font(.caption2).foregroundStyle(.secondary)
             }
-        }.padding(14).background(.thinMaterial,in:.rect(cornerRadius:14))
+        }.padding(14).background(.thinMaterial,in:.rect(cornerRadius:layout.radius))
     }
 }
 
@@ -514,7 +521,7 @@ private struct AccountProgressList:View {
                         if let maximum=item.total,maximum>0 {
                             ProgressView(value:Double(item.earned),total:Double(maximum)).tint(.orange)
                         }
-                    }.padding(14).background(.thinMaterial,in:.rect(cornerRadius:14))
+                    }.padding(14).background(.thinMaterial,in:.rect(cornerRadius:layout.radius))
                 }
                 if !values.isEmpty {Text("来自本机保存的账号预览。").font(.caption).foregroundStyle(.secondary)}
             } else {ProgressView("读取账号进度")}

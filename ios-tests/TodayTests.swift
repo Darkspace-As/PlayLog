@@ -41,6 +41,56 @@ final class TodayTests:XCTestCase {
         XCTAssertEqual(result.games.first?.sessions.count,5)
     }
 
+    func testDayActivityUsesActualIntervalsAndHalfOpenDates() {
+        var calendar=Calendar(identifier:.gregorian)
+        calendar.timeZone=TimeZone(secondsFromGMT:0)!
+        let day=Date(timeIntervalSince1970:172800)
+        let past=Session(id:"past",title:"Game",platform:"Steam",device:"PC",start:172700,end:172800,rev:1)
+        var crossing=past;crossing.id="crossing";crossing.end=173000;crossing.achievement="manual"
+        var next=past;next.id="next";next.start=259200;next.end=259300
+        var deleted=crossing;deleted.id="deleted";deleted.deleted=true
+        var owned=past;owned.id="owned";owned.kind="library";owned.start=172800;owned.end=172800;owned.minutes=9000
+        var unknown=owned;unknown.id="unknown";unknown.start=0;unknown.end=0
+        let result=DayActivitySnapshot(rows:[past,crossing,next,deleted,owned,unknown],day:day,calendar:calendar)
+        XCTAssertEqual(result.plays.map(\.id),["crossing"])
+        XCTAssertEqual(result.imports.map(\.id),["owned"])
+        XCTAssertEqual(result.achievementNotes.map(\.id),["crossing"])
+        let nextDay=DayActivitySnapshot(rows:[past,crossing,next,owned],day:day.addingTimeInterval(86400),calendar:calendar)
+        XCTAssertEqual(nextDay.plays.map(\.id),["next"])
+        XCTAssertTrue(nextDay.imports.isEmpty)
+    }
+
+    func testPlatformStatisticsUsesRealSessionsAndAccountVersions() {
+        var library=Session(id:"lib",title:"Game",platform:"Steam",device:"导入",start:0,end:0,rev:1,account:"A",kind:"library",appId:"42",minutes:5000)
+        var duplicate=library;duplicate.id="dup"
+        var other=library;other.id="other";other.account="B"
+        var play=library;play.id="play";play.kind=nil;play.device="PC";play.start=100;play.end=200
+        var overlap=play;overlap.id="overlap";overlap.platform="Epic";overlap.device="Deck";overlap.start=150;overlap.end=250
+        library.deleted=true
+        let stats=RecordedPlatformStatistics([library,duplicate,other,play,overlap])
+        XCTAssertEqual(stats.libraryCount,2)
+        XCTAssertEqual(stats.playCount,2)
+        XCTAssertEqual(stats.seconds,150)
+        XCTAssertEqual(Set(stats.devices.map(\.id)),Set(["PC","Deck"]))
+        XCTAssertEqual(stats.platforms.first(where:{$0.id=="Steam"})?.libraryCount,2)
+        XCTAssertEqual(RecordedPlatformStatistics([duplicate]).devices.count,0)
+    }
+
+    func testAchievementTotalsAndExplicitRegion() throws {
+        let totals=AchievementTotals([(0,0),(0,12),(4,4),(2,10),(7,3)])
+        XCTAssertEqual(totals.covered,4)
+        XCTAssertEqual(totals.perfect,1)
+        XCTAssertEqual(totals.unlocked,6)
+        XCTAssertEqual(totals.total,26)
+        var profile=BrowserProfile(site:.steam,alias:"国区",id:UUID())
+        XCTAssertEqual(profile.regionLabel,"未提供")
+        let legacy=try JSONDecoder().decode(BrowserProfile.self,from:JSONEncoder().encode(profile))
+        XCTAssertNil(legacy.declaredRegion)
+        profile.declaredRegion="中国大陆"
+        let restored=try JSONDecoder().decode(BrowserProfile.self,from:JSONEncoder().encode(profile))
+        XCTAssertEqual(restored.regionLabel,"中国大陆（自填）")
+    }
+
     func testArchiveSpecificOrderSurvivesReloadAndInvalidData() throws {
         var value=TodayLayout.read(Data(),dashboard:false)
         XCTAssertFalse(value.visible.contains(.metrics))
