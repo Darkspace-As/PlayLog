@@ -1,5 +1,16 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-24 · 封存整理
+
+用户授权将最新 PlayLog 与 Agent 源码统一至 main 并暂停开发。核对此前产品分支均已包含；保留独立历史诊断分支。整理 iOS 功能组、Python 服务内部包、打包及 Compose 映射，保留现有运行、资源与协议入口；重写双项目 README，将历史授权、详细 CLI、计划和日志保留在独立文档。135 Python、31 Node、HTTP/进程/恢复、临时 portable 入口及实际 Agent→JS 协议通过。原生 Xcode/Windows 与真实账户仍未验收，不生成正式构建或 Release。详见 [封存交接](FROZEN_STATUS.md)。
+
+## A8 · Agent ↔ iOS 对接（2026-12-24，独立分支）
+
+- 用户明确授权在当前 Agent 分支直接修改必要 iOS 和 Agent 接口；基于 feat/agent-a1 的 3edd9fdf4260b5984b75da9b75ad12fac6679465 与最新 main 08556b06f3dd8584aa728e31a51498fae3b47b63 的合并基线，保留 V4 最新代码。main、版本、CI、Android/Web/服务端不修改；PR #10 保持草稿，A9 未授权未触发。
+- 新 iOS 原生 PC 游戏档案入口、ZIP/索引 JSON、Files ready、验证/预览/事务式私有 vault、独立游戏/场次/资源/存档及历史页，可选旧本机无损整秒场次投影，旧账号/个人数据及备份不变。新增 ios/AgentExchangeCore.js 供 JavaScriptCore/Node 共用，Agent 纯 JSON 安全导出助手与实际生成合成资源。
+- 本轮 Node 九项新测试通过，31 个 JS 回归脚本与 135 Python 测试通过；复用上一阶段编译的 Linux Agent 生成真实合成 ZIP/ready/JSON、截图缩略图、存档，经 JS 核心验证。4 个 XCTest 源码新增；当前 Linux 环境无 Swift/Xcode，未执行原生编译、XCTest、实机、真实云盘或 Windows。实际 A8 收尾需要 Xcode/真机和 Android；A9 构建发布另等授权。详见 agent/CONTRACT.md 与 agent/DEVELOPMENT_LOG.md。原有 V4 真实账号、导航、视觉及候选失败事项继续独立处理。
+
+
 ## V4-13 候选复验 · 导航响应（2026-12-23）
 
 - 上一轮 [51361105096](https://github.com/Darkspace-As/PlayLog/actions/runs/51361105096) 同 SHA 编译、共享源、单元及游戏库导航通过；根导航组失败。实际日志中「我的」导航栏、游戏库布局「平台树」菜单 AX 查询超时，收缩开关及原生返回手势通过。尚不能确定所有超时是模拟器或产品问题。

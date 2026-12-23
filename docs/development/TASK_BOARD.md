@@ -1,5 +1,7 @@
 # PlayLog 长期任务看板
 
+> **2026-12-24 · 项目暂停开发。** 以下为历史进度与未来路线，不构成继续开发或发行授权；以 [封存与交接](FROZEN_STATUS.md) 为准。
+
 ## V4 · 当前开发队列
 
 | 任务 | 优先级 | 状态 | 依赖与验收 |
@@ -19,7 +21,7 @@
 | V4-13 | P0 | 待测试 | 账号界面共享间距、圆角与列表对齐；原生视觉各组/真机待验 |
 
 
-**Agent A0**：独立目录与规划已入本次整合；A1 待开发，详见 [独立任务看板](../../agent/PLAN.md)。
+**Agent A0–A8**：独立工程、A1–A7 核心源码及 A8 iOS 导入源码纳入封存整合；原生验收与后续开发暂停，详见 [独立任务看板](../../agent/PLAN.md)。
 
 以下 S0–S8 是既有任务追踪，不删除；未合入的独立改动重新核对后安全衔接。
 
@@ -36,7 +38,7 @@
 | S0-03 | A/H / CI 工作树 | P0 | 待测试 | 收敛候选和主线验证入口，`.github/workflows/` | S0-01 | 审阅分支与 main 可按明确触发执行；收集同一 SHA 测试与设备产物 | `6966683` 已收敛路径并通过 actionlint、Bash 与调度检查；待验证完整运行。 |
 | S0-04 | G/E / Windows 测试工作树 | P0 | 已完成 | SQLite 资源释放回归，Python 存储与测试 | S0-01 | 原生 Windows 可清理隔离 SQLite 文件，事务、回执、队列及旧档案兼容 | `33bc967`，132 项 Python、Node、HTTP 和性能通过；Linux 隔离进程交给候选 CI。 |
 | S0-05 | A/G/H / 主任务 | P0 | 已阻塞 | 合并 PR 并同步正式 main | S0-02–04、S6-02 | 新 SHA 自动化与必要真机/真实账号通过，用 PR 合并，无丢失与重复提交 | `f5d275a` 仍为 main；现有导航及真实验收待通过。 |
-| S1-01 | B / 原生 UI | P0 | 待测试 | 五栏与二三级走查，`ios/Appearance.swift`、`PlayLog.swift`、`UI_SPEC.md` | S0-02 | iPhone 小屏/常规、iPad、深浅和动态字号，返回恢复一级底栏 | R1 源码在 `1347a3f`，iOS 26 编译已验证；视觉、尺寸与返回待验。 |
+| S1-01 | B / 原生 UI | P0 | 待测试 | 五栏与二三级走查，`ios/Design/Appearance.swift`、`ios/App/PlayLog.swift`、`UI_SPEC.md` | S0-02 | iPhone 小屏/常规、iPad、深浅和动态字号，返回恢复一级底栏 | R1 源码在 `1347a3f`，iOS 26 编译已验证；视觉、尺寸与返回待验。 |
 | S1-02 | C / 平台接入 | P0 | 待用户验收 | 六平台的账号、刷新与失败保护，`Accounts.swift`、`AccountPanel.swift`、`PlatformProfiles.swift`、`GOGPublic.swift` | S0-02 | Steam/Epic 优先，真实数量、时长、授权保持、账号隔离与重试 | `8e03c01`、`bbd90ba` 已实现部分能力；需本人登录，按 [账号与真机验收](../mobile/IOS_ACCEPTANCE.md)。 |
 | S1-03 | C/E / 账号写入恢复 | P1 | 待测试 | 约束导入账号预览、游戏库和已入库确认的写入次序，`Accounts.swift`、`AccountLedger.swift`、`AccountImportTests.swift` | S0-02 | 确认写入失败或重启后可恢复；保留较新记录与独立账号；重试不重复入库 | 本地 `work/s1-account-receipt` 的 `4b47cc3` 增加期望回执落后、重读与失败回归，静态检查通过，待 XCTest。 |
 | S2-01 | D / 游戏资料 | P1 | 待开发 | 逐来源的图片命中与性能基线，`ArtworkCache.swift`、`StoreSearch.swift`、`Discover.swift` | S1-02 | 600/1000/10000 条分级采样，确认商品身份、缓存命中、失败回退与区域状态；外部图片加载采用一致的边界和解码策略 | `bbd90ba` 原图优先与契约已验证；已检查三地公共 Steam 后端，缺实图覆盖率、外部封面加载回归和实机内存。 |

@@ -21,9 +21,9 @@ runpy.run_module('server', run_name='__main__')
 """
 DESKTOP = """desktop.pyw tracker.py tracker_store.py steam.py heroic_library.py library_sync.py
 archive_history.py journal_schema.py requirements.txt games.example.json library.example.csv""".split()
-SERVER = """server.py web_shell.py archive_history.py backup.py device_access.py game_groups.py
-game_metadata.py journal_schema.py library_sync.py market_monitor.py player_journal.py presence.py
-steam_achievements.py steam_login.py store_catalog.py tracker_store.py watchlist.py""".split()
+SERVER = """playlog_core/__init__.py server.py web_shell.py archive_history.py backup.py playlog_core/device_access.py playlog_core/game_groups.py
+playlog_core/game_metadata.py journal_schema.py library_sync.py playlog_core/market_monitor.py playlog_core/player_journal.py playlog_core/presence.py
+playlog_core/steam_achievements.py playlog_core/steam_login.py playlog_core/store_catalog.py tracker_store.py playlog_core/watchlist.py""".split()
 
 
 def collect(names):

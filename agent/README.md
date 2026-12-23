@@ -1,23 +1,48 @@
-# PlayLog Agent · Windows 采集器
+# PlayLog Agent
 
-独立于手机界面的轻量 Windows 游戏活动采集工程，和 PlayLog 手机端共享同一 Git 仓库，但独立开发、测试、构建及发布。当前状态：**工程初始化与规划，尚无独立可执行程序**。
+PlayLog 的独立 Windows 本地游戏采集器。无需从指定启动器启动游戏：对已登记的游戏进程进行观察，将游玩场次、媒体及存档整理成可供 PlayLog 导入的私人档案。
 
-## 产品边界
+> 当前为开发预览，项目暂停开发。A1–A7 核心源码与 A8 iOS 导入源码已实现；Windows 原生安装包、真实双端导入及 Android 接收尚未完成验收。
 
-- Windows：开机自启动（用户可关闭）、系统托盘、游戏识别、会话记录、截图/录像归档、存档与配置备份、数据导出及可选文件同步。无需通过指定启动器启动游戏；不做游戏封面墙、商城或完整统计界面。
-- 手机：iOS/Android 继续在现有工程内开发，负责游戏库、成就、相册、记录、统计、日记、通关管理与导入预览。采集器不负责手机 UI。
-- 不论从 Steam、Epic、GOG、桌面快捷方式、模拟器或本地程序启动，只监测用户实际运行的游戏；不修改平台拥有状态、成就、DRM 或游戏程序。
-- 本地优先，默认断网可用。用户选定目录和保留范围；不同游戏和设备的数据独立归档，可选全量/增量 ZIP 或 JSON 导出，后续支持坚果云/WebDAV、iCloud Drive 等同步文件夹。
+## 功能
 
-## 工程入口
+- **采集**：自动观察已确认的进程，避免重复计时，并记录可确认的启动、退出和来源证据。
+- **档案**：识别 Steam 等本地安装、非 Steam 快捷方式、公开元数据与可读取的历史。
+- **媒体与备份**：归类授权目录中的图片、录像，生成可校验的存档版本；可结合用户自备的 Ludusavi。
+- **交换与同步**：ZIP / JSON 全量或增量交换包、文件夹 ready 标记，可选 WebDAV、原生托盘及自启动控制。
 
-- [协作规则](AGENTS.md)
-- [独立路线及验收](PLAN.md)
-- [数据交换合同提案](CONTRACT.md)
-- [开发日志与接手](DEVELOPMENT_LOG.md)
+Agent 使用本地 SQLite；默认不联网、不启用自启动，不监测未确认的普通程序。手机端负责展示、管理、日记和统计。
 
-## 现有代码与后续策略
+## 开发预览
 
-主仓库已有 `tracker.py`、`tracker_store.py`、`desktop.pyw`、`journal_schema.py`、`steam.py`、`tests/integration/recorder_smoke.py` 及相关测试。它们是现有产品兼容基线，不是新 Agent 的独立实现；先复用经过验证的思路及契约，再决定 Python 原型或 Rust/C# 原生实现。不要搬迁、覆盖或删除这些文件。本工程首次开发只动 `agent/`；共享接口和手机导入器需要单独协调。
+安装适用的 Rust / Cargo 及 Windows 本地编译依赖，在仓库根目录执行：
 
-运行时数据应放在用户选定的目录或 Windows 本机应用数据目录，不放 Git 工作区。不提交真实游戏列表、截图、存档、设备名字、账号凭据或真实数据库。
+```powershell
+cd agent
+cargo test --locked --all-targets
+cargo run --locked -- --help
+```
+
+完整的登记、运行、导入、导出及同步命令见 [使用指南](docs/USAGE.md)。正式用户版尚未发行。
+
+## 工程结构
+
+| 路径 | 说明 |
+| --- | --- |
+| `src/` | 记录、身份、存储、发现、归档、交换与桌面适配 |
+| `schemas/` | 交换包格式 |
+| `tests/` | 合成夹具与集成测试 |
+| `examples/` | 导出和互操作辅助工具 |
+| `docs/` | 使用指南 |
+
+## 文档
+
+- [开发计划与验收](PLAN.md) · [开发日志](DEVELOPMENT_LOG.md)
+- [跨端交换协议](CONTRACT.md) · [游戏档案数据来源](ARCHIVE_SOURCES.md)
+- [项目封存与交接](../docs/development/FROZEN_STATUS.md) · [协作约定](AGENTS.md)
+
+## 参考与致谢
+
+[Steamworks](https://partner.steamgames.com/doc/webapi_overview) · [Ludusavi](https://github.com/mtkennerly/ludusavi) · [ActivityWatch](https://github.com/ActivityWatch/activitywatch) · [Playnite](https://github.com/JosefNemec/Playnite)。具体来源及许可边界见 [数据来源](ARCHIVE_SOURCES.md)。
+
+[返回 PlayLog 项目首页](../README.md)

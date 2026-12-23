@@ -1,5 +1,7 @@
 # PlayLog · 最终收尾与验收交接（2026-12-22，北京时间）
 
+> **2026-12-24 · 项目暂停开发。** 以下为历史进度与未来路线，不构成继续开发或发行授权；以 [封存与交接](FROZEN_STATUS.md) 为准。
+
 > **最新状态（Build 8）：** 用户要求归并本轮产品修改并重写 README，暂停 Build，不发布。iOS Release 模拟器编译已通过，完整测试与独立设备构建取消；Build 8 IPA、真实账户及真机未验证。接续以 [计划](NEXT_WORK_PLAN.md) 与实际 main 为准。
 
 > 历史交付（Build 7）：用户已授权合并与 Build。PR #3 合入 main 的 3f7898f；[候选构建](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936) 对应该源码树，六个核心作业通过。统一汇总作业两次未分配 runner；本地取回实际 CI 产物并完成五包 SHA-256 复核。详见 [候选下载和校验](../builds/3f7898f/README.md)。iOS/Android、Web、桌面与验收说明集中在 README，旧发布标签保留。实际登录、双机和原签名升级仍须用户自测，不把模拟器结果当成真机。

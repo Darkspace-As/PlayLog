@@ -9,8 +9,8 @@ class SourceLayoutTests(unittest.TestCase):
     def test_ios_manifest_covers_swift_source_and_resource(self):
         project=(ROOT/'ios/project.yml').read_text()
         sources=re.search(r'^    sources: \[(.*)\]$',project,re.M).group(1)
-        listed=re.findall(r'\b[\w-]+\.swift\b',sources)
-        actual=sorted(p.name for p in (ROOT/'ios').glob('*.swift'))
+        listed=re.findall(r'\b(?:[\w-]+/)*[\w-]+\.swift\b',sources)
+        actual=sorted(p.relative_to(ROOT/'ios').as_posix() for p in (ROOT/'ios').rglob('*.swift') if not any(part.endswith('.xcodeproj') for part in p.parts))
         self.assertGreater(len(actual),10)
         self.assertEqual(sorted(listed),actual)
         self.assertIn('{path: AccountRead.js, buildPhase: resources}',sources)

@@ -6,7 +6,8 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 from tests.python.test import server,url
 from library_sync import steam_profile
-import library_sync,steam_login
+import library_sync
+from playlog_core import steam_login
 
 @patch.dict(server.os.environ,PLAYLOG_ORIGIN='https://play.example',STEAM_WEB_KEY='test')
 class SteamConnection(unittest.TestCase):

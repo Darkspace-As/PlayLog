@@ -4,7 +4,7 @@ from urllib.error import HTTPError
 from unittest import TestCase
 from unittest.mock import patch
 import json,sqlite3
-import steam_login
+from playlog_core import steam_login
 
 class DeviceTests(TestCase):
     def setUp(self):

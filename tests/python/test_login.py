@@ -1,7 +1,7 @@
 import unittest,os
 from unittest.mock import patch
 from urllib.parse import urlsplit,parse_qsl,urlencode
-import steam_login as login
+from playlog_core import steam_login as login
 
 @patch.dict(os.environ,PLAYLOG_ORIGIN='https://play.example',STEAM_WEB_KEY='test')
 class LoginTests(unittest.TestCase):

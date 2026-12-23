@@ -670,6 +670,12 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
             } header: { Text("连接") }
             Section {
+                NavigationLink {
+                    AgentArchivePanel(allowProjection:!connected && !busy,onProject:{if !connected {loadLocal()}})
+                } label:{Label("PC 游戏档案 · PlayLog Agent",systemImage:"desktopcomputer.and.arrow.down")}
+                    .accessibilityIdentifier("sync.agent")
+            } header:{Text("电脑采集器")}
+            Section {
                 if !connected {
                     NavigationLink { MobileSyncPanel(sync:folderSync) } label: {
                         Label("跨设备同步 · iCloud 与网盘",systemImage:"icloud")

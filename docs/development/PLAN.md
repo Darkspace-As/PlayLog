@@ -1,5 +1,7 @@
 # PlayLog · 个人游戏档案
 
+> **2026-12-24 · 项目暂停开发。** 以下为历史进度与未来路线，不构成继续开发或发行授权；以 [封存与交接](FROZEN_STATUS.md) 为准。
+
 ## 2026-12-22 · 0.4 构建 7
 
 从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](DEVELOPMENT_LOG.md)、[预发布说明](../../RELEASE_NOTES.md) 和 [实机验收](../mobile/IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。

@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import json
 import sqlite3
-import steam_achievements as adapter
+from playlog_core import steam_achievements as adapter
 
 PLAYER = {'playerstats': {'success': True, 'achievements': [
     {'apiname': 'A', 'achieved': 1, 'unlocktime': 100, 'name': '完成'},

@@ -3,7 +3,7 @@ import io,json,threading,time,unittest
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError
 from unittest.mock import patch
-import store_catalog as store
+from playlog_core import store_catalog as store
 
 class StoreGatewayTests(unittest.TestCase):
     def setUp(self):

@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Darkspace-As/PlayLog/agent/schemas/exchange-manifest-v1.json",
+  "title": "exchange-manifest-v1",
+  "description": "Structural contract; also enforce semantic references, selection, cursor, canonical package identity and ZIP limits as documented in CONTRACT.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "schema_version",
+    "package_id",
+    "device_id",
+    "snapshot_at_unix",
+    "kind",
+    "scope_sha256",
+    "selection",
+    "from_cursor",
+    "through_cursor",
+    "files"
+  ],
+  "properties": {
+    "format": {
+      "const": "playlog.agent.exchange"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "package_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "device_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "snapshot_at_unix": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "kind": {
+      "enum": [
+        "full",
+        "delta"
+      ]
+    },
+    "scope_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "game_ids",
+        "from_unix",
+        "to_unix",
+        "sessions",
+        "media",
+        "saves",
+        "history",
+        "thumbnails",
+        "media_files",
+        "save_files"
+      ],
+      "properties": {
+        "game_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "maxItems": 1024
+        },
+        "from_unix": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to_unix": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessions": {
+          "type": "boolean"
+        },
+        "media": {
+          "type": "boolean"
+        },
+        "saves": {
+          "type": "boolean"
+        },
+        "history": {
+          "type": "boolean"
+        },
+        "thumbnails": {
+          "type": "boolean"
+        },
+        "media_files": {
+          "type": "boolean"
+        },
+        "save_files": {
+          "type": "boolean"
+        }
+      }
+    },
+    "from_cursor": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "through_cursor": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 19999,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256",
+          "size"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(records\\.json|objects/[0-9a-f-]{36}/[0-9a-f]{64}|thumbnails/[0-9a-f-]{36}/[0-9a-f]{64}\\.jpg)$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1073741824
+          }
+        }
+      }
+    }
+  }
+}

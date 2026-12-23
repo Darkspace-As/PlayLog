@@ -2,6 +2,8 @@
 
 返回 [项目首页](../README.md) · [开发协作规则](../AGENTS.md)。
 
+> 当前暂停开发；[封存与恢复开发](development/FROZEN_STATUS.md) 是恢复时的第一入口。
+
 ## 用户指南
 
 - [快速开始：电脑、Web 与容器](QUICK_START.md)
@@ -9,7 +11,7 @@
 - [平台账号与数据来源](mobile/IOS_ACCOUNTS.md)
 - [同步、文件互传与恢复](mobile/MOBILE_SYNC.md)
 - [小程序作者手册](../miniapps/README.md)
-- [Windows Agent 独立项目](../agent/README.md) · [开发计划](../agent/PLAN.md) · [交换合同提案](../agent/CONTRACT.md)
+- [Windows Agent 独立项目](../agent/README.md) · [源码使用指南](../agent/docs/USAGE.md) · [开发计划](../agent/PLAN.md) · [交换合同提案](../agent/CONTRACT.md)
 
 ## 产品与架构
 
@@ -26,6 +28,6 @@
 - [iOS 实机验收](mobile/IOS_ACCEPTANCE.md) · [M7 验收](acceptance/M7_ACCEPTANCE.md)
 - [发行检查清单](../RELEASE_CHECKLIST.md) · [发行说明](../RELEASE_NOTES.md) · [历史发布](releases/) · [历史构建](builds/)
 - [开发日志](development/DEVELOPMENT_LOG.md) · [AI 接手](development/AI_HANDOFF.md) · [阶段最终交接](development/FINAL_HANDOFF.md)
-- [历史 README](archive/README_HISTORY.md) · [目录变更指南](development/REPOSITORY_LAYOUT.md)
+- [历史 README](archive/README_HISTORY.md) · [封存前 README](archive/README_BEFORE_FREEZE.md) · [历史协作规则](archive/AGENTS_HISTORY.md) · [目录变更指南](development/REPOSITORY_LAYOUT.md)
 
 旧日志及带历史版本、提交号的链接用于追溯；其中命令与文件名可能反映当时的目录。当前入口以此索引和根 README 为准。

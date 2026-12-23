@@ -4,8 +4,8 @@ import unittest,json,sqlite3,time
 from unittest.mock import patch
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
-import store_catalog as catalog
-import watchlist
+from playlog_core import store_catalog as catalog
+from playlog_core import watchlist
 
 def game(amount=3500,currency='CNY'):
     return dict(id=10,name='Fixture',image='https://example.com/a.jpg',amount=amount,currency=currency,price=f'{currency} {amount/100:.2f}')

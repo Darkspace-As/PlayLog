@@ -2,7 +2,7 @@
 from contextlib import closing
 import sqlite3
 import time
-import store_catalog
+from playlog_core import store_catalog
 
 BUCKET=900
 RETENTION=14*86400

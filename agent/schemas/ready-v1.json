@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Darkspace-As/PlayLog/agent/schemas/ready-v1.json",
+  "title": "ready-v1",
+  "description": "Structural contract; also enforce semantic references, selection, cursor, canonical package identity and ZIP limits as documented in CONTRACT.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "device_id",
+    "package_id",
+    "filename",
+    "sha256",
+    "bytes",
+    "scope_sha256",
+    "from_cursor",
+    "through_cursor"
+  ],
+  "properties": {
+    "format": {
+      "const": "playlog.agent.ready.v1"
+    },
+    "device_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "package_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "filename": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f-]{36}-)?[0-9a-f-]{36}\\.zip$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483648
+    },
+    "scope_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "from_cursor": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "through_cursor": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

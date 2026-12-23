@@ -37,3 +37,23 @@
 ## 本轮三分支整合
 
 用户授权合并 main；目录结构保持 PR #8，叠加 PR #7 的 agent/ 和 iOS V4 全部源码。V4 新增日志与测试改至新目录，旧包与分支均保留。后续从实际 main 开出独立分支，非候选发行。
+
+## LAYOUT-02 · 2026-12-24 封存整理
+
+用户授权统一主线、整理源码与 README，然后暂停开发。本轮移动内部业务模块及 iOS 功能文件，不迁移数据库、修改协议、版本、工作流或发行历史。历史上方的“尚未授权”描述仅属于当时阶段。
+
+| 位置 | 职责 |
+| --- | --- |
+| `playlog_core/` | 原根 device_access、game_groups、game_metadata、market_monitor、player_journal、presence、steam_achievements、steam_login、store_catalog、watchlist 的内部业务实现 |
+| `ios/App/`、`ios/Design/` | 应用主体、帮助与统一设计系统 |
+| `ios/Accounts/` | 账号、公共资料及绑定 |
+| `ios/Library/` | 游戏库、检索、身份、封面、商品、价格、成就 |
+| `ios/Journal/` | 游玩档案、回顾、统计、记录状态、工具 |
+| `ios/Sync/` | 档案、设备、待写入和双向同步 |
+| `ios/Agent/` | PC 游戏档案导入、ZIP、vault 与投影 |
+| `agent/src/` | 现有独立 Rust 模块：core/process/storage、identity/discovery、archive/capture、exchange/sync/desktop、metadata 等 |
+| `docs/archive/`、`agent/docs/` | 原完整 README、历史授权、Agent CLI 详细使用手册；新 README 只保留项目介绍与稳定入口 |
+
+iOS 文件按原文件名移动，`ios/project.yml` 显式更新所有源路径。Swift 契约用 Session、PlayDays、ToolManifest、StoreSearch、AccountLedger 保持原路径，JS 资源、原生项目、资产、测试工程不移动，保证现有工作流的固定输入。Python 服务模块 import 使用 `playlog_core`；Compose 挂载与 portable 打包清单同步更新，根 `server.py`、`desktop.pyw`、`tracker.py`、`backup.py`、共享 schema、校验与构建入口依旧有效。内部 Python import 路径不是公共 API；已有外部脚本若直接 import 内部模块须适配新包路径。保留 Web 资源平面路径及 Agent/Rust、Android 已有工程边界，不为视觉整齐迁移固定契约。
+
+当前状态及恢复门槛见 [封存与交接](FROZEN_STATUS.md)。
