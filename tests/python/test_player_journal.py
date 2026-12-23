@@ -3,7 +3,7 @@ import unittest,json,sqlite3,time
 from unittest.mock import patch
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
-import game_metadata,watchlist,store_catalog
+from playlog_core import game_metadata, watchlist, store_catalog
 
 class JournalTests(unittest.TestCase):
     def setUp(self):

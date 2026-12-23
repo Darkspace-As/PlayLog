@@ -72,7 +72,7 @@ class PersonalBundleTests(unittest.TestCase):
 class MetadataThrottleTests(unittest.TestCase):
     def test_cooldown_and_token_reset(self):
         from unittest.mock import patch
-        import game_metadata as m,store_catalog
+        from playlog_core import game_metadata as m, store_catalog
         from urllib.error import HTTPError
         with patch.object(m,'TOKEN',('id',123,'secret')),patch.object(m,'LAST_REQUEST',0),patch.object(m,'BLOCKED_UNTIL',0),patch.object(m,'token',return_value=('id','secret')),patch.object(m,'fetch_json',side_effect=HTTPError('https://api.igdb.com',429,'rate limited',{'Retry-After':'45'},None)) as fetch:
             with self.assertRaises(store_catalog.Throttled):m.api('games','fields id;')

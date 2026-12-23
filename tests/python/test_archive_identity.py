@@ -79,7 +79,7 @@ class ArchiveIdentity(unittest.TestCase):
             store.switch_archive(url,server.KEY,self.new)
         self.assertEqual(store.binding(url),self.old)
     def test_login_callback_authorization_stays_in_original_archive(self):
-        import steam_login
+        from playlog_core import steam_login
         observed=[]
         def begin(check,principal):
             self.assertEqual(principal,'owner')

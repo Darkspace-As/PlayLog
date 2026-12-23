@@ -1,6 +1,6 @@
 from contextlib import closing
 import json, sqlite3, tempfile, unittest
-import game_groups
+from playlog_core import game_groups
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 from tests.python.test import url, server

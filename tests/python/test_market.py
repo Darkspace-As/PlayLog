@@ -4,7 +4,7 @@ from unittest.mock import patch
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 from tests.python.test import server,url
-import market_monitor as market,store_catalog as store
+from playlog_core import market_monitor as market, store_catalog as store
 
 class MarketTest(unittest.TestCase):
     def setUp(self):

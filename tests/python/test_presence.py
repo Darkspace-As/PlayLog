@@ -5,7 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
-import presence,tracker_store,tracker,device_access
+import tracker_store, tracker
+from playlog_core import presence, device_access
 from tests.python.test import server,url,post
 
 class PresenceTests(unittest.TestCase):

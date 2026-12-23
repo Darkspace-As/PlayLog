@@ -13,21 +13,22 @@ services:
       DB: /data/playlog.db
       HOST: 0.0.0.0
     volumes:
+      - ./playlog_core/__init__.py:/app/playlog_core/__init__.py:ro
       - ./server.py:/app/server.py:ro
       - ./web_shell.py:/app/web_shell.py:ro
       - ./journal_schema.py:/app/journal_schema.py:ro
-      - ./player_journal.py:/app/player_journal.py:ro
-      - ./game_metadata.py:/app/game_metadata.py:ro
+      - ./playlog_core/player_journal.py:/app/playlog_core/player_journal.py:ro
+      - ./playlog_core/game_metadata.py:/app/playlog_core/game_metadata.py:ro
       - ./tracker_store.py:/app/tracker_store.py:ro
       - ./archive_history.py:/app/archive_history.py:ro
-      - ./game_groups.py:/app/game_groups.py:ro
-      - ./presence.py:/app/presence.py:ro
-      - ./steam_login.py:/app/steam_login.py:ro
-      - ./steam_achievements.py:/app/steam_achievements.py:ro
-      - ./store_catalog.py:/app/store_catalog.py:ro
-      - ./market_monitor.py:/app/market_monitor.py:ro
-      - ./watchlist.py:/app/watchlist.py:ro
-      - ./device_access.py:/app/device_access.py:ro
+      - ./playlog_core/game_groups.py:/app/playlog_core/game_groups.py:ro
+      - ./playlog_core/presence.py:/app/playlog_core/presence.py:ro
+      - ./playlog_core/steam_login.py:/app/playlog_core/steam_login.py:ro
+      - ./playlog_core/steam_achievements.py:/app/playlog_core/steam_achievements.py:ro
+      - ./playlog_core/store_catalog.py:/app/playlog_core/store_catalog.py:ro
+      - ./playlog_core/market_monitor.py:/app/playlog_core/market_monitor.py:ro
+      - ./playlog_core/watchlist.py:/app/playlog_core/watchlist.py:ro
+      - ./playlog_core/device_access.py:/app/playlog_core/device_access.py:ro
       - ./library_sync.py:/app/library_sync.py:ro
       - ./backup.py:/app/backup.py:ro
       - ./web:/app/web:ro

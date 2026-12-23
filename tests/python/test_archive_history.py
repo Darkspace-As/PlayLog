@@ -14,7 +14,7 @@ from tests.python.test import server,url
 import archive_history as history
 from backup import copy_archive
 import tracker_store as recorder
-import device_access
+from playlog_core import device_access
 
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
@@ -70,7 +70,7 @@ class RecoveryTests(unittest.TestCase):
         server.DB=str(self.live)
         self.call('/events',self.row('recovered'),q)
     def test_pending_login_rejects_rolled_back_history(self):
-        import steam_login
+        from playlog_core import steam_login
         old=self.path/'before-login.db';copy_archive(self.live,old)
         _,proof=self.call('/events',self.row('login-guard'))
         checks=[]

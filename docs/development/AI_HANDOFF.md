@@ -1,5 +1,7 @@
 # PlayLog · AI 接手说明
 
+> **2026-12-24 · 项目暂停开发。** 以下为历史进度与未来路线，不构成继续开发或发行授权；以 [封存与交接](FROZEN_STATUS.md) 为准。
+
 ## A8 · Agent ↔ iOS 对接（2026-12-24，独立分支）
 
 - 用户明确授权在当前 Agent 分支直接修改必要 iOS 和 Agent 接口；基于 feat/agent-a1 的 3edd9fdf4260b5984b75da9b75ad12fac6679465 与最新 main 08556b06f3dd8584aa728e31a51498fae3b47b63 的合并基线，保留 V4 最新代码。main、版本、CI、Android/Web/服务端不修改；PR #10 保持草稿，A9 未授权未触发。

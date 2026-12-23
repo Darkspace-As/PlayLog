@@ -1,6 +1,7 @@
 """Single-owner sync service. Run behind a TLS reverse proxy."""
 from contextlib import closing
-import archive_history, presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, player_journal, game_metadata, threading
+import archive_history, threading
+from playlog_core import presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, player_journal, game_metadata
 import os, sqlite3, json, secrets, time, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import web_shell

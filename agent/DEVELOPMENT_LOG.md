@@ -1,5 +1,9 @@
 # PlayLog Agent 独立开发日志 / 接手
 
+## 2026-12-24 · 封存整理
+
+用户批准将 A1–A8 与最新 PlayLog 合并 main，暂停继续开发。Agent Rust 源码、锁文件和交换协议保持原样，README 精简，原完整命令移至 [使用指南](docs/USAGE.md)。本轮复跑实际 Linux Agent→iOS 同源 JS 交换测试通过；原生 Windows/iOS、Android 导入、真实云盘和 A9/A10 暂停，不启动新构建或发行。详见 [封存交接](../docs/development/FROZEN_STATUS.md)。
+
 ## 2026-12-23 · A0
 
 - 用户批准同一个 Darkspace-As/PlayLog 仓库内独立建立 Windows 后台采集工程，并在不同对话并行维护手机端与采集端。采集端仅记录、分类、备份、导出/同步，不做完整游戏库与数据显示。

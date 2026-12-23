@@ -5,7 +5,8 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 from tests.python.test import server,url
 from library_sync import steam_games,records
-import library_sync,store_catalog
+import library_sync
+from playlog_core import store_catalog
 
 class SteamActivity(unittest.TestCase):
     uid='76561198000000881'

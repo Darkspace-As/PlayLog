@@ -1,5 +1,9 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-24 · 封存整理
+
+用户授权将最新 PlayLog 与 Agent 源码统一至 main 并暂停开发。核对此前产品分支均已包含；保留独立历史诊断分支。整理 iOS 功能组、Python 服务内部包、打包及 Compose 映射，保留现有运行、资源与协议入口；重写双项目 README，将历史授权、详细 CLI、计划和日志保留在独立文档。135 Python、31 Node、HTTP/进程/恢复、临时 portable 入口及实际 Agent→JS 协议通过。原生 Xcode/Windows 与真实账户仍未验收，不生成正式构建或 Release。详见 [封存交接](FROZEN_STATUS.md)。
+
 ## A8 · Agent ↔ iOS 对接（2026-12-24，独立分支）
 
 - 用户明确授权在当前 Agent 分支直接修改必要 iOS 和 Agent 接口；基于 feat/agent-a1 的 3edd9fdf4260b5984b75da9b75ad12fac6679465 与最新 main 08556b06f3dd8584aa728e31a51498fae3b47b63 的合并基线，保留 V4 最新代码。main、版本、CI、Android/Web/服务端不修改；PR #10 保持草稿，A9 未授权未触发。

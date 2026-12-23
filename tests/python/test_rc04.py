@@ -7,7 +7,8 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 
 from tests.python.test import server,url
-import archive_history,backup,device_access,library_sync,store_catalog,steam_login
+import archive_history, backup, library_sync
+from playlog_core import device_access, store_catalog, steam_login
 from tests.python.test_watchlist import game
 
 class CandidateTests(unittest.TestCase):

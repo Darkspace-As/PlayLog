@@ -1,5 +1,7 @@
 # PlayLog 游迹 · 下一阶段产品与工程规划
 
+> **2026-12-24 · 项目暂停开发。** 以下为历史进度与未来路线，不构成继续开发或发行授权；以 [封存与交接](FROZEN_STATUS.md) 为准。
+
 > **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](../../miniapps/README.md)。M7 已接入待玩、回忆、月报、年卡及快捷补录等功能。M6、M7 验收见 [验证记录](../acceptance/M7_ACCEPTANCE.md)。浏览器、iOS 编译与真机、真实公网及玩家任务仍待验证。
 
 2026-12-22 北京时间 · 提案 v3 · 研究基线 [21c9f00](https://github.com/Darkspace-As/PlayLog/commit/21c9f001538c6741878b18198ba249c8f99e1701) · [开源证据及取舍](../research/OPEN_SOURCE_RESEARCH.md) · [当前验收记录](FINAL_HANDOFF.md)

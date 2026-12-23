@@ -1,5 +1,7 @@
 # PlayLog Agent · Windows 采集器实施总计划
 
+> **2026-12-24 · 暂停开发。** 本路线保留以供恢复；实际状态以 [封存与交接](../docs/development/FROZEN_STATUS.md) 为准。
+
 > 2026-12-24 · A0 已整合至 main；A1–A7 核心源码、CLI、Win32 托盘及独立同步原型已实现；A8 已接入 iOS 原生导入源码、实际 Agent→共享协议逻辑合成联调。Windows/iOS 原生构建、双端实机、Android 导入、真实云服务、A9 正式交付仍待实施/授权。以合并提交 9817cde53dba285578924251da99245292f4552d 启动本独立路线；以实际远端 SHA 为准。详见各实施检查点与 DEVELOPMENT_LOG.md。
 
 ## 0. 产品定位与不可变边界

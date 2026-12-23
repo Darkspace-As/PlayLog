@@ -5,7 +5,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from tracker_store import safe_open
 from datetime import datetime,timezone
-import store_catalog
+from playlog_core import store_catalog
 
 class Missing(Exception):pass
 SOURCE={'gog':'GOG','epic':'Epic Games Store','amazon games':'Amazon ADG'}
