@@ -33,7 +33,21 @@ enum SteamActivityService {
         try Archive.protectVerified(&request,archive,proof)
         let (data,response) = try await URLSession.shared.data(for:request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
-        return try JSONDecoder().decode([SteamAccountActivity].self,from:data)
+        return try validated(JSONDecoder().decode([SteamAccountActivity].self,from:data))
+    }
+    static func validated(_ accounts:[SteamAccountActivity]) throws -> [SteamAccountActivity] {
+        guard Set(accounts.map(\.uid)).count==accounts.count else{throw SyncProblem.rejected}
+        for account in accounts {
+            guard account.uid.range(of:"^[0-9]{17}$",options:.regularExpression) != nil,
+                  Set(account.entries.map(\.appId)).count==account.entries.count else{throw SyncProblem.rejected}
+            for game in account.entries {
+                guard let id=UInt32(game.appId),id>0,
+                      (0...100_000_000).contains(game.minutes ?? 0),
+                      (0...100_000_000).contains(game.recentMinutes ?? 0),
+                      (game.lastPlayed ?? 0)>=0 else{throw SyncProblem.rejected}
+            }
+        }
+        return accounts
     }
     static func index(_ accounts:[SteamAccountActivity]) -> [String:[String:SteamObservation]] {
         var result = [String:[String:SteamObservation]]()
@@ -117,16 +131,23 @@ struct ShelfQuery:Equatable {
         return identity.title(rows)
     }
     func result()->ShelfResult {
-        let options=Set(entries.filter{platform=="全部" || $0.platform==platform}.compactMap(\.account).filter{!$0.isEmpty}).sorted()
-        let games=sortedGames(options.contains(account) ? account : "")
-        let plays=games.flatMap(\.sessions)
-        return ShelfResult(source:self,aliases:options,games:games,seconds:playedSeconds(plays),count:plays.count)
+        let choices=Set(entries.compactMap{row -> [String]? in
+            guard row.deleted != true,(platform=="全部" || row.platform==platform),let alias=row.account,!alias.isEmpty else{return nil}
+            return [row.platform,alias]
+        }).sorted{ lhs,rhs in lhs[0]==rhs[0] ? lhs[1]<rhs[1]:lhs[0]<rhs[0] }
+        let options=Set(choices.map{$0[1]}).sorted()
+        // The all-platform selector must never treat an alias as a globally
+        // unique account. Account selection from that view sets its platform.
+        let selected=platform=="全部" ? "" : (options.contains(account) ? account:"")
+        let games=sortedGames(selected)
+        let plays=games.flatMap(\.sessions).filter(\.countsAsPlay)
+        return ShelfResult(source:self,aliases:options,accountChoices:choices,games:games,seconds:playedSeconds(plays),count:plays.count)
     }
     func sortedGames(_ alias: String) -> [ShelfGame] {
         let calendar = Calendar.current
         let since = calendar.date(byAdding:.day,value:-13,to:day) ?? .now
         let filtered = entries.filter {
-            (platform == "全部" || $0.platform == platform) &&
+            $0.deleted != true && (platform == "全部" || $0.platform == platform) &&
             (alias.isEmpty || $0.account == alias)
         }
         let identity = GameIdentity(entries,links:groups)
@@ -163,6 +184,7 @@ struct ShelfQuery:Equatable {
 struct ShelfResult {
     let source:ShelfQuery
     let aliases:[String]
+    let accountChoices:[[String]]
     let games:[ShelfGame]
     let seconds,count:Int
 }
@@ -194,18 +216,24 @@ struct GameShelf: View {
     @State private var snapshot:ShelfResult?
     @State private var catalogue=CatalogueVersionIndex([])
     @State private var catalogueScope:ActivityScope?
+    @State private var catalogueRequest=UUID()
     @MainActor private func refreshCatalogue() async {
-        let target=scope
-        let ledgerScope=base==nil ? "local":archive ?? "unverified"
+        let target=scope,generation=UUID()
+        catalogueRequest=generation
+        if catalogueScope != target {catalogue=CatalogueVersionIndex([]);catalogueScope=nil}
+        let candidateScope:String?=base==nil ? "local":archive
+        guard let ledgerScope=candidateScope else{return}
         let result=await Task.detached(priority:.userInitiated) {
-            CatalogueVersionIndex((try? AccountLedger(scope:ledgerScope).read().accounts) ?? [])
+            (try? AccountLedger(scope:ledgerScope).read().accounts).map{CatalogueVersionIndex($0)}
         }.value
-        guard !Task.isCancelled,scope==target else {return}
-        catalogue=result;catalogueScope=target
+        guard !Task.isCancelled,scope==target,catalogueRequest==generation else {return}
+        // A failed ledger read must not erase a good same-archive display index.
+        if let result {catalogue=result;catalogueScope=target}
     }
     @State private var retryArt=Date.distantPast
 
     @MainActor private func refreshActivity(_ target: ActivityScope) async {
+        guard scope==target,!Task.isCancelled else {return}
         if observationScope != target {
             observations = []; observationError = false; observationScope = target
         }
@@ -214,19 +242,24 @@ struct GameShelf: View {
         observationRequest = generation
         do {
             let values = try await SteamActivityService.read(base:base,key:target.key,archive:target.archive,proof:proof)
-            guard !Task.isCancelled,observationScope == target,observationRequest == generation else { return }
+            guard !Task.isCancelled,scope==target,observationScope == target,observationRequest == generation else { return }
             observations = values
             observationError = false
         } catch {
-            if !Task.isCancelled,observationScope == target,observationRequest == generation { observationError = true }
+            if !Task.isCancelled,scope==target,observationScope == target,observationRequest == generation { observationError = true }
         }
     }
     @AppStorage("shelfPresentation") private var presentation = "automatic"
+    private var effectivePresentation:String {
+        ShelfPresentationPreference.resolved(presentation,legacyGrid:UserDefaults.standard.object(forKey:"shelfGrid") as? Bool)
+    }
     private var grid:Bool {
-        if presentation == "grid" {return true}
-        if presentation == "list" || presentation == "tree" {return false}
-        if let previous = UserDefaults.standard.object(forKey:"shelfGrid") as? Bool {return previous}
+        if effectivePresentation == "grid" {return true}
+        if effectivePresentation == "list" || effectivePresentation == "tree" {return false}
         return layout.defaultGrid
+    }
+    private var presentationChoice:Binding<String> {
+        Binding(get:{effectivePresentation},set:{presentation=ShelfPresentationPreference.choose($0)})
     }
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -278,7 +311,7 @@ struct GameShelf: View {
                              collectionFilter:collectionFilter,day:Calendar.current.startOfDay(for:.now),
                              catalogue:catalogueScope==scope ? catalogue:CatalogueVersionIndex([]))
         let ready=snapshot?.source==input ? snapshot : nil
-        let options=ready?.aliases ?? []
+        let availableAccounts = snapshot?.source.platform==platform && snapshot?.source.entries==entries ? snapshot?.accountChoices ?? [] : []
         let games=ready?.games ?? []
         let columns = grid ? (type.isAccessibilitySize ? 1 : widthClass == .regular ? 4 : 2) : 1
         ScrollView {
@@ -302,14 +335,19 @@ struct GameShelf: View {
                 HStack {
                     VStack(alignment:.leading,spacing:5) {
                         Text(platform == "全部" ? "全部平台" : platform).font(.title2.bold())
-                        Text(options.contains(account) ? account : "全部账号").font(.caption).foregroundStyle(layout.heroSecondary)
+                        Text(availableAccounts.contains([platform,account]) ? account : "全部账号").font(.caption).foregroundStyle(layout.heroSecondary)
                     }
                     Spacer()
-                    if !options.isEmpty {
+                    if !availableAccounts.isEmpty {
                         Menu {
-                            Picker("账号",selection:$account) {
-                                Text("全部账号").tag("")
-                                ForEach(options,id:\.self) { Text($0).tag($0) }
+                            Button("全部账号"){account=""}
+                            ForEach(availableAccounts,id:\.self) { choice in
+                                Button {
+                                    platform=choice[0];account=choice[1]
+                                } label:{
+                                    Label(platform=="全部" ? choice.joined(separator:" · "):choice[1],
+                                          systemImage:platform==choice[0] && account==choice[1] ? "checkmark":"person.crop.circle")
+                                }
                             }
                         } label: { Label("切换账号",systemImage:"arrow.left.arrow.right").font(.caption) }
                     }
@@ -330,14 +368,14 @@ struct GameShelf: View {
                     }
                 } label: { Label(order,systemImage:"arrow.up.arrow.down").font(.caption) }
                 Menu {
-                    Picker("布局",selection:$presentation) {
+                    Picker("布局",selection:presentationChoice) {
                         Label("自动",systemImage:"rectangle.grid.2x2").tag("automatic")
                         Label("列表",systemImage:"list.bullet").tag("list")
                         Label("封面墙",systemImage:"square.grid.2x2").tag("grid")
                         Label("平台树",systemImage:"list.bullet.indent").tag("tree")
                     }
                 } label: {
-                    Image(systemName:presentation=="tree" ? "list.bullet.indent" : grid ? "square.grid.2x2":"list.bullet")
+                    Image(systemName:effectivePresentation=="tree" ? "list.bullet.indent" : grid ? "square.grid.2x2":"list.bullet")
                         .frame(width:44,height:44)
                 }.accessibilityLabel("游戏库布局").accessibilityIdentifier("library.presentation")
             }.padding(.horizontal,16)
@@ -386,7 +424,7 @@ struct GameShelf: View {
                     }
                 }
             }
-            if presentation=="tree" {
+            if effectivePresentation=="tree" {
                 LazyVStack(spacing:layout.gap) {
                     let grouped=Dictionary(grouping:games,by: \.platforms)
                     ForEach(grouped.keys.sorted(),id:\.self) {name in

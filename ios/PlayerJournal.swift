@@ -97,6 +97,19 @@ struct CachedAchievement: Decodable, Identifiable {
     let updated,total,unlocked: Int
     let recent: [Entry]
     var id: String { uid+"/"+appId }
+    static func validated(_ games:[Self]) throws -> [Self] {
+        guard Set(games.map(\.id)).count==games.count else{throw SyncProblem.rejected}
+        for game in games {
+            guard game.uid.range(of:"^[0-9]{17}$",options:.regularExpression) != nil,
+                  let app=UInt32(game.appId),app>0,game.updated>=0,
+                  (0...100_000).contains(game.total),(0...game.total).contains(game.unlocked),
+                  game.recent.count<=game.unlocked,
+                  Set(game.recent.map(\.id)).count==game.recent.count,
+                  game.recent.allSatisfy({ !$0.id.isEmpty && $0.time>=0 && ($0.rarity.map{(0...100).contains($0)} ?? true) })
+            else{throw SyncProblem.rejected}
+        }
+        return games
+    }
 }
 @MainActor final class PlayerJournalModel: ObservableObject {
     @Published private(set) var profiles = [PersonalProfile]()
@@ -344,7 +357,7 @@ struct CachedAchievement: Decodable, Identifiable {
         guard base != nil else { return [] }
         let (data,response) = try await URLSession.shared.data(for:request("personal/achievements"))
         guard generation == token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
-        return try JSONDecoder().decode([CachedAchievement].self,from:data)
+        return try CachedAchievement.validated(JSONDecoder().decode([CachedAchievement].self,from:data))
     }
 }
 
@@ -470,7 +483,7 @@ struct CachedAchievementRow: View {
 struct AchievementTotals {
     let unlocked,total,perfect,covered:Int
     init(_ values:[(Int,Int)]) {
-        let valid=values.filter{$0.0>=0 && $0.1>=0 && $0.0<=$0.1}
+        let valid=values.filter{(0...100_000).contains($0.1) && (0...$0.1).contains($0.0)}
         unlocked=valid.reduce(0){$0+$1.0}
         total=valid.reduce(0){$0+$1.1}
         perfect=valid.filter{$0.1>0 && $0.0==$0.1}.count

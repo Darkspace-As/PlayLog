@@ -2,6 +2,10 @@ name: PlayLog iOS unified validation
 on:
   workflow_dispatch:
   workflow_call:
+  # V4-07 branch-only validation. No device packaging or release is triggered.
+  push:
+    branches: ['fix/ios-v4-ui-foundation']
+    paths: ['.github/workflows/ios-unified-validation.yml', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift']
 permissions:
   contents: read
 concurrency:
@@ -9,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   shared-source:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -78,7 +82,7 @@ jobs:
           set -euo pipefail
           xcrun simctl list runtimes available
           xcrun simctl list devices available
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=[d for runtime,items in json.load(sys.stdin)["devices"].items() if runtime.endswith(".iOS-26-2") for d in items if d["name"].startswith("iPhone") and d.get("isAvailable", True)]; assert devices, "No available iOS 26.2 iPhone"; devices.sort(key=lambda d:(d["state"]!="Booted",d["name"] not in ("iPhone 17","iPhone 16"),d["name"])); print(devices[0]["udid"])')
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=[d for runtime,items in json.load(sys.stdin)["devices"].items() if (".iOS-26-" in runtime or runtime.endswith(".iOS-26")) for d in items if d["name"].startswith("iPhone") and d.get("isAvailable", True)]; assert devices, "No available iOS 26 iPhone"; devices.sort(key=lambda d:(d["state"]!="Booted",d["name"] not in ("iPhone 17","iPhone 16"),d["name"])); print(devices[0]["udid"])')
           echo "PLAYLOG_SIM_DEVICE=$device" >> "$GITHUB_ENV"
           # Do not block compiler startup on BackBoard. xcodebuild manages boot
           # for test-without-building; the compiler itself needs no booted device.

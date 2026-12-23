@@ -2,12 +2,13 @@ name: PlayLog iOS device preview
 on:
   workflow_dispatch:
   push:
-    branches: ['fix/ios-*']
+    branches: ['fix/ios-*', '!fix/ios-v4-ui-foundation']
     paths: ['.github/workflows/ios-device-review.yml', 'ios/**']
 permissions:
   contents: read
 jobs:
   iphone-preview:
+    if: github.ref != 'refs/heads/fix/ios-v4-ui-foundation'
     runs-on: macos-15
     timeout-minutes: 15
     steps:

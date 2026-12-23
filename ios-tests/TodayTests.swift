@@ -91,6 +91,43 @@ final class TodayTests:XCTestCase {
         XCTAssertEqual(restored.regionLabel,"中国大陆（自填）")
     }
 
+    func testV47ShelfPreferenceAndAccountIsolation() throws {
+        let suite="v47.shelf."+UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        defaults.set(true,forKey:"shelfGrid")
+        XCTAssertEqual(ShelfPresentationPreference.resolved("automatic",legacyGrid:true),"grid")
+        XCTAssertEqual(ShelfPresentationPreference.choose("automatic",defaults:defaults),"automatic")
+        XCTAssertNil(defaults.object(forKey:"shelfGrid"))
+        XCTAssertEqual(ShelfPresentationPreference.resolved("tree",legacyGrid:false),"tree")
+        let first=Session(id:"a",title:"Game A",platform:"Steam",device:"PC",start:100,end:200,rev:1,account:"shared",appId:"1")
+        let second=Session(id:"b",title:"Game B",platform:"Epic",device:"PC",start:100,end:200,rev:1,account:"shared",appId:"2")
+        var note=first;note.id="note";note.start=200;note.end=200;note.achievement="note"
+        let all=ShelfQuery(entries:[first,second,note],groups:[],profiles:[],observations:[],platform:"全部",account:"",order:"名称",search:"",progressFilter:"",collectionFilter:"",day:.now)
+        XCTAssertEqual(all.result().accountChoices,[["Epic","shared"],["Steam","shared"]])
+        XCTAssertEqual(all.result().count,2)
+        let steam=ShelfQuery(entries:[first,second,note],groups:[],profiles:[],observations:[],platform:"Steam",account:"shared",order:"名称",search:"",progressFilter:"",collectionFilter:"",day:.now)
+        XCTAssertEqual(steam.result().games.count,1)
+        XCTAssertEqual(steam.result().count,1)
+    }
+
+    func testV47RejectsInvalidPlatformSnapshots() throws {
+        let user="76561198000000001"
+        let good=SteamGameActivity(appId:"42",minutes:0,recentMinutes:nil,lastPlayed:nil)
+        let account=SteamAccountActivity(uid:user,synced:1,failed:0,automatic:0,entries:[good])
+        XCTAssertEqual(try SteamActivityService.validated([account]),[account])
+        XCTAssertThrowsError(try SteamActivityService.validated([account,account]))
+        let overflow=SteamGameActivity(appId:"42",minutes:Int.max,recentMinutes:0,lastPlayed:0)
+        XCTAssertThrowsError(try SteamActivityService.validated([SteamAccountActivity(uid:user,synced:1,failed:0,automatic:0,entries:[overflow])]))
+        let medal=CachedAchievement.Entry(id:"test",name:"Example",icon:"",time:0,rarity:nil)
+        let snapshot=CachedAchievement(uid:user,appId:"42",title:"Example",updated:1,total:1,unlocked:1,recent:[medal])
+        XCTAssertEqual(try CachedAchievement.validated([snapshot]).count,1)
+        XCTAssertThrowsError(try CachedAchievement.validated([snapshot,snapshot]))
+        let invalid=CachedAchievement(uid:user,appId:"42",title:"Example",updated:1,total:0,unlocked:1,recent:[])
+        XCTAssertThrowsError(try CachedAchievement.validated([invalid]))
+        XCTAssertEqual(AchievementTotals([(Int.max,Int.max),(1,2)]).total,2)
+    }
+
     func testArchiveSpecificOrderSurvivesReloadAndInvalidData() throws {
         var value=TodayLayout.read(Data(),dashboard:false)
         XCTAssertFalse(value.visible.contains(.metrics))

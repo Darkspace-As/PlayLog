@@ -45,6 +45,18 @@ enum PlayLogPalette: String, CaseIterable, Identifiable {
         }
     }
 }
+enum ShelfPresentationPreference {
+    static let choices=["automatic","grid","list","tree"]
+    static func resolved(_ raw:String,legacyGrid:Bool?)->String {
+        guard choices.contains(raw) else {return "automatic"}
+        if raw=="automatic",let legacyGrid {return legacyGrid ? "grid":"list"}
+        return raw
+    }
+    static func choose(_ value:String,defaults:UserDefaults = .standard) -> String {
+        defaults.removeObject(forKey:"shelfGrid")
+        return choices.contains(value) ? value:"automatic"
+    }
+}
 enum PlayLogMode: String, CaseIterable, Identifiable {
     case system, light, dark
     var id: String { rawValue }
@@ -479,7 +491,7 @@ struct AppearanceSettings: View {
                 }
             }.accessibilityHidden(true)
         }.foregroundStyle(layout.heroInk).padding(16)
-         .background(layout.heroSurface(current),in:Rectangle())
+         .background(layout.heroSurface(current),in:.rect(cornerRadius:layout.radius))
          .accessibilityLabel("主题示例，非实际游玩数据")
     }
 
@@ -563,17 +575,14 @@ struct AppearanceSettings: View {
     private var shelfSettings: some View {
         Form {
             Picker("游戏库布局",selection:Binding(get:{
-                if shelfPresentation == "automatic", let grid = UserDefaults.standard.object(forKey:"shelfGrid") as? Bool {
-                    return grid ? "grid" : "list"
-                }
-                return shelfPresentation
+                ShelfPresentationPreference.resolved(shelfPresentation,legacyGrid:UserDefaults.standard.object(forKey:"shelfGrid") as? Bool)
             },set:{ choice in
-                UserDefaults.standard.removeObject(forKey:"shelfGrid")
-                shelfPresentation = choice
+                shelfPresentation = ShelfPresentationPreference.choose(choice)
             })) {
                 Text("跟随界面风格").tag("automatic")
                 Text("固定封面墙").tag("grid")
                 Text("固定列表").tag("list")
+                Text("平台树").tag("tree")
             }.pickerStyle(.inline)
             Text("当前风格「"+layout.title+"」默认使用"+(layout.defaultGrid ? "封面墙" : "列表")+"。").font(.footnote).foregroundStyle(.secondary)
         }.navigationTitle("游戏库布局").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)

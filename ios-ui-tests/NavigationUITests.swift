@@ -48,6 +48,51 @@ final class NavigationUITests: XCTestCase {
         button.tap()
     }
 
+    @MainActor private func evidence(_ app:XCUIApplication,_ name:String) {
+        let attachment=XCTAttachment(screenshot:app.screenshot())
+        attachment.name=name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor func testV47VisualRootEvidence() {
+        let app=launch()
+        for title in rootTabs {
+            let tab=app.tabBars.buttons[title]
+            XCTAssertTrue(tab.waitForExistence(timeout:15))
+            tab.tap()
+            expectRoot(app,title)
+            evidence(app,"V47-root-"+title)
+        }
+        tap(app,"profile.accounts")
+        expectPage(app,"游戏账号")
+        evidence(app,"V47-accounts-depth2")
+        back(app)
+        expectRoot(app,"我的")
+    }
+
+    @MainActor func testV47SixLayoutEvidence() {
+        for value in ["journal","arena","focus","stream","cinema","studio"] {
+            let app=XCUIApplication()
+            app.launchArguments=["-appearanceLayout",value,"-appearanceMode","light","-appearancePalette","sea","-playlogTabMinimize","NO"]
+            app.launch()
+            expectRoot(app,"今天")
+            evidence(app,"V47-layout-"+value)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testV47EightPaletteEvidence() {
+        for value in ["sea","blue","violet","amber","graphite","sky","jade","rose"] {
+            let app=XCUIApplication()
+            app.launchArguments=["-appearancePalette",value,"-appearanceMode","dark","-appearanceLayout","arena","-playlogTabMinimize","NO"]
+            app.launch()
+            expectRoot(app,"今天")
+            evidence(app,"V47-palette-"+value)
+            app.terminate()
+        }
+    }
+
     @MainActor func testRootTabsAndHelpHierarchy() {
         let app=launch()
         for title in rootTabs {

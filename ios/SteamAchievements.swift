@@ -11,6 +11,10 @@ private struct AchievementSnapshot: Decodable {
     let entries: [SteamAchievement]
     let updated: Int
     let stale: Bool
+    var valid:Bool {
+        updated>=0 && entries.count<=100_000 && Set(entries.map(\.id)).count==entries.count &&
+        entries.allSatisfy{!$0.id.isEmpty && ($0.rarity.map{(0...100).contains($0)} ?? true)}
+    }
 }
 
 struct SteamAchievements: View {
@@ -53,7 +57,9 @@ struct SteamAchievements: View {
             let (data,response) = try await URLSession.shared.data(for:httpRequest)
             guard current.accepts(request,scope:scope),!Task.isCancelled else { return }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
-            snapshot = try JSONDecoder().decode(AchievementSnapshot.self,from:data)
+            let next=try JSONDecoder().decode(AchievementSnapshot.self,from:data)
+            guard next.valid else{throw SyncProblem.rejected}
+            snapshot=next
         } catch {
             guard current.accepts(request,scope:scope),!Task.isCancelled else { return }
             failure = "成就暂不可读取。请检查 Steam 游戏详情隐私，或稍后重试。"
@@ -101,9 +107,11 @@ struct SteamAchievements: View {
                             VStack(alignment:.leading,spacing:4) {
                                 Text(row.name).font(.subheadline.bold())
                                 if !row.description.isEmpty { Text(row.description).font(.caption).foregroundStyle(.secondary) }
-                                if let time = row.unlockTime {
+                                if row.unlocked,let time=row.unlockTime,time>0 {
                                     Text(Date(timeIntervalSince1970:Double(time)),style:.date).font(.caption2).foregroundStyle(.secondary)
-                                } else if !row.unlocked { Text("未解锁").font(.caption2).foregroundStyle(.secondary) }
+                                } else {
+                                    Text(row.unlocked ? "解锁时间未提供":"未解锁").font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
                             Spacer()
                             if let rare = row.rarity {
