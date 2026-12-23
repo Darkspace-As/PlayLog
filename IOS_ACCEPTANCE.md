@@ -15,6 +15,8 @@
 
 - 19:21 CST：第二轮 [#51317703806](https://github.com/Darkspace-As/PlayLog/actions/runs/51317703806) 的 shared-source 和 Swift 契约成功，但 Library.swift 519、562 两处类型缺少 layout 环境属性，原生编译失败。上次成就 error 遮蔽没有再出现。补齐 SteamPlatformActivityCard / AccountProgressList 的同一 @Environment 布局（不硬编码圆角）；复查其他 layout/palette 访问和 catch 状态。上一轮 [独立门控 #51318347282](https://github.com/Darkspace-As/PlayLog/actions/runs/51318347282) 按设计拒绝打包。现在统一验证工作流直接通过 needs=[shared-source,iphone] 和 success() 后调用原有独立 device job，V4 仅有 simulator_validated=true 才可运行；验证/打包同 SHA，原生结果附件存在检查，macOS 26/Xcode 26.3 与 IPA 签名状态核验。保留旧门控记录，无额外触发、无正式发行。不改 Build 9 或 main。
 
+- [第三轮统一验证与条件候选 #51319867735](https://github.com/Darkspace-As/PlayLog/actions/runs/51319867735)，固定源码 61fe627。shared-source 已通过；iPhone 原生仍运行，device 必须等待共享和原生均 success 才开始。完整 IPA 尚未生成，不称验收通过。
+
 ## V4-05 / V4-06 · 档案和设置（待原生执行）
 - 足迹：跨午夜区间、午夜边界、已删除、无入库日期、仅平台累计时长与记录场次分离；最多三项、更多与当天活动二级隐藏底栏。对照真实可用的近期 Steam 解锁时间，手动成就仅标场次结束。
 - 成就：已知总数、完成率、全成就需有效总数；未知不可填零；账号进度和 Steam 已同步快照不做重复汇总。图标、完整 Steam 列表真实版本、全部里程碑和空态。
