@@ -3,6 +3,8 @@
 ## V4-07 接续 · 源码复查和质量门槛（2026-12-23）
 基于 373bd0b，分支 fix/ios-v4-ui-foundation；main f428792 不变。详见开发日志。新增 ShelfPresentationPreference、限定平台和别名的账号选择、请求票据、平台活动与成就快照合法性、PriceWatchScope 隔离及统一封面；新增两条单元场景及三个模拟器视觉证据测试，截图保存在导航 xcresult 附件。Node 两套通过，待同 SHA 远端验证，独立 unified validation 的 push 仅限 V4 分支；旧 release 和 device-preview 均排除 V4，device job 保持跳过。不得把已启动/排队或旧 Build 9 当本轮通过；无新 IPA，不合并、不正式发行。
 
+- 实际验证：[V4-07 Actions #51313141023](https://github.com/Darkspace-As/PlayLog/actions/runs/51313141023) 针对源码 `fda819b9d4c68b371db9cb3d4468dc06dfc3ebc2`。shared-source 全部通过，132 项 Python、30 个 Node 脚本、DST、真实 Linux 记录器及 HTTP/恢复集成通过；1 万条合成记录年报中位数 63.68 ms（Web/Node 基准，不代表 iPhone 性能）。iPhone Xcode 26.3、Swift Foundation 契约和 iOS 26 模拟器选择已通过，原生编译及 XCTest/截图待最终结果。未生成 IPA；下一轮从此运行核实实际结果再决定 V4-08。
+
 ## V4-05 / V4-06 接续（2026-12-23）
 基于 V4-04 7865339。DayActivitySnapshot/DayActivityPage、RecordedPlatformStatistics、AchievementTotals 与成就中心为新增核心；真实时间、半开日边界、重叠区间并集、各账号版本计数、未知保持未知。游戏库根页菜单直筛并增加平台树（跨平台组只显示一次）；深层路由按原生栈隐藏底栏。我的去掉独立周报入口但保留小程序；收藏与提醒地区顶置；导入来源增加三级详情，地区为 BrowserProfile 可选自填字段（旧数据兼容，不推断，不承诺云端同步），本机成功入库用明确 lastImport，服务端保留原 source/synced。集中 FAQ，备份导入确认与合并保护不改。仅静态核对；新增 XCTest 与 UI 测试待 macOS，未运行真机、无新 IPA。下一阶段 V4-07；不合并、不发行。
 
