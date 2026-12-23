@@ -140,7 +140,7 @@ struct PlayerBanner:View {
                 Spacer()
                 if stats.earned != nil {Text("\(stats.perfect) 款全成就")}
             }.font(.caption2)
-        }.padding(17).foregroundStyle(.white)
+        }.padding(PlayLogUI.standard).foregroundStyle(.white)
          .background {
             ZStack {
                 profile.site.ink
@@ -152,7 +152,7 @@ struct PlayerBanner:View {
                 LinearGradient(colors:[profile.site.ink.opacity(0.22),Color(red:0.035,green:0.06,blue:0.13).opacity(0.97)],startPoint:.topTrailing,endPoint:.bottom)
                 LinearGradient(colors:[Color.black.opacity(0.72),.clear],startPoint:.leading,endPoint:.topTrailing)
             }
-         }.clipShape(.rect(cornerRadius:20))
+         }.clipShape(RoundedRectangle(cornerRadius:PlayLogUI.featureRadius,style:.continuous))
     }
 }
 
@@ -169,20 +169,21 @@ struct AccountDeck:View {
     }
     var body:some View {
         let current=profiles.first(where:{$0.id==selected}) ?? profiles.first
-        VStack(alignment:.leading,spacing:10) {
+        VStack(alignment:.leading,spacing:PlayLogUI.small) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal,showsIndicators:false) {
-                    HStack(spacing:8) {
+                    HStack(spacing:PlayLogUI.tight) {
                         ForEach(profiles) { p in
                             let active=p.id==current?.id
                             Button {withAnimation(reduced ? nil:.easeInOut(duration:0.22)){selected=p.id}} label:{
-                                Label { Text(p.alias) } icon: { PlatformMark(site:p.site,size:15) }.font(.caption.bold()).fixedSize(horizontal:true,vertical:false).padding(.horizontal,12).frame(minHeight:44)
+                                Label { Text(p.alias) } icon: { PlatformMark(site:p.site,size:15) }.font(.caption.bold()).fixedSize(horizontal:true,vertical:false).padding(.horizontal,PlayLogUI.small).frame(minHeight:PlayLogUI.touchTarget)
                                     .foregroundStyle(active ? Color.white:Color.primary)
                                     .background(active ? p.site.ink:Color.secondary.opacity(0.1),in:Capsule())
                             }.id(p.id).accessibilityAddTraits(active ? .isSelected:[])
                         }
-                    }
-                }.onChange(of:selected) {_,value in if let value {proxy.scrollTo(value,anchor:.center)}}
+                    }.scrollTargetLayout()
+                }.scrollTargetBehavior(.viewAligned)
+                 .onChange(of:selected) {_,value in if let value {proxy.scrollTo(value,anchor:.center)}}
             }
             if let current {
                 Button { open(current) } label: {

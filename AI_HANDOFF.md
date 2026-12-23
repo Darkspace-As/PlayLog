@@ -1,5 +1,8 @@
 # PlayLog · AI 接手说明
 
+## V4 当前接手点（优先于下方历史记录）
+以 GitHub main f428792 为基线，单独审阅分支 fix/ios-v4-ui-foundation。用户批准逐步执行 [V4 计划](IOS_REDESIGN_PLAN.md)，统一 UI 为硬性验收。阶段 01 已完成第一批源码：Appearance.swift 共享 PlayLogUI、PlayLogCard、PlayLogModuleRow、等高指标 Layout；PlayLog.swift/TodayModules.swift/Insights.swift 今日首页、PlayerShelf.swift 账号摘要轨道，以及 TodayTests 中新增几何规范断言。Linux 执行静态核对，未做 Swift 编译或 UI 渲染；先核对本分支真实 HEAD，再在 V4-02 修复导航并安排 iOS 26 测试，禁止把旧测试结果作为 V4 通过证据。后续按看板顺序，候选 IPA 优先、正式发布另确认、暂停其他端。不改变历史授权和已有档案，不提交隐私材料。
+
 ## 当前接续 · S0
 
 先核对 `main` 与 `fix/ios-unified-experience` 实际远端。以 [任务看板](TASK_BOARD.md) 分配下一批工作，优先处理 iOS 导航、CI 与共享数据回归。已核验 `5856875` 的 [iOS 26 设备 IPA](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768)。同 SHA 的 [模拟器运行](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917) 54 项单元通过，导航失败。保留真实设备和账号、原签名升级的验收门槛，完成后再合并与发行。下方记录供历史追溯。

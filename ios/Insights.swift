@@ -8,7 +8,7 @@ struct WeeklySummary: View {
     var body: some View {
         let days = daily(rows,count:7)
         let peak = max(1,days.map(\.seconds).max() ?? 1)
-        VStack(alignment:.leading,spacing:layout.dashboard ? 8 : 12) {
+        VStack(alignment:.leading,spacing:layout.dashboard ? PlayLogUI.tight : PlayLogUI.small) {
             ViewThatFits(in:.horizontal) {
                 HStack {
                     Text("今日游玩").font(.subheadline.bold())
@@ -31,7 +31,7 @@ struct WeeklySummary: View {
                     }.accessibilityLabel("\(day.id.formatted(date:.abbreviated,time:.omitted))，\(day.seconds/60) 分钟")
                 }
             }
-        }.padding(.vertical,layout.dashboard ? 6 : 10).foregroundStyle(layout.heroInk)
+        }.foregroundStyle(layout.heroInk)
     }
 }
 

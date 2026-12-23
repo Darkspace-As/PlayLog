@@ -2,6 +2,23 @@ import XCTest
 @testable import PlayLog
 
 final class TodayTests:XCTestCase {
+    func testV4SharedMetricsAndThemeGeometry() {
+        XCTAssertEqual(PlayLogPalette.allCases.count, 8)
+        XCTAssertEqual(PlayLogLayout.allCases.count, 6)
+        for layout in PlayLogLayout.allCases {
+            XCTAssertTrue((16...20).contains(layout.radius), "Card radius must stay rounded in every preset")
+            XCTAssertTrue([12, 16, 24].contains(layout.gap))
+            XCTAssertEqual(PlayLogUI.moduleHorizontalInset(layout),
+                           layout == .focus || layout == .stream ? 16 : 0)
+        }
+        XCTAssertEqual(PlayLogUI.coverRadius, 10)
+        XCTAssertGreaterThanOrEqual(PlayLogUI.touchTarget, 44)
+        XCTAssertEqual(PlayLogUI.metricWidth(total: 300, count: 3, spacing: 8), 284.0 / 3, accuracy: 0.001)
+        XCTAssertEqual(PlayLogUI.metricWidth(total: 300, count: 1, spacing: 8), 300)
+        XCTAssertEqual(PlayLogUI.metricWidth(total: 10, count: 3, spacing: 8), 0)
+        XCTAssertEqual(PlayLogUI.metricWidth(total: 300, count: 0, spacing: 8), 0)
+    }
+
     func testArchiveSpecificOrderSurvivesReloadAndInvalidData() throws {
         var value=TodayLayout.read(Data(),dashboard:false)
         XCTAssertFalse(value.visible.contains(.metrics))

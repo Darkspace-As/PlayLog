@@ -401,7 +401,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 HStack(spacing:layout.gap) {
                     GameCover(title:item.title,source:item.cover ?? "",steam:item.platform=="Steam" ? Int(item.appId ?? ""):nil,resolution:.thumbnail)
                      .frame(width:layout.historyWidth,height:layout.historyHeight)
-                     .clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
+                     .clipShape(RoundedRectangle(cornerRadius:PlayLogUI.coverRadius,style:.continuous))
                     VStack(alignment:.leading,spacing:4) {
                         Text(item.title).font(.subheadline.bold()).foregroundStyle(.primary)
                         ViewThatFits(in:.horizontal) {
@@ -438,15 +438,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @ViewBuilder private func todaySection(_ module:TodayModule)->some View {
         switch module {
         case .metrics:
-            overviewMetrics.listRowBackground(Color.clear).listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16))
+            overviewMetrics.modifier(PlayLogModuleRow())
         case .week:
-                WeeklySummary(rows:visible,message:message)
-                    .padding(.horizontal,16).padding(.vertical,8)
-                    .frame(maxWidth:.infinity,alignment:.leading)
-                    .background(layout.heroSurface(palette),in:Rectangle())
-                    .listRowInsets(EdgeInsets(top:4,leading:16,bottom:8,trailing:16))
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            WeeklySummary(rows:visible,message:message)
+                .modifier(PlayLogCard(hero:true))
+                .modifier(PlayLogModuleRow())
         case .resume:
             if let toolScope {
                 ResumeRail(rows:rows,record:{createEntry($0)},recordNew:{createEntry()}).id(toolScope)
@@ -605,7 +601,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     }.font(.subheadline)
                 } else if !players.isEmpty {
                     AccountDeck(profiles:players) { playerDestination=$0.id }
-                        .listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)).listRowBackground(Color.clear)
+                        .modifier(PlayLogModuleRow())
                 } else if !connected {
                     NavigationLink { accountPage() } label: {
                         NewPlayerHero(link:true)

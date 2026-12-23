@@ -83,14 +83,12 @@ enum PlayLogLayout: String, CaseIterable, Identifiable {
     var verticalDiscover: Bool { self == .focus || self == .stream || self == .cinema }
     var radius: CGFloat {
         switch self {
-        case .arena, .studio: 9
-        case .stream: 10
-        case .focus: 16
-        case .journal: 18
-        case .cinema: 24
+        case .arena, .studio, .stream: PlayLogUI.compactRadius
+        case .focus, .journal: PlayLogUI.cardRadius
+        case .cinema: PlayLogUI.featureRadius
         }
     }
-    var gap: CGFloat { self == .arena || self == .studio ? 9 : self == .cinema ? 20 : 15 }
+    var gap: CGFloat { dashboard ? PlayLogUI.small : self == .cinema ? PlayLogUI.section : PlayLogUI.standard }
     var heroInk: Color { neutralHero ? .primary : .white }
     var heroSecondary: Color { neutralHero ? .secondary : .white.opacity(0.72) }
     var historyWidth: CGFloat { self == .arena || self == .studio ? 82 : self == .cinema ? 100 : self == .focus ? 36 : 46 }
@@ -102,6 +100,84 @@ enum PlayLogLayout: String, CaseIterable, Identifiable {
     func surface(_ palette:PlayLogPalette) -> Color {
         // System semantic surfaces preserve contrast in both modes.
         self == .stream || self == .focus ? Color(uiColor:.systemBackground) : Color(uiColor:.systemGroupedBackground)
+    }
+}
+
+/// Shared spatial contract for V4. Themes may vary density and semantic
+/// surfaces, but not invent square cards or unrelated spacing scales.
+enum PlayLogUI {
+    static let tiny: CGFloat = 4
+    static let tight: CGFloat = 8
+    static let small: CGFloat = 12
+    static let standard: CGFloat = 16
+    static let section: CGFloat = 24
+    static let pageMargin: CGFloat = 16
+    static let compactRadius: CGFloat = 16
+    static let cardRadius: CGFloat = 18
+    static let featureRadius: CGFloat = 20
+    static let coverRadius: CGFloat = 10
+    static let touchTarget: CGFloat = 44
+
+    /// Inset-grouped lists already supply the horizontal group margin.
+    /// Adding a second margin clips rails and misaligns module surfaces.
+    static func moduleHorizontalInset(_ layout: PlayLogLayout) -> CGFloat {
+        layout == .focus || layout == .stream ? pageMargin : 0
+    }
+
+    static func metricWidth(total: CGFloat, count: Int, spacing: CGFloat) -> CGFloat {
+        guard count > 0 else { return 0 }
+        return max(0, (total - CGFloat(count - 1) * spacing) / CGFloat(count))
+    }
+}
+
+struct PlayLogCard: ViewModifier {
+    @Environment(\.playlogLayout) private var layout
+    @Environment(\.playlogPalette) private var palette
+    var hero = false
+    var inset: CGFloat = PlayLogUI.standard
+    func body(content: Content) -> some View {
+        content.padding(inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(hero ? layout.heroSurface(palette) : AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground)),
+                        in: RoundedRectangle(cornerRadius: layout.radius, style: .continuous))
+    }
+}
+
+struct PlayLogModuleRow: ViewModifier {
+    @Environment(\.playlogLayout) private var layout
+    func body(content: Content) -> some View {
+        let horizontal = PlayLogUI.moduleHorizontalInset(layout)
+        content.listRowInsets(EdgeInsets(top: PlayLogUI.tiny, leading: horizontal,
+                                        bottom: PlayLogUI.tight, trailing: horizontal))
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+}
+
+/// The entire row uses the tallest measured cell at the same width. A long
+/// localized metric or larger text cannot create a shorter neighboring card.
+/// Accessibility sizes use the caller's vertically stacked presentation.
+struct PlayLogEqualMetricRow: Layout {
+    var spacing: CGFloat = PlayLogUI.tight
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let naturalWidth = {
+            (subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0) * CGFloat(subviews.count)
+            + CGFloat(subviews.count - 1) * spacing
+        }
+        let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? naturalWidth()
+        let cellWidth = PlayLogUI.metricWidth(total: width, count: subviews.count, spacing: spacing)
+        let cellProposal = ProposedViewSize(width: cellWidth, height: nil)
+        return CGSize(width: width, height: subviews.map { $0.sizeThatFits(cellProposal).height }.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let cellWidth = PlayLogUI.metricWidth(total: bounds.width, count: subviews.count, spacing: spacing)
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (cellWidth + spacing), y: bounds.minY),
+                          anchor: .topLeading,
+                          proposal: ProposedViewSize(width: cellWidth, height: bounds.height))
+        }
     }
 }
 

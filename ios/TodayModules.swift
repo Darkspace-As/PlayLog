@@ -62,7 +62,6 @@ struct HomeOverviewResult:Equatable {
     let today:Int,active:Int,games:Int
 }
 struct HomeOverview:View {
-    @Environment(\.playlogLayout) private var layout
     @Environment(\.dynamicTypeSize) private var type
     let input:HomeOverviewInput
     @State private var source:HomeOverviewInput?
@@ -72,13 +71,15 @@ struct HomeOverview:View {
         let metrics=[("今天",value.map{shortTime($0.today)} ?? "—"),
                      ("近七天活跃",value.map{"\($0.active) 天"} ?? "—"),
                      ("游戏库",value.map{"\($0.games) 款"} ?? "—")]
-        LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:type.isAccessibilitySize ? 1:3),spacing:8) {
+        let container = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: PlayLogUI.tight)) :
+            AnyLayout(PlayLogEqualMetricRow())
+        container {
             ForEach(Array(metrics.enumerated()),id:\.offset) { _,metric in
-                VStack(alignment:.leading,spacing:5) {
-                    Text(metric.0).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                    Text(metric.0).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     Text(metric.1).font(.headline).monospacedDigit().fixedSize(horizontal:false,vertical:true)
-                }.frame(maxWidth:.infinity,alignment:.leading)
-                 .padding(12).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:layout.radius))
+                }.modifier(PlayLogCard(inset: PlayLogUI.small))
+                 .accessibilityElement(children: .combine)
             }
         }.task(id:input) {
             let target=input
@@ -184,7 +185,7 @@ struct ResumeTile:View {
             .overlay(alignment:.topTrailing) {
                 Image(systemName:"plus").font(.caption.bold()).frame(width:29,height:29)
                     .background(.black.opacity(0.55),in:Circle()).padding(9)
-            }.foregroundStyle(.white).clipShape(.rect(cornerRadius:14))
+            }.foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius:PlayLogUI.coverRadius,style:.continuous))
             .contentShape(Rectangle())
     }
 }
@@ -205,18 +206,22 @@ struct ResumeRail:View {
 
     private var carousel:some View {
         ScrollView(.horizontal,showsIndicators:false) {
-            LazyHStack(spacing:10) {
+            LazyHStack(spacing:PlayLogUI.small) {
                 ForEach(games) {row in tile(row)}
             }.scrollTargetLayout()
         }.scrollTargetBehavior(.viewAligned)
     }
 
     var body:some View {
-        VStack(alignment:.leading,spacing:10) {
+        VStack(alignment:.leading,spacing:PlayLogUI.small) {
             HStack {
-                Text(games.first?.kind=="library" ? "从游戏库开始" : "接着玩").font(.headline)
-                Spacer()
-                Text("轻点记录").font(.caption).foregroundStyle(.secondary)
+                Text(games.first?.kind=="library" ? "从游戏库开始" : "接着玩").font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength:PlayLogUI.tiny)
+                if !games.isEmpty {
+                    Button(action:recordNew) { Label("记录游玩",systemImage:"plus.circle").font(.subheadline.weight(.medium)) }
+                        .buttonStyle(.borderless).frame(minHeight:PlayLogUI.touchTarget)
+                }
             }
             if games.isEmpty {
                 Button {recordNew()} label: {Label("记录第一次游玩",systemImage:"plus.circle.fill")}
@@ -224,7 +229,7 @@ struct ResumeRail:View {
             } else {
                 carousel
             }
-        }.listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }.modifier(PlayLogModuleRow())
         .task(id:rows) {
             let input=rows
             let result=await Task.detached(priority:.userInitiated) {ResumeGames(input)}.value
