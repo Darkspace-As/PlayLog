@@ -8,6 +8,7 @@ if(location.protocol!=='https:' || (location.port && location.port!=='443') || (
 const games = new Map()
 const progress=globalThis.playlogReadState={page:1,count:0}
 const deadline=Date.now()+90000
+const checkCancelled=()=>{if(progress.cancelled)throw Error('playlog-cancelled')}
 const MAX_BYTES=4*1024*1024
 const add = (title,id,image) => {
  if (typeof title !== 'string' || !title.trim() || title.trim().length>300 || !['string','number'].includes(typeof id) || !/^[A-Za-z0-9_.:-]{1,200}$/.test(String(id))) throw Error('item identity')
@@ -36,6 +37,7 @@ const add = (title,id,image) => {
  if(games.size>10000)throw Error('limit')
 }
 async function read(path,html=false){
+ checkCancelled()
  const remaining=deadline-Date.now()
  if(remaining<=0)throw Error('timeout')
  const controller=new AbortController()
@@ -43,6 +45,7 @@ async function read(path,html=false){
  try{
   const response=await fetch(path,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal})
   if(response.status===401)throw Error('playlog-sign-in-required')
+  checkCancelled()
   if(!response.ok)throw Error('unavailable')
   const length=response.headers?.get('content-length')
   if(length&&Number(length)>MAX_BYTES)throw Error('limit')
@@ -128,14 +131,14 @@ if(consolePage){
   }catch{}
  }
  const rowSelector='.gameListRow, .gameListRowItem, [data-appid], [class*="gamelistitem" i], [class*="gameslistitem" i], [class*="gamelistrow" i], [data-testid="game-card"]'
- const imageSelector='img[src*="/apps/"], img[data-src*="/apps/"], img[srcset*="/apps/"]'
+ const imageSelector='img[src*="/apps/"], img[data-src*="/apps/"], img[srcset*="/apps/"], img[data-srcset*="/apps/"]'
  const titleSelector='.gameListRowItemName, .game_name, [data-testid="game-title"], [class*="gamename" i], [class*="gametitle" i]'
  const timeSelector='.hours_played, .gameListRowItemHours, [data-testid="playtime"], [class*="playtime" i]'
  const hidden=card=>card?.hidden||card?.getAttribute?.('aria-hidden')==='true'
  let scrollSample
  function imageID(image){
   if(!image)return
-  for(const source of [image.currentSrc,image.getAttribute?.('data-src'),image.src,...(image.getAttribute?.('srcset')||'').split(',').map(value=>value.trim().split(/\s+/)[0])]){
+  for(const source of [image.currentSrc,image.getAttribute?.('data-src'),image.src,...((image.getAttribute?.('srcset')||'')+','+(image.getAttribute?.('data-srcset')||'')).split(',').map(value=>value.trim().split(/\s+/)[0])]){
    if(!source)continue
    try{
     const url=new URL(source,location.href)
@@ -147,7 +150,7 @@ if(consolePage){
    }catch{}
   }
  }
- const totalLabel=/(?:总游玩时间|总游戏时间|总时长|總遊玩時間|總遊戲時間|total playtime|total time played|hours played|playtime total)\s*[:：]?\s*([^\n]+)/i
+ const totalLabel=/(?:总游玩时间|总游戏时间|总时长|總遊玩時間|總遊戲時間|累计游玩时间|累計遊玩時間|遊玩總時間|total playtime|total time played|hours played|playtime total)\s*[:：]?\s*([^\n]+)/i
  const scoreLabel=/(?:成就|achievements?)\s*[:：]?\s*(\d{1,5})\s*\/\s*(\d{1,5})/i
  function plausibleTitle(value){
   const title=(value||'').trim()
@@ -188,14 +191,55 @@ if(consolePage){
   const total=earned!=null?+score[2]:undefined
   const prior=cards.get(id)
   const quality=(card?4:0)+(duration!=null?2:0)+(name===fallback?0:1)
-  if(!prior||prior.quality<quality)cards.set(id,{name,duration,earned,total,quality})
+  if(!prior||prior.quality<quality)cards.set(id,{name,duration:duration??prior?.duration,earned:earned??prior?.earned,total:total??prior?.total,quality})
   else{
    if(prior.duration==null&&duration!=null)prior.duration=duration
    if(prior.earned==null&&earned!=null){prior.earned=earned;prior.total=total}
   }
   if(cards.size>10000)throw Error('limit')
  }
+ // Older community library pages include an explicit rgGames JSON array.
+ // Read only inline, bounded JSON; never evaluate page script or export it.
+ function structured(){
+  for(const node of Array.from(document.querySelectorAll('script:not([src])')).slice(0,128)){
+   const script=node.textContent
+   if(typeof script!=='string'||script.length>MAX_BYTES)continue
+   const marker=/(?:\b(?:g_)?rgGames\s*=|"rgGames"\s*:)\s*(\[)/g
+   let tries=0
+   for(const match of script.matchAll(marker)){
+    if(++tries>8)break
+    const start=match.index+match[0].length-1
+    let depth=0,quoted=false,escaped=false,end=-1
+    for(let i=start;i<script.length;i++){
+     const char=script[i]
+     if(quoted){if(escaped)escaped=false;else if(char==='\\')escaped=true;else if(char==='"')quoted=false;continue}
+     if(char==='"')quoted=true
+     else if(char==='[')depth++
+     else if(char===']'&&--depth===0){end=i+1;break}
+    }
+    if(end<0)continue
+    let rows
+    try{rows=JSON.parse(script.slice(start,end))}catch{continue}
+    if(!Array.isArray(rows)||!rows.length||rows.length>10000)continue
+    const validated=new Map()
+    for(const row of rows){
+     const id=String(row?.appid??'')
+     const name=typeof row?.name==='string'?plausibleTitle(row.name):''
+     if(!/^[1-9]\d{0,9}$/.test(id)||Number(id)>4294967295||!name||validated.has(id)){validated.clear();break}
+     // playtime_forever is explicitly minutes; formatted hours require units.
+     const raw=row.playtime_forever
+     const duration=Number.isSafeInteger(raw)&&raw>=0&&raw<=100000000?raw:minutes(typeof row.hours_forever==='string'&&/^[0-9]+(?:\.[0-9]+)?$/.test(row.hours_forever)?row.hours_forever+' hrs':'')
+     validated.set(id,{name,duration,quality:2})
+    }
+    if(validated.size===rows.length){
+     for(const [id,row] of validated)if(!cards.has(id))cards.set(id,row)
+     return
+    }
+   }
+  }
+ }
  function collect(){
+  checkCancelled()
   for(const link of document.querySelectorAll('a[href]')){
    const id=appID(link)
    if(!id)continue
@@ -215,6 +259,7 @@ if(consolePage){
   for(const image of document.querySelectorAll(imageSelector)){
    const id=imageID(image)
    if(!id)continue
+   if(!scrollSample)scrollSample=image
    const known=image.closest?.(rowSelector)
    const card=known||inferredRow(image,id)
    if(!card)continue
@@ -224,6 +269,7 @@ if(consolePage){
   }
   progress.count=cards.size
  }
+ structured()
  collect()
  // Modern Steam pages virtualize the game list. Collect each visible page,
  // including recycled rows. Stop on observed total, timeout, or no progress.
@@ -256,7 +302,8 @@ if(consolePage){
    }
   }finally{scroll.scrollTop=original}
  }
- if(cards.size===0&&progress.expected>0)throw Error('playlog-no-readable-rows')
+ checkCancelled()
+ if(cards.size===0)throw Error('playlog-no-readable-rows')
  for(const [id,card] of cards){
   add(card.name,id)
   Object.assign(games.get(id),{minutes:card.duration,earned:card.earned,total:card.total})
@@ -348,4 +395,5 @@ if(consolePage){
   seen.add(token)
  }
 }else throw Error('origin')
+checkCancelled()
 return JSON.stringify([...games.values()])

@@ -27,6 +27,8 @@ precondition(StoreSearch.exactMatch("ＥＸＡＭＰＬＥ: game",hits:punctuate
 precondition(StoreSearch.exactMatch("Example Game",hits:punctuated)?.id==32)
 precondition(StoreSearch.exactMatch("Example: Game Deluxe",hits:punctuated)==nil)
 precondition(StoreSearch.exactMatch("Example: Game",hits:punctuated+[.init(id:33,name:"Example: Game®",price:nil)])==nil)
+precondition(StoreSearch.exactMatch("Player’s Game — Edition",hits:[.init(id:34,name:"Player's Game - Edition",price:nil)])?.id==34)
+precondition(StoreSearch.exactMatch("Player’s Game — Edition",hits:[.init(id:34,name:"Player's Game",price:nil)])==nil)
 print("Conservative catalogue matching: punctuation, editions, trademarks and ambiguity")
 
 let unrelated=try StoreSearch.parse(#"<a class="search_result_row" data-ds-appid="12"><span class="title">No review</span><span data-tooltip-html="90% off"></span></a>"#,start:0,total:1)
