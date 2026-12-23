@@ -1,5 +1,14 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · S0 全面开发基线
+
+- GitHub 与本地核对完成。`main f5d275a`，候选 `5856875` 超前 23 个提交，完整包含 `ec9ed7f` 的 14 个。8 个分支、3 个已合并 PR、3 个标签、150 个可达提交，#2 和 #5 开放。看板登记 S0–S8、工作组、依赖和验收标准。
+- [设备构建](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030) 已成功。实际下载校验了 `5856875` 的 Build 9、arm64、iOS SDK 26.2、最低 iOS 17、bundle ID 和 SHA-256 `b1146c189fd43b64ac60034c341d368530545dc69e25e67dcf35086653072ab1`。iOS Release 仍为 Build 7。
+- [模拟器验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917) 的 Swift 契约、测试编译和 54 项单元测试通过。导航日志记录五个二级页面仍报告可点底栏、根标签在立即断言时不可点击、Switch 手动录入行不可点击及一次启动超时。旧 `record.choice` 失败在本次运行被前序页面断言阻断，等待下一次实际回归。在隔离工作树推进导航、CI 调度和 Windows SQLite 文件占用。
+
+- Windows 现有工具为 Git 2.56.1、Python 3.12/3.13、Node 24 和 Chrome。测试使用 Python 3.12 隔离环境，按 `requirements.txt` 安装 psutil，Chrome smoke 使用 Playwright 1.56.1。复现入口为 `python -m unittest discover -p "test*.py"`、`python verify_source.py --integration --performance --browser`；`--recorder` 的隔离实进程测试在 Linux 运行。浏览器环境设置 `NODE_PATH` 和 `CHROMIUM_PATH`，其余工具保持仓库现有版本。Windows 没有 Xcode。
+- 本轮基线通过 30 个 Node 脚本、DST、Web 语法和性能、Android 互传；Chrome 实际通过离线六平台 DOM、三宽六布局、八配色深浅色、双标签锁及 Service Worker 升级。
+
 ## 2026-12-23 · Windows 接续 iOS 验证
 
 - 核对远端 `main f5d275a`、已合并的 PR #4 与开放的 #2、#5。从包含最新统一界面的 `fix/ios-unified-experience ad4587a` 继续。前序 [Build 9](https://github.com/Darkspace-As/PlayLog/actions/runs/51138492403) 的设备包、Swift 契约与 54 项单元测试通过，导航 8 项中 2 项失败，预发布跳过。

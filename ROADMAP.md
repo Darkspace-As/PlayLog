@@ -1,5 +1,7 @@
 # PlayLog 开发路线 · 0.1 → 1.0
 
+当前优先完成 iOS 改动向正式主线的受控整合，保持现有 0.4 版本线。之后顺序覆盖原生界面与账号、图片资料、数据同步、记录与扩展、完整验证与发行。Android、Web/PWA、桌面与自托管在 iOS 稳定后推进。实施状态与版本发布各自独立，详见 [S0–S8 任务看板](TASK_BOARD.md)。
+
 ## 2026-12-22 · 0.4 构建 7
 
 从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](DEVELOPMENT_LOG.md)、[预发布说明](RELEASE_NOTES.md) 和 [实机验收](IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。

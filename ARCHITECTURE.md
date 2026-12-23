@@ -2,6 +2,12 @@
 
 2026-12-22（北京时间）。这是当前源码契约，不是未来功能承诺。用户数据、凭据、真实 SQLite 库不进入 Git。
 
+## 当前 iOS 审阅基线
+
+- UIKit/SwiftUI 目标由 `ios/project.yml` 生成，最低系统 iOS 17。iOS 26 的 `TabView` 使用系统底栏，导航状态集中在各根页的栈；平台账号、图片和同步分别由 `AccountPanel`、`ArtworkCache`、`MobileTransfer/FolderSync` 实现。
+- 共享协议继续使用原事件、作品与平台商品区分，P3 个人档案的可选 `pastCompletions` 与 GOG 公开来源已覆盖 iOS、Web、Python 和 Android 数据转换。审阅分支的 Web 壳为 v34；下文 v30 描述保留为历史策略，部署代次以 `web_shell.py` 和同提交的静态资源为准。
+- 本地工具链和完整回归入口见 [开发日志](DEVELOPMENT_LOG.md)，iOS 26.2 的 Xcode 26.3 设备候选与模拟器结果按提交记录。参见 [任务看板](TASK_BOARD.md)。
+
 ## Web 模块与加载顺序
 
 | 文件 | 当前职责 | 约束 |

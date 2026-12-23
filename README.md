@@ -15,7 +15,7 @@
 <p align="center">
   <img src="docs/images/ios-preview.jpg" width="100%" alt="游迹的游戏账号、封面游戏库、商店发现与深色首页界面" />
   <br />
-  <sub>早期 iPhone 模拟器实测预览 · 使用合成玩家档案与公开商店图片，非 Build 8 的实机截图。</sub>
+  <sub>早期 iPhone 模拟器预览 · 使用合成玩家档案与公开商店图片。</sub>
 </p>
 
 ## 核心体验
@@ -37,7 +37,9 @@
 
 ## 下载与安装
 
-> **当前状态：iOS Build 9 构建准备。** 仅 Apple 端；设备 IPA 通过编译与归档验证后会上传 Actions，模拟器单元/导航通过才发布预发行。未签名、真机与真实账号仍待验。 [构建进度](https://github.com/Darkspace-As/PlayLog/actions) · [发布页](https://github.com/Darkspace-As/PlayLog/releases)
+> **iOS Build 9 统一体验候选**。审阅提交 `5856875` 的 iOS 26.2、arm64 未签名设备包已核验。模拟器编译与 54 项单元测试通过，导航测试仍待修复；真机、真实账号与签名升级待验收。[设备 IPA 与校验文件（Actions ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768) · [模拟器测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917)
+
+正式产品分支为 `main`。当前公开预发行仍是 [v0.4.0-rc.2（Build 7）](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)。开发与验收进度见 [任务看板](TASK_BOARD.md)。
 
 以下为 **历史 Build 7** 已验证候选，供需要原版本的用户使用。
 

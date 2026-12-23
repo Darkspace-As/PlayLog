@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## 当前接续 · S0
+
+先核对 `main` 与 `fix/ios-unified-experience` 实际远端。以 [任务看板](TASK_BOARD.md) 分配下一批工作，优先处理 iOS 导航、CI 与共享数据回归。已核验 `5856875` 的 [iOS 26 设备 IPA](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768)。同 SHA 的 [模拟器运行](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917) 54 项单元通过，导航失败。保留真实设备和账号、原签名升级的验收门槛，完成后再合并与发行。下方记录供历史追溯。
+
 当前在 `fix/ios-unified-experience` 继续 Build 9。已获授权运行 iOS Actions 和交付 IPA，沿用既有测试与发布门槛。旧 arm64 作业因 runner 容量未启动，现用 Intel runner 进行验证。工作流、结果与 Windows 限制见 [开发日志](DEVELOPMENT_LOG.md)。以实际提交和 Actions 产物为准。
 
 当前接续 fix/ios-unified-experience（基线 ec9ed7f）。先读 IOS_REDESIGN_PLAN.md、UI_SPEC.md 和 AGENTS.md。R1–R4 首批源码及 R5 验证流程已准备，等待明确授权启动 release.yml（选择 fix/ios-unified-experience，独立 iOS 验证、不发布）。先核对真实 HEAD、固定 Xcode 26.3 与 iOS 26 模拟器；先契约/单元/导航通过才生成未签名候选 IPA。真实账号、设备、完整 UI 与图片命中均未验收；禁止把旧验证升级为当前状态。
