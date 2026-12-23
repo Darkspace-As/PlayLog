@@ -1,5 +1,39 @@
 # PlayLog · AI 接手说明
 
+## A8 · Agent ↔ iOS 对接（2026-12-24，独立分支）
+
+- 用户明确授权在当前 Agent 分支直接修改必要 iOS 和 Agent 接口；基于 feat/agent-a1 的 3edd9fdf4260b5984b75da9b75ad12fac6679465 与最新 main 08556b06f3dd8584aa728e31a51498fae3b47b63 的合并基线，保留 V4 最新代码。main、版本、CI、Android/Web/服务端不修改；PR #10 保持草稿，A9 未授权未触发。
+- 新 iOS 原生 PC 游戏档案入口、ZIP/索引 JSON、Files ready、验证/预览/事务式私有 vault、独立游戏/场次/资源/存档及历史页，可选旧本机无损整秒场次投影，旧账号/个人数据及备份不变。新增 ios/AgentExchangeCore.js 供 JavaScriptCore/Node 共用，Agent 纯 JSON 安全导出助手与实际生成合成资源。
+- 本轮 Node 九项新测试通过，31 个 JS 回归脚本与 135 Python 测试通过；复用上一阶段编译的 Linux Agent 生成真实合成 ZIP/ready/JSON、截图缩略图、存档，经 JS 核心验证。4 个 XCTest 源码新增；当前 Linux 环境无 Swift/Xcode，未执行原生编译、XCTest、实机、真实云盘或 Windows。实际 A8 收尾需要 Xcode/真机和 Android；A9 构建发布另等授权。详见 agent/CONTRACT.md 与 agent/DEVELOPMENT_LOG.md。原有 V4 真实账号、导航、视觉及候选失败事项继续独立处理。
+
+
+## V4-13 候选复验 · 导航响应（2026-12-23）
+
+- 上一轮 [51361105096](https://github.com/Darkspace-As/PlayLog/actions/runs/51361105096) 同 SHA 编译、共享源、单元及游戏库导航通过；根导航组失败。实际日志中「我的」导航栏、游戏库布局「平台树」菜单 AX 查询超时，收缩开关及原生返回手势通过。尚不能确定所有超时是模拟器或产品问题。
+- 将布局菜单改为原生直接 Button，保留自动、列表、封面墙、平台树及选择持久化；无障碍选中值使用实际布局。UI 测试仍执行三级返回、筛选、真实菜单动作并核对实际布局选中值，不跳过断言。
+- 两个超时场景独立 runner，收缩和手势单独一组，完整原生矩阵由 7 增至 9 组，原有 16 个 UI 用例和完整单元仍全部必需；不改候选门槛。保留 Intel/Xcode 26.3 runner，实际根导航及视觉需再次验证。
+- 仅 iOS 候选，未生成 IPA、未正式 Release；其他端与 agent/ 不构建。待复验结果和真实账号、真机验收。
+
+## V4-10–13 · 主线候选整改（2026-12-23）
+
+- 基线 `bf4f385`，仅 PlayLog iOS；独立 agent/ 和历史 Release 不变。用户授权本轮验证并在全量同 SHA 原生通关后打包未签名 IPA，暂不正式发行。
+- V4-10：保留 V4-09 七组独立 runner、完整单元/导航/视觉验证和候选门槛。本地验证计划列出 7 组；macOS/Xcode 26.3 尚需实际运行。
+- V4-11：Steam 同源游戏页增加仅 JSON 解析的显式 `rgGames` / `g_rgGames` 旧版载荷回退（参考 Playnite 插件社区读取策略，不执行页面代码），保留现代 DOM 回退；补充简繁时长、懒加载图片、零进展、停止读取、旧库补绑确认和公开读取身份校验。无真实国区账号验证，隐私/地区/网页更新仍可能限制。
+- V4-12：唯一同名 Steam 元数据使用真实搜索或详情图 URL、已匹配 ID 的多尺寸回退、等价标点匹配；保留原 Epic 商品 ID、手选封面、时长及真实成就。中文资料失败 15 分钟后可重试，未匹配仍 24 小时；减少逐条触发库对照的频率。Steam 公共成就目录不当作 Epic 个人成就。
+- V4-13：账号详情/管理/卡片/列表的共享间距、圆角、触控高度、横滑边距与进度提示，列表未知成就明确占位；不改原生五栏/二三级隐藏合同，未执行实际截图审核。
+- 本地 `python verify_source.py --integration --recorder --performance` 成功（135 Python、30 Node 脚本、实际 Linux 记录器、HTTP/恢复集成及性能）；新增结构化 Steam 合成回归、重复拒绝、可取消及滚动恢复；新增 Swift 精确匹配和计时重试契约待原生 runner。没有本地 Swift/Xcode；不可宣称已验证真实账号、完整 UI 或 IPA。
+- 需候选后本人核对 Steam 可见列表数量、Epic 封面与中文名、各级底栏和屏幕截图；不要提供凭据或上传私人数据。
+
+
+## V4-09 · main 主线续接：原生收缩开关与分段验证（2026-12-23）
+
+- 用户确认今后本对话专注 PlayLog 游迹本体、从最新 `main` 续接；独立 agent/ 不动。基线 `9817cde`，保留所有已有数据、六布局八配色及原生五栏导航。
+- [第四轮失败日志](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150/job/158584323904) 显示收缩开关点击后未改变值；连续导航测试还遇到事件循环未空闲、AX 查询超时、应用启动/终止超时，不能据此断言根因是产品还是模拟器。
+- 外观收缩设置使用单个原生 SwiftUI Toggle 列表行，系统标签、点击与无障碍语义统一；UI 测试点击开关实际尾部控件、验证切换与恢复、三级隐藏、返回及冷启动后持久保存。二三级隐藏检测改为一次查询集合，不删除断言。
+- Actions 以 main 的 `PlayLog iOS unified validation` 手动入口为主：共享回归后按 7 个独立 macOS/Xcode 26.3 runner 作业运行全量单元、3 组导航、3 组视觉测试；每组独立日志/xcresult，最多 3 组并行，任何失效都阻断候选。Python 验证计划覆盖每个 UI 测试恰好一次；证据必须包含对应通过记录。历史开源分支触发仅验证；默认不生成 IPA，显式选择 `build_candidate` 且所有组成功才打包。main 的 IPA 同样校验实际 arm64 和未签名/ad-hoc 状态。
+- 合并候选的必要源码按远端 blob 重建后，执行 `python verify_source.py --integration --recorder --performance` 退出码 0；135 项 Python、30 个 Node 脚本、DST、JS 语法、实际 Linux 记录器、HTTP 同步/恢复及性能基准通过；YAML/Bash 语法与 16 个 UI 测试无遗漏/重复验证通过。使用第四轮实际测试结果复测门槛，未通过的根页/记录与视觉组均正确拒绝。
+- 尚未实际运行本轮 macOS/XCTest/视觉或真机，未生成 IPA、未正式发行。当前优先完成同 SHA 测试、再逐项实测 Steam 国区读取、Epic 自动匹配、真实成就与 GOG，未知值不伪造。不需要新增截图；待有新候选时按实机清单提供脱敏结果。
+
 ## 2026-12-23 · 三分支源代码整合 / 第四轮 iOS 实际结果
 
 - 用户明确批准只将新 Agent（PR #7，bdd383f）、目录整理（PR #8，a36db44）、iOS V4（efee4cc）源码汇入默认 main。保持两个独立项目、全部历史分支和旧产物；不正式 Release、不新建安装包。诊断分支不作为产品源码合并。

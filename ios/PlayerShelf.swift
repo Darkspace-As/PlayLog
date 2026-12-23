@@ -50,8 +50,12 @@ struct PlatformCaption:View {
 }
 
 extension Candidate {
+    func artworkSteamID(_ site:LibrarySite, source:String)->Int? {
+        if site == .steam {return Int(appId)}
+        return GameImages.steamID(source) ?? steamMetadataID
+    }
     func artwork(_ site:LibrarySite,_ shape:ArtShape = .wide,resolution:ArtworkResolution?=nil)->GameCover {
-        GameCover(title:displayTitle,source:cover,steam:site == .steam ? Int(appId):nil,shape:shape,resolution:resolution)
+        GameCover(title:displayTitle,source:cover,steam:artworkSteamID(site,source:cover),shape:shape,resolution:resolution)
     }
     var timeLabel:String {
         guard let minutes else {return "未提供"}
@@ -182,7 +186,7 @@ struct AccountDeck:View {
                             }.id(p.id).accessibilityAddTraits(active ? .isSelected:[])
                         }
                     }.scrollTargetLayout()
-                }.scrollTargetBehavior(.viewAligned)
+                }.contentMargins(.horizontal,PlayLogUI.tight,for:.scrollContent).scrollTargetBehavior(.viewAligned)
                  .onChange(of:selected) {_,value in if let value {proxy.scrollTo(value,anchor:.center)}}
             }
             if let current {
@@ -230,16 +234,16 @@ struct AccountGameTile:View {
                     }.foregroundStyle(.white).padding(8).padding(.top,24)
                         .frame(maxWidth:.infinity,alignment:.leading)
                         .background(LinearGradient(colors:[.clear,.black.opacity(0.94)],startPoint:.top,endPoint:.bottom))
-                }.clipShape(.rect(cornerRadius:11))
+                }.clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
         } else {
-            HStack(spacing:12) {
-                game.artwork(site,resolution:.thumbnail).frame(width:109,height:61).clipShape(.rect(cornerRadius:8))
-                VStack(alignment:.leading,spacing:7) {
+            HStack(spacing:PlayLogUI.small) {
+                game.artwork(site,resolution:.thumbnail).frame(width:109,height:61).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                VStack(alignment:.leading,spacing:PlayLogUI.tight) {
                     Text(game.displayTitle).font(.subheadline.bold()).lineLimit(2)
                     HStack {
                         Text(game.timeLabel)
                         Spacer()
-                        if game.earned != nil {Label(game.trophyLabel,systemImage:"trophy.fill")}
+                        Label(game.trophyLabel,systemImage:"trophy.fill").frame(minWidth:60,alignment:.trailing)
                     }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     bar
                 }
@@ -274,7 +278,7 @@ struct PlayerGamePage:View {
     var body:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:PlayLogUI.standard) {
-                GameCover(title:game.displayTitle,source:art,steam:profile.site == .steam ? Int(game.appId):nil,shape:.hero)
+                GameCover(title:game.displayTitle,source:art,steam:game.artworkSteamID(profile.site,source:art),shape:.hero)
                     .aspectRatio(1.78,contentMode:.fit)
                     .modifier(PlayLogDetailArtwork(title:game.displayTitle,subtitle:profile.display+" · "+profile.alias))
                 PlayLogDetailMetrics(values:[(game.timeLabel,"平台时长"),(duration(rows),"本机记录"),("\(rows.count)","游玩场次")])
@@ -311,7 +315,7 @@ struct PlayerGamePage:View {
                     }.buttonStyle(.plain)
                 } else {
                     Button {picker=true} label:{Label("从 Steam 匹配封面",systemImage:"photo.badge.plus")}.buttonStyle(.bordered)
-                    Text("仅更换本账号的预览图。确认入库后更新游戏库，不会改变平台或游戏 ID。").font(.caption).foregroundStyle(.secondary)
+                    
                 }
                 Divider()
                 PlayLogSectionHeading(title:"最近游玩")

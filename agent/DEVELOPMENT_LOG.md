@@ -63,3 +63,10 @@
 - A7：Windows 原生 Win32 托盘及当前用户 HKCU Run 登录启动（默认关闭），暂停/恢复、登记 EXE、发现、打开数据目录、立即同步和退出；CLI 负责详细设置；独立后台同步线程、每目标固定范围/游标、不可变 ZIP+ready、冲突不覆盖、校验后才推进、失败退避、无变化不重发；schema v5 事务迁移/原库备份，完整档案副本禁用同步。支持用户自行安装的云盘文件夹客户端和可选 HTTPS WebDAV，后者 Windows Credential Manager、TLS 验证、条件 PUT 和远端回读，撤权禁用、不自动删除远端、不给凭据进包。
 - Linux Rust/Cargo 1.100.1：57 passed、0 failed、1 子进程 helper ignored（实际 smoke 使用），A6/A7 新增 15。cargo test --locked --all-targets、clippy --locked --all-targets -- -D warnings、fmt --check、Windows x64 GNU cargo check --locked --target x86_64-pc-windows-gnu --no-default-features --all-targets 和 Linux cargo build --locked 通过；合成 fixture 实际生成 ZIP/ready 后使用 CLI 校验通过，三份 JSON Schema 结构验证通过，旧式场次用根 journal_schema 校验通过。模拟条件上传/冲突、真实临时文件夹及独立后台线程，不用私人资料或真实网盘密码。
 - 余项：原生 Windows EXE 链接、托盘/自启动/凭据库存取实机、真实 Steam/Ludusavi/游戏、真实 WebDAV/坚果云/iCloud/OneDrive、资源验证均未完成；停止时等待在途复制/传输，详细设置 CLI。A8 独立手机导入器需按 CONTRACT.md 接手并双端实测；A9 Windows 独立 Build/Release 需授权。本轮是源码检查点，不代表正式安装包或真实手机导入。
+
+## 2026-12-24 · A8 iOS 对接源码检查点
+
+- 用户调整文件归属，明确批准本轮在现有 Agent 独立 PR #10 直接对接 iOS。以远端 A7 3edd9fdf4260b5984b75da9b75ad12fac6679465 和最新 main 08556b06f3dd8584aa728e31a51498fae3b47b63 为共同父提交，保留 V4 最新移动改动。禁止直接合并 main、构建/发行和触发 CI，Android/Web/服务端非本轮目标。
+- Agent v1 wire 格式未变；新增 examples/export_mobile_json.py，调用真实 Agent `package-preview --files none`，写 UTF-8 新文件前边界/回读核验，同名拒绝覆盖，避免 shell 编码。新增实际生产者 fixtures 和合成端到端脚本。核对时间合同及缩略图路径语义。原 Agent Rust 代码不必为兼容重复实现。
+- iOS 原生入口 PC 游戏档案，手动 ZIP/索引 JSON、独立 Files 同步目录 ready 列表，用户逐包预览；ZIP 中央目录/本地头/CRC/SHA 及原件分块校验，JS 核心严格结构/引用/游标/冲突，私有暂存、内容去重及原子 ledger。分设备/游戏场次毫秒、截图/缩略图、录像原件、存档版本、Steam 历史及未关联数据。用户手动选择才复制无损整秒、与旧本机记录无重叠的场次；不自动写账号/平台所有权、服务器、日记。旧 MobileTransfer 不包含 PC vault；保留交换包。未做手机 direct HTTPS、WebDAV 登录、自动后台接收或 Android。
+- 本轮实际可用测试：复用 A7 Linux Agent 编译产物生成 full+delta ZIP/ready、合成 PNG/缩略图及存档、metadata JSON，并直接执行 iOS 使用的同源 Node JS verifier/planner；重复、不同范围、历史与未知毫秒、损坏/引用/冲突/游标缺口及纯 JSON 双传输验证。9 项新 Node 测试通过；现有根回归 31 JS 脚本与 135 Python 通过。4 个 iOS XCTest 源码已新增，设备 fixture 均为隔离合成数据。Swift/Xcode、原生 JavaScriptCore/Compression、Windows、真实网盘和手机未运行；A8 真机和 Android 对接仍待，A9 未启动。

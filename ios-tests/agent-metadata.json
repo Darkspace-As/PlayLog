@@ -1,0 +1,138 @@
+{
+  "manifest": {
+    "device_id": "5a57a9a9-fd77-4756-8d6e-c1cd60acc703",
+    "files": [
+      {
+        "path": "records.json",
+        "sha256": "fd17119b5cc7632a479f0ed34f6dac893fb9f0344aaa1e10346edfd55f36d33b",
+        "size": 2384
+      }
+    ],
+    "format": "playlog.agent.exchange",
+    "from_cursor": null,
+    "kind": "full",
+    "package_id": "8479fe72-c398-8a2e-b79d-2494cd439fdf",
+    "schema_version": 1,
+    "scope_sha256": "43d7ce056ca2c38edcb4c2db76e9fd9ce0f55027a7679416cdfd779180ee89c8",
+    "selection": {
+      "from_unix": null,
+      "game_ids": [],
+      "history": true,
+      "media": true,
+      "media_files": false,
+      "save_files": false,
+      "saves": true,
+      "sessions": true,
+      "thumbnails": false,
+      "to_unix": null
+    },
+    "snapshot_at_unix": 1798047738,
+    "through_cursor": 8
+  },
+  "records": {
+    "assets": [
+      {
+        "bytes": 69,
+        "created_at": 1798047738,
+        "file_ext": "png",
+        "game_id": "53db02aa-36cc-4e8c-840f-2ac78598f487",
+        "id": "2bec683e-dbfa-476e-a3ac-97eceaa61da0",
+        "installation_id": "c5ff1be0-048e-4093-9eac-87666b9217a8",
+        "kind": "screenshot",
+        "object": null,
+        "profile_id": null,
+        "session_id": null,
+        "sha256": "d52df9a31e011aba3484ae9881f3dbedc5cf8cb0b96140cd9801e51dbeed8c83",
+        "thumbnail": null
+      },
+      {
+        "bytes": 24,
+        "created_at": 1798047738,
+        "file_ext": "sav",
+        "game_id": "53db02aa-36cc-4e8c-840f-2ac78598f487",
+        "id": "ee42e909-03ae-49b5-a714-21c1ef6b69ed",
+        "installation_id": "c5ff1be0-048e-4093-9eac-87666b9217a8",
+        "kind": "save",
+        "object": null,
+        "profile_id": null,
+        "session_id": null,
+        "sha256": "4af965289cf195ab97066d5d1d5c4879afde79864c9a5d79f93212fbdb6de33b",
+        "thumbnail": null
+      }
+    ],
+    "games": [
+      {
+        "enabled": true,
+        "id": "53db02aa-36cc-4e8c-840f-2ac78598f487",
+        "platform": "Local",
+        "title": "Synthetic A8 Game"
+      }
+    ],
+    "installations": [
+      {
+        "game_id": "53db02aa-36cc-4e8c-840f-2ac78598f487",
+        "id": "c5ff1be0-048e-4093-9eac-87666b9217a8",
+        "profile_id": null
+      }
+    ],
+    "legacy": [],
+    "media_events": [
+      {
+        "asset_id": "2bec683e-dbfa-476e-a3ac-97eceaa61da0",
+        "captured_at": 1798047736,
+        "game_id": "53db02aa-36cc-4e8c-840f-2ac78598f487",
+        "id": "dfe843da-f1c6-497a-9b36-54c8eb15ef58",
+        "observed_at": 1798047738,
+        "time_source": "file_modified"
+      }
+    ],
+    "products": [],
+    "profiles": [],
+    "save_versions": [
+      {
+        "created_at": 1798047738,
+        "file_count": 1,
+        "files": [
+          {
+            "asset_id": "ee42e909-03ae-49b5-a714-21c1ef6b69ed",
+            "id": "01052e4a-2def-8ab1-a773-c1d9cb823f3a"
+          }
+        ],
+        "game_id": "53db02aa-36cc-4e8c-840f-2ac78598f487",
+        "id": "b9689f90-5f27-4486-8b8b-cef4b4fa912d",
+        "installation_id": "c5ff1be0-048e-4093-9eac-87666b9217a8",
+        "profile_id": null,
+        "source_id": "909bc757-8836-40cd-8729-65456167232f",
+        "total_bytes": 24
+      }
+    ],
+    "sessions": [
+      {
+        "end_ms": 1700000060000,
+        "end_reason": "process_exited",
+        "foreground_known_ms": 2000,
+        "foreground_observed_ms": 1000,
+        "game_id": "53db02aa-36cc-4e8c-840f-2ac78598f487",
+        "id": "0a995af7-333f-46ed-a9ae-8fea82504229",
+        "installation_id": "c5ff1be0-048e-4093-9eac-87666b9217a8",
+        "observed_run_ms": 60000,
+        "start_ms": 1700000000000
+      },
+      {
+        "end_ms": 1700000260000,
+        "end_reason": "process_exited",
+        "foreground_known_ms": 2000,
+        "foreground_observed_ms": 1000,
+        "game_id": "53db02aa-36cc-4e8c-840f-2ac78598f487",
+        "id": "46a86747-7e6f-413c-841a-1f6d85f1d85a",
+        "installation_id": "c5ff1be0-048e-4093-9eac-87666b9217a8",
+        "observed_run_ms": 31001,
+        "start_ms": 1700000200000
+      }
+    ],
+    "steam_builds": [],
+    "steam_details": [],
+    "steam_history": [],
+    "steam_shortcuts": []
+  }
+}

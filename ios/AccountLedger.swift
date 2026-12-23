@@ -205,7 +205,8 @@ struct BrowserProfile: Codable, Identifiable {
                   game.steamMetadataID==nil || game.cover.isEmpty || game.steamMetadataTitle==nil else {return false}
             guard !force,let check=checks[game.id],check.title==game.title else {return true}
             let elapsed=now.timeIntervalSince(check.checkedAt)
-            return elapsed<0 || elapsed>=86400
+            let interval:TimeInterval = game.steamMetadataID != nil && game.steamMetadataTitle == nil ? 900:86400
+            return elapsed<0 || elapsed>=interval
         }.sorted {a,b in
             let first=checks[a.id].flatMap{$0.title==a.title ? $0.checkedAt:nil} ?? .distantPast
             let second=checks[b.id].flatMap{$0.title==b.title ? $0.checkedAt:nil} ?? .distantPast

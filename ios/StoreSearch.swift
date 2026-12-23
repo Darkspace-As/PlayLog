@@ -21,6 +21,8 @@ enum StoreSearch {
     static func catalogueTitleKey(_ value:String)->String {
         let folded=value.folding(options:[.caseInsensitive,.widthInsensitive],locale:Locale(identifier:"en_US"))
             .replacingOccurrences(of:"™",with:"").replacingOccurrences(of:"®",with:"")
+            .replacingOccurrences(of:"’",with:"'").replacingOccurrences(of:"‘",with:"'")
+            .replacingOccurrences(of:"–",with:"-").replacingOccurrences(of:"—",with:"-")
         return folded.lowercased().split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
     }
     static func exactMatch(_ title:String,hits:[Hit])->Hit? {

@@ -193,3 +193,21 @@ consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
  assert.equal(noRows.scrollingElement.scrollTop,0)
  console.log('V4-03: CSS-independent Steam card, trusted CDN, multi-game rejection and moving zero-progress cutoff passed')
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+;(async()=>{
+ const source=require('fs').readFileSync('ios/AccountRead.js','utf8')
+ const parse=new AsyncFunction('platform','location','fetch','document','globalThis','setTimeout',source)
+ const steam={protocol:'https:',hostname:'steamcommunity.com',pathname:'/id/mock/games/',href:'https://steamcommunity.com/id/mock/games/'}
+ const rows=[{appid:101,name:'A [quoted] "game"',hours_forever:'2.5'},{appid:102,name:'Second',playtime_forever:42},{appid:103,name:'Unknown'}]
+ const scripts=[{textContent:'var g_rgGames = '+JSON.stringify(rows)+'; neverRun();'}]
+ const doc={body:{innerText:'All Games (3)'},querySelectorAll:q=>q==='script:not([src])'?scripts:[]}
+ const result=JSON.parse(await parse('Steam',steam,assert.fail,doc,{},fn=>fn()))
+ assert.deepEqual(result.map(x=>[x.appId,x.title,x.minutes]),[['101',rows[0].name,150],['102','Second',42],['103','Unknown',undefined]])
+ const invalid={...doc,querySelectorAll:q=>q==='script:not([src])'?[{textContent:'var rgGames = [{"appid":101,"name":"A"},{"appid":101,"name":"B"}];'}]:[]}
+ await assert.rejects(parse('Steam',steam,assert.fail,invalid,{},fn=>fn()),/no-readable-rows/)
+ const scope={}
+ const scrolling={scrollHeight:2000,clientHeight:300,scrollTop:0}
+ await assert.rejects(parse('Steam',steam,assert.fail,{...doc,body:{innerText:'All Games (100)'},scrollingElement:scrolling},scope,fn=>{scope.playlogReadState.cancelled=true;fn()}),/playlog-cancelled/)
+ assert.equal(scrolling.scrollTop,0)
+ console.log('V4-11: bounded structured payload, invalid duplicate rejection, cancellation and scroll restoration passed')
+})().catch(e=>{console.error(e);process.exitCode=1})

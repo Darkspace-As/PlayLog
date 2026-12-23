@@ -1,6 +1,6 @@
 # PlayLog Agent · Windows 采集器实施总计划
 
-> 2026-12-23 · A0 已整合至 main；A1–A7 核心源码、CLI、Win32 托盘及独立同步原型已实现，Linux 回归和 Windows x64 GNU 类型交叉检查通过。Windows 原生构建、实机验收、真实云服务、A8 手机导入、A9 正式交付仍待实施/授权。以合并提交 9817cde53dba285578924251da99245292f4552d 启动本独立路线；以实际远端 SHA 为准。详见各实施检查点与 DEVELOPMENT_LOG.md。
+> 2026-12-24 · A0 已整合至 main；A1–A7 核心源码、CLI、Win32 托盘及独立同步原型已实现；A8 已接入 iOS 原生导入源码、实际 Agent→共享协议逻辑合成联调。Windows/iOS 原生构建、双端实机、Android 导入、真实云服务、A9 正式交付仍待实施/授权。以合并提交 9817cde53dba285578924251da99245292f4552d 启动本独立路线；以实际远端 SHA 为准。详见各实施检查点与 DEVELOPMENT_LOG.md。
 
 ## 0. 产品定位与不可变边界
 
@@ -18,7 +18,7 @@ Windows 10/11 x64 原生桌面为第一目标（具体最低版本待实测确�
 ## 2. 技术选型提案与项目结构
 
 首选 Rust stable + Windows 原生 API + SQLite，避免 Electron、常驻 WebView、游戏图形注入和重量级后台服务。第一阶段先以 CLI/可测试核心验证，再补最少的原生托盘/设置；若 Rust 原生 API、工具链或发布复杂度验证不符合目标，提出有数据依据的 C# 对比供用户确认，不暗中换栈。可选 Windows Tool Help/进程路径/创建时间 API、前台窗口 PID、会话通知、受限目录变化通知、XInput 可用状态；优先只读进程快照轮询，事件加速作为可替换 adapter，不依赖需要管理员的采集方式。初始建议 2–5 秒轮询、自适应降频；不把采样误差伪装为精确真实游戏时间。
- 
+
 建议依赖：windows/windows-sys（按需特性）、rusqlite（SQLite）、serde/serde_json、UUID、SHA-256、zip、tracing、受控文件监听、图片缩略图库；具体版本、许可证、MSRV、体积与 Windows 编译在 A1 锁定。配置/密码通过 Windows 安全存储；网络 adapter 后置并显式启用。所有新依赖最小化，锁文件入 Git，运行时资料不入 Git。已在 Linux 隔离环境验证 Rust 1.100.1、Cargo.lock 和默认 bundled SQLite；未验证 MSRV、Windows 原生链接、体积、许可证完整审计和性能指标。Windows x64 GNU target 的无默认特性类型检查已通过；本环境不具备 Windows 原生执行能力，Windows CI/实机另验。
 
 拟定源码（均位于 agent/）：
@@ -121,6 +121,15 @@ Schema v4 保全 v1/v2/v3；42 项回归通过（10 新增），Linux Clippy/fmt
 
 新增 schema v5 同步目标表，备份保全 v1–v4；完整档案副本自动禁用其同步目标。57 项回归通过（A6/A7 新增 15），Clippy/fmt/Windows x64 GNU 无默认特性 all-targets 类型检查通过。Windows 原生程序链接、交互、实际云盘、真正手机端验收不声明完成。A8 下一步；A9 需要独立构建/发布授权。
 
+### A8 实施检查点（用户授权同一分支两端源码对接）
+
+| 任务 | 已落实 | 剩余验收 |
+|---|---|---|
+| A8-01 | iOS「我的 → 同步与备份 → PC 游戏档案」手动 ZIP/索引 JSON、Files 文件夹扫描 ready、严格字段/摘要/依赖/游标校验、预览确认、独立持久索引与内容对象去重、按设备及游戏展示全部实际场次和媒体/存档/历史；明确选择无损整秒与无重叠场次可复制进旧本机记录，不改旧格式。Agent 提供纯 JSON 安全导出助手、真实生成的合成样例与测试 | Android 导入界面、iOS/Windows 真机、直接 HTTPS 链接与 WebDAV 登录接收端暂未实现；不自动导入未经确认文件，不保证系统后台拉取 |
+| A8-02 | 运行上轮已编译的 A7 Linux Agent 实际生成全量/增量 ZIP、ready、原件、缩略图、存档和纯 JSON，直接执行 iOS 内置同一 JS 核心；9 项新 JS 测试、31 个 Node 脚本、135 项 Python 回归通过；新增 4 个 XCTest 源码用例 | iOS SDK/Swift/JavaScriptCore 桥及 Apple Compression 原生测试、UI、真实两台设备、文件提供器下载/延迟/磁盘与升级必须另验。上轮 Rust 二进制复用，不声称本轮 Windows 原生构建 |
+
+A8 保存独立 PC 档案，现有账号/用户编辑/旧备份/服务端不受影响。旧式记录仅在用户主动复制无损兼容场次后参与既有统计；非整秒、观测空隙不伪造或自动折算。PC 档案暂不进入旧 MobileTransfer/服务器备份，应保留电脑交换包。A9 未启动。
+
 ### A1 实施检查点
 
 | 任务 | 当前状态 | 剩余验收 |
@@ -132,7 +141,7 @@ Schema v4 保全 v1/v2/v3；42 项回归通过（10 新增），Linux Clippy/fmt
 
 A1 当前实际采用扁平的 `src/core.rs`、`process.rs`、`storage.rs` 和 `main.rs`，模块增长后再拆目录，避免早期过度工程化。开发测试证据见 README。
 
-所有任务均由 Agent 工作对话负责 agent/；涉及根/移动端与 CI 权限的任务显式标注为协调，不直接改。A0 已完成；A1-01–04 源码原型交付，仍待 Windows 原生验收；A2-01–03、A3-01/02、A4-01/02、A5-01–03 核心源码原型已交付（原位恢复等边界见检查点，Windows 实机待验），A6-01/02、A7-01/02/03 也已交付源码原型；A8–A10 待开发、协商或授权。以下每项完成需具备源码、测试、证据、限制记录，不能因编译成功而标真实使用通过。
+所有任务均由 Agent 工作对话负责 agent/；涉及根/移动端与 CI 权限的任务显式标注为协调，不直接改。A0 已完成；A1-01–04 源码原型交付，仍待 Windows 原生验收；A2-01–03、A3-01/02、A4-01/02、A5-01–03 核心源码原型已交付（原位恢复等边界见检查点，Windows 实机待验），A6-01/02、A7-01/02/03 也已交付源码原型；A8 iOS 源码检查点见下方；A8 双端实机、Android、A9–A10 待实施或授权。以下每项完成需具备源码、测试、证据、限制记录，不能因编译成功而标真实使用通过。
 
 | ID | 任务 | 依赖 | 关键交付/验收 |
 |---|---|---|---|
@@ -205,4 +214,4 @@ A1 当前实际采用扁平的 `src/core.rs`、`process.rs`、`storage.rs` 和 `
 
 ## 9. Git、工作分工和发布
 
-正式集成分支 main；本次从确认的 9817cde 开 feat/agent-a1，Agent 独立分支/工作树，只写 agent/。旧 feat/playlog-agent 已合并，不覆盖或重启。阶段内小步提交，保留合并前最新 main 的 Agent/手机变动；共享协议先在 CONTRACT.md 评审。新专属 .github workflow、跨端的 shared 变动、合并和 Build/Release 按根 AGENTS.md 再协调及授权。不自动触发移动 CI、不更改 iOS/Android/根版本、不删除分支。A1 先交可靠进程+会话+本地库，之后推进历史导入、媒体与存档；不等待手机端才开始积累数据。MVP 前不扩大为启动器或服务端。真实 Windows 与 iPhone 需要用户配合实际样例验收，且不得要求发送私人账号、密码或未经脱敏数据。
+正式集成分支 main；本次从确认的 9817cde 开 feat/agent-a1，Agent 独立分支/工作树。A8 经用户明确授权，在此分支纳入最新 main 并同时新增必要 iOS 导入与共享测试，其他移动功能/版本/工作流保持不动。旧 feat/playlog-agent 已合并，不覆盖或重启。阶段内小步提交，保留合并前最新 main 的 Agent/手机变动；共享协议先在 CONTRACT.md 评审。新专属 .github workflow、跨端的 shared 变动、合并和 Build/Release 按根 AGENTS.md 再协调及授权。不自动触发移动 CI、不更改 iOS/Android/根版本、不删除分支。A1 先交可靠进程+会话+本地库，之后推进历史导入、媒体与存档；不等待手机端才开始积累数据。MVP 前不扩大为启动器或服务端。真实 Windows 与 iPhone 需要用户配合实际样例验收，且不得要求发送私人账号、密码或未经脱敏数据。

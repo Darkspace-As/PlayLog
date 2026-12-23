@@ -43,8 +43,11 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:25),"Missing \(title)")
         // The system can keep a tab bar container in the accessibility tree
         // even when its tab controls are hidden by a pushed page.
-        let tabs = rootTabs.map { app.tabBars.buttons[$0] }
-        let hidden = NSPredicate { _,_ in !tabs.contains { $0.exists && $0.isHittable } }
+        // Resolve one matching collection rather than five full-tree exists
+        // queries per poll; still require every exposed root button to be hidden.
+        let tabs = app.tabBars.buttons.matching(
+            NSPredicate(format:"label IN %@ OR identifier IN %@",rootTabs,rootTabs))
+        let hidden = NSPredicate { _,_ in !tabs.allElementsBoundByIndex.contains { $0.isHittable } }
         let check = XCTNSPredicateExpectation(predicate:hidden,object:nil)
         XCTAssertEqual(XCTWaiter.wait(for:[check],timeout:15),.completed,"Unexpected bottom bar on \(title)")
     }
@@ -216,10 +219,18 @@ final class NavigationUITests: XCTestCase {
         // Selecting an action leaves the root navigation intact.
         tap(app,"清除筛选")
         expectRoot(app,"游戏库")
-        tap(app,"library.presentation")
-        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"平台树").firstMatch.waitForExistence(timeout:5))
-        tap(app,"平台树")
+        let layout = app.buttons["library.presentation"]
+        XCTAssertTrue(layout.waitForExistence(timeout:15))
+        layout.tap()
+        // Native menu buttons are direct actions, not another Picker hierarchy.
+        // Resolve by stable ID or native localized label; require a real action.
+        let tree = app.buttons.matching(NSPredicate(format:"identifier == %@ OR label == %@",
+            "library.presentation.tree","平台树")).firstMatch
+        XCTAssertTrue(tree.waitForExistence(timeout:15),"Missing platform tree action")
+        tree.tap()
         expectRoot(app,"游戏库")
+        XCTAssertTrue(layout.waitForExistence(timeout:15))
+        XCTAssertEqual(layout.value as? String,"平台树","Platform tree selection must be applied")
     }
 
     @MainActor func testDayStatisticsAndWishlistHierarchy() {
@@ -309,6 +320,13 @@ final class NavigationUITests: XCTestCase {
         expectRoot(app,"我的")
     }
 
+    @MainActor private func tapNativeSwitch(_ toggle:XCUIElement) {
+        XCTAssertTrue(toggle.isHittable,"Native switch is obscured")
+        // SwiftUI may expose the whole labeled row as the switch. Hit its
+        // actual trailing control (relative to its own frame, not the screen).
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
+    }
+
     @MainActor func testMinimizeSettingDoesNotExposeTabsInDeepPages() throws {
         guard #available(iOS 26, *) else {throw XCTSkip("Native minimization requires iOS 26 on iPhone")}
         let app=launch()
@@ -319,15 +337,27 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout:8))
         let previous=try XCTUnwrap(toggle.value as? String)
         XCTAssertTrue(["0","1"].contains(previous))
-        toggle.tap()
-        let changed = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",previous == "0" ? "1":"0"),object:toggle)
+        let expected=previous == "0" ? "1":"0"
+        tapNativeSwitch(toggle)
+        let changed = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",expected),object:toggle)
         XCTAssertEqual(XCTWaiter.wait(for:[changed],timeout:15),.completed,"Native switch did not change")
         expectPage(app,"外观与主题")
         tap(app,"appearance.tabs")
         expectPage(app,"底部导航")
         back(app)
         expectPage(app,"外观与主题")
-        toggle.tap()
+        back(app)
+        expectRoot(app,"我的")
+        // Verify the actual setting survives a cold launch; no launch-argument
+        // override of this preference is passed in this test.
+        app.terminate()
+        app.launch()
+        selectRoot(app,"我的")
+        tap(app,"profile.appearance")
+        expectPage(app,"外观与主题")
+        XCTAssertTrue(toggle.waitForExistence(timeout:8))
+        XCTAssertEqual(toggle.value as? String,expected,"Native preference did not persist")
+        tapNativeSwitch(toggle)
         let restored = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",previous),object:toggle)
         XCTAssertEqual(XCTWaiter.wait(for:[restored],timeout:15),.completed,"Native switch did not restore")
         back(app)

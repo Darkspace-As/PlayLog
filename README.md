@@ -29,9 +29,9 @@
 | **iOS / Android / Web** | **Windows 后台游戏记录器** |
 | 游戏库、发现、账号、游玩历史、通关、相册与统计 | 计划独立采集进程、时长、截图、存档与游戏配置 |
 | 用户管理自己的档案，选择导入和同步方式 | 运行于后台，不必通过特定启动器启动游戏 |
-| [iOS 源码](ios/) · [Android 源码](android/) · [Web 源码](web/) | [独立项目目录](agent/) · [Agent 审阅 PR](https://github.com/Darkspace-As/PlayLog/pull/7) |
+| [iOS 源码](ios/) · [Android 源码](android/) · [Web 源码](web/) | [独立项目目录](agent/) · [Agent 审阅 PR](https://github.com/Darkspace-As/PlayLog/pull/10) |
 
-两个项目同仓库、独立开发。电脑端提供采集数据，手机端提供展示及管理；ZIP / JSON 及云盘增量交换为 Agent 后续设计，**新 Agent 暂处于项目初始化阶段，尚无独立 Windows 安装包或已实测的手机导入器**。既有 Python 桌面记录器仍保留。
+两个项目同仓库、独立开发。电脑端提供采集数据，手机端提供展示及管理；A1–A7 已有独立 Rust 采集与交换源码；A8 在 iOS 增加「我的 → 同步与备份 → PC 游戏档案」ZIP/索引 JSON、同步目录预览及按游戏分类管理。**原生 Windows EXE、iOS 编译和跨端真机仍待验收**。既有 Python 桌面记录器仍保留。
 
 ## 核心体验
 
@@ -51,11 +51,11 @@
 | iPhone / iPad | [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) · [构建记录](https://github.com/Darkspace-As/PlayLog/actions) | iOS 17+；公开候选未签名，需要适用的签名方式 |
 | Android | [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) | Android 9+；早期测试候选临时签名 |
 | Web / 自托管 / 既有桌面 | [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) · [快速开始](docs/QUICK_START.md) | Python 3.12、浏览器；桌面使用 Tk / psutil |
-| Windows Agent | [独立开发计划](agent/PLAN.md) | 规划与初始化，尚无独立可执行文件 |
+| Windows Agent | [独立开发计划](agent/PLAN.md) | A1–A7 源码与 A8 iOS 对接原型，原生发行待验 |
 
 **公开预发行：** [v0.4.0-rc.2（Build 7）](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)。Build 9 的历史未签名候选曾核验 iOS 26.2 arm64 设备归档（审阅 SHA `5856875`），但导航测试、真机、真实账号和签名升级未完成。见 [历史设备包](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768) 与 [实际测试记录](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917)。
 
-**当前 main 源码（V4）不是新发行版。** 已整合五栏原生 Liquid Glass、统一 UI、分层详情、平台读取/匹配、搜索、足迹与成就、即时筛选与设备统计。第四轮 [iOS 验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150) 通过 Xcode 26.3 原生编译、63 项单元测试；账号/外观/足迹/发现/游戏库等多项导航场景通过，但收缩开关、UI 自动化超时及其他界面验证仍失败，视觉步骤未完成，暂无 V4 IPA。等待后续修复及同 SHA 验证；不改变旧 Release。
+**当前 main 源码（V4）不是新发行版。** 已整合五栏原生 Liquid Glass、统一 UI、分层详情、平台读取/匹配、搜索、足迹与成就、即时筛选与设备统计。第四轮 [iOS 验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150) 通过 Xcode 26.3 原生编译、63 项单元测试；账号/外观/足迹/发现/游戏库等多项导航场景通过，但收缩开关、UI 自动化超时及其他界面验证仍失败，视觉步骤未完成，暂无 V4 IPA。V4-09 已针对收缩设置与模拟器超时重整控件和验证流程，尚待新 SHA 原生运行；不改变旧 Release。V4-10–13 已推进 Steam 列表读取和取消、Epic 自动资料匹配及账号页统一 UI；135 Python、30 Node 脚本已通过，原生验证及真实账号仍待验，本轮仅候选 IPA。
 
 [V4 计划](docs/mobile/IOS_REDESIGN_PLAN.md) · [验收与失败记录](docs/mobile/IOS_ACCEPTANCE.md)
 
@@ -125,7 +125,7 @@ python verify_source.py
 python verify_source.py --integration --recorder --performance
 ```
 
-正式产品分支为 `main`。iOS 和 Agent 使用独立开发分支与工作树，经测试及审阅后合并；不要同时修改共享数据协议或另一项目的目录。真实设备、真实账号、签名和 Release 分别验收。
+正式产品分支为 `main`，两项工程都从最新 main 接续并提交回 main；短期审阅分支仅用于验收与合并，勿同时修改共享协议或另一项目目录。iOS 通过 [专用验证工作流](https://github.com/Darkspace-As/PlayLog/actions/workflows/ios-unified-validation.yml) 手动执行，默认测试而不生成 IPA；显式选择 build_candidate 且所有独立测试组通过才生成未签名候选。真实设备、真实账号、签名和 Release 分别验收。
 
 | 文档 | 入口 |
 | :--- | :--- |

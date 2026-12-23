@@ -1,6 +1,6 @@
 # PlayLog Agent · Windows 采集器
 
-独立于手机界面的轻量 Windows 游戏活动采集工程，和 PlayLog 手机端共享同一 Git 仓库，但独立开发、测试、构建及发布。当前状态：**A1–A7 核心源码、CLI 与 Win32 托盘原型已实现（0.1.0-alpha.1 开发分支），Linux 回归与 Windows x64 类型交叉检查通过；仍待 Windows 实机与原生构建验收**。
+独立于手机界面的轻量 Windows 游戏活动采集工程，和 PlayLog 手机端共享同一 Git 仓库，但独立开发、测试、构建及发布。当前状态：**A1–A7 核心源码、CLI 与 Win32 托盘原型已实现，A8 已新增 iOS 导入源码（0.1.0-alpha.1 开发分支），Linux 回归与 Windows x64 类型交叉检查通过；仍待 Windows 实机与原生构建验收**。
 
 ## 产品边界
 
@@ -19,7 +19,7 @@
 
 ## A1 · 现有源码的使用方法（开发预览）
 
-目前为命令行原型，不是正式发布的 Windows 安装包；用户使用正式版时不需要安装 Rust。开发者可以在 Windows PowerShell 中执行（已验证工具链为 Rust/Cargo 1.100.1，尚未承诺最低版本；默认内置 SQLite，Windows 原生构建需可用 C/C++ 构建工具）：
+目前为 CLI 与托盘源码原型，不是正式发布的 Windows 安装包；用户使用正式版时不需要安装 Rust。开发者可以在 Windows PowerShell 中执行（已验证工具链为 Rust/Cargo 1.100.1，尚未承诺最低版本；默认内置 SQLite，Windows 原生构建需可用 C/C++ 构建工具）：
 
 ```powershell
 cd agent
@@ -42,7 +42,7 @@ cargo run --locked -- export-preview
 - 游戏的多个已登记进程重叠时只计一次。PID 与创建时间共同识别进程，时钟跳变、采样中断、不可访问与异常退出以最后确认点收尾。采样得到的是**观察到的运行时长**，前台窗口证据另记，不等于玩家活跃时长。短于轮询周期的运行可能被漏掉。未运行 Agent 的历史时长不可凭空复原。
 - 同一数据目录仅允许一个记录器运行；默认本地目录为 `%LOCALAPPDATA%\PlayLogAgent`。可在命令前加 `--data-dir PATH` 隔离测试数据。SQLite 是本地权威索引，文件锁与 WAL 不要共享到同步盘。
 - `export-preview` 将已完成会话输出到 stdout，排除 EXE 路径、PID、账号凭据；它是 A1 调试预览，**不是手机导入格式**。用户填写的名称/来源仍应自行审阅。
-- A2-01 已增加 Steam 本地多库、账号历史、非 Steam 快捷方式、构建版本和截图目录分组预览。A2-02/03 已加入其他平台候选与精确 EXE 绑定、完整身份与旧数据导入；A3 已加入档案存储、备份校验。A4 已实现授权目录自动媒体归档、A5 已实现存档扫描与版本备份；A6 已实现校验交换包，A7 已实现托盘、可选自启动及同步。默认离线、不自动设置自启动；A8 手机导入待开发。
+- A2-01 已增加 Steam 本地多库、账号历史、非 Steam 快捷方式、构建版本和截图目录分组预览。A2-02/03 已加入其他平台候选与精确 EXE 绑定、完整身份与旧数据导入；A3 已加入档案存储、备份校验。A4 已实现授权目录自动媒体归档、A5 已实现存档扫描与版本备份；A6 已实现校验交换包，A7 已实现托盘、可选自启动及同步。默认离线、不自动设置自启动；A8 iOS 导入源码及合成协议联调已完成，原生与真实双端待验。
 
 ### A2 · Steam 本地档案预览和导入
 
@@ -56,7 +56,7 @@ cargo run --locked -- steam-import --root "D:\Steam" --account all
 cargo run --locked -- steam-catalog
 ```
 
-标准 Windows 安装路径唯一时可以省略 `--root`；自定义路径应明确指定。可用 `--account 数字目录ID` 只读选定本地账号；缺省不读取账号历史。输出不会显示完整路径、真实账号目录标识和快捷方式启动参数；持久化使用本地随机档案 UUID，对账号目录 ID 的映射只留 SQLite。首次打开已识别 A1 数据库先备份原库再事务升级到 schema v5，保留原设备、映射及会话。非 Steam 的 64 位 GameID 按字符串输出，未知值仍是 null。安装清单的 Build ID 不是公开营销版本号或所有权证明。截图分组只数已有图片和字节，未备份原图；没有可靠匹配的组标 unresolved。Steam 历史累计分钟不与 Agent 实测时长相加。目录或文件格式变化时会提示警告；曾导入的数据不会因本轮缺失而删除。这些数据仍在 `steam-catalog`，确认商品后可关联至作品 UUID；A6 的 history 类别导出脱敏快照，A8 手机端导入另行协调。
+标准 Windows 安装路径唯一时可以省略 `--root`；自定义路径应明确指定。可用 `--account 数字目录ID` 只读选定本地账号；缺省不读取账号历史。输出不会显示完整路径、真实账号目录标识和快捷方式启动参数；持久化使用本地随机档案 UUID，对账号目录 ID 的映射只留 SQLite。首次打开已识别 A1 数据库先备份原库再事务升级到 schema v5，保留原设备、映射及会话。非 Steam 的 64 位 GameID 按字符串输出，未知值仍是 null。安装清单的 Build ID 不是公开营销版本号或所有权证明。截图分组只数已有图片和字节，未备份原图；没有可靠匹配的组标 unresolved。Steam 历史累计分钟不与 Agent 实测时长相加。目录或文件格式变化时会提示警告；曾导入的数据不会因本轮缺失而删除。这些数据仍在 `steam-catalog`，确认商品后可关联至作品 UUID；A6 的 history 类别导出脱敏快照，A8 iOS 接收端已接入独立 PC 档案。
 
 ### A2 · 跨平台识别、档案身份与旧记录
 
@@ -163,7 +163,7 @@ cargo run --locked -- legacy-events-preview
 - 版本化 manifest + records；游戏 UUID、安装/账号档案 UUID、实际观测毫秒场次、媒体事件、完整存档版本、Steam 累计/最后游玩/快捷方式/构建及离线商店资料分开；原文件对象按游戏 ID + SHA-256 路径隔离。同一范围同一快照具有稳定 package_id；仅导出已关闭的场次。日期筛选依数据类型使用观测时间、开始时间或可验证时间。
 - `--include` 可选 sessions,media,saves,history；`--files none|thumbnails|media|saves|all`，默认 none，所选原件类别必须与 include 对应。不会自动加入本机 SQLite、EXE 绝对路径、真实账号目录、凭据或原存档路径。存档文件 ID 为该版本内不透明编号，因此手机包**不是可直接还原至游戏路径的本地备份**。即便脱敏元数据、图像和存档内容仍可能含私人信息；导出前应核查范围。
 - ZIP 不覆盖已有文件；先写临时再完整校验和发布。限制 2 GiB 压缩/解压总量、单项 1 GiB、两个 JSON 各 32 MiB、20,000 条目和 100,000 记录；拒绝重复、穿越、链接、未知版本及 SHA-256 不符。摘要提供完整性校验，不是加密或身份签名。ACK 仅记录本机校验回执，不意味着手机已接收、已导入或允许删除源档案。
-- [交换协议](CONTRACT.md)、[JSON Schema](schemas/)、[无真实数据的合成夹具和生成脚本](examples/) 已交付。旧 journal 兼容预览只转换时长与连续整数秒确实吻合的已结束场次；其他准确场次仍保留在新协议。A8 才开发/验证真实手机导入，不把此 ZIP 当现有旧版手机备份。
+- [交换协议](CONTRACT.md)、[JSON Schema](schemas/)、[无真实数据的合成夹具和生成脚本](examples/) 已交付。旧 journal 兼容预览只转换时长与连续整数秒确实吻合的已结束场次；其他准确场次仍保留在新协议。A8 已加 iOS 原生导入源码、实际合成跨端协议测试；真机未验，不把此 ZIP 当旧版手机备份。
 
 ### A7 · Windows 托盘、自启动和文件夹同步
 
@@ -204,6 +204,18 @@ cargo run --locked -- webdav-forget --target TARGET_UUID
 
 Windows Credential Manager 存储按目标隔离的凭据；HTTPS 验证系统证书、TLS 1.2+、不重定向，先 GET 检查、条件 PUT 新建（不覆盖），再 GET 校验 ZIP 和完成标记。WebDAV 使用平铺的 DEVICE_UUID-PACKAGE_UUID.zip 与对应 .ready.json；不自动创建/删除远端目录，不记录密码或将密码写入 DB/交换包。忘记凭据会禁用目标。实测为模拟服务语义和 Windows 类型检查，尚未连接真实 WebDAV 服务器或运行原生凭据界面；非 Windows 不提供真实凭据存储。大文件远端回读消耗流量，超时会保留游标以重试。
 
+### A8 · iOS 对接与纯 JSON
+
+用户授权在独立分支直接对接 iOS；保留 Android/Web/原有备份与服务端。手机路径：**我的 → 同步与备份 → PC 游戏档案**。选择 ZIP 或纯 JSON 文件、或选择已同步文件夹并检查 ready；逐包预览确认。iOS 以设备/作品分类展示毫秒观测、原图/缩略图、录像、完整存档版本、平台历史；可校验分享已接收的原件。无需用 PlayLog 启动游戏。支持仅将可无损映射且无重叠的完整整秒场次主动复制到原本机记录，其他保存在独立 PC 档案，不伪造场次或创建平台账号。
+
+纯 JSON（不包含原件）可直接使用 `package-preview --files none` 生成；为了避免 PowerShell 重定向编码/覆盖问题，提供可选 Python 开发助手（需已有 Agent EXE 和明确现有 data dir；运行时核心仍是独立 Rust）。
+
+```powershell
+python examples/export_mobile_json.py "D:\PlayLog\playlog-agent.exe" "D:\Exports\PlayLog.json" --data-dir "D:\PlayLogAgentData" --include sessions,media,saves,history
+```
+
+iOS 真实导入/Apple Compression/JavaScriptCore/文件提供器验证仍需 Xcode 与实机；已实际运行上轮 A7 Linux 生产者生成全量/增量 ZIP/ready、图片缩略图、存档、纯 JSON，并执行 iOS 采用的同一协议 JS 核心。Android、直接链接/WebDAV 手机登录、背景自动接收未实现。PC vault 暂不包含在旧 MobileTransfer 备份，请保留 PC 原始交换文件。
+
 ### 测试状态
 
 | 检查 | 结果 |
@@ -213,6 +225,10 @@ Windows Credential Manager 存储按目标隔离的凭据；HTTPS 验证系统�
 | `cargo fmt --check` | 通过 |
 | `cargo check --locked --target x86_64-pc-windows-gnu --no-default-features --all-targets` | 通过（不链接 SQLite，不生成 Windows EXE） |
 | Windows 原生带内置 SQLite 的编译、实机、资源占用 | 待验收 |
+| A8 Node 协议回归 | 9 项通过；含实际 Rust 样例及纯 JSON |
+| A8 实际 Agent Linux 生产者 → iOS 同源 JS 验证逻辑 | 全量/增量/ready、缩略图、存档、JSON、去重与缺口验证通过 |
+| 现有根产品回归 | 135 Python 测试、31 Node 脚本通过 |
+| iOS XCTest / 原生编译 / 真机 | 新增 4 测试源码，未运行（本环境无 Swift/Xcode） |
 
 `tests/process_smoke.rs` 使用中文文件名的合成进程、独立工作目录和真实子进程，覆盖启动、两个实例、单实例记录器、结束与预览；可在 Windows 上原生重跑。没有真实账号、游戏或私人数据参与测试。
 

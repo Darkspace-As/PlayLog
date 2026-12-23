@@ -258,8 +258,21 @@ struct GameShelf: View {
         if effectivePresentation == "list" || effectivePresentation == "tree" {return false}
         return layout.defaultGrid
     }
-    private var presentationChoice:Binding<String> {
-        Binding(get:{effectivePresentation},set:{presentation=ShelfPresentationPreference.choose($0)})
+    private var presentationTitle:String {
+        switch effectivePresentation {
+        case "list": return "列表"
+        case "grid": return "封面墙"
+        case "tree": return "平台树"
+        default: return "自动"
+        }
+    }
+    private func presentationAction(_ value:String,_ title:String,_ icon:String) -> some View {
+        Button {
+            presentation=ShelfPresentationPreference.choose(value)
+        } label: {
+            Label(title,systemImage:effectivePresentation == value ? "checkmark" : icon)
+        }
+        .accessibilityIdentifier("library.presentation."+value)
     }
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -368,16 +381,15 @@ struct GameShelf: View {
                     }
                 } label: { Label(order,systemImage:"arrow.up.arrow.down").font(.caption) }
                 Menu {
-                    Picker("布局",selection:presentationChoice) {
-                        Label("自动",systemImage:"rectangle.grid.2x2").tag("automatic")
-                        Label("列表",systemImage:"list.bullet").tag("list")
-                        Label("封面墙",systemImage:"square.grid.2x2").tag("grid")
-                        Label("平台树",systemImage:"list.bullet.indent").tag("tree")
-                    }
+                    presentationAction("automatic","自动","rectangle.grid.2x2")
+                    presentationAction("list","列表","list.bullet")
+                    presentationAction("grid","封面墙","square.grid.2x2")
+                    presentationAction("tree","平台树","list.bullet.indent")
                 } label: {
                     Image(systemName:effectivePresentation=="tree" ? "list.bullet.indent" : grid ? "square.grid.2x2":"list.bullet")
                         .frame(width:44,height:44)
-                }.accessibilityLabel("游戏库布局").accessibilityIdentifier("library.presentation")
+                }.accessibilityLabel("游戏库布局").accessibilityValue(presentationTitle)
+                 .accessibilityIdentifier("library.presentation")
             }.padding(.horizontal,16)
             HStack(spacing:10) {
                 Menu {

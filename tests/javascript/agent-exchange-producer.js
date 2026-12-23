@@ -1,0 +1,25 @@
+// Real producer integration; input is supplied by agent_a8_exchange.py.
+const assert=require("node:assert/strict"),crypto=require("node:crypto"),fs=require("node:fs"),core=require("../../ios/AgentExchangeCore.js");
+const sha=x=>crypto.createHash("sha256").update(x).digest("hex");
+const [full,delta,metadata]=JSON.parse(fs.readFileSync(0,"utf8"));
+const plan=(l,p)=>core.plan(l,p.manifest,p.records,p.sha,sha);
+assert.equal(JSON.parse(full.manifest).kind,"full");
+assert.equal(JSON.parse(delta.manifest).kind,"delta");
+assert.throws(()=>plan("",delta),/增量包缺少前序/);
+const first=plan("",full),second=plan(JSON.stringify(first.ledger),delta);
+assert.equal(first.preview.sessions,1);
+assert.equal(second.preview.sessions,1);
+const device=Object.values(second.ledger.devices)[0];
+assert.equal(Object.keys(device.sessions).length,2);
+assert.equal(Object.values(device.sessions).reduce((n,x)=>n+x.row.observed_run_ms,0),91001);
+assert.ok(Object.values(device.assets).some(x=>x.row.kind==="screenshot"&&x.row.object&&x.row.thumbnail));
+assert.equal(Object.keys(device.save_versions).length,1);
+assert.ok(Object.values(device.assets).some(x=>x.row.kind==="save"&&x.row.object));
+assert.equal(plan(JSON.stringify(second.ledger),full).preview.duplicate,true);
+assert.equal(plan(JSON.stringify(second.ledger),delta).preview.duplicate,true);
+const json=core.previewEnvelope(metadata,sha),jsonPlan=core.plan("",json.manifest,json.records,json.digest,sha,"json");
+assert.equal(Object.keys(Object.values(jsonPlan.ledger.devices)[0].sessions).length,2);
+assert.ok(Object.values(Object.values(jsonPlan.ledger.devices)[0].assets).every(x=>!x.row.object&&!x.row.thumbnail));
+const combined=core.plan(JSON.stringify(second.ledger),json.manifest,json.records,json.digest,sha,"json");
+assert.equal(Object.keys(Object.values(combined.ledger.devices)[0].sessions).length,2);
+console.log("Real full/delta/metadata JSON: exact durations, classified media/save, gap prevention, duplicate receipt OK");
