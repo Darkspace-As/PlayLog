@@ -8,6 +8,10 @@
 
 - Windows 现有工具为 Git 2.56.1、Python 3.12/3.13、Node 24 和 Chrome。测试使用 Python 3.12 隔离环境，按 `requirements.txt` 安装 psutil，Chrome smoke 使用 Playwright 1.56.1。复现入口为 `python -m unittest discover -p "test*.py"`、`python verify_source.py --integration --performance --browser`；`--recorder` 的隔离实进程测试在 Linux 运行。浏览器环境设置 `NODE_PATH` 和 `CHROMIUM_PATH`，其余工具保持仓库现有版本。Windows 没有 Xcode。
 - 本轮基线通过 30 个 Node 脚本、DST、Web 语法和性能、Android 互传；Chrome 实际通过离线六平台 DOM、三宽六布局、八配色深浅色、双标签锁及 Service Worker 升级。
+- Windows 实网用现有 `store_catalog.browse` 请求 Steam CN、JP、US 精选，各返回热销 10、特惠 10、新品 30、即将推出 10 条，回包耗时约 0.78–2.02 秒。该次采样验证公共商店后端路径；iOS 显示、切区、指标内容与真实授权仍按独立场景验证。
+- 下一批源码审查定位账号三段写入确认的恢复缺口、外部图片加载路径与统一加载器的策略差异，以及 Files 外发文件写入和回执持久化之间的窗口。已纳入 S1–S3 可复现任务。项目当前没有 CloudKit 容器或 entitlement，现有 iCloud Drive 通过用户选择的 Files 目录访问。
+- `33bc967` 为短期 SQLite 连接补充事务结束后的显式关闭，覆盖服务端、记录器、设备授权、游戏分组、市场提醒及相关测试。Windows 132 项 Python 全通过，无临时文件清理异常；30 个 Node 脚本、HTTP/备份恢复、离线队列与性能测试通过。
+- `6966683` 去除旧审阅分支的自动发布入口，合并统一模拟器与设备构建的校验逻辑。候选分支与 main 支持显式触发，保留版本、SDK、来源和签名状态。候选验证包含 Linux 共享回归与真实记录器冒烟，不打包其他平台。全工作流通过 actionlint 1.7.12。
 
 ## 2026-12-23 · Windows 接续 iOS 验证
 

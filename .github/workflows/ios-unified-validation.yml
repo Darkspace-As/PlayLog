@@ -8,6 +8,23 @@ concurrency:
   group: playlog-ios-unified-${{ github.sha }}
   cancel-in-progress: false
 jobs:
+  shared-source:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: python -m pip install -r requirements.txt
+      - run: python verify_source.py --integration --recorder --performance
+
   iphone:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience'
     runs-on: macos-26-intel
@@ -124,7 +141,7 @@ jobs:
           if-no-files-found: ignore
 
   device:
-    needs: iphone
+    needs: [shared-source, iphone]
     uses: ./.github/workflows/ios-unified-device-candidate.yml
     with:
       simulator_validated: true
