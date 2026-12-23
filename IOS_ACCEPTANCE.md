@@ -1,5 +1,10 @@
 # iOS 0.4 · 设备验收记录
 
+## V4-02 · 根栈回归清单（待原生执行）
+- 五根页默认正常显示原生底栏；从今天统计/组件/设备、发现搜索/收藏/商品详情、游戏库筛选/版本/收藏夹/游戏、我的游戏账号/收藏/同步/外观/设置等进入二级，不得有任一根标签可见可操作；三级管理、帮助、版本详情保持隐藏，返回到二级仍隐藏，返回根才恢复。左滑返回、半途取消返回、快速多次 push/pop、反复切换标签与账号卡片初始推入均测试。
+- 外观与主题 → 滚动时收缩悬浮栏：iOS 26 iPhone 默认关闭，打开向下滚动按系统收缩、向上恢复，退出/重新启动保留选择，深层不受此开关影响；关闭后滚动不收缩。iPad/旧 iOS 不提供此不支持的选项；保留旧系统原生普通样式。开启、关闭分别真机对照。
+- 模拟器扩充 NavigationTests.testV4RootPathControlsVisibilityAndRouteIdentity、NavigationUITests.testAccountAndWishlistNeverShowRootTabs、testNativeBackSwipeKeepsSecondLevelHidden、testMinimizeSettingDoesNotExposeTabsInDeepPages 及 Switch 账号管理回归。确认 V4 审阅分支手动运行 ios-unified-validation.yml 仅 iphone 单元/导航，明确不打包 IPA。当前未启动，不把静态检查记作 UI 通过。
+
 ## V4-01 · UI 基础验收（待执行）
 - 在 iOS 26 小屏及常规屏分别打开今天全部六布局、八配色、深浅、至少普通和最大辅助字号；周卡圆角，统计卡等宽等高或辅助字号纵排，文字可读，根 List 模块与报告组左右对齐。横向游戏轨道末尾/开头完整，记录按钮真实打开录入。
 - 我的和游戏账号中，有 1/4/8 个合成账号、长账号名、左右滑动、点击不同账号，选中药丸滚入可见且完整；主卡不随横向轨道裁剪或改变宽度，点击主卡进入正确账号。实际图片、滚动手势与深浅色由模拟器/设备核对。

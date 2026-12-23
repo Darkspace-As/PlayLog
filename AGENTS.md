@@ -1,10 +1,10 @@
 # PlayLog 开发协作说明 / Agent guide
 
 ## 当前最高优先级 · V4（2026-12-23）
-用户已根据两批真机问题与参考截图确认 V4，按 [V4 计划](IOS_REDESIGN_PLAN.md) 顺序落实。远端 main 基线 f428792；在 fix/ios-v4-ui-foundation 分阶段审阅，不覆盖旧工作树、标签、存档或发行产物。统一 UI 是必须通过的验收门槛，先使用 Appearance.swift 的 PlayLogUI、PlayLogCard、PlayLogModuleRow 等共享组件，不为单页另造样式。六布局八配色保留；根级原生 Liquid Glass，二三级隐藏；仅根级可设滚动收缩（默认始终显示）。以小黑盒的信息结构为主参考，开源项目辅助技术实现，原创视觉，不复制品牌界面。
+用户已根据两批真机问题与参考截图确认 V4，按 [V4 计划](IOS_REDESIGN_PLAN.md) 顺序落实。远端 main 基线 f428792；在 fix/ios-v4-ui-foundation 分阶段审阅，不覆盖旧工作树、标签、存档或发行产物。统一 UI 是必须通过的验收门槛，先使用 Appearance.swift 的 PlayLogUI、PlayLogCard、PlayLogModuleRow 等共享组件，不为单页另造样式。五栏首跳必须走 PlayLogRootStack/PlayLogRootLink 或其 NavigationPath；仅深层保留原生 NavigationLink/目的绑定，禁止新增未跟踪的根级直接推入。六布局八配色保留；根级原生 Liquid Glass，二三级隐藏；仅根级可设滚动收缩（默认始终显示）。以小黑盒的信息结构为主参考，开源项目辅助技术实现，原创视觉，不复制品牌界面。
 - iOS 优先，Android/Web/桌面新增功能暂停；只在共享数据格式变更时做兼容回归。
 - 账号、商品、作品、成就及场次来源不可混淆；Steam 公共资料仅补充 Epic/GOG 游戏元数据，不替代拥有权、个人时长或成就。
-- V4 先候选 IPA，不自动正式 Release；每阶段代码、可用测试、限制和截图验收均单列。当前阶段 01 原生编译仍待真实 SDK；后续按任务编号推进，不声称未验证的功能已修复。
+- V4 先候选 IPA，不自动正式 Release；每阶段代码、可用测试、限制和截图验收均单列。当前阶段 01–02 原生编译仍待真实 SDK；后续按任务编号推进，不声称未验证的功能已修复。
 - 普通帮助移到设置 → 帮助与常见问题；必要风险、错误仍就地提示。每轮告知还需要哪些截图或真实设备数据，不索取密码、Cookie 或登录密钥。公开仓库禁止提交私人账号标识、原图、真实游戏清单和数据库。
 
 ## 长期开发规则 · 当前总任务

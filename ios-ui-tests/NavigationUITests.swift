@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 
 #if targetEnvironment(simulator)
 /// Runs only in the iPhone simulator. No web login or signed device is required.
@@ -17,6 +18,9 @@ final class NavigationUITests: XCTestCase {
         if !target.waitForExistence(timeout:5) { app.swipeUp() }
         XCTAssertTrue(target.waitForExistence(timeout:8),"Missing \(id)")
         if !target.isHittable { app.swipeUp() }
+        let ready = NSPredicate(format:"exists == true AND hittable == true")
+        let check = XCTNSPredicateExpectation(predicate:ready,object:target)
+        XCTAssertEqual(XCTWaiter.wait(for:[check],timeout:6),.completed,"Not hittable: \(id)")
         target.tap()
     }
 
@@ -187,6 +191,65 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["搜索游戏"].waitForExistence(timeout:8))
     }
 
+    @MainActor func testAccountAndWishlistNeverShowRootTabs() {
+        let app=launch()
+        app.tabBars.buttons["我的"].tap()
+        expectRoot(app,"我的")
+        tap(app,"profile.accounts")
+        expectPage(app,"游戏账号")
+        back(app)
+        expectRoot(app,"我的")
+        tap(app,"profile.wishlist")
+        expectPage(app,"收藏与发行提醒")
+        back(app)
+        expectRoot(app,"我的")
+        app.tabBars.buttons["发现"].tap()
+        expectRoot(app,"发现")
+        tap(app,"discover.wishlist")
+        expectPage(app,"收藏与发行提醒")
+        back(app)
+        expectRoot(app,"发现")
+    }
+
+    @MainActor func testNativeBackSwipeKeepsSecondLevelHidden() {
+        let app=launch()
+        app.tabBars.buttons["我的"].tap()
+        tap(app,"profile.settings")
+        expectPage(app,"设置")
+        tap(app,"settings.help")
+        expectPage(app,"帮助与常见问题")
+        let start=app.coordinate(withNormalizedOffset:CGVector(dx:0.01,dy:0.45))
+        let end=app.coordinate(withNormalizedOffset:CGVector(dx:0.83,dy:0.45))
+        start.press(forDuration:0.05,thenDragTo:end)
+        expectPage(app,"设置")
+        back(app)
+        expectRoot(app,"我的")
+    }
+
+    @MainActor func testMinimizeSettingDoesNotExposeTabsInDeepPages() throws {
+        guard #available(iOS 26, *) else {throw XCTSkip("Native minimization requires iOS 26 on iPhone")}
+        let app=launch()
+        app.tabBars.buttons["我的"].tap()
+        tap(app,"profile.appearance")
+        expectPage(app,"外观与主题")
+        let toggle=app.switches["appearance.tabMinimize"]
+        XCTAssertTrue(toggle.waitForExistence(timeout:8))
+        if !toggle.isHittable {app.swipeUp()}
+        let previous=try XCTUnwrap(toggle.value as? String)
+        toggle.tap()
+        XCTAssertNotEqual(toggle.value as? String,previous)
+        expectPage(app,"外观与主题")
+        tap(app,"appearance.tabs")
+        expectPage(app,"底部导航")
+        back(app)
+        expectPage(app,"外观与主题")
+        if !toggle.isHittable {app.swipeUp()}
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String,previous)
+        back(app)
+        expectRoot(app,"我的")
+    }
+
     // A synthetic Switch entry exercises both stores without contacting a provider.
     @MainActor func testWrittenSwitchAccountSurvivesRestart() {
         let app=launch()
@@ -194,6 +257,7 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(profile.waitForExistence(timeout:15))
         profile.tap()
         tap(app,"profile.accounts")
+        expectPage(app,"游戏账号")
         tap(app,"account.add.Switch")
         expectPage(app,"Switch1")
         tap(app,"account.manual")
@@ -207,13 +271,17 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout:8))
         save.tap()
         XCTAssertTrue(app.staticTexts["account.synced"].waitForExistence(timeout:10))
+        tap(app,"account.manage")
+        expectPage(app,"管理账号")
+        back(app)
+        expectPage(app,"Switch1")
         app.terminate()
         app.launch()
         XCTAssertTrue(profile.waitForExistence(timeout:15))
         profile.tap()
         tap(app,"player.Switch")
         XCTAssertTrue(app.staticTexts["account.synced"].waitForExistence(timeout:12))
-        XCTAssertTrue(app.navigationBars["Switch1"].exists)
+        expectPage(app,"Switch1")
     }
 }
 #endif

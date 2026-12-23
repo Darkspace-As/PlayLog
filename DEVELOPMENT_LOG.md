@@ -1,5 +1,12 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-23 · V4-02 原生栈与 Liquid Glass 底栏
+- 接续 40cc25e；main 仍 f428792，未覆盖本地旧工作。以用户截图的账号详情/游戏详情/收藏及此前导航失败为回归对象。
+- 五根页面分别采用 PlayLogRootStack 的 NavigationPath；所有根级入口（含 Today 报告/组件/同步/设备、Discover 游戏/搜索/收藏、Library 游戏/筛选/版本/收藏夹、Mine 管理/收藏/账号卡片/设置等）转值式首次路由；子页面沿用原生 push、返回和 modal，路径清空才恢复可见。根路径使用临时 view factory、不保存路线或账户资料；避免将直接深层 NavigationLink 混作根级路线。Apple 公共 toolbarVisibility（旧 SDK 兼容 toolbar）及原生 tabBarMinimizeBehavior，未使用私有 API 或手绘底栏。
+- 外观与主题新增 iOS 26 iPhone “滚动时收缩悬浮栏”本机偏好，默认 false，五栏顺序、主题、存储均保留。Apple 官方说明：https://developer.apple.com/documentation/swiftui/tabbarminimizebehavior 与 https://developer.apple.com/documentation/swiftui/view/toolbarvisibility(_:for:)。
+- 新增路由身份/根层可见策略 XCTest，补充账号/收藏、深层返回手势、收缩开关、账号管理的 XCUITest。修订 V4 分支手动统一验证只运行 iphone 模拟器，不进入 shared-source/设备打包；未触发任何 Actions 或 Release，其他端不修改。
+- 仅 Linux 静态路由覆盖、YAML 和差异检查，未能运行 Swift/Xcode，原生 Liquid Glass 可见性、手势、开关持久、所有深层路径仍待模拟器和真机验收。
+
 ## 2026-12-23 · V4-01 第一批共享 UI 源码
 
 - GitHub main f428792（已合并 PR #6）；仓库 public，默认 main，创建 V4 独立审阅分支。发现本地 master 为旧快照且有未提交工作，未改动；直接从固定远端提交取本阶段源码。

@@ -170,8 +170,6 @@ struct GameShelf: View {
     @EnvironmentObject private var versionGroups: GameGroupsModel
     @EnvironmentObject private var personal: PlayerJournalModel
     @Environment(\.playlogAccent) private var accent
-    private enum Destination: Hashable { case shelves, versions, filters }
-    @State private var destination: Destination?
     @State private var progressFilter = ""
     @State private var collectionFilter = ""
     @State private var search = ""
@@ -277,7 +275,10 @@ struct GameShelf: View {
                 }.accessibilityLabel(grid ? "切换列表" : "切换封面墙")
             }.padding(.horizontal,16)
             HStack(spacing:10) {
-                Button { destination = .filters } label:{
+                PlayLogRootLink {
+                    ShelfFilterPage(progress:$progressFilter,collection:$collectionFilter,
+                                    collections:Set(personal.profiles.flatMap(\.collections)).sorted())
+                } label:{
                     Label("筛选"+((!progressFilter.isEmpty || !collectionFilter.isEmpty) ? " · 已启用":""),systemImage:"line.3.horizontal.decrease.circle")
                         .font(.subheadline.weight(.medium)).frame(minHeight:44)
                 }.accessibilityIdentifier("library.filters")
@@ -311,7 +312,7 @@ struct GameShelf: View {
             }
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:columns),spacing:layout.gap) {
                 ForEach(games) { game in
-                    NavigationLink {
+                    PlayLogRootLink {
                         GameProfile(game:game,base:base,key:key,record:record,open:open,allEntries:entries)
                     } label: {
                         if grid {
@@ -372,27 +373,18 @@ struct GameShelf: View {
          .searchable(text:$search,prompt:"搜索游戏")
          .toolbar {
              ToolbarItemGroup(placement:.topBarTrailing) {
-                 Button { destination = .shelves } label: { Label("收藏夹",systemImage:"folder") }
-                     .accessibilityIdentifier("library.shelves")
-                 Button { destination = .versions } label: { Label("版本管理",systemImage:"square.stack") }
+                 PlayLogRootLink {
+                     SmartShelvesView(current:SmartShelf(name:"",platform:platform=="全部" ? "":platform,progress:progressFilter,collection:collectionFilter,search:String(search.prefix(120)))) { item in
+                         platform=item.platform.isEmpty ? "全部":item.platform
+                         account=""
+                         progressFilter=item.progress
+                         collectionFilter=item.collection
+                         search=item.search
+                     }
+                 } label: { Label("收藏夹",systemImage:"folder") }
+                 .accessibilityIdentifier("library.shelves")
+                 PlayLogRootLink { VersionGroupsView(entries:entries) } label: { Label("版本管理",systemImage:"square.stack") }
                      .accessibilityIdentifier("library.versions")
-             }
-         }
-         .navigationDestination(item:$destination) { page in
-             switch page {
-             case .shelves:
-                 SmartShelvesView(current:SmartShelf(name:"",platform:platform=="全部" ? "":platform,progress:progressFilter,collection:collectionFilter,search:String(search.prefix(120)))) { item in
-                     platform=item.platform.isEmpty ? "全部":item.platform
-                     account=""
-                     progressFilter=item.progress
-                     collectionFilter=item.collection
-                     search=item.search
-                 }
-             case .versions:
-                 VersionGroupsView(entries:entries)
-             case .filters:
-                 ShelfFilterPage(progress:$progressFilter,collection:$collectionFilter,
-                                 collections:Set(personal.profiles.flatMap(\.collections)).sorted())
              }
          }
     }

@@ -1,5 +1,8 @@
 # PlayLog · AI 接手说明
 
+## V4-02 接续 · 原生导航（2026-12-23）
+以 V4-01 提交 40cc25e 续接 fix/ios-v4-ui-foundation；main f428792 未改。已迁移实际五根导航栈和根级首次推入：NavigationGlyph.swift PlayLogRootRoute、PlayLogRootStack、PlayLogRootLink、PlayLogTabVisibility 和 PlayLogTabPolicy；PlayLog.swift（含账号卡片程序化入栈）、Discover.swift、Library.swift、RecorderStatus.swift。深层原生 NavigationLink 与 item/isPresented 保留，根路由仍在时系统底栏请求隐藏；根 path 清空显式恢复，避免仅靠每页的局部偏好。外观与主题新增滚动时收缩悬浮栏（默认关闭、iOS 26 iPhone 支持），顺序设置及旧 SDK 降级不变。新增 NavigationTests 与 NavigationUITests 回归，账户管理与收藏测试用标识；统一工作流 V4 分支可手动模拟器编译/测试，V4 分支禁 device 作业和正式发行。仅静态差异与路由迁移检查，未执行 Xcode/模拟器/真机；切忌把预期写成实际成功。下一阶段 V4-03 真实 Steam/Epic/GOG 读库与来源匹配；候选阶段需补齐 V4-01/02 实际测试，保留用户隐私和旧数据，其他端暂停。
+
 ## V4 当前接手点（优先于下方历史记录）
 以 GitHub main f428792 为基线，单独审阅分支 fix/ios-v4-ui-foundation。用户批准逐步执行 [V4 计划](IOS_REDESIGN_PLAN.md)，统一 UI 为硬性验收。阶段 01 已完成第一批源码：Appearance.swift 共享 PlayLogUI、PlayLogCard、PlayLogModuleRow、等高指标 Layout；PlayLog.swift/TodayModules.swift/Insights.swift 今日首页、PlayerShelf.swift 账号摘要轨道，以及 TodayTests 中新增几何规范断言。Linux 执行静态核对，未做 Swift 编译或 UI 渲染；先核对本分支真实 HEAD，再在 V4-02 修复导航并安排 iOS 26 测试，禁止把旧测试结果作为 V4 通过证据。后续按看板顺序，候选 IPA 优先、正式发布另确认、暂停其他端。不改变历史授权和已有档案，不提交隐私材料。
 

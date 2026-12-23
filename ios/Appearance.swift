@@ -311,10 +311,11 @@ struct PlayLogChrome: ViewModifier {
 }
 
 struct PlayLogNativeTabs: ViewModifier {
+    @AppStorage("playlogTabMinimize") private var minimize = false
     @ViewBuilder func body(content:Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            content.tabBarMinimizeBehavior(.never)
+            content.tabBarMinimizeBehavior(minimize ? .onScrollDown : .never)
         } else {
             content
         }
@@ -324,8 +325,8 @@ struct PlayLogNativeTabs: ViewModifier {
     }
 }
 
-/// Let the TabView choose its native root visibility. Only a pushed page
-/// requests a visibility change, so it can hide the bar until popped.
+/// Title and secondary-page chrome. PlayLogRootStack owns the authoritative
+/// first-route visibility; deeper native destinations retain a hidden preference.
 struct PlayLogPageChrome: ViewModifier {
     let title: String
     var root = false
@@ -334,7 +335,7 @@ struct PlayLogPageChrome: ViewModifier {
         if root {
             page
         } else {
-            page.toolbar(.hidden,for:.tabBar)
+            page.modifier(PlayLogTabVisibility(hidden:true))
         }
     }
 }
@@ -364,6 +365,7 @@ struct AppearanceSettings: View {
     @AppStorage("appearanceMode") private var mode = PlayLogMode.system.rawValue
     @AppStorage("appearancePalette") private var palette = PlayLogPalette.sea.rawValue
     @AppStorage("appearanceGlass") private var glass = true
+    @AppStorage("playlogTabMinimize") private var minimizeTabs = false
     @AppStorage("appearanceLayout") private var layoutKey = PlayLogLayout.arena.rawValue
     @AppStorage("shelfPresentation") private var shelfPresentation = "automatic"
     @Environment(\.dynamicTypeSize) private var type
@@ -382,6 +384,10 @@ struct AppearanceSettings: View {
             Section {
                 NavigationLink { shelfSettings } label: { Label("游戏库布局",systemImage:"square.grid.2x2") }.accessibilityIdentifier("appearance.shelf")
                 NavigationLink { BottomBarSettings() } label: { Label("底部导航顺序",systemImage:"arrow.up.arrow.down") }.accessibilityIdentifier("appearance.tabs")
+                if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone {
+                    Toggle("滚动时收缩悬浮栏",isOn:$minimizeTabs)
+                        .accessibilityIdentifier("appearance.tabMinimize")
+                }
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"外观与主题"))
     }

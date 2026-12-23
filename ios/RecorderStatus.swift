@@ -64,7 +64,7 @@ struct RecorderStatusPanel: View {
                         }
                     }
                     if !lives.isEmpty { Text("显示最近一次采集的时长，结束后才加入足迹。").font(.caption2).foregroundStyle(.secondary) }
-                    NavigationLink {
+                    PlayLogRootLink {
                         RecorderDeviceStatus(snapshot:snapshot,received:received,failed:failed)
                     } label: { Label("设备状态",systemImage:"desktopcomputer").font(.subheadline) }
                 }

@@ -1,5 +1,9 @@
 # PlayLog · 核心界面设计规范（R2 / v1.4）
 
+## V4-02 · 原生导航实现合同
+五个根页使用单独的 PlayLogRootStack，首次 push 通过 PlayLogRootLink 或该栈的 NavigationPath；关联内容临时存在内存。路径非空由栈向系统 TabView 请求隐藏，第一路由包装同样请求隐藏；深层使用现有的原生链接、目的绑定和统一 PageChrome。根路径清空时显式请求可见。不得通过自绘浮栏、隐藏根导航或全局 UIKit 外观 hack 解决局部问题；登录、录入、筛选 sheet 保留原生呈现。
+外观与主题内“滚动时收缩悬浮栏”仅 iOS 26 iPhone 可见；默认关闭，开启后采用 Apple 原生 onScrollDown；深层一律隐藏。原有底栏顺序设置不变，六主题八配色继续保留。源级实现仍需 Xcode 编译与 iOS 26 截图验证。
+
 ## V4 · 统一 UI 合同（优先于下方历史规范）
 
 | 元素 | 规范 |

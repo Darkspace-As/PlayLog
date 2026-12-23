@@ -249,9 +249,9 @@ struct Discover: View {
     }
     private func tile(_ item:StoreItem,compact:Bool)->some View {
         let row=compact || visualStyle == .focus
-        return NavigationLink {SteamDetail(seed:item,entries:entries,base:base,key:key)} label:{
+        return PlayLogRootLink {SteamDetail(seed:item,entries:entries,base:base,key:key)} label:{
             DiscoverTile(item:item,row:row,isOwned:owned.contains(item.id))
-        }.buttonStyle(.plain)
+        }.id(item.id).buttonStyle(.plain)
     }
     private var filterBar:some View {
         ScrollView(.horizontal,showsIndicators:false) {
@@ -263,7 +263,7 @@ struct Discover: View {
         }
     }
     private func banner(_ item:StoreItem)->some View {
-        NavigationLink {SteamDetail(seed:item,entries:entries,base:base,key:key)} label:{
+        PlayLogRootLink {SteamDetail(seed:item,entries:entries,base:base,key:key)} label:{
             DiscoverBanner(item:item)
         }.buttonStyle(.plain)
     }
@@ -399,7 +399,7 @@ struct Discover: View {
                 Button("暂时无法读取 · 重试") { Task { await loadFollowed() } }.disabled(followLoading)
             }
             ForEach(visibleFollowed) { row in
-                NavigationLink {
+                PlayLogRootLink {
                     SteamDetail(seed:StoreItem(id:row.appid,name:row.name,image:row.image),entries:entries,base:base,key:key)
                 } label: {
                     HStack(spacing:12) {
@@ -419,7 +419,7 @@ struct Discover: View {
     }
 
     var body: some View {
-        NavigationStack {
+        PlayLogRootStack { _ in
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:visualStyle.gap) {
                     if query.isEmpty {
@@ -466,14 +466,14 @@ struct Discover: View {
             }.onChange(of:category) { _,_ in featureIndex=0;hideOwned=false;deals=false }.scrollBounceBehavior(.always,axes:.vertical).background(visualStyle.surface(palette)).modifier(PlayLogPageChrome(title:"发现",root:true))
              .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
-                    NavigationLink {
+                    PlayLogRootLink {
                         StoreSearchScreen(entries:entries,base:base,key:key,region:region)
                     } label: { Label("搜索游戏",systemImage:"magnifyingglass") }.accessibilityIdentifier("discover.search")
                 }
                 ToolbarItem(placement:.topBarTrailing) {
-                    NavigationLink {
+                    PlayLogRootLink {
                         PriceWatchShelf(base:base,key:key,entries:entries)
-                    } label: { Image(systemName:"bookmark").accessibilityLabel("收藏与降价提醒") }
+                    } label: { Image(systemName:"bookmark").accessibilityLabel("收藏与降价提醒") }.accessibilityIdentifier("discover.wishlist")
                 }
                 ToolbarItem(placement:.topBarTrailing) {
                     Menu {

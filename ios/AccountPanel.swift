@@ -382,7 +382,7 @@ struct AccountPanel:View {
                         .disabled(lookup != nil)
                         .buttonStyle(.borderedProminent)
                     Button {manage=true} label:{Label("管理",systemImage:"slider.horizontal.3").frame(maxWidth:.infinity)}
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.bordered).accessibilityIdentifier("account.manage")
                     if profile.site.console {
                         Button {editingGame=Candidate(title:"",appId:"",cover:"")} label:{Image(systemName:"text.viewfinder")}.accessibilityLabel("截图或补录")
                     }
@@ -515,6 +515,7 @@ struct AccountPanel:View {
             if !message.isEmpty {Text(message).font(.footnote)}
             actions
             NavigationLink {management} label:{Label("管理账号",systemImage:"slider.horizontal.3")}
+                .accessibilityIdentifier("account.manage")
         }.modifier(PlayLogListChrome())
     }
 
