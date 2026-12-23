@@ -41,6 +41,25 @@ final class TodayTests:XCTestCase {
         XCTAssertEqual(result.games.first?.sessions.count,5)
     }
 
+    func testActivityMonthLeapYearAndGridBounds() throws {
+        var cal=Calendar(identifier:.gregorian)
+        cal.timeZone=TimeZone(secondsFromGMT:0)!
+        let feb=try XCTUnwrap(cal.date(from:DateComponents(year:2024,month:2,day:23)))
+        let month=ActivityMonth(rows:[],selected:feb,calendar:cal)
+        XCTAssertEqual(month.days.count,29)
+        XCTAssertEqual(month.leading,3)
+        XCTAssertEqual(month.weekCount,5)
+        XCTAssertNil(month.day(at:2))
+        XCTAssertEqual(cal.component(.day,from:try XCTUnwrap(month.day(at:3)).id),1)
+        XCTAssertEqual(cal.component(.day,from:try XCTUnwrap(month.day(at:31)).id),29)
+        XCTAssertNil(month.day(at:32))
+        let march=try XCTUnwrap(cal.date(byAdding:.month,value:1,to:feb))
+        let next=ActivityMonth(rows:[],selected:march,calendar:cal)
+        XCTAssertEqual(next.days.count,31)
+        XCTAssertEqual(next.leading,4)
+        XCTAssertEqual(next.weekCount,5)
+    }
+
     func testDayActivityUsesActualIntervalsAndHalfOpenDates() {
         var calendar=Calendar(identifier:.gregorian)
         calendar.timeZone=TimeZone(secondsFromGMT:0)!

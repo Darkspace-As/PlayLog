@@ -443,8 +443,14 @@ struct AppearanceSettings: View {
                 NavigationLink { shelfSettings } label: { Label("游戏库布局",systemImage:"square.grid.2x2") }.accessibilityIdentifier("appearance.shelf")
                 NavigationLink { BottomBarSettings() } label: { Label("底部导航顺序",systemImage:"arrow.up.arrow.down") }.accessibilityIdentifier("appearance.tabs")
                 if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone {
-                    Toggle("滚动时收缩悬浮栏",isOn:$minimizeTabs)
-                        .accessibilityIdentifier("appearance.tabMinimize")
+                    HStack {
+                        Text("滚动时收缩悬浮栏").accessibilityHidden(true)
+                        Spacer(minLength:0)
+                        Toggle("滚动时收缩悬浮栏",isOn:$minimizeTabs)
+                            .labelsHidden()
+                            .accessibilityLabel("滚动时收缩悬浮栏")
+                            .accessibilityIdentifier("appearance.tabMinimize")
+                    }
                 }
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"外观与主题"))
