@@ -1,6 +1,6 @@
 # PlayLog Agent · Windows 采集器
 
-独立于手机界面的轻量 Windows 游戏活动采集工程，和 PlayLog 手机端共享同一 Git 仓库，但独立开发、测试、构建及发布。当前状态：**A1–A3 核心源码及 CLI 原型已实现（0.1.0-alpha.1 开发分支），Linux 回归与 Windows x64 类型交叉检查通过；仍待 Windows 实机与原生构建验收**。
+独立于手机界面的轻量 Windows 游戏活动采集工程，和 PlayLog 手机端共享同一 Git 仓库，但独立开发、测试、构建及发布。当前状态：**A1–A5 核心源码及 CLI 原型已实现（0.1.0-alpha.1 开发分支），Linux 回归与 Windows x64 类型交叉检查通过；仍待 Windows 实机与原生构建验收**。
 
 ## 产品边界
 
@@ -42,7 +42,7 @@ cargo run --locked -- export-preview
 - 游戏的多个已登记进程重叠时只计一次。PID 与创建时间共同识别进程，时钟跳变、采样中断、不可访问与异常退出以最后确认点收尾。采样得到的是**观察到的运行时长**，前台窗口证据另记，不等于玩家活跃时长。短于轮询周期的运行可能被漏掉。未运行 Agent 的历史时长不可凭空复原。
 - 同一数据目录仅允许一个记录器运行；默认本地目录为 `%LOCALAPPDATA%\PlayLogAgent`。可在命令前加 `--data-dir PATH` 隔离测试数据。SQLite 是本地权威索引，文件锁与 WAL 不要共享到同步盘。
 - `export-preview` 将已完成会话输出到 stdout，排除 EXE 路径、PID、账号凭据；它是 A1 调试预览，**不是手机导入格式**。用户填写的名称/来源仍应自行审阅。
-- A2-01 已增加 Steam 本地多库、账号历史、非 Steam 快捷方式、构建版本和截图目录分组预览。A2-02/03 已加入其他平台候选与精确 EXE 绑定、完整身份与旧数据导入；A3 已加入档案存储、备份校验。仍需 A4 自动媒体归档，A5 自动存档扫描与备份，A6 ZIP，A7 托盘、自启动和网盘，A8 手机导入。CLI 不要求网络，也未设置自启动。
+- A2-01 已增加 Steam 本地多库、账号历史、非 Steam 快捷方式、构建版本和截图目录分组预览。A2-02/03 已加入其他平台候选与精确 EXE 绑定、完整身份与旧数据导入；A3 已加入档案存储、备份校验。A4 已实现授权目录自动媒体归档、A5 已实现存档扫描与版本备份；仍需 A6 ZIP，A7 托盘、自启动和网盘，A8 手机导入。CLI 不要求网络，也未设置自启动。
 
 ### A2 · Steam 本地档案预览和导入
 
@@ -56,7 +56,7 @@ cargo run --locked -- steam-import --root "D:\Steam" --account all
 cargo run --locked -- steam-catalog
 ```
 
-标准 Windows 安装路径唯一时可以省略 `--root`；自定义路径应明确指定。可用 `--account 数字目录ID` 只读选定本地账号；缺省不读取账号历史。输出不会显示完整路径、真实账号目录标识和快捷方式启动参数；持久化使用本地随机档案 UUID，对账号目录 ID 的映射只留 SQLite。首次打开已识别 A1 数据库先备份原库再事务升级到 schema v3，保留原设备、映射及会话。非 Steam 的 64 位 GameID 按字符串输出，未知值仍是 null。安装清单的 Build ID 不是公开营销版本号或所有权证明。截图分组只数已有图片和字节，未备份原图；没有可靠匹配的组标 unresolved。Steam 历史累计分钟不与 Agent 实测时长相加。目录或文件格式变化时会提示警告；曾导入的数据不会因本轮缺失而删除。这些数据仍在 `steam-catalog`，确认商品后可关联至作品 UUID；正式导出与手机协议以后协调。
+标准 Windows 安装路径唯一时可以省略 `--root`；自定义路径应明确指定。可用 `--account 数字目录ID` 只读选定本地账号；缺省不读取账号历史。输出不会显示完整路径、真实账号目录标识和快捷方式启动参数；持久化使用本地随机档案 UUID，对账号目录 ID 的映射只留 SQLite。首次打开已识别 A1 数据库先备份原库再事务升级到 schema v4，保留原设备、映射及会话。非 Steam 的 64 位 GameID 按字符串输出，未知值仍是 null。安装清单的 Build ID 不是公开营销版本号或所有权证明。截图分组只数已有图片和字节，未备份原图；没有可靠匹配的组标 unresolved。Steam 历史累计分钟不与 Agent 实测时长相加。目录或文件格式变化时会提示警告；曾导入的数据不会因本轮缺失而删除。这些数据仍在 `steam-catalog`，确认商品后可关联至作品 UUID；正式导出与手机协议以后协调。
 
 ### A2 · 跨平台识别、档案身份与旧记录
 
@@ -94,13 +94,59 @@ cargo run --locked -- archive-backup --destination "E:\PlayLogAgent-Copy"
 cargo run --locked -- --data-dir "E:\PlayLogAgent-Copy" archive-doctor
 ```
 
-原件保持不动；SQLite 索引关联作品、安装、档案和可选场次；按游戏 UUID / SHA-256 存储内容、支持独立分类和同游戏内容去重。archive-add 是显式单文件归档（按扩展名限制，不是图像解码或多文件存档恢复）；自动发现、监听、缩略图及 Ludusavi 在 A4/A5。配额限制新增文件，保留天数仅预览过期对象数、**不自动删除**。校验发现损坏/孤立对象只报告，不自动重建或删除。备份必须用全新目录，仅复制一致数据库和已索引文件、校验通过后交付；源目录保留，确认后手动更换 --data-dir，不要同时运行同设备身份的两份数据。数据库 schema 1/2 自动备份并事务迁移 v3；日志有限轮替，change_log 与回执为 A6 的基础，并非 ZIP/手机导入。真实 Windows 长路径、ACL、物理磁盘满、可移动盘和断电验证仍待验收。
+原件保持不动；SQLite 索引关联作品、安装、档案和可选场次；按游戏 UUID / SHA-256 存储内容、支持独立分类和同游戏内容去重。archive-add 是显式单文件归档（按扩展名限制，不是图像解码或多文件存档恢复）；自动采集、缩略图、Ludusavi 预览和多文件版本见 A4/A5 下方。配额限制新增文件，保留天数仅预览过期对象数、**不自动删除**。校验发现损坏/孤立对象只报告，不自动重建或删除。备份必须用全新目录，仅复制一致数据库和已索引文件、校验通过后交付；源目录保留，确认后手动更换 --data-dir，不要同时运行同设备身份的两份数据。数据库 schema 1/2/3 自动备份并事务迁移 v4；日志有限轮替，change_log 与回执为 A6 的基础，并非 ZIP/手机导入。真实 Windows 长路径、ACL、物理磁盘满、可移动盘和断电验证仍待验收。
+
+### A4 · 自动截图与录像
+
+先由 identities 确认游戏 ID；只需配置一次授权源，Agent 后台 run 即自动采集。以下占位 UUID、账号目录 ID、路径请更换成自己的本地值；配置时先停止记录器。
+
+```powershell
+# Steam 原图：一次选定一个本地账号；先确认 Steam 游戏/快捷方式候选
+cargo run --locked -- capture-steam-add --root "D:\Steam" --account 123456789
+# 独立游戏截图目录（包括从 Game Bar 导出的该游戏截图）
+cargo run --locked -- capture-add --kind screenshot --game-id GAME_UUID --root "D:\GameCaptures\MyGame"
+# Steam 已导出 MP4 或其它录像工具的该游戏专用目录
+cargo run --locked -- capture-add --kind recording --game-id GAME_UUID --root "D:\Clips\MyGame"
+cargo run --locked -- capture-list
+cargo run --locked -- capture-preview --source SOURCE_UUID
+cargo run --locked -- capture-scan --source SOURCE_UUID
+cargo run --locked -- run
+```
+
+- 默认每 15 秒由独立后台线程启动/增量补扫，文件大小和修改时间两次观测稳定才复制；手动 capture-scan 间隔约 2 秒。此方案用受限轮询代替原生目录通知，以免漏掉应用关闭时产生的文件；可用 run --capture-poll-ms 2000..60000 调整。非实时零延迟，没有持续屏幕录制、游戏注入或全盘扫描；停止时会等待当前校验复制完成，不会截断归档文件。
+- Steam 按 760/remote/数值ID/screenshots 扫原图，不读缩略图或其他账号。screenshots.vdf 的 filename、gameid、creation 精确匹配才用其时间；否则标 file_modified，绝不把文件修改时间当确定拍摄时间或据此猜场次。已确认 Steam 商品/长快捷方式 ID 关联游戏，未知组在 capture-list 的 pending；确认身份后下一次扫描再归档。索引时间且已确认档案/唯一场次重叠才关联到场次，其他情况留空。
+- 游戏截图和录像使用 A3 SHA-256 对象去重；同内容不同文件仍有独立媒体事件。图片解码使用 image 0.25，生成最大 480px JPEG，尺寸/内存限制；无法解码、过大或不支持时保留原件。缩略图在 SQLite，thumbnail-export --asset ASSET_UUID --destination NEW_JPEG 可单独导出；新文件不覆盖已有图片。录像只复制已导出的 MP4/MKV/WebM/MOV，**不解析 Steam 专用时间轴分段、不自动录屏、不生成视频缩略图**。
+- Game Bar/Captures 或其他混合游戏目录不要整个绑定到单款游戏，使用独立子目录或 --file RELATIVE_FILE 明确选文件。自动识别共享目录内的游戏仍待验证。关联以用户确认范围为准，不以文件名猜测游戏；不同作品的重叠媒体源拒绝配置，除非明确文件集合互不相交。capture-disable/enable --source UUID 控制采集（需先 stop）。
+
+### A5 · Ludusavi 与多文件存档版本
+
+Agent 不捆绑 Ludusavi 二进制或 manifest。用户可从官方项目安装可信版本，先在其配置中选择游戏和存档根。Agent 调用固定的单游戏 preview/API 参数，禁自动 manifest 更新和云同步；不执行备份/恢复命令。
+
+```powershell
+cargo run --locked -- ludusavi-preview --exe "D:\Tools\ludusavi.exe" --root "D:\MyGameSaves" --title "Game Title"
+cargo run --locked -- ludusavi-add --exe "D:\Tools\ludusavi.exe" --root "D:\MyGameSaves" --title "Game Title" --game-id GAME_UUID --installation-id INSTALL_UUID
+# 或导入已有 ludusavi backup --preview --api 的 UTF-8 JSON
+cargo run --locked -- ludusavi-preview --file "D:\Preview\ludusavi.json" --root "D:\MyGameSaves" --title "Game Title"
+cargo run --locked -- ludusavi-add --file "D:\Preview\ludusavi.json" --root "D:\MyGameSaves" --title "Game Title" --game-id GAME_UUID
+# 独立本地游戏也可直接指定游戏专用目录（常见文件扩展名）
+cargo run --locked -- capture-add --kind save --root "D:\MyGameSaves" --game-id GAME_UUID --installation-id INSTALL_UUID
+cargo run --locked -- capture-list
+cargo run --locked -- capture-scan
+cargo run --locked -- restore-preview --version VERSION_UUID
+cargo run --locked -- restore-copy --version VERSION_UUID --destination "E:\RestoredGame"
+cargo run --locked -- capture-retention --keep-days 90
+```
+
+- 用户选择的根目录必须明确而非整个磁盘、个人主目录或系统根；只采集文件白名单或 Ludusavi 明确列出的现存文件，跳过凭据、临时文件、重定向路径等。单源限 2048 存档文件/2 GiB；媒体扫描限 10000 条。Ludusavi ignored、failed、Removed、越界文件均排除，注册表条目只报告数量，不读取内容。多根目录可各设来源。新增规则或精确文件集合变更时重新预览并 ludusavi-add；同一根、同一身份的显式存档文件集合更新而保留旧版本。Ludusavi 文件名与内容解析未在真实 Windows 安装验收，实际 CLI 版本需支持上述参数。
+- 进程检测和已进行的场次表明游戏未运行后，至少两次稳定观测再备份；游戏运行、配置的安装不再匹配、权限失败或文件变动时推迟/报错、保留旧版本。每次成功的版本保存完整相对文件集合，内容对象按 SHA-256 增量复用，未变化不新增版本。已尝试单文件可保存在 A3 索引，但只有 capture_versions 完整事务提交才是可恢复版本；失败不会冒充成功快照。
+- 完整性检查对源与复制后摘要、版本数量/字节/身份关联进行核验，恢复先预览再复制至全新文件夹。**不会覆盖现有游戏存档，不执行原位恢复、注册表恢复或自动删除**。恢复后可由用户核对并另行手动应用。配额适用于底层原件对象（缩略图/数据库额外占用）；版本保留预览自动保护每个来源最新版本，实际删除尚不启用。同一物理存档根不能配置给不同账号，需选独立档案目录，避免把原账号文件误归新账号。
+- SQLite v4 新增来源、媒体事件、待分类、缩略图与完整存档版本表；schema v1/v2/v3 先保全备份再升级，archive-backup 同时携带 v4 数据及对象；绝对/相对源路径仅保留本地副本，标准查询输出脱敏。
 
 ### 测试状态
 
 | 检查 | 结果 |
 |---|---|
-| Linux x64 `cargo test --locked --all-targets` | 32 通过，0 失败，1 个仅供子进程调用的夹具默认忽略（本轮新增 12 个发现、身份、档案、迁移及隐私测试） |
+| Linux x64 `cargo test --locked --all-targets` | 42 通过，0 失败，1 个仅供子进程调用的夹具默认忽略（本轮新增 10 个媒体、Ludusavi、版本、恢复及后台采集测试） |
 | Linux x64 `cargo clippy --locked --all-targets -- -D warnings` | 通过 |
 | `cargo fmt --check` | 通过 |
 | `cargo check --locked --target x86_64-pc-windows-gnu --no-default-features --all-targets` | 通过（不链接 SQLite，不生成 Windows EXE） |

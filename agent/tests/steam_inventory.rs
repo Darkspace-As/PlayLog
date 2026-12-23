@@ -236,7 +236,7 @@ fn schema1_upgrade_preserves_game_and_device() {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     let backup = fs::read_dir(t.path().join("backups"))
         .unwrap()
         .find_map(|e| {
@@ -345,6 +345,7 @@ fn steam_discovery_confirms_product_and_account_scoped_shortcut() {
 }
 
 fn remove_v3(conn: &Connection) {
+    conn.execute_batch("DROP TABLE capture_version_files; DROP TABLE capture_versions; DROP TABLE capture_entries; DROP TABLE capture_pending; DROP TABLE capture_thumbnails; DROP TABLE capture_sources;").unwrap();
     conn.execute_batch("DROP TRIGGER steam_app_insert; DROP TRIGGER steam_app_update; DROP TRIGGER steam_history_insert; DROP TRIGGER steam_history_update; DROP TRIGGER steam_shortcut_insert; DROP TRIGGER steam_shortcut_update; DROP TRIGGER session_insert; DROP TRIGGER session_update; DROP TRIGGER game_insert; DROP TRIGGER game_update; DROP TRIGGER installation_insert; DROP TRIGGER profile_insert; DROP TRIGGER identity_insert; DROP TRIGGER install_profile_guard; DROP TRIGGER identity_profile_guard; DROP TABLE media; DROP TABLE save_snapshots; DROP TABLE objects; DROP TABLE steam_details; DROP TABLE retention_policy; DROP TABLE transfer_receipts; DROP TABLE legacy_records; DROP TABLE candidates; DROP TABLE install_details; DROP TABLE identities; DROP TABLE profiles; DROP TABLE observations; DROP TABLE devices; DROP TABLE change_log; PRAGMA user_version=2;").unwrap();
 }
 

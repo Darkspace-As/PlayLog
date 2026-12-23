@@ -88,7 +88,7 @@ fn object_dir(root: &Path, game: &str, create: bool) -> Result<PathBuf> {
         Ok(canonical)
     }
 }
-fn object_path(root: &Path, game: &str, hash: &str, create: bool) -> Result<PathBuf> {
+pub(crate) fn object_path(root: &Path, game: &str, hash: &str, create: bool) -> Result<PathBuf> {
     ensure!(valid_hash(hash), "invalid object hash");
     Ok(object_dir(root, game, create)?.join(hash))
 }
@@ -100,7 +100,7 @@ fn regular(path: &Path) -> Result<fs::Metadata> {
     );
     Ok(m)
 }
-fn hash_file(path: &Path) -> Result<(String, u64)> {
+pub(crate) fn hash_file(path: &Path) -> Result<(String, u64)> {
     let before = regular(path)?;
     ensure!(before.len() <= MAX_OBJECT, "file exceeds size limit");
     let mut reader = File::open(path)?;
@@ -125,7 +125,7 @@ fn hash_file(path: &Path) -> Result<(String, u64)> {
     );
     Ok((format!("{:x}", hash.finalize()), total))
 }
-fn verify(path: &Path, expected: &str, size: u64) -> Result<()> {
+pub(crate) fn verify(path: &Path, expected: &str, size: u64) -> Result<()> {
     let (hash, len) = hash_file(path)?;
     ensure!(
         hash == expected && len == size,
@@ -147,7 +147,7 @@ fn lock(root: &Path) -> Result<File> {
     FileExt::try_lock_exclusive(&file).context("another archive operation is running")?;
     Ok(file)
 }
-fn check_space(dir: &Path, bytes: u64) -> Result<()> {
+pub(crate) fn check_space(dir: &Path, bytes: u64) -> Result<()> {
     ensure!(
         fs2::available_space(dir)? >= bytes.saturating_add(1024 * 1024),
         "insufficient free space for verified copy"
@@ -224,7 +224,7 @@ fn is_media(kind: &str) -> bool {
 fn valid_kind(kind: &str) -> bool {
     is_media(kind) || matches!(kind, "save" | "config")
 }
-fn allowed_source(path: &Path, kind: &str) -> Result<()> {
+pub(crate) fn allowed_source(path: &Path, kind: &str) -> Result<()> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -522,6 +522,29 @@ fn doctor_conn(conn: &Connection, root: &Path) -> Result<Doctor> {
     sql_check(conn)?;
     let objects = objects(conn)?;
     let mut problems = Vec::new();
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version >= 4 {
+        // Foreign keys alone cannot enforce matching game/profile/aggregate count.
+        let mut q=conn.prepare("SELECT v.game_id,v.id FROM capture_versions v LEFT JOIN capture_version_files f ON f.version_id=v.id LEFT JOIN save_snapshots a ON a.id=f.asset_id LEFT JOIN objects o ON o.game_id=a.game_id AND o.sha256=a.sha256 GROUP BY v.id HAVING COUNT(f.asset_id)!=v.file_count OR COALESCE(SUM(o.bytes),0)!=v.total_bytes OR v.file_count<=0 OR SUM(CASE WHEN a.game_id!=v.game_id OR a.profile_id IS NOT v.profile_id OR a.installation_id IS NOT v.installation_id THEN 1 ELSE 0 END)>0")?;
+        let invalid = q
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (game, _id) in invalid {
+            problems.push(Problem {
+                game_id: game,
+                sha256: String::new(),
+                reason: "inconsistent_save_version",
+            });
+        }
+        let mut q=conn.prepare("SELECT e.game_id FROM capture_entries e JOIN media m ON m.id=e.asset_id WHERE e.game_id!=m.game_id")?;
+        for game in q.query_map([], |r| r.get::<_, String>(0))? {
+            problems.push(Problem {
+                game_id: game?,
+                sha256: String::new(),
+                reason: "inconsistent_media_association",
+            });
+        }
+    }
     let mut known = BTreeSet::new();
     for (game, hash, size) in &objects {
         known.insert((game.clone(), hash.clone()));
@@ -787,6 +810,9 @@ pub fn log_event(root: &Path, event: &str, now: i64) -> Result<()> {
                 | "archive_add"
                 | "archive_backup"
                 | "retention_update"
+                | "capture_source"
+                | "capture_warning"
+                | "capture_collected"
         ),
         "unknown log event"
     );

@@ -13,6 +13,10 @@
 
 SQLite schema v3 已实现作品/商品/安装/档案、观察、媒体/存档索引、SHA-256 对象、变更日志和回执表；文件在本机 games/作品UUID/objects/sha256 内去重。逻辑媒体/存档类型与归属在数据库中。备份用 SQLite Backup API 并核验索引对象，不导出真实用户路径。当前 archive-backup 为本机完整档案副本、非脱敏手机包；A6 将另行生成经隐私验证的交换格式，A8 才是真实手机读入。旧记录/累计与实测会话分别保存，不隐式合并。
 
+## A4/A5 本地实现状态（未改变手机协议）
+
+Schema v4 补充 capture_sources（本地授权路径）、capture_entries（独立媒体事件 + asset ID、来源与时间证据）、capture_pending（未知 Steam ID 数量）、capture_thumbnails（受限 JPEG）、capture_versions（完整存档版本元数据）及 capture_version_files（每版本的相对文件名到内容索引）。本地全档案备份包含上述数据。绝对路径、相对原始文件名可能含隐私，不直接作为手机端公开字段；A6 需协商脱敏和仅用户明确选择可导出的文件映射。文件修改时间不当作真实拍摄时间或伪造场次。未完成的多文件归档只有单文件资产，不发布完整版本。恢复仅提供校验后的新目录副本，不覆盖原存档。
+
 ## 交换包草图
 ```
 manifest.json       # schema_version, package_id, device_id, created_at, export_kind, files (sha256/size)

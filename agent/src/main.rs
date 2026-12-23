@@ -1,7 +1,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
 use playlog_agent::{
-    archive,
+    archive, capture,
     core::{ClockSample, Engine},
     discovery::catalog,
     discovery::steam::{self, Accounts},
@@ -40,11 +40,20 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   legacy-scan | legacy-import --file PATH
   legacy-catalog
   archive-add --game-id UUID --kind screenshot|recording|artwork|save|config --file PATH [--installation-id UUID] [--profile-id UUID] [--session-id UUID]
+  capture-add --kind screenshot|recording|save|config --root PATH --game-id UUID [--installation-id UUID] [--profile-id UUID] [--file RELATIVE]
+  capture-steam-add --root STEAM_ROOT --account ID
+  capture-list | capture-enable --source UUID | capture-disable --source UUID
+  capture-preview --source UUID | capture-scan [--source UUID]
+  ludusavi-preview --file JSON | --exe LUDUSAVI_EXE (with --root PATH --title NAME)
+  ludusavi-add --file JSON | --exe LUDUSAVI_EXE (with --root PATH --title NAME --game-id UUID) [--installation-id UUID] [--profile-id UUID]
+  thumbnail-export --asset UUID --destination NEW_JPEG
+  restore-preview --version UUID | restore-copy --version UUID --destination NEW_DIRECTORY
+  capture-retention [--keep-days N]
   archive-list | archive-doctor
   archive-backup --destination NEW_DIRECTORY
   archive-policy [--max-bytes N] [--keep-days N] | changes [--since N]
   enable UUID | disable UUID
-  run [--poll-ms 500..10000] | stop
+  run [--poll-ms 500..10000] [--capture-poll-ms 2000..60000] | stop
 Linux adapter is for tests; Windows is the intended product target.
 export-preview writes experimental JSON to stdout, NOT the mobile import format.";
 
@@ -121,7 +130,11 @@ impl Drop for RecorderLock {
     }
 }
 
-fn run(dir: &Path, poll_ms: u64) -> Result<()> {
+fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
+    ensure!(
+        (2000..=60000).contains(&capture_poll_ms),
+        "capture poll interval out of range"
+    );
     ensure!(
         (500..=10_000).contains(&poll_ms),
         "poll interval out of range"
@@ -156,6 +169,36 @@ fn run(dir: &Path, poll_ms: u64) -> Result<()> {
         db.device_id().to_owned(),
         (poll_ms * 3).clamp(3_000, 15_000),
     );
+    // File collection runs independently of time sampling. A slow copy cannot
+    // artificially stretch a game session; the worker owns its own connection.
+    let capture_stop = Arc::clone(&stop);
+    let capture_dir = dir.to_path_buf();
+    let capture_request = request.clone();
+    let collector = thread::spawn(move || {
+        let mut collector = capture::Collector::new();
+        while !capture_stop.load(Ordering::SeqCst) && !capture_request.exists() {
+            let result = (|| -> Result<()> {
+                let mut db = Database::open(&capture_dir.join("agent.db"))?;
+                let reports = collector.scan(&mut db, &capture_dir, None, unix_now()?)?;
+                if reports.iter().any(|r| r.errors > 0) {
+                    event(&capture_dir, "capture_warning");
+                }
+                if reports.iter().any(|r| r.archived > 0) {
+                    event(&capture_dir, "capture_collected");
+                }
+                Ok(())
+            })();
+            if result.is_err() {
+                event(&capture_dir, "capture_warning");
+            }
+            for _ in 0..(capture_poll_ms / 100) {
+                if capture_stop.load(Ordering::SeqCst) || capture_request.exists() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
     let result = (|| -> Result<()> {
         while !stop.load(Ordering::SeqCst) && !request.exists() {
             let rules = db.rules()?;
@@ -183,6 +226,10 @@ fn run(dir: &Path, poll_ms: u64) -> Result<()> {
         db.persist(&engine.finish("agent_stopped"))?;
         Ok(())
     })();
+    stop.store(true, Ordering::SeqCst);
+    if collector.join().is_err() {
+        event(dir, "capture_warning");
+    }
     // On an I/O error, leave last committed observations for restart recovery.
     // Do not attempt to flush a possibly uncommitted in-memory state.
     if request.exists() {
@@ -249,6 +296,13 @@ fn event(dir: &Path, name: &str) {
         }
     }
 }
+fn ludusavi_input(args: &[String], root: &Path, title: &str) -> Result<capture::LudusaviPreview> {
+    match (flag(args, "--file"), flag(args, "--exe")) {
+        (Some(file), None) => capture::ludusavi_preview(Path::new(&file), root, title),
+        (None, Some(exe)) => capture::ludusavi_run(Path::new(&exe), root, title),
+        _ => bail!("specify exactly one of --file or --exe"),
+    }
+}
 fn main_impl() -> Result<()> {
     let mut args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
@@ -273,13 +327,17 @@ fn main_impl() -> Result<()> {
         return request_stop(&dir);
     }
     if command == "run" {
-        check_flags(&args, &["--poll-ms"])?;
+        check_flags(&args, &["--poll-ms", "--capture-poll-ms"])?;
         let poll = flag(&args, "--poll-ms")
             .map(|s| s.parse::<u64>())
             .transpose()?
             .unwrap_or(2_500);
         fs::create_dir_all(&dir)?;
-        return run(&dir, poll);
+        let capture_poll = flag(&args, "--capture-poll-ms")
+            .map(|s| s.parse::<u64>())
+            .transpose()?
+            .unwrap_or(15000);
+        return run(&dir, poll, capture_poll);
     }
     // A read-only Steam scan does not create or migrate an Agent database.
     if command == "steam-scan" || command == "steam-import" {
@@ -362,6 +420,12 @@ fn main_impl() -> Result<()> {
         event(&dir, "legacy_import");
         return print_json(&result);
     }
+    if command == "ludusavi-preview" {
+        check_flags(&args, &["--file", "--exe", "--root", "--title"])?;
+        let root = flag(&args, "--root").context("--root required")?;
+        let title = flag(&args, "--title").context("--title required")?;
+        return print_json(&ludusavi_input(&args, Path::new(&root), &title)?);
+    }
     // Open/create only for supported local commands.
     ensure!(
         [
@@ -386,7 +450,19 @@ fn main_impl() -> Result<()> {
             "archive-doctor",
             "archive-backup",
             "archive-policy",
-            "changes"
+            "changes",
+            "capture-add",
+            "capture-steam-add",
+            "capture-list",
+            "capture-enable",
+            "capture-disable",
+            "capture-preview",
+            "capture-scan",
+            "ludusavi-add",
+            "thumbnail-export",
+            "restore-preview",
+            "restore-copy",
+            "capture-retention"
         ]
         .contains(&command.as_str()),
         "unknown command; use --help"
@@ -490,6 +566,149 @@ fn main_impl() -> Result<()> {
         "legacy-catalog" => {
             ensure!(args.is_empty(), "no arguments");
             print_json(&legacy::catalog(&db)?)
+        }
+        "capture-add" | "ludusavi-add" => {
+            let ludusavi = command == "ludusavi-add";
+            check_flags(
+                &args,
+                if ludusavi {
+                    &[
+                        "--file",
+                        "--exe",
+                        "--root",
+                        "--title",
+                        "--game-id",
+                        "--installation-id",
+                        "--profile-id",
+                    ]
+                } else {
+                    &[
+                        "--kind",
+                        "--root",
+                        "--game-id",
+                        "--installation-id",
+                        "--profile-id",
+                        "--file",
+                    ]
+                },
+            )?;
+            let root = PathBuf::from(flag(&args, "--root").context("--root required")?);
+            let game = flag(&args, "--game-id").context("--game-id required")?;
+            let profile = flag(&args, "--profile-id");
+            let installation = flag(&args, "--installation-id");
+            let kind = if ludusavi {
+                "save".to_owned()
+            } else {
+                flag(&args, "--kind").context("--kind required")?
+            };
+            let selected = if ludusavi {
+                let title = flag(&args, "--title").context("--title required")?;
+                let preview = ludusavi_input(&args, &root, &title)?;
+                ensure!(preview.selected_count > 0, "no eligible files");
+                preview.selected
+            } else {
+                flag(&args, "--file")
+                    .map(|x| vec![x.replace('\\', "/")])
+                    .unwrap_or_default()
+            };
+            let _recorder = RecorderLock::open(&dir)
+                .context("stop recorder before configuring capture sources")?;
+            let source = capture::add_source(
+                &db,
+                &dir,
+                capture::SourceSpec {
+                    kind: &kind,
+                    game: Some(&game),
+                    profile: profile.as_deref(),
+                    installation: installation.as_deref(),
+                    root: &root,
+                    selected,
+                },
+            )?;
+            event(&dir, "capture_source");
+            print_json(&source)
+        }
+        "capture-steam-add" => {
+            check_flags(&args, &["--root", "--account"])?;
+            let root = steam::resolve_root(flag(&args, "--root").as_deref().map(Path::new))?;
+            let account = flag(&args, "--account")
+                .context("--account required")?
+                .parse::<u32>()?;
+            ensure!(account > 0, "invalid account");
+            let _recorder = RecorderLock::open(&dir)
+                .context("stop recorder before configuring capture sources")?;
+            let inventory = steam::scan(&root, Accounts::One(account), false)?;
+            ensure!(inventory.accounts.len() == 1, "Steam account not found");
+            db.import_steam(&inventory, unix_now()?)?;
+            let source = capture::add_steam_source(&db, &dir, &root, account)?;
+            event(&dir, "capture_source");
+            print_json(&source)
+        }
+        "capture-list" => {
+            check_flags(&args, &[])?;
+            print_json(&capture::catalog(&db)?)
+        }
+        "capture-enable" | "capture-disable" => {
+            check_flags(&args, &["--source"])?;
+            let id = flag(&args, "--source").context("--source required")?;
+            let _recorder = RecorderLock::open(&dir)
+                .context("stop recorder before configuring capture sources")?;
+            capture::enable(&db, &id, command == "capture-enable")?;
+            print_json(&capture::list_sources(&db)?)
+        }
+        "capture-preview" => {
+            check_flags(&args, &["--source"])?;
+            let id = flag(&args, "--source").context("--source required")?;
+            print_json(&capture::preview(&db, &id)?)
+        }
+        "capture-scan" => {
+            check_flags(&args, &["--source"])?;
+            let id = flag(&args, "--source");
+            let _recorder = RecorderLock::open(&dir)
+                .context("stop recorder before manual scan; running Agent already scans")?;
+            let mut collector = capture::Collector::new();
+            collector.scan(&mut db, &dir, id.as_deref(), unix_now()?)?;
+            thread::sleep(Duration::from_millis(2100));
+            let reports = collector.scan(&mut db, &dir, id.as_deref(), unix_now()?)?;
+            print_json(&reports)?;
+            ensure!(
+                !reports.iter().any(|r| r.errors > 0),
+                "one or more sources need attention"
+            );
+            Ok(())
+        }
+        "thumbnail-export" => {
+            check_flags(&args, &["--asset", "--destination"])?;
+            capture::thumbnail_export(
+                &db,
+                &flag(&args, "--asset").context("--asset required")?,
+                Path::new(&flag(&args, "--destination").context("--destination required")?),
+            )
+        }
+        "capture-retention" => {
+            check_flags(&args, &["--keep-days"])?;
+            let days = flag(&args, "--keep-days")
+                .map(|x| x.parse::<u32>())
+                .transpose()?;
+            print_json(&capture::version_retention(&db, unix_now()?, days)?)
+        }
+        "restore-preview" | "restore-copy" => {
+            let version = flag(&args, "--version").context("--version required")?;
+            if command == "restore-preview" {
+                check_flags(&args, &["--version"])?;
+                print_json(&capture::restore_preview(&db, &dir, &version)?)
+            } else {
+                check_flags(&args, &["--version", "--destination"])?;
+                let dest = flag(&args, "--destination").context("--destination required")?;
+                let _recorder = RecorderLock::open(&dir)
+                    .context("stop recorder before restoring a verified copy")?;
+                print_json(&capture::restore_copy(
+                    &db,
+                    &dir,
+                    &version,
+                    Path::new(&dest),
+                )?)
+            }
         }
         "archive-add" => {
             check_flags(

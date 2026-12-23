@@ -45,3 +45,13 @@
 - A3-01/02：schema v3、备份后事务迁移 v1/v2、完整性/外键检查、会话观察、媒体/备份/对象索引、变更日志与回执基础；按游戏 UUID、SHA-256 隔离和去重；显式单文件归档、限额与保留预览、原件不动、验证备份、日志轮替。尚不自动删除、恢复或生成 ZIP。
 - Linux/Cargo 1.100.1：32 通过、0 失败、1 辅助子进程夹具默认忽略；本轮新增 12 项。clippy --locked --all-targets -- -D warnings、fmt --check 通过；Windows x86_64-pc-windows-gnu 无默认特性 all-targets 类型检查通过，不代表原生链接或 Windows 实机运行。
 - 剩余：真实 Windows 安装/账号/长路径/ACL/物理磁盘满/可移动盘/断电验收；未实际接触私人账号、存档、游戏进程。A4 自动截图/录像、A5 Ludusavi、A6 交换 ZIP、A7 托盘/同步、A8 手机导入、A9 Windows 正式交付。没有触发远端 CI、Build/Release 或合并；源码检查点不等同正式可运行版本。
+
+
+## 2026-12-23 · A4/A5 核心源码检查点
+
+- 用户批准继续 A4/A5，基于 feat/agent-a1 / PR #10 的真实远端提交 bddb947cc81f9da5ac6198624a62aeab1b62a4e7；核对 main 及 iOS Actions，移动端独立开发和构建中，本轮只改 agent/。
+- A4：指定 Steam 账号原图与已确认 Steam/Shortcut 身份、screenshots.vdf 时间证据；未知 ID 待分类；用户指定游戏专用截图/录像目录并可精确文件；稳定文件双观测、默认 15 秒独立线程轮询与增量补扫、同游戏 SHA-256 原件去重、媒体事件、image 0.25 限制解码与 JPEG 缩略图。仅已有导出录像，不解析 Steam 时间轴、不自动录屏、不猜混合目录身份。
+- A5：Ludusavi 官方 CLI 文档 https://github.com/mtkennerly/ludusavi/blob/master/docs/cli.md 及 API JSON 说明 https://github.com/mtkennerly/ludusavi/blob/master/docs/help/command-line.md；显式可信外部程序固定单游戏预览、禁清单自动更新/云同步（或 UTF-8 JSON），根/文件白名单，注册表只计数。无捆绑二进制/清单。游戏不再运行后稳定扫描，完整版本列表 + 按内容增量复用；失败不提交完整版本，保全源与旧版本；校验后只恢复到新目录，保留预览保护最新版本，不执行原位覆盖/自动删除。
+- Schema v4：v1/v2/v3 备份迁移、媒体事件/来源/待分类/缩略图/版本文件索引及变更日志；doctor 验证版本数量、字节和关联；本地档案整体备份可携带 v4。未修改根或手机端交换协议。
+- Linux Rust/Cargo 1.100.1：42 passed、0 failed、1 child helper ignored（实际 smoke 调用），新增 10 个测试，包括真实后台采集、原图去重/缩略图、Steam 索引/账号/Shortcut、Ludusavi 固定调用参数合成程序、存档稳定/版本/配额、恢复/损坏拒绝、v3 保全。Clippy -D warnings、fmt、Windows x64 GNU 无默认特性 all-targets 类型检查通过。真实 Windows/Ludusavi 可执行程序、Steam 和 Game Bar、特殊文件锁/ACL/移动盘/物理 IO 等未验收。
+- 下一步 A6 正式 ZIP/JSON 交换和增量回执，A7 托盘/自启动/同步文件夹。仍无原生 Windows 安装包，不主动触发远端 CI/Build/Release、不合并 main。
