@@ -16,3 +16,7 @@
 .env*
 *.local.json
 __pycache__/
+
+/recorder.lock
+/run.state
+/stop-*.request

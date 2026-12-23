@@ -1,6 +1,6 @@
 # PlayLog Agent · Windows 采集器实施总计划
 
-> 2026-12-23 · A0 已整合至 main，A1–A9 均待实施。方案以合并提交 9817cde53dba285578924251da99245292f4552d 为基线；本次确认的是开发方向与验收指标，不是已实现或已测试的功能。后续以实际远端 SHA 为准。
+> 2026-12-23 · A0 已整合至 main，A1 源码原型已实现，Linux 核心验收及 Windows x64 交叉类型检查通过；Windows 原生验收仍待完成，A2–A9 待实施。方案以合并提交 9817cde53dba285578924251da99245292f4552d 为基线；路线和验收指标不等于已完成功能，实际进度见下方和 DEVELOPMENT_LOG.md。后续以实际远端 SHA 为准。
 
 ## 0. 产品定位与不可变边界
 
@@ -10,7 +10,7 @@ Windows 10/11 x64 原生桌面为第一目标（具体最低版本待实测确�
 
 ## 1. 当前基线与复用清单
 
-- 现有 Agent 仅 6 份文档/忽略规则；无独立源代码、EXE 或 Windows 安装包。A0 在 PR #9 随 #7/#8 纳入 main，无开放 PR。
+- A0 在 PR #9 随 #7/#8 纳入 main；最初仅 6 份文档/忽略规则。A1 在 feat/agent-a1 / PR #10 实现独立 Rust CLI、核心、存储与进程 adapter；尚无正式 Windows EXE 或安装包。
 - 既有根 tracker.py 的 discover、mapping、match_processes、recorder_lock、tick、recover_active、interrupted_sample 可作为行为参考：Steam/Epic/GOG/Heroic、精确 EXE 优先、多安装路径及账号区分、排除辅助进程、唯一会话、最后心跳、时钟/休眠异常、崩溃恢复。旧采集器每 5 秒采样及每 5 分钟发现；新采集器不重复使用它的后台进程和数据库，不覆盖原产品。
 - tracker_store.py 已有 SQLite WAL、active/queue、只读 local_archive、传输回执与迁移保护；journal_schema.py 与手机已有旧 event/文件交换契约。旧文件读入必须显式授权，先预览，仅迁移可白名单的完成会话/库快照；保留旧文件，绝不把旧设备令牌或账号登录凭据导入。
 - 复用 tests/python/test_auto_tracker.py、test_recorder_resilience.py、tests/integration/recorder_smoke.py、r5_integration.py 的测试思路；合成夹具/实际 Windows 验收分开。
@@ -19,7 +19,7 @@ Windows 10/11 x64 原生桌面为第一目标（具体最低版本待实测确�
 
 首选 Rust stable + Windows 原生 API + SQLite，避免 Electron、常驻 WebView、游戏图形注入和重量级后台服务。第一阶段先以 CLI/可测试核心验证，再补最少的原生托盘/设置；若 Rust 原生 API、工具链或发布复杂度验证不符合目标，提出有数据依据的 C# 对比供用户确认，不暗中换栈。可选 Windows Tool Help/进程路径/创建时间 API、前台窗口 PID、会话通知、受限目录变化通知、XInput 可用状态；优先只读进程快照轮询，事件加速作为可替换 adapter，不依赖需要管理员的采集方式。初始建议 2–5 秒轮询、自适应降频；不把采样误差伪装为精确真实游戏时间。
  
-建议依赖：windows/windows-sys（按需特性）、rusqlite（SQLite）、serde/serde_json、UUID、SHA-256、zip、tracing、受控文件监听、图片缩略图库；具体版本、许可证、MSRV、体积与 Windows 编译在 A1 锁定。配置/密码通过 Windows 安全存储；网络 adapter 后置并显式启用。所有新依赖最小化，锁文件入 Git，运行时资料不入 Git。当前 Linux 环境未具备 Rust/.NET 工具链与 Windows 原生执行能力；不承诺本环境能完成 Windows 发布，Windows CI/实机另验。
+建议依赖：windows/windows-sys（按需特性）、rusqlite（SQLite）、serde/serde_json、UUID、SHA-256、zip、tracing、受控文件监听、图片缩略图库；具体版本、许可证、MSRV、体积与 Windows 编译在 A1 锁定。配置/密码通过 Windows 安全存储；网络 adapter 后置并显式启用。所有新依赖最小化，锁文件入 Git，运行时资料不入 Git。已在 Linux 隔离环境验证 Rust 1.100.1、Cargo.lock 和默认 bundled SQLite；未验证 MSRV、Windows 原生链接、体积、许可证完整审计和性能指标。Windows x64 GNU target 的无默认特性类型检查已通过；本环境不具备 Windows 原生执行能力，Windows CI/实机另验。
 
 拟定源码（均位于 agent/）：
 ```text
@@ -79,7 +79,18 @@ SQLite 是权威索引；可读 JSON/分类目录由事务完成后的索引生�
 
 ## 4. 分阶段路线 / 任务看板
 
-所有任务均由 Agent 工作对话负责 agent/；涉及根/移动端与 CI 权限的任务显式标注为协调，不直接改。A0 已完成；A1–A9 全为待开发、待协商或待授权。以下每项完成需具备源码、测试、证据、限制记录，不能因编译成功而标真实使用通过。
+### A1 实施检查点
+
+| 任务 | 当前状态 | 剩余验收 |
+|---|---|---|
+| A1-01 | Rust CLI、锁文件、旧 tracker 行为复盘完成；Linux 开发测试通过 | Windows 真机构建、资源数据、许可证与最低版本审查 |
+| A1-02 | Windows Tool Help/进程创建时间/路径、前台 PID adapter 已编写并交叉检查；Linux 真进程测试通过 | Windows 普通用户、长路径、权限异常与真实游戏测试 |
+| A1-03 | 多实例/手动附加 EXE、PID 复用、异常间隔、安全停止、单实例、恢复已实现并测试 | Windows 休眠、锁屏及退出行为；更详细 active/idle 判据后续验证 |
+| A1-04 | SQLite schema v1、事务、CLI、已完成会话预览已实现并测试 | Windows 原生 SQLite 构建和真实运行；正式交换协议 A6/A8 |
+
+A1 当前实际采用扁平的 `src/core.rs`、`process.rs`、`storage.rs` 和 `main.rs`，模块增长后再拆目录，避免早期过度工程化。开发测试证据见 README。
+
+所有任务均由 Agent 工作对话负责 agent/；涉及根/移动端与 CI 权限的任务显式标注为协调，不直接改。A0 已完成；A1-01–04 源码原型交付，仍待 Windows 原生验收；A2–A9 待开发、协商或授权。以下每项完成需具备源码、测试、证据、限制记录，不能因编译成功而标真实使用通过。
 
 | ID | 任务 | 依赖 | 关键交付/验收 |
 |---|---|---|---|
