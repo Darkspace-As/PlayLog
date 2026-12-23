@@ -9,6 +9,7 @@
 - [平台账号与数据来源](mobile/IOS_ACCOUNTS.md)
 - [同步、文件互传与恢复](mobile/MOBILE_SYNC.md)
 - [小程序作者手册](../miniapps/README.md)
+- [Windows Agent 独立项目](../agent/README.md) · [开发计划](../agent/PLAN.md) · [交换合同提案](../agent/CONTRACT.md)
 
 ## 产品与架构
 

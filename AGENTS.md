@@ -1,8 +1,19 @@
 # PlayLog 开发协作说明 / Agent guide
 
-## 仓库目录整理候选 · 2026-12-23
+## 当前授权 · 三分支源码整合（2026-12-23）
 
-本候选仅在独立 `chore/repository-layout` 分支开发，不改正在运行的 iOS 构建分支。原生 iOS / Android、Web、既有根 Python 运行入口、Swift 契约、打包输入及工作流路径保持；根文档归入 [文档中心](docs/README.md)，Python/JS/隔离集成测试归入 [测试目录](tests/README.md)。Agent 继续使用独立 `feat/playlog-agent`（PR #7），不在本候选搬动或合入 Agent 源码。正式合并前需与正在开发的移动分支协调目录重命名及文档更新，先回归验证；不启动编译/发布。详见 [目录整理指南](docs/development/REPOSITORY_LAYOUT.md)。旧历史章节中未更新的旧路径只代表历史状态。
+用户明确要求将 iOS V4、目录整理（PR #8）、独立 Windows Agent（PR #7）全部同步到默认 main。本次只合并源码、文档和测试，不代表正式发行或验收通过，不触发 Build/Release。之后两个开发对话均以实际最新 main 为共同起点，分别维护移动端、agent/；根/shared 变化需协调，不覆盖彼此。旧 iOS 真实账号、导航和视觉失败必须继续解决，源代码入 main 不豁免候选及正式发行门槛。保留所有历史分支、标签、用户数据与发行包；诊断分支仅供排查。
+
+## 当前最高优先级 · V4（2026-12-23）
+用户已根据两批真机问题与参考截图确认 V4，按 [V4 计划](docs/mobile/IOS_REDESIGN_PLAN.md) 顺序落实。原始 main 基线 f428792；V4 在 fix/ios-v4-ui-foundation 分阶段审阅，现统一入 main，不覆盖旧工作树、标签、存档或发行产物。统一 UI 是必须通过的验收门槛，先使用 Appearance.swift 的 PlayLogUI、PlayLogCard、PlayLogModuleRow 等共享组件，不为单页另造样式。五栏首跳必须走 PlayLogRootStack/PlayLogRootLink 或其 NavigationPath；仅深层保留原生 NavigationLink/目的绑定，禁止新增未跟踪的根级直接推入。六布局八配色保留；根级原生 Liquid Glass，二三级隐藏；仅根级可设滚动收缩（默认始终显示）。以小黑盒的信息结构为主参考，开源项目辅助技术实现，原创视觉，不复制品牌界面。
+- iOS 优先，Android/Web/旧桌面新增功能暂停，独立 agent/ 项目按其自身计划开发；只在共享数据格式变更时做兼容回归。
+- 账号、商品、作品、成就及场次来源不可混淆；Steam 公共资料仅补充 Epic/GOG 游戏元数据，不替代拥有权、个人时长或成就。
+- V4 先候选 IPA，不自动正式 Release；每阶段代码、可用测试、限制和截图验收均单列。第四轮原生编译及 63 单元测试通过，导航/视觉仍未通过；后续按任务编号推进，不声称未验证的功能已修复。
+- 普通帮助移到设置 → 帮助与常见问题；必要风险、错误仍就地提示。每轮告知还需要哪些截图或真实设备数据，不索取密码、Cookie 或登录密钥。公开仓库禁止提交私人账号标识、原图、真实游戏清单和数据库。
+
+## 当前目录规范
+
+根文档归入 [文档中心](docs/README.md)，Python/JS/隔离集成测试归入 [测试目录](tests/README.md)；详见 [目录整理指南](docs/development/REPOSITORY_LAYOUT.md)。保留原生工程、旧 Python 运行入口、Swift 契约及打包路径。Agent 的工作范围和协议见 [agent/AGENTS.md](agent/AGENTS.md)；新采集器仅初始化，不冒充既有 tracker。
 
 ## 长期开发规则 · 当前总任务
 

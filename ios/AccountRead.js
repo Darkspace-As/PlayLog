@@ -128,22 +128,62 @@ if(consolePage){
   }catch{}
  }
  const rowSelector='.gameListRow, .gameListRowItem, [data-appid], [class*="gamelistitem" i], [class*="gameslistitem" i], [class*="gamelistrow" i], [data-testid="game-card"]'
+ const imageSelector='img[src*="/apps/"], img[data-src*="/apps/"], img[srcset*="/apps/"]'
  const titleSelector='.gameListRowItemName, .game_name, [data-testid="game-title"], [class*="gamename" i], [class*="gametitle" i]'
  const timeSelector='.hours_played, .gameListRowItemHours, [data-testid="playtime"], [class*="playtime" i]'
  const hidden=card=>card?.hidden||card?.getAttribute?.('aria-hidden')==='true'
- function capture(id,card,link){
+ let scrollSample
+ function imageID(image){
+  if(!image)return
+  for(const source of [image.currentSrc,image.getAttribute?.('data-src'),image.src,...(image.getAttribute?.('srcset')||'').split(',').map(value=>value.trim().split(/\s+/)[0])]){
+   if(!source)continue
+   try{
+    const url=new URL(source,location.href)
+    if(url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&
+      (url.hostname.endsWith('.steamstatic.com')||url.hostname==='steamcdn-a.akamaihd.net')){
+     const id=url.pathname.match(/\/apps\/([1-9]\d{0,9})\//)?.[1]
+     if(id)return id
+    }
+   }catch{}
+  }
+ }
+ const totalLabel=/(?:总游玩时间|总游戏时间|总时长|總遊玩時間|總遊戲時間|total playtime|total time played|hours played|playtime total)\s*[:：]?\s*([^\n]+)/i
+ const scoreLabel=/(?:成就|achievements?)\s*[:：]?\s*(\d{1,5})\s*\/\s*(\d{1,5})/i
+ function plausibleTitle(value){
+  const title=(value||'').trim()
+  return title&&title.length<=300&&!/^(?:store page|商店页面|商店|visit store page|成就|achievements|game logo|game cover|capsule|header|library|cover|image)$/i.test(title)&&!totalLabel.test(title)&&!scoreLabel.test(title)?title:''
+ }
+ // Modern CSS-module names can change without changing the visible card.
+ // Infer only a bounded ancestor of a trusted app image, containing that one
+ // app and an explicit total-time or achievement marker. Never use a whole list.
+ function inferredRow(image,id){
+  let card=image.parentElement
+  for(let depth=0;card&&depth<6;depth++,card=card.parentElement){
+   if(hidden(card)||card===document.body||card===document.documentElement)break
+   const ids=new Set([...(card.querySelectorAll?.(imageSelector)||[])].map(imageID).filter(Boolean))
+   const links=[...(card.querySelectorAll?.('a[href]')||[])].map(appID).filter(Boolean)
+   for(const linked of links)ids.add(linked)
+   const owner=card.getAttribute?.('data-appid')
+   if((owner&&owner!==id)||ids.size!==1||!ids.has(id))break
+   const body=card.innerText||card.textContent||''
+   if((totalLabel.test(body)||scoreLabel.test(body))&&body.length<=1200)return card
+  }
+ }
+ function capture(id,card,link,image,inferred=false){
   if(!id||!/^[1-9]\d{0,9}$/.test(id)||hidden(card))return
   const owner=card?.getAttribute?.('data-appid')
   if(owner&&owner!==id)return
-  const title=(card?.querySelector(titleSelector)?.textContent||link?.querySelector?.('img')?.alt||link?.textContent||link?.title||'').trim()
+  const body=card?.innerText||card?.textContent||''
+  const title=[card?.querySelector?.(titleSelector)?.textContent,card?.querySelector?.('h2,h3,h4')?.textContent,
+    image?.alt,link?.querySelector?.('img')?.alt,link?.textContent,link?.title,
+    ...(inferred?body.split(/\n/).map(value=>value.trim()).filter(Boolean).slice(0,1):[])].map(plausibleTitle).find(Boolean)||''
   let fallback=''
   try{fallback=decodeURIComponent(new URL(link.href).pathname.split('/')[3]||'').replaceAll('_',' ')}catch{}
-  const name=(!title||/^(store page|商店页面|商店|visit store page|成就|achievements)$/i.test(title))?fallback:title
+  const name=title||plausibleTitle(fallback)
   if(!name||name.length>300)return
-  const body=card?.innerText||card?.textContent||''
-  const totalTime=body.match(/(?:总游玩时间|总游戏时间|总时长|總遊玩時間|total playtime|hours played|playtime total)\s*[:：]?\s*([^\n]+(?:\s+(?:小时|hours?|hrs?))?)/i)
+  const totalTime=body.match(totalLabel)
   const duration=minutes(card?.querySelector(timeSelector)?.textContent)??minutes(totalTime?.[1])
-  const score=body.match(/(?:成就|achievements?)\s*[:：]?\s*(\d{1,5})\s*\/\s*(\d{1,5})/i)
+  const score=body.match(scoreLabel)
   const earned=score&&+score[1]<=+score[2]?+score[1]:undefined
   const total=earned!=null?+score[2]:undefined
   const prior=cards.get(id)
@@ -167,14 +207,20 @@ if(consolePage){
   for(const card of document.querySelectorAll(rowSelector)){
    if(hidden(card))continue
    const link=card.querySelector?.('a[href*="/app/"]')
-   const image=card.querySelector?.('img[src*="/apps/"], img[data-src*="/apps/"]')
-   const source=image?.currentSrc||image?.src||image?.getAttribute?.('data-src')||''
-   let imageID
-   try{
-    const url=new URL(source,location.href)
-    if(url.protocol==='https:'&&url.hostname.endsWith('.steamstatic.com'))imageID=url.pathname.match(/\/apps\/([1-9]\d{0,9})\//)?.[1]
-   }catch{}
-   capture(card.getAttribute?.('data-appid')||appID(link||{})||imageID,card,link)
+   const image=card.querySelector?.(imageSelector)
+   const id=card.getAttribute?.('data-appid')||appID(link||{})||imageID(image)
+   capture(id,card,link,image)
+   if(id&&cards.has(id))scrollSample=card
+  }
+  for(const image of document.querySelectorAll(imageSelector)){
+   const id=imageID(image)
+   if(!id)continue
+   const known=image.closest?.(rowSelector)
+   const card=known||inferredRow(image,id)
+   if(!card)continue
+   const link=[...(card.querySelectorAll?.('a[href]')||[])].find(link=>appID(link)===id)
+   capture(id,card,link,image,!known)
+   if(cards.has(id))scrollSample=card
   }
   progress.count=cards.size
  }
@@ -187,7 +233,7 @@ if(consolePage){
  if(Number.isInteger(expected)&&expected>0&&expected<=10000)progress.expected=expected
  let scroll=document.scrollingElement
  // Some mobile layouts scroll inside the games panel, not the document.
- const sample=document.querySelector?.(rowSelector)
+ const sample=scrollSample||document.querySelector?.(rowSelector)
  if(typeof getComputedStyle==='function'){
   for(let parent=sample?.parentElement;parent;parent=parent.parentElement){
    if(parent.scrollHeight>parent.clientHeight+8 && /auto|scroll/.test(getComputedStyle(parent).overflowY)){
@@ -197,7 +243,7 @@ if(consolePage){
  }
  if(scroll&&(progress.expected>cards.size || (progress.expected==null&&scroll.scrollHeight>scroll.clientHeight+8))){
   const original=scroll.scrollTop
-  let stalled=0
+  let stalled=0,noNew=0
   try{
    for(let page=2;page<=150&&Date.now()+600<deadline&&(progress.expected==null||cards.size<progress.expected);page++){
     const before=cards.size,position=scroll.scrollTop
@@ -205,16 +251,18 @@ if(consolePage){
     await new Promise(resolve=>setTimeout(resolve,350))
     collect();progress.page=page
     stalled=cards.size===before&&scroll.scrollTop===position?stalled+1:0
-    if(stalled>=5)break
+    noNew=cards.size===before?noNew+1:0
+    if(stalled>=5||noNew>=(cards.size===0?4:10))break
    }
   }finally{scroll.scrollTop=original}
  }
+ if(cards.size===0&&progress.expected>0)throw Error('playlog-no-readable-rows')
  for(const [id,card] of cards){
   add(card.name,id)
   Object.assign(games.get(id),{minutes:card.duration,earned:card.earned,total:card.total})
   games.get(id).cover='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/'+id+'/library_600x900.jpg'
  }
-}else if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname)){
+}else if(platform==='GOG' && ['www.gog.com','gog.com'].includes(location.hostname) && /^\/account(?:\/games)?\/?$/.test(path)){
  let total=null
  const seenPages=new Set()
  for(let page=1;page<=200;page++){

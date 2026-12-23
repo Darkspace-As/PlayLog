@@ -8,7 +8,7 @@ struct WeeklySummary: View {
     var body: some View {
         let days = daily(rows,count:7)
         let peak = max(1,days.map(\.seconds).max() ?? 1)
-        VStack(alignment:.leading,spacing:layout.dashboard ? 8 : 12) {
+        VStack(alignment:.leading,spacing:layout.dashboard ? PlayLogUI.tight : PlayLogUI.small) {
             ViewThatFits(in:.horizontal) {
                 HStack {
                     Text("今日游玩").font(.subheadline.bold())
@@ -31,7 +31,7 @@ struct WeeklySummary: View {
                     }.accessibilityLabel("\(day.id.formatted(date:.abbreviated,time:.omitted))，\(day.seconds/60) 分钟")
                 }
             }
-        }.padding(.vertical,layout.dashboard ? 6 : 10).foregroundStyle(layout.heroInk)
+        }.foregroundStyle(layout.heroInk)
     }
 }
 
@@ -39,29 +39,85 @@ struct ActivityCalendar: View {
     @Environment(\.playlogAccent) private var accent
     let rows: [Session]
     @Binding var selected: Date
+    @State private var showDatePicker = false
+    @State private var draftDate = Date.now
+
+    private let weekdays = ["一","二","三","四","五","六","日"]
+
+    private func move(months: Int, calendar: Calendar, today: Date) {
+        guard let month = calendar.dateInterval(of:.month,for:selected),
+              let next = calendar.date(byAdding:.month,value:months,to:month.start),
+              next <= today else { return }
+        selected = next
+    }
+
     var body: some View {
         let cal = Calendar.current
-        let start=cal.startOfDay(for:selected)
-        let interval = cal.dateInterval(of:.month,for:selected) ?? DateInterval(start:start,end:start.addingTimeInterval(1))
-        let last = interval.end.addingTimeInterval(-1)
-        let days = daily(rows,count:cal.component(.day,from:last),ending:last)
-        let sum = days.reduce(0) { $0+$1.seconds }
-        VStack(alignment:.leading,spacing:14) {
-            DatePicker("查看日期",selection:$selected,in:...Date.now,displayedComponents:.date)
-            Text("本月 \(sum/3600) 小时 \(sum%3600/60) 分 · \(days.filter{$0.seconds>0}.count) 天活跃").bold()
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:7)) {
-                ForEach(Array("一二三四五六日"),id:\.self) { Text(String($0)).font(.caption).foregroundStyle(.secondary) }
-                ForEach(0..<((cal.component(.weekday,from:interval.start)+5)%7),id:\.self) { _ in Color.clear }
-                ForEach(days) { day in
-                    Button { selected = day.id } label: {
-                        Text(String(cal.component(.day,from:day.id))).font(.caption.bold())
-                            .frame(maxWidth:.infinity,minHeight:32)
-                            .background(accent.opacity(day.seconds == 0 ? 0.05 : min(0.55,0.15+Double(day.seconds)/36000)),in:.rect(cornerRadius:8))
-                            .overlay(RoundedRectangle(cornerRadius:8).stroke(cal.isDate(day.id,inSameDayAs:selected) ? accent : .clear,lineWidth:2))
-                    }.buttonStyle(.plain).disabled(day.id > .now)
+        let today = cal.startOfDay(for:.now)
+        let month = ActivityMonth(rows:rows,selected:selected,calendar:cal)
+        let currentMonth = cal.isDate(selected,equalTo:today,toGranularity:.month)
+        let sum=month.days.reduce(0){$0+$1.seconds}
+        VStack(alignment:.leading,spacing:PlayLogUI.small) {
+            HStack {
+                Button { move(months:-1,calendar:cal,today:today) } label: {
+                    Image(systemName:"chevron.left").frame(minWidth:44,minHeight:44)
+                }.buttonStyle(.plain).accessibilityLabel("上个月").accessibilityIdentifier("footprint.previousMonth")
+                Spacer(minLength:0)
+                Button {
+                    draftDate=min(selected,today)
+                    showDatePicker=true
+                } label: {
+                    Label(selected.formatted(.dateTime.year().month(.wide)),systemImage:"calendar")
+                        .font(.headline).foregroundStyle(accent)
+                }.buttonStyle(.plain).accessibilityIdentifier("footprint.chooseDate")
+                Spacer(minLength:0)
+                Button { move(months:1,calendar:cal,today:today) } label: {
+                    Image(systemName:"chevron.right").frame(minWidth:44,minHeight:44)
+                }.buttonStyle(.plain).disabled(currentMonth).accessibilityLabel("下个月")
+                    .accessibilityIdentifier("footprint.nextMonth")
+            }
+            Text("本月 \(sum/3600) 小时 \(sum%3600/60) 分 · \(month.days.filter{$0.seconds>0}.count) 天活跃")
+                .font(.subheadline.bold())
+            // A small fixed grid instead of a nested lazy grid and native date
+            // picker in the List cell. Each cell has a unique absolute index.
+            HStack(spacing:4) {
+                ForEach(weekdays,id:\.self) { day in
+                    Text(day).font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth:.infinity)
                 }
             }
-        }.padding(.vertical,8)
+            ForEach(0..<month.weekCount,id:\.self) { week in
+                HStack(spacing:4) {
+                    ForEach(0..<7,id:\.self) { column in
+                        if let day = month.day(at:week*7+column) {
+                            Button { selected = day.id } label: {
+                                Text(String(cal.component(.day,from:day.id))).font(.caption.bold())
+                                    .frame(maxWidth:.infinity,minHeight:36)
+                                    .background(accent.opacity(day.seconds == 0 ? 0.05 : min(0.55,0.15+Double(day.seconds)/36000)),in:.rect(cornerRadius:8))
+                                    .overlay(RoundedRectangle(cornerRadius:8).stroke(cal.isDate(day.id,inSameDayAs:selected) ? accent : .clear,lineWidth:2))
+                            }.buttonStyle(.plain).disabled(day.id > today)
+                                .accessibilityLabel(day.id.formatted(date:.complete,time:.omitted))
+                        } else {
+                            Color.clear.frame(maxWidth:.infinity,minHeight:36).accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+        }.padding(.vertical,PlayLogUI.small)
+            .sheet(isPresented:$showDatePicker) {
+                NavigationStack {
+                    Form {
+                        DatePicker("查看日期",selection:$draftDate,in:...today,displayedComponents:.date)
+                            .datePickerStyle(.graphical)
+                    }.navigationTitle("选择日期").navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement:.cancellationAction) { Button("取消"){showDatePicker=false} }
+                            ToolbarItem(placement:.confirmationAction) {
+                                Button("确定"){selected=cal.startOfDay(for:min(draftDate,today));showDatePicker=false}
+                            }
+                        }
+                }
+            }
     }
 }
 

@@ -1,0 +1,153 @@
+name: PlayLog V4 gated iOS IPA candidate
+on:
+  push:
+    branches: ['fix/ios-v4-ui-foundation']
+    paths: ['.github/workflows/ios-v4-gated-candidate.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: playlog-v4-gated-candidate
+  cancel-in-progress: false
+env:
+  VALIDATED_SHA: "6587b1a4ba1eeec4974460c7b6dd7b9167b95efc"
+  VALIDATION_RUN: "51317703806"
+  VALIDATION_WORKFLOW: "464411038"
+jobs:
+  validation-gate:
+    if: github.ref == 'refs/heads/fix/ios-v4-ui-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Wait for independently validated source SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # No packaging on a failed, cancelled, unrelated, or unverified run.
+          for attempt in $(seq 1 85); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN")
+            jq -e --arg sha "$VALIDATED_SHA" --arg wid "$VALIDATION_WORKFLOW" '
+              .head_sha == $sha and .head_branch == "fix/ios-v4-ui-foundation" and
+              .event == "push" and (.workflow_id|tostring) == $wid
+            ' <<< "$run" >/dev/null
+            status=$(jq -r .status <<< "$run")
+            echo "Validation run $VALIDATION_RUN: $status"
+            if [[ "$status" == completed ]]; then
+              jq -e '.conclusion == "success"' <<< "$run" >/dev/null
+              break
+            fi
+            if [[ "$attempt" == 85 ]]; then
+              echo "Validation did not complete within the gate deadline."
+              exit 1
+            fi
+            sleep 60
+          done
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN/jobs?filter=latest&per_page=100")
+          jq -e '
+            any(.jobs[]; .name=="shared-source" and .conclusion=="success") and
+            any(.jobs[]; .name=="iphone" and .conclusion=="success" and
+              ( [.steps[] | select(.conclusion=="success") | .name] as $passed |
+                ["Record toolchain","Swift Foundation contracts","Compile simulator test targets",
+                 "Run iPhone unit tests","Run iPhone navigation tests"] | all(. as $step | $passed|index($step)!=null) ))
+          ' <<< "$jobs" >/dev/null
+          artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN/artifacts?per_page=100")
+          jq -e '
+            [.artifacts[] | select(.expired==false) | .name] as $names |
+            ["p4-compile-log","p4-unit-results","p4-navigation-results"] | all(. as $name | $names|index($name)!=null)
+          ' <<< "$artifacts" >/dev/null
+          echo "Validation gate passed for $VALIDATED_SHA"
+  iphone:
+    needs: validation-gate
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.VALIDATED_SHA }}
+          persist-credentials: false
+      - name: Record toolchain
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$VALIDATED_SHA"
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
+          xcrun --sdk iphoneos --show-sdk-version | grep -E '^26\.'
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+      - name: Install pinned XcodeGen without Homebrew
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          if command -v xcodegen >/dev/null && xcodegen --version | grep -q "2.46.0"; then
+            xcodegen --version
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/xcodegen-release"
+          cd "$RUNNER_TEMP/xcodegen-release"
+          curl --fail --location --retry 2 --connect-timeout 20 --max-time 90 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip -o xcodegen.zip
+          printf '%s  xcodegen.zip\n' 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806 | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          executable="$(find "$PWD" -type f -name xcodegen -print -quit)"
+          test -n "$executable" && test -x "$executable"
+          "$executable" --version
+          dirname "$executable" >> "$GITHUB_PATH"
+      - name: Build arm64 device IPA
+        timeout-minutes: 15
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/DeviceBuild.log"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/ios-release"
+          cp -R "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/PlayLog.app" "$RUNNER_TEMP/ipa/Payload/"
+          app="$RUNNER_TEMP/ipa/Payload/PlayLog.app"
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          sdk=$(plutil -extract DTSDKName raw "$app/Info.plist")
+          printf '%s\n' "$sdk" | grep -E '^iphoneos26\.'
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = app.darkspace.playlog
+          build=$(sed -n 's/.*CURRENT_PROJECT_VERSION: "\([0-9]*\)".*/\1/p' project.yml)
+          version=$(sed -n 's/.*MARKETING_VERSION: "\([0-9.]*\)".*/\1/p' project.yml)
+          test -n "$build"
+          test -n "$version"
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$build"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$version"
+          minimum_os=$(plutil -extract MinimumOSVersion raw "$app/Info.plist")
+          test -n "$minimum_os"
+          test -s "$app/AccountRead.js"
+          test -s "$app/PlayLog"
+          test "$(xcrun lipo "$app/PlayLog" -archs)" = arm64
+          if codesign -dv --verbose=4 "$app" > "$RUNNER_TEMP/signing.txt" 2>&1; then
+            cat "$RUNNER_TEMP/signing.txt"
+            grep -q '^Signature=adhoc' "$RUNNER_TEMP/signing.txt"
+            ! grep -q '^Authority=' "$RUNNER_TEMP/signing.txt"
+            signing=ad-hoc
+          else
+            cat "$RUNNER_TEMP/signing.txt"
+            grep -q 'code object is not signed' "$RUNNER_TEMP/signing.txt"
+            signing=unsigned
+          fi
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/ios-release/PlayLog-iOS-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP/ios-release" && unzip -tq PlayLog-iOS-unsigned.ipa && shasum -a 256 PlayLog-iOS-unsigned.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+          printf 'commit=%s\nworkflow_commit=%s\nworkflow=%s\nvalidated_run=%s\nversion=%s\nbuild=%s\nplatform=iphoneos arm64\nsigning=%s (not install-ready without user signing)\nxcode=%s\nsdk=%s\nminimum_os=%s\nvalidation=shared source, Swift contracts, simulator unit and navigation tests, arm64 device build passed; visual and real-device review pending\n' \
+            "$VALIDATED_SHA" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$VALIDATION_RUN" "$version" "$build" "$signing" "$(xcodebuild -version | sed -n '1p')" "$sdk" "$minimum_os" > "$RUNNER_TEMP/ios-release/BUILD_INFO.txt"
+      - name: Preserve device build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4-ios-device-build-log
+          path: ${{ runner.temp }}/DeviceBuild.log
+          if-no-files-found: ignore
+      - name: Upload V4 candidate IPA and verification record
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlayLog-V4-iOS-candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/ios-release/
+          if-no-files-found: error
+          retention-days: 30

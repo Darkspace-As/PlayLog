@@ -33,3 +33,7 @@
 - 整理后：`python3 verify_source.py --integration --recorder --performance` → 132 Python + 30 Node、DST/JS 语法、Linux 真实进程记录、HTTP 回环恢复与合成性能基准通过。合成 10,000 条统计不代表生产性能；Linux 记录不是新 Windows Agent。
 - 文档相对链接与 Git diff 检查；验证原有打包输入路径、源文件与工作流不变。未执行 Swift/Xcode、真实 Chromium、Windows/iPhone 实机、签名、Build/Release；不得宣称 iOS 构建成功。
 - 合并前先核实正在进行的 iOS 工作分支 HEAD；将对方新增的文档/测试按本映射同步，解决重命名冲突后再次完整回归。当前只提交草稿审阅，不直接改变 main 或 iOS 构建分支。
+
+## 本轮三分支整合
+
+用户授权合并 main；目录结构保持 PR #8，叠加 PR #7 的 agent/ 和 iOS V4 全部源码。V4 新增日志与测试改至新目录，旧包与分支均保留。后续从实际 main 开出独立分支，非候选发行。

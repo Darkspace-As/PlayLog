@@ -1,9 +1,54 @@
 # PlayLog · AI 接手说明
 
+## 2026-12-23 · 三分支源代码整合 / 第四轮 iOS 实际结果
+
+- 用户明确批准只将新 Agent（PR #7，bdd383f）、目录整理（PR #8，a36db44）、iOS V4（efee4cc）源码汇入默认 main。保持两个独立项目、全部历史分支和旧产物；不正式 Release、不新建安装包。诊断分支不作为产品源码合并。
+- [第四轮 iOS #51332880150](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150)：共享源回归、Xcode 26.3 编译及 **63 项 XCTest 单元测试全通过**。账号/收藏、外观三级和库筛选、足迹日历/日期选择、发现搜索、库工具栏、原生返回手势通过；足迹此前闪退场景本次通过。收缩开关未改变、根页查询超时、若干应用启动/终止超时，导航作业仍失败；视觉证据作业被取消，未生成 V4 IPA，不能当完整测试或真机通过。
+- 合并基线 f428792，目录移动后 V4 新增文档/测试同步至 docs/ 与 tests/，iOS/Android/Web 源码及根运行/打包路径保留；新 Agent 仅 A0 文档骨架，仍无实现或独立可执行文件。下一轮以实际 main HEAD 继续；[Agent 合同](../../agent/CONTRACT.md) 为待协商提案。
+- 合并候选所需源码按远端 blob 重建后执行 `python verify_source.py --integration --recorder --performance`，退出码 0；132 项 Python、30 个 Node 脚本、DST、JS 语法、实际 Linux 记录器、HTTP 同步/恢复集成与性能基准通过。此为共享源码回归，不是合并提交的 Xcode、完整浏览器或真机验收。
+- 真实账号、完整视觉、真机、签名升级与发行仍待验收。历史章节所写的旧工作分支、路径和当时的授权仅供追溯。
+
+## V4-08 · 第三轮实际失败与第四轮修复（2026-12-23）
+
+- [第三轮 #51319867735](https://github.com/Darkspace-As/PlayLog/actions/runs/51319867735) 源码 61fe627：共享回归、Xcode 26.3 原生编译与 62 项 iOS 单元测试成功；导航测试失败，25 分钟步骤超时，未启动 device，未生成 V4 IPA。
+- 实际 xcresult 录像确认点击足迹后应用意外退出到系统主屏幕；两次复现。报告没有崩溃堆栈，尚不能确定根因。将 List 内嵌日期选择器与 LazyVGrid 重构为稳定的周行日历、原生独立日期选择弹层、明确的前后月份，并测试闰年、周对齐与边界；保留当天统计及下钻。
+- 账号、外观和搜索控件在录像中可见，但原有 AX 复合谓词短超时或错误命中元素；改为实际控件点击、等待目标页面、检查根栏选中并验证多级隐藏。记录时间/手动展开改成明确可点击控件；收缩开关使用单独可访问的原生 Switch，并等待变化和恢复。既有断言不删除；新增月份与日期弹层交互回归。
+- 八配色截图测试真实超过三分钟。导航与三项视觉证据分步、单项合理时限、独立报告；所有测试仍是同 SHA 必过门槛，新增合成应用崩溃报告附件。固定 Xcode 26.3，保持共享布局、五栏/二三级隐藏、原记录和其他平台不变。
+- 本轮 Linux 可做 YAML/Bash、源码和测试覆盖审阅；新版本的原生编译、61fe627 已复现崩溃是否消失、全部 XCTest、实际视觉和真实平台/真机仍需远端与本人确认。候选未签名，未正式 Release，不合并 main。
+
+## V4-07 接续 · 源码复查和质量门槛（2026-12-23）
+基于 373bd0b，分支 fix/ios-v4-ui-foundation；main f428792 不变。详见开发日志。新增 ShelfPresentationPreference、限定平台和别名的账号选择、请求票据、平台活动与成就快照合法性、PriceWatchScope 隔离及统一封面；新增两条单元场景及三个模拟器视觉证据测试，截图保存在导航 xcresult 附件。Node 两套通过，待同 SHA 远端验证，独立 unified validation 的 push 仅限 V4 分支；旧 release 和 device-preview 均排除 V4，device job 保持跳过。不得把已启动/排队或旧 Build 9 当本轮通过；无新 IPA，不合并、不正式发行。
+
+- 实际验证：[V4-07 Actions #51313141023](https://github.com/Darkspace-As/PlayLog/actions/runs/51313141023) 针对源码 `fda819b9d4c68b371db9cb3d4468dc06dfc3ebc2`。shared-source 全部通过，132 项 Python、30 个 Node 脚本、DST、真实 Linux 记录器及 HTTP/恢复集成通过；1 万条合成记录年报中位数 63.68 ms（Web/Node 基准，不代表 iPhone 性能）。iPhone Xcode 26.3、Swift Foundation 契约和 iOS 26 模拟器选择已通过，原生编译及 XCTest/截图待最终结果。未生成 IPA；下一轮从此运行核实实际结果再决定 V4-08。
+
+- 19:10 CST：上次 [原生验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51313141023) 的编译失败（PlayerJournal.swift:636，catch 隐式 error 遮蔽 UI 状态变量）。仅将成就中心状态改名为 refreshError，保持失败时保留旧数据的行为，重新启动相同原生门槛。上次共享回归通过，XCTest 未运行；未发布。
+
+- 19:13 CST：修复提交 6587b1a（[第二轮原生与共享验证 #51317703806](https://github.com/Darkspace-As/PlayLog/actions/runs/51317703806)），共享回归再次通过，原生编译中。新增独立 V4 gated iOS IPA candidate 工作流，固定检验 run ID、workflow ID、源码 SHA、成功的 shared-source / iPhone 单元和导航步骤及三个结果附件；失败、取消、缺附件、超时或 SHA 不符均阻断打包。门控脚本用六类本地合成响应测试通过，YAML/bash 语法通过。门控通过后仅用 Xcode 26.3/arm64 编译该精确源码，核验版本、Build、Bundle ID、签名状态、IPA 结构、SHA256，上传候选 ZIP；保留 0.4 Build 9 不变，不正式发布、不构建其他端、不改 main。此工作流提交只变更 CI 和记录，实际源仍是 6587b1a。真实设备与逐图视觉验收仍待进行。
+
+- [V4-08 自动门控候选 #51318347282](https://github.com/Darkspace-As/PlayLog/actions/runs/51318347282) 已实际启动（门控 job 正在运行，设备编译尚未开始）；CI 配置提交 f72d88c，验证目标仍为 6587b1a。后续先读原生结果，再检查候选任务与产物附件；如任何原生测试失败，门控将拒绝并跳过设备作业。
+
+- 19:21 CST：第二轮 [#51317703806](https://github.com/Darkspace-As/PlayLog/actions/runs/51317703806) 的 shared-source 和 Swift 契约成功，但 Library.swift 519、562 两处类型缺少 layout 环境属性，原生编译失败。上次成就 error 遮蔽没有再出现。补齐 SteamPlatformActivityCard / AccountProgressList 的同一 @Environment 布局（不硬编码圆角）；复查其他 layout/palette 访问和 catch 状态。上一轮 [独立门控 #51318347282](https://github.com/Darkspace-As/PlayLog/actions/runs/51318347282) 按设计拒绝打包。现在统一验证工作流直接通过 needs=[shared-source,iphone] 和 success() 后调用原有独立 device job，V4 仅有 simulator_validated=true 才可运行；验证/打包同 SHA，原生结果附件存在检查，macOS 26/Xcode 26.3 与 IPA 签名状态核验。保留旧门控记录，无额外触发、无正式发行。不改 Build 9 或 main。
+
+- [第三轮统一验证与条件候选 #51319867735](https://github.com/Darkspace-As/PlayLog/actions/runs/51319867735)，固定源码 61fe627。shared-source 已通过；iPhone 原生仍运行，device 必须等待共享和原生均 success 才开始。完整 IPA 尚未生成，不称验收通过。
+
+## V4-05 / V4-06 接续（2026-12-23）
+基于 V4-04 7865339。DayActivitySnapshot/DayActivityPage、RecordedPlatformStatistics、AchievementTotals 与成就中心为新增核心；真实时间、半开日边界、重叠区间并集、各账号版本计数、未知保持未知。游戏库根页菜单直筛并增加平台树（跨平台组只显示一次）；深层路由按原生栈隐藏底栏。我的去掉独立周报入口但保留小程序；收藏与提醒地区顶置；导入来源增加三级详情，地区为 BrowserProfile 可选自填字段（旧数据兼容，不推断，不承诺云端同步），本机成功入库用明确 lastImport，服务端保留原 source/synced。集中 FAQ，备份导入确认与合并保护不改。仅静态核对；新增 XCTest 与 UI 测试待 macOS，未运行真机、无新 IPA。下一阶段 V4-07；不合并、不发行。
+
+## V4-04 接续 · 核心页（2026-12-23）
+基于 V4-03 ecf1028 继续 iOS。TodayModules/PlayLog：最近游玩按真实已记录场次倒序，前三项与独立全列表，原有首页组件顺序和数据保留。Appearance 新增共享 PlayLogSectionHeading/PlayLogDetailMetrics/PlayLogDetailArtwork；Discover 推荐/榜单/搜索统一价格块、真实类型或已知 Steam 标签、空词不请求榜单、搜索框下直接菜单筛选、请求票据与上限；公共 Steam 成就读取独立入口，无账号解锁语义，失效可重试/打开官方网页。Library 和 PlayerShelf 使用相同详情卡片、指标、页面 chrome；Epic 中文名仅按账号与商品 ID 展示及搜索，自定义组名/原始记录保留。已新增 Swift 搜索/成就与 UI/首页/账号名称契约，Python 仅验证源码与合成正则夹具，未运行 Swift/XCTest/实际渲染。公开成就页面是基于公开社区 DOM 结构参考的保守实现（实际接口未验证）。下一阶段 V4-05 足迹、真实个人成就/里程碑、游戏库交互和设备数据；不构建、不合并、不发布。
+
+## V4-03 接续 · 平台数据（2026-12-23）
+基于 V4-02（1354c31）更新 Steam 受限 DOM 回退：可信 CDN App ID、单游戏祖先、可见总时长/成就标志、内部滚动容器、4 次零项无进展/10 次已有项无新增截止，原位置恢复。登录页 Steam 自动读取最多两次后交给用户；零项映射 noResults。GOG 读取限定购买库入口，不从商店首页或设置读取。Epic 移除总览匹配任务，详情页自动顺序匹配，可暂停/继续/重试；原生封面命中后仍查 Steam，已确认 App ID 后请求简中详情，新增可选 steamMetadataTitle，仅在账号视图使用，保留原始商品名/ID/时长/成就。历史无本地化名的记录可逐步补齐，24h 冷却防止重复。两套 Node 夹具通过，Swift 契约/XCTest 新增但未运行；实际账号、游戏数量、国区网页和覆盖率待验。不改 main、不构建、不发布，V4-04 继续首页、发现、搜索与统一详情，后续整合游戏库中文名称显示和真实成就。
+
+## V4-02 接续 · 原生导航（2026-12-23）
+以 V4-01 提交 40cc25e 续接 fix/ios-v4-ui-foundation；main f428792 未改。已迁移实际五根导航栈和根级首次推入：NavigationGlyph.swift PlayLogRootRoute、PlayLogRootStack、PlayLogRootLink、PlayLogTabVisibility 和 PlayLogTabPolicy；PlayLog.swift（含账号卡片程序化入栈）、Discover.swift、Library.swift、RecorderStatus.swift。深层原生 NavigationLink 与 item/isPresented 保留，根路由仍在时系统底栏请求隐藏；根 path 清空显式恢复，避免仅靠每页的局部偏好。外观与主题新增滚动时收缩悬浮栏（默认关闭、iOS 26 iPhone 支持），顺序设置及旧 SDK 降级不变。新增 NavigationTests 与 NavigationUITests 回归，账户管理与收藏测试用标识；统一工作流 V4 分支可手动模拟器编译/测试，V4 分支禁 device 作业和正式发行。仅静态差异与路由迁移检查，未执行 Xcode/模拟器/真机；切忌把预期写成实际成功。下一阶段 V4-03 真实 Steam/Epic/GOG 读库与来源匹配；候选阶段需补齐 V4-01/02 实际测试，保留用户隐私和旧数据，其他端暂停。
+
+## V4 当前接手点（优先于下方历史记录）
+以 GitHub main f428792 为基线，单独审阅分支 fix/ios-v4-ui-foundation。用户批准逐步执行 [V4 计划](../mobile/IOS_REDESIGN_PLAN.md)，统一 UI 为硬性验收。阶段 01 已完成第一批源码：Appearance.swift 共享 PlayLogUI、PlayLogCard、PlayLogModuleRow、等高指标 Layout；PlayLog.swift/TodayModules.swift/Insights.swift 今日首页、PlayerShelf.swift 账号摘要轨道，以及 TodayTests 中新增几何规范断言。Linux 执行静态核对，未做 Swift 编译或 UI 渲染；先核对本分支真实 HEAD，再在 V4-02 修复导航并安排 iOS 26 测试，禁止把旧测试结果作为 V4 通过证据。后续按看板顺序，候选 IPA 优先、正式发布另确认、暂停其他端。不改变历史授权和已有档案，不提交隐私材料。
+
 ## 目录整理候选（2026-12-23）
 
 本分支 chore/repository-layout 仅整理文档和测试路径，现有移动工程与构建路径保持。先阅 [目录整理指南](REPOSITORY_LAYOUT.md)、[文档中心](../README.md)、[测试入口](../../tests/README.md)。不要取代正在编译的 iOS 分支。真实设备、账号、签名和后续核心源码迁移待验证；Agent PR #7 独立。
-
 
 ## 当前接续 · S0
 

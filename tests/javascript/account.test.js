@@ -37,6 +37,7 @@ async function mobileLibrary(){
  const cards={querySelectorAll:()=>[{getAttribute:()=>"123",querySelector:()=>({textContent:" GOG item "})}]}
  assert.deepEqual(JSON.parse(await parse("GOG",gog,async()=>({ok:false}),cards)),[{title:"GOG item",appId:"123",cover:""}])
  await assert.rejects(parse("GOG",gog,async()=>({ok:false,status:401}),cards),/sign-in-required/)
+ await assert.rejects(parse('GOG',{...gog,pathname:'/en/account/settings'},assert.fail,cards),/origin/)
  assert.equal(await parse('GOG',gog,async()=>({ok:true,json:()=>({totalPages:0,products:[]})})), '[]')
 }
 mobileLibrary().catch(error=>{console.error(error);process.exitCode=1})
@@ -163,4 +164,32 @@ consoleLibraries().catch(error=>{console.error(error);process.exitCode=1})
  assert.equal(entry.epicStoreURL,'https://store.epicgames.com/p/new')
  assert.equal(entry.minutes,undefined)
  console.log('Repeated Epic purchases preserve latest explicit metadata; no invented time')
+})().catch(e=>{console.error(e);process.exitCode=1})
+
+;(async()=>{
+ const parse=new AsyncFunction('platform','location','fetch','document','getComputedStyle','setTimeout',require('fs').readFileSync('ios/AccountRead.js','utf8'))
+ const steam={protocol:'https:',hostname:'steamcommunity.com',pathname:'/id/sample/games/',href:'https://steamcommunity.com/id/sample/games/'}
+ // CSS-module names are unavailable, no anchor or data-appid. The app ID
+ // is taken from the trusted image, title and time from a single visible card.
+ const make=(id,title,host='shared.fastly.steamstatic.com')=>{
+   const image={currentSrc:'https://'+host+'/store_item_assets/steam/apps/'+id+'/library.jpg',alt:'',getAttribute:()=>null}
+   const card={innerText:title+'\n总游戏时间 5 小时\n成就 2/8',getAttribute:()=>null,
+     querySelector:()=>null,querySelectorAll:q=>q==='a[href]'?[]:[image]}
+   image.parentElement=card
+   return {card,image}
+ }
+ const one=make(123,'原始游戏'),two=make(456,'第二款'),bad=make(789,'不可信','steamstatic.com.invalid')
+ const doc={body:{innerText:'所有游戏 (2)'},querySelectorAll:q=>q.startsWith('img')?[one.image,two.image,bad.image]:[]}
+ const rows=JSON.parse(await parse('Steam',steam,assert.fail,doc,undefined,fn=>fn()))
+ assert.deepEqual(rows.map(x=>[x.appId,x.title,x.minutes,x.earned,x.total]),[['123','原始游戏',300,2,8],['456','第二款',300,2,8]])
+ // A shared list ancestor with different IDs must never attribute one
+ // product's text or statistics to another.
+ const mixed={innerText:'Game\n总游戏时间 5 小时',querySelectorAll:q=>q==='a[href]'?[]:[one.image,two.image]}
+ one.image.parentElement=mixed;two.image.parentElement=mixed
+ const noRows={body:{innerText:'所有游戏 (400)'},scrollingElement:{scrollTop:0,scrollHeight:50000,clientHeight:400},querySelectorAll:q=>q.startsWith('img')?[one.image,two.image]:[]}
+ let loops=0
+ await assert.rejects(parse('Steam',steam,assert.fail,noRows,undefined,fn=>{loops++;fn()}),/playlog-no-readable-rows/)
+ assert.equal(loops,4)
+ assert.equal(noRows.scrollingElement.scrollTop,0)
+ console.log('V4-03: CSS-independent Steam card, trusted CDN, multi-game rejection and moving zero-progress cutoff passed')
 })().catch(e=>{console.error(e);process.exitCode=1})

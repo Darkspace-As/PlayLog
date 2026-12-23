@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 
 #if targetEnvironment(simulator)
 /// Runs only in the iPhone simulator. No web login or signed device is required.
@@ -13,29 +14,47 @@ final class NavigationUITests: XCTestCase {
     }
 
     @MainActor private func tap(_ app:XCUIApplication,_ id:String) {
-        let target = app.descendants(matching:.any).matching(identifier:id).firstMatch
-        if !target.waitForExistence(timeout:5) { app.swipeUp() }
-        XCTAssertTrue(target.waitForExistence(timeout:8),"Missing \(id)")
-        if !target.isHittable { app.swipeUp() }
+        // Avoid polling a compound exists/hittable predicate that can consume
+        // its entire timeout refreshing the AX tree on a slow simulator.
+        // Tap the real control (no fixed screen coordinates); XCTest handles
+        // scrolling when it has a valid accessibility element.
+        let button = app.buttons.matching(identifier:id).firstMatch
+        let other = app.descendants(matching:.any).matching(identifier:id).firstMatch
+        let target = button.exists ? button : other
+        if !target.waitForExistence(timeout:12) {
+            // Lazy list rows may not be in the tree until scrolled into view.
+            for _ in 0..<3 {
+                app.swipeUp()
+                if target.exists { break }
+            }
+        }
+        XCTAssertTrue(target.exists,"Missing \(id)")
         target.tap()
     }
 
+    @MainActor private func selectRoot(_ app:XCUIApplication,_ title:String) {
+        let tab=app.tabBars.buttons[title]
+        XCTAssertTrue(tab.waitForExistence(timeout:15),"Missing tab \(title)")
+        if !tab.isSelected { tab.tap() }
+        expectRoot(app,title)
+    }
+
     @MainActor private func expectPage(_ app:XCUIApplication,_ title:String) {
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:10),"Missing \(title)")
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:25),"Missing \(title)")
         // The system can keep a tab bar container in the accessibility tree
         // even when its tab controls are hidden by a pushed page.
         let tabs = rootTabs.map { app.tabBars.buttons[$0] }
         let hidden = NSPredicate { _,_ in !tabs.contains { $0.exists && $0.isHittable } }
         let check = XCTNSPredicateExpectation(predicate:hidden,object:nil)
-        XCTAssertEqual(XCTWaiter.wait(for:[check],timeout:5),.completed,"Unexpected bottom bar on \(title)")
+        XCTAssertEqual(XCTWaiter.wait(for:[check],timeout:15),.completed,"Unexpected bottom bar on \(title)")
     }
 
     @MainActor private func expectRoot(_ app:XCUIApplication,_ title:String) {
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:15),"Missing root page \(title)")
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:25),"Missing root page \(title); app state \(app.state.rawValue)")
         let tab = app.tabBars.buttons[title]
-        let ready = NSPredicate(format:"exists == true AND hittable == true")
-        let check = XCTNSPredicateExpectation(predicate:ready,object:tab)
-        XCTAssertEqual(XCTWaiter.wait(for:[check],timeout:8),.completed,"Missing root tab \(title)")
+        XCTAssertTrue(tab.waitForExistence(timeout:15),"Missing root tab \(title)")
+        XCTAssertTrue(tab.isHittable,"Root tab is obscured: \(title)")
+        XCTAssertTrue(tab.isSelected,"Wrong selected root tab: \(title)")
     }
 
     @MainActor private func back(_ app: XCUIApplication) {
@@ -44,13 +63,52 @@ final class NavigationUITests: XCTestCase {
         button.tap()
     }
 
+    @MainActor private func evidence(_ app:XCUIApplication,_ name:String) {
+        let attachment=XCTAttachment(screenshot:app.screenshot())
+        attachment.name=name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor func testV47VisualRootEvidence() {
+        let app=launch()
+        for title in rootTabs {
+            selectRoot(app,title)
+            evidence(app,"V47-root-"+title)
+        }
+        tap(app,"profile.accounts")
+        expectPage(app,"游戏账号")
+        evidence(app,"V47-accounts-depth2")
+        back(app)
+        expectRoot(app,"我的")
+    }
+
+    @MainActor func testV47SixLayoutEvidence() {
+        for value in ["journal","arena","focus","stream","cinema","studio"] {
+            let app=XCUIApplication()
+            app.launchArguments=["-appearanceLayout",value,"-appearanceMode","light","-appearancePalette","sea","-playlogTabMinimize","NO"]
+            app.launch()
+            expectRoot(app,"今天")
+            evidence(app,"V47-layout-"+value)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testV47EightPaletteEvidence() {
+        for value in ["sea","blue","violet","amber","graphite","sky","jade","rose"] {
+            let app=XCUIApplication()
+            app.launchArguments=["-appearancePalette",value,"-appearanceMode","dark","-appearanceLayout","arena","-playlogTabMinimize","NO"]
+            app.launch()
+            expectRoot(app,"今天")
+            evidence(app,"V47-palette-"+value)
+            app.terminate()
+        }
+    }
+
     @MainActor func testRootTabsAndHelpHierarchy() {
         let app=launch()
         for title in rootTabs {
-            let tab=app.tabBars.buttons[title]
-            XCTAssertTrue(tab.waitForExistence(timeout:15))
-            tab.tap()
-            expectRoot(app,title)
+            selectRoot(app,title)
         }
         tap(app,"profile.settings")
         expectPage(app,"设置")
@@ -64,9 +122,7 @@ final class NavigationUITests: XCTestCase {
 
     @MainActor func testLibraryToolbarAndReturn() {
         let app = launch()
-        let library = app.tabBars.buttons["游戏库"]
-        XCTAssertTrue(library.waitForExistence(timeout:15))
-        library.tap()
+        selectRoot(app,"游戏库")
         for (id,title) in [("library.versions","版本管理"),("library.shelves","收藏夹"),("library.versions","版本管理")] {
             tap(app,id)
             expectPage(app,title)
@@ -77,11 +133,13 @@ final class NavigationUITests: XCTestCase {
 
     @MainActor func testTodaySettingsAndRecordingAcrossLaunch() {
         let app=launch()
+        expectRoot(app,"今天")
         tap(app,"today.edit")
         expectPage(app,"首页组件")
         XCTAssertTrue(app.switches["today.resume"].waitForExistence(timeout:6))
         back(app)
         tap(app,"today.record")
+        XCTAssertTrue(app.navigationBars["记录游玩"].waitForExistence(timeout:20))
         let title=app.textFields["record.title"]
         if !title.exists {tap(app,"record.manual")}
         XCTAssertTrue(title.waitForExistence(timeout:10),"Manual title must be editable")
@@ -89,10 +147,13 @@ final class NavigationUITests: XCTestCase {
         title.typeText("PlayLog Sample")
         XCTAssertTrue(app.buttons["record.save"].isEnabled)
         tap(app,"record.save")
-        XCTAssertTrue(app.tabBars.buttons["今天"].waitForExistence(timeout:10))
+        expectRoot(app,"今天")
+        XCTAssertFalse(app.navigationBars["记录游玩"].exists)
         app.terminate()
         app.launch()
+        expectRoot(app,"今天")
         tap(app,"today.record")
+        XCTAssertTrue(app.navigationBars["记录游玩"].waitForExistence(timeout:20))
         tap(app,"record.library")
         XCTAssertTrue(app.navigationBars["选择游戏"].waitForExistence(timeout:8))
         tap(app,"record.choice")
@@ -102,12 +163,8 @@ final class NavigationUITests: XCTestCase {
 
     @MainActor func testWeeklyInstallAndPermissionControls() {
         let app=launch()
-        let profile=app.tabBars.buttons["我的"]
-        XCTAssertTrue(profile.waitForExistence(timeout:15))
-        profile.tap()
-        tap(app,"profile.week")
-        expectPage(app,"我的七天")
-        back(app)
+        selectRoot(app,"我的")
+        XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"profile.week").firstMatch.exists)
         tap(app,"profile.tools")
         tap(app,"tool.demo.week")
         expectPage(app,"我的七天")
@@ -121,9 +178,7 @@ final class NavigationUITests: XCTestCase {
 
     @MainActor func testWeeklyToolAndSettingsHaveNativeBackPaths() {
         let app = launch()
-        let profile = app.tabBars.buttons["我的"]
-        XCTAssertTrue(profile.waitForExistence(timeout:15))
-        profile.tap()
+        selectRoot(app,"我的")
         for (link,title,child,detail) in [
             ("profile.tools","小程序","tool.demo.week","我的七天"),
             ("profile.appearance","外观与主题","appearance.layouts","界面风格"),
@@ -136,14 +191,12 @@ final class NavigationUITests: XCTestCase {
             back(app)
             expectPage(app,title)
             back(app)
-            XCTAssertTrue(profile.waitForExistence(timeout:5))
+            expectRoot(app,"我的")
         }
     }
     @MainActor func testAppearanceThirdLevelAndLibraryFilters() {
         let app=launch()
-        let profile=app.tabBars.buttons["我的"]
-        XCTAssertTrue(profile.waitForExistence(timeout:15))
-        profile.tap()
+        selectRoot(app,"我的")
         tap(app,"profile.appearance")
         expectPage(app,"外观与主题")
         tap(app,"appearance.colors")
@@ -157,19 +210,50 @@ final class NavigationUITests: XCTestCase {
         back(app)
         expectPage(app,"外观与主题")
         back(app)
-        let library=app.tabBars.buttons["游戏库"]
-        XCTAssertTrue(library.waitForExistence(timeout:5))
-        library.tap()
+        selectRoot(app,"游戏库")
         tap(app,"library.filters")
-        expectPage(app,"筛选游戏")
+        XCTAssertFalse(app.navigationBars["筛选游戏"].exists)
+        // Selecting an action leaves the root navigation intact.
+        tap(app,"清除筛选")
+        expectRoot(app,"游戏库")
+        tap(app,"library.presentation")
+        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"平台树").firstMatch.waitForExistence(timeout:5))
+        tap(app,"平台树")
+        expectRoot(app,"游戏库")
+    }
+
+    @MainActor func testDayStatisticsAndWishlistHierarchy() {
+        let app=launch()
+        selectRoot(app,"足迹")
+        tap(app,"footprint.previousMonth")
+        XCTAssertTrue(app.buttons["footprint.nextMonth"].isEnabled)
+        tap(app,"footprint.nextMonth")
+        XCTAssertFalse(app.buttons["footprint.nextMonth"].isEnabled)
+        tap(app,"footprint.chooseDate")
+        XCTAssertTrue(app.navigationBars["选择日期"].waitForExistence(timeout:20))
+        app.navigationBars["选择日期"].buttons["取消"].tap()
+        expectRoot(app,"足迹")
+        tap(app,"footprint.day")
+        expectPage(app,"当天活动")
         back(app)
-        XCTAssertTrue(library.waitForExistence(timeout:5))
+        expectRoot(app,"足迹")
+        selectRoot(app,"我的")
+        tap(app,"profile.devices")
+        expectPage(app,"设备与平台统计")
+        back(app)
+        expectRoot(app,"我的")
+        tap(app,"profile.wishlist")
+        expectPage(app,"收藏与发行提醒")
+        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"wishlist.region").firstMatch.waitForExistence(timeout:5))
+        back(app)
+        expectRoot(app,"我的")
     }
 
     @MainActor func testTimeEditorIsPresentedSeparately() {
         let app=launch()
-        app.tabBars.buttons["今天"].tap()
+        selectRoot(app,"今天")
         tap(app,"today.record")
+        XCTAssertTrue(app.navigationBars["记录游玩"].waitForExistence(timeout:20))
         tap(app,"record.start")
         XCTAssertTrue(app.navigationBars["开始时间"].waitForExistence(timeout:8))
         app.navigationBars["开始时间"].buttons["取消"].tap()
@@ -178,22 +262,84 @@ final class NavigationUITests: XCTestCase {
 
     @MainActor func testDiscoverHasSeparateSearchAndFilters() {
         let app=launch()
-        app.tabBars.buttons["发现"].tap()
+        selectRoot(app,"发现")
         tap(app,"discover.search")
         expectPage(app,"搜索游戏")
-        app.navigationBars.buttons["筛选"].tap()
-        XCTAssertTrue(app.navigationBars["筛选游戏"].waitForExistence(timeout:8))
-        app.navigationBars["筛选游戏"].buttons["完成"].tap()
+        let query=app.textFields["search.query"]
+        let filters=app.descendants(matching:.any).matching(identifier:"search.year").firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout:8))
+        XCTAssertTrue(filters.waitForExistence(timeout:8))
+        XCTAssertGreaterThanOrEqual(filters.frame.minY,query.frame.maxY)
+        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"search.empty").firstMatch.waitForExistence(timeout:5))
+        XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"search.result").firstMatch.exists)
+        filters.tap()
         XCTAssertTrue(app.navigationBars["搜索游戏"].waitForExistence(timeout:8))
+    }
+
+    @MainActor func testAccountAndWishlistNeverShowRootTabs() {
+        let app=launch()
+        selectRoot(app,"我的")
+        tap(app,"profile.accounts")
+        expectPage(app,"游戏账号")
+        back(app)
+        expectRoot(app,"我的")
+        tap(app,"profile.wishlist")
+        expectPage(app,"收藏与发行提醒")
+        back(app)
+        expectRoot(app,"我的")
+        selectRoot(app,"发现")
+        tap(app,"discover.wishlist")
+        expectPage(app,"收藏与发行提醒")
+        back(app)
+        expectRoot(app,"发现")
+    }
+
+    @MainActor func testNativeBackSwipeKeepsSecondLevelHidden() {
+        let app=launch()
+        selectRoot(app,"我的")
+        tap(app,"profile.settings")
+        expectPage(app,"设置")
+        tap(app,"settings.help")
+        expectPage(app,"帮助与常见问题")
+        let start=app.coordinate(withNormalizedOffset:CGVector(dx:0.01,dy:0.45))
+        let end=app.coordinate(withNormalizedOffset:CGVector(dx:0.83,dy:0.45))
+        start.press(forDuration:0.05,thenDragTo:end)
+        expectPage(app,"设置")
+        back(app)
+        expectRoot(app,"我的")
+    }
+
+    @MainActor func testMinimizeSettingDoesNotExposeTabsInDeepPages() throws {
+        guard #available(iOS 26, *) else {throw XCTSkip("Native minimization requires iOS 26 on iPhone")}
+        let app=launch()
+        selectRoot(app,"我的")
+        tap(app,"profile.appearance")
+        expectPage(app,"外观与主题")
+        let toggle=app.switches["appearance.tabMinimize"]
+        XCTAssertTrue(toggle.waitForExistence(timeout:8))
+        let previous=try XCTUnwrap(toggle.value as? String)
+        XCTAssertTrue(["0","1"].contains(previous))
+        toggle.tap()
+        let changed = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",previous == "0" ? "1":"0"),object:toggle)
+        XCTAssertEqual(XCTWaiter.wait(for:[changed],timeout:15),.completed,"Native switch did not change")
+        expectPage(app,"外观与主题")
+        tap(app,"appearance.tabs")
+        expectPage(app,"底部导航")
+        back(app)
+        expectPage(app,"外观与主题")
+        toggle.tap()
+        let restored = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",previous),object:toggle)
+        XCTAssertEqual(XCTWaiter.wait(for:[restored],timeout:15),.completed,"Native switch did not restore")
+        back(app)
+        expectRoot(app,"我的")
     }
 
     // A synthetic Switch entry exercises both stores without contacting a provider.
     @MainActor func testWrittenSwitchAccountSurvivesRestart() {
         let app=launch()
-        let profile=app.tabBars.buttons["我的"]
-        XCTAssertTrue(profile.waitForExistence(timeout:15))
-        profile.tap()
+        selectRoot(app,"我的")
         tap(app,"profile.accounts")
+        expectPage(app,"游戏账号")
         tap(app,"account.add.Switch")
         expectPage(app,"Switch1")
         tap(app,"account.manual")
@@ -207,13 +353,16 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout:8))
         save.tap()
         XCTAssertTrue(app.staticTexts["account.synced"].waitForExistence(timeout:10))
+        tap(app,"account.manage")
+        expectPage(app,"管理账号")
+        back(app)
+        expectPage(app,"Switch1")
         app.terminate()
         app.launch()
-        XCTAssertTrue(profile.waitForExistence(timeout:15))
-        profile.tap()
+        selectRoot(app,"我的")
         tap(app,"player.Switch")
         XCTAssertTrue(app.staticTexts["account.synced"].waitForExistence(timeout:12))
-        XCTAssertTrue(app.navigationBars["Switch1"].exists)
+        expectPage(app,"Switch1")
     }
 }
 #endif

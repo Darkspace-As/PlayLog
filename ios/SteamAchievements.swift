@@ -11,6 +11,10 @@ private struct AchievementSnapshot: Decodable {
     let entries: [SteamAchievement]
     let updated: Int
     let stale: Bool
+    var valid:Bool {
+        updated>=0 && entries.count<=100_000 && Set(entries.map(\.id)).count==entries.count &&
+        entries.allSatisfy{!$0.id.isEmpty && ($0.rarity.map{(0...100).contains($0)} ?? true)}
+    }
 }
 
 struct SteamAchievements: View {
@@ -53,7 +57,9 @@ struct SteamAchievements: View {
             let (data,response) = try await URLSession.shared.data(for:httpRequest)
             guard current.accepts(request,scope:scope),!Task.isCancelled else { return }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
-            snapshot = try JSONDecoder().decode(AchievementSnapshot.self,from:data)
+            let next=try JSONDecoder().decode(AchievementSnapshot.self,from:data)
+            guard next.valid else{throw SyncProblem.rejected}
+            snapshot=next
         } catch {
             guard current.accepts(request,scope:scope),!Task.isCancelled else { return }
             failure = "成就暂不可读取。请检查 Steam 游戏详情隐私，或稍后重试。"
@@ -101,9 +107,11 @@ struct SteamAchievements: View {
                             VStack(alignment:.leading,spacing:4) {
                                 Text(row.name).font(.subheadline.bold())
                                 if !row.description.isEmpty { Text(row.description).font(.caption).foregroundStyle(.secondary) }
-                                if let time = row.unlockTime {
+                                if row.unlocked,let time=row.unlockTime,time>0 {
                                     Text(Date(timeIntervalSince1970:Double(time)),style:.date).font(.caption2).foregroundStyle(.secondary)
-                                } else if !row.unlocked { Text("未解锁").font(.caption2).foregroundStyle(.secondary) }
+                                } else {
+                                    Text(row.unlocked ? "解锁时间未提供":"未解锁").font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
                             Spacer()
                             if let rare = row.rarity {
@@ -124,5 +132,58 @@ struct SteamAchievements: View {
             if snapshotScope != scope {snapshot=nil;mode="全部";failure=""}
             await load()
         }
+    }
+}
+
+/// Read-only product achievement catalogue, without access to an account.
+/// No private progress, fabricated unlock dates or default "locked" state.
+struct SteamPublicAchievementsPage:View {
+    let appID:Int
+    @State private var rows:[StoreSearch.PublicAchievement]=[]
+    @State private var loading=false
+    @State private var failed=false
+    @State private var ticket=UUID()
+    @MainActor private func load() async {
+        let active=UUID()
+        ticket=active;loading=true;failed=false
+        defer {if ticket==active {loading=false}}
+        do {
+            let result=try await StoreSearch.publicAchievements(appID)
+            guard !Task.isCancelled,ticket==active else {return}
+            rows=result
+        }catch{
+            guard !Task.isCancelled,ticket==active else {return}
+            failed=true
+        }
+    }
+    var body:some View {
+        List {
+            Section {
+                if !rows.isEmpty {LabeledContent("已读取",value:"\(rows.count) 项")}
+                if loading {ProgressView("读取 Steam 成就目录")}
+                if failed {
+                    Button("目录暂不可用 · 重试"){Task{await load()}}
+                    if let url=URL(string:"https://steamcommunity.com/stats/\(appID)/achievements/") {
+                        Link("查看 Steam 官方成就页面",destination:url)
+                    }
+                }
+            } header:{Text("Steam 公共成就")} footer:{Text("全球解锁率不代表个人完成情况。")}
+            ForEach(rows) {row in
+                HStack(alignment:.top,spacing:PlayLogUI.small) {
+                    PublicArtwork(url:row.icon.flatMap{URL(string:$0)},resolution:.thumbnail) {
+                        Image(systemName:"trophy").foregroundStyle(.secondary)
+                    }.frame(width:48,height:48).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                    VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                        Text(row.name).font(.subheadline.bold())
+                        if !row.description.isEmpty {Text(row.description).font(.caption).foregroundStyle(.secondary)}
+                        if let percent=row.percent {
+                            Text(String(format:"全球解锁率 %.1f%%",percent)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                }.padding(.vertical,PlayLogUI.tiny)
+            }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"游戏成就"))
+         .task(id:appID){await load()}.refreshable{await load()}
+         .onDisappear{ticket=UUID();loading=false}
     }
 }

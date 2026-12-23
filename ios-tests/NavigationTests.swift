@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import SwiftUI
 @testable import PlayLog
 
 final class NavigationTests: XCTestCase {
@@ -15,6 +16,26 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(PlayLogChromeSurface.usesMaterial(true,reduceTransparency:false))
         XCTAssertFalse(PlayLogChromeSurface.usesMaterial(true,reduceTransparency:true))
         XCTAssertFalse(PlayLogChromeSurface.usesMaterial(false,reduceTransparency:false))
+    }
+
+    @MainActor func testV4RootPathControlsVisibilityAndRouteIdentity() {
+        let id = UUID()
+        let first = PlayLogRootRoute(id:id) { Text("合成详情") }
+        let same = PlayLogRootRoute(id:id) { Text("同一路由") }
+        let separate = PlayLogRootRoute { Text("合成管理") }
+        XCTAssertEqual(first, same)
+        XCTAssertNotEqual(first, separate)
+        var path = NavigationPath()
+        XCTAssertFalse(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
+        path.append(first)
+        XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
+        path.append(separate)
+        XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
+        path.removeLast()
+        XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
+        path.removeLast()
+        XCTAssertFalse(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
+        XCTAssertFalse(PlayLogTabPolicy.hidesTabBar(rootDepth:0))
     }
 
     func testAllBundledToolsCanBeInstalledOpenedAndRevoked() throws {

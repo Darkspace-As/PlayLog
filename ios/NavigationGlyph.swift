@@ -35,6 +35,78 @@ extension NavigationGlyph {
     }
 }
 
+/// Only the first push from a tab root needs to enter the tracked path.
+/// Its payload is an ephemeral view factory, never Codable or persisted.
+/// Identity is independent of game/account values and remains stable for a link.
+struct PlayLogRootRoute: Hashable {
+    let id: UUID
+    private let build: @MainActor () -> AnyView
+
+    @MainActor init<Destination: View>(id: UUID = UUID(), @ViewBuilder destination: @escaping @MainActor () -> Destination) {
+        self.id = id
+        self.build = { AnyView(destination()) }
+    }
+
+    @MainActor func makeView() -> AnyView { build() }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// A single rule, regardless of minimization preference. Subsequent native
+/// view-destination links may be unrepresented in the value path; the first
+/// route remains present until the entire pushed hierarchy has returned.
+enum PlayLogTabPolicy {
+    static func hidesTabBar(rootDepth: Int) -> Bool { rootDepth > 0 }
+}
+
+struct PlayLogTabVisibility: ViewModifier {
+    let hidden: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.toolbarVisibility(hidden ? .hidden : .visible, for: .tabBar)
+        } else {
+            content.toolbar(hidden ? .hidden : .visible, for: .tabBar)
+        }
+    }
+}
+
+struct PlayLogRootStack<Root: View>: View {
+    @State private var path = NavigationPath()
+    private let root: @MainActor (Binding<NavigationPath>) -> Root
+
+    init(@ViewBuilder root: @escaping @MainActor (Binding<NavigationPath>) -> Root) { self.root = root }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            root($path)
+                .navigationDestination(for: PlayLogRootRoute.self) { route in
+                    route.makeView().modifier(PlayLogTabVisibility(hidden: true))
+                }
+        }
+        // The nearest ancestor managing the tab bar is the system TabView.
+        // An explicit visible root restores the bar after native back/swipe.
+        .modifier(PlayLogTabVisibility(hidden: PlayLogTabPolicy.hidesTabBar(rootDepth: path.count)))
+    }
+}
+
+/// Use this at TAB ROOTS only. Nested pages keep their original native links
+/// and destination bindings, so the first path entry remains authoritative.
+struct PlayLogRootLink<Destination: View, LinkLabel: View>: View {
+    @State private var id = UUID()
+    private let destination: @MainActor () -> Destination
+    private let label: LinkLabel
+
+    init(@ViewBuilder destination: @escaping @MainActor () -> Destination,
+         @ViewBuilder label: () -> LinkLabel) {
+        self.destination = destination
+        self.label = label()
+    }
+
+    var body: some View {
+        NavigationLink(value: PlayLogRootRoute(id: id, destination: destination)) { label }
+    }
+}
+
 struct BottomBarSettings: View {
     @AppStorage("playlogTabOrder") private var raw = ""
     var body: some View {
@@ -48,6 +120,7 @@ struct BottomBarSettings: View {
                 }
             } footer: { Text("拖动右侧把手调整位置。五个入口都将保留。") }
             Button("恢复默认顺序") { raw = "" }
-        }.environment(\.editMode,.constant(.active)).navigationTitle("底部导航").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.environment(\.editMode,.constant(.active))
+         .modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"底部导航"))
     }
 }

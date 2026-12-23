@@ -1,0 +1,18 @@
+# Agent build caches, local configuration and runtime artifacts
+/target/
+/build/
+/dist/
+/.venv/
+/data/
+/runtime/
+/exports/
+/backups/
+/screenshots/
+/recordings/
+*.db*
+*.sqlite*
+*.zip
+*.log
+.env*
+*.local.json
+__pycache__/
