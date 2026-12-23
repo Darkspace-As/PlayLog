@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   iphone:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience'
-    runs-on: macos-15-intel
+    if: github.ref == 'refs/heads/fix/ios-unified-experience' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation') && inputs.simulator_validated == true)
+    runs-on: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation') && 'macos-26-intel' || 'macos-15-intel' }}
     timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -87,14 +87,31 @@ jobs:
           test -s "$app/AccountRead.js"
           test -s "$app/PlayLog"
           xcrun lipo "$app/PlayLog" -verify_arch arm64
+          signing="not requested (CODE_SIGNING_ALLOWED=NO)"
+          if [[ "$GITHUB_REF" == 'refs/heads/fix/ios-v4-ui-foundation' ]]; then
+            test "$(xcrun lipo "$app/PlayLog" -archs)" = arm64
+            if codesign -dv --verbose=4 "$app" > "$RUNNER_TEMP/signing.txt" 2>&1; then
+              cat "$RUNNER_TEMP/signing.txt"
+              grep -q '^Signature=adhoc' "$RUNNER_TEMP/signing.txt"
+              if grep -q '^Authority=' "$RUNNER_TEMP/signing.txt"; then
+                echo 'Unexpected distribution signing on candidate'
+                exit 1
+              fi
+              signing=ad-hoc
+            else
+              cat "$RUNNER_TEMP/signing.txt"
+              grep -q 'code object is not signed' "$RUNNER_TEMP/signing.txt"
+              signing=unsigned
+            fi
+          fi
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/ios-release/PlayLog-iOS-unsigned.ipa" Payload)
           (cd "$RUNNER_TEMP/ios-release" && unzip -tq PlayLog-iOS-unsigned.ipa && shasum -a 256 PlayLog-iOS-unsigned.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
           validation='Swift Foundation contracts and arm64 device build passed; simulator unit and UI navigation tests not run'
           if [[ "$SIMULATOR_VALIDATED" == true ]]; then
             validation='Swift Foundation contracts, simulator unit and UI navigation tests, and arm64 device build passed'
           fi
-          printf 'commit=%s\nworkflow=%s\nversion=%s\nbuild=%s\nplatform=iphoneos arm64 unsigned\nxcode=%s\nsdk=%s\nminimum_os=%s\nvalidation=%s; on-device verification pending\n' \
-            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$version" "$build" "$(xcodebuild -version | sed -n '1p')" "$sdk" "$minimum_os" "$validation" > "$RUNNER_TEMP/ios-release/BUILD_INFO.txt"
+          printf 'commit=%s\nworkflow=%s\nversion=%s\nbuild=%s\nplatform=iphoneos arm64 unsigned\nsigning=%s (requires user signing)\nxcode=%s\nsdk=%s\nminimum_os=%s\nvalidation=%s; on-device verification pending\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$version" "$build" "$signing" "$(xcodebuild -version | sed -n '1p')" "$sdk" "$minimum_os" "$validation" > "$RUNNER_TEMP/ios-release/BUILD_INFO.txt"
       - name: Preserve device build log
         if: always()
         uses: actions/upload-artifact@v4

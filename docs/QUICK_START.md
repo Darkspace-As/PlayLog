@@ -1,6 +1,6 @@
 # 游迹快速开始
 
-[返回 README](../README.md) · [移动安装](../MOBILE.md) · [同步与恢复](../MOBILE_SYNC.md)
+[返回 README](../README.md) · [移动安装](mobile/MOBILE.md) · [同步与恢复](mobile/MOBILE_SYNC.md)
 
 ## 浏览器与服务器
 
@@ -43,4 +43,4 @@ python verify_source.py --integration --recorder --performance
 python build_release.py
 ```
 
-Android SDK 配置与本地签名请看 [移动安装](../MOBILE.md)。iPhone 需要 macOS、Xcode 与 XcodeGen。不要清除已有应用或站点数据后再试恢复；先核对导出的档案和数据库副本。完整步骤见 [验收及升级](../RELEASE_CHECKLIST.md)。
+Android SDK 配置与本地签名请看 [移动安装](mobile/MOBILE.md)。iPhone 需要 macOS、Xcode 与 XcodeGen。不要清除已有应用或站点数据后再试恢复；先核对导出的档案和数据库副本。完整步骤见 [验收及升级](../RELEASE_CHECKLIST.md)。

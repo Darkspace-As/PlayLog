@@ -36,9 +36,10 @@ extension LibrarySite {
         switch self {
         case .steam:
             return host=="steamcommunity.com" && url.path.range(of:"^/(profiles|id)/[A-Za-z0-9_-]+/games/?$",options:.regularExpression) != nil
-        case .epic,.gog:
-            let hosts=self == .epic ? ["accounts.epicgames.com","www.epicgames.com"] : ["www.gog.com","gog.com"]
-            return hosts.contains(host) && (path=="/account" || path.hasPrefix("/account/"))
+        case .epic:
+            return ["accounts.epicgames.com","www.epicgames.com"].contains(host) && (path=="/account" || path.hasPrefix("/account/"))
+        case .gog:
+            return ["www.gog.com","gog.com"].contains(host) && path.range(of:"^/account(?:/games)?/?$",options:.regularExpression) != nil
         case .nintendo: return ["accounts.nintendo.com","ec.nintendo.com"].contains(host)
         case .psn: return host=="psnprofiles.com" && url.pathComponents.count==2
         case .xbox: return host=="www.xbox.com" && path.hasPrefix("/play/user/")
@@ -84,11 +85,13 @@ extension BrowserProfile {
         \(js)
         } catch (error) {
             if (error.message === 'playlog-sign-in-required') return 'sign-in-required';
+            if (error.message === 'playlog-no-readable-rows') return 'no-readable-rows';
             throw error;
         }
         """
         let result=try await browser.callAsyncJavaScript(script,arguments:["platform":site.rawValue],in:nil,contentWorld:.defaultClient)
         if (result as? String)=="sign-in-required" {throw ProfileReadIssue.signIn}
+        if (result as? String)=="no-readable-rows" {throw ProfileReadIssue.empty}
         guard let text=result as? String,text.utf8.count<=16_000_000 else {throw LedgerError.invalid}
         let rows=try JSONDecoder().decode([Candidate].self,from:Data(text.utf8))
         let nameScript = """
@@ -213,16 +216,23 @@ struct PlatformCapabilitiesPage:View {
 
 // Catalogue enrichment is separate from authenticated account reading.
 extension Candidate {
-    func resolveEpicCatalogue() async throws -> (id:Int?,image:String?,native:String?) {
+    func resolveEpicCatalogue() async throws -> (id:Int?,image:String?,native:String?,name:String?) {
+        var native:String?
         if cover.isEmpty,let link=epicStoreURL,let page=Self.epicProductURL(link) {
-            if let native=try? await StoreSearch.epicPublicArtwork(page:page,title:title) {
-                try Task.checkCancellation()
-                return (steamMetadataID,nil,native)
-            }
+            native=try? await StoreSearch.epicPublicArtwork(page:page,title:title)
         }
         try Task.checkCancellation()
-        if let known=steamMetadataID {return (known,nil,nil)}
-        let hit=try await StoreSearch.catalogueMatch(title)
-        return (hit?.id,hit?.image,nil)
+        // Native art does not resolve the Steam metadata identity. Continue
+        // matching even when the Epic product image was found successfully.
+        let found:Int?
+        if let known=steamMetadataID {found=known}
+        else {found=try await StoreSearch.catalogueMatch(title)?.id}
+        guard let id=found else {return (nil,nil,native,nil)}
+        try Task.checkCancellation()
+        let detail=try? await SteamStore.details(id)
+        try Task.checkCancellation()
+        // A confirmed Steam App ID supplies a localized name, not entitlement
+        // or personal progress. A failed details request leaves it retryable.
+        return (id,nil,native,detail?.name)
     }
 }

@@ -12,6 +12,7 @@ struct StoreItem: Identifiable {
     // Present only on a public search result that actually supplies a review summary.
     var searchPositivePercent:Int? = nil
     var searchYear:Int? = nil
+    var searchTags:[String] = []
     var description = ""
     var fullDescription = ""
     var genres = [String]()
@@ -262,10 +263,17 @@ enum SteamStore {
 
     // The featured-categories endpoint can be unavailable for some regions.
     // Independent bounded requests retain partial same-region sections.
+    static func searchItem(_ hit:StoreSearch.Hit)->StoreItem {
+        var item=StoreItem(id:hit.id,name:hit.name,image:hit.image,price:hit.price,original:hit.original,
+                           discount:hit.discount,searchPositivePercent:hit.positivePercent,searchYear:hit.year)
+        item.searchTags=hit.tags
+        return item
+    }
+
     static func recommendationPages(region:String) async throws -> [String:[StoreItem]] {
         func section(_ name:String) async -> [StoreItem] {
             guard let page=try? await StoreSearch.page(board:name,query:"",region:region,start:0) else {return []}
-            return page.hits.map {StoreItem(id:$0.id,name:$0.name,image:$0.image,price:$0.price,original:$0.original,discount:$0.discount)}
+            return page.hits.map(searchItem)
         }
         async let hot=section("热销")
         async let deals=section("特惠")

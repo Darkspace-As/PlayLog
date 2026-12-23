@@ -14,6 +14,8 @@ struct Candidate: Codable, Identifiable, Equatable {
     var total: Int?
     // Shared catalogue metadata is not ownership or platform identity.
     var steamMetadataID: Int?
+    var steamMetadataTitle: String?
+    var displayTitle:String {steamMetadataTitle ?? title}
     var productKind:String?
     // Link only when the provider actually returned an Epic product page.
     var epicStoreURL:String?
@@ -37,6 +39,7 @@ struct Candidate: Codable, Identifiable, Equatable {
         (0...100_000_000).contains(minutes ?? 0) && (0...100000).contains(earned ?? 0) &&
         (0...100000).contains(total ?? 0) && (total == nil || (earned ?? 0) <= (total ?? 0)) &&
         (steamMetadataID == nil || (1...Int(UInt32.max)).contains(steamMetadataID ?? 0)) &&
+        (steamMetadataTitle == nil || (steamMetadataID != nil && !(steamMetadataTitle ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && (steamMetadataTitle ?? "").count<=300)) &&
         (productKind == nil || ["game","dlc","other"].contains(productKind ?? "")) &&
         (epicStoreURL == nil || Self.epicProductURL(epicStoreURL ?? "") != nil) &&
         cover.count<=2000 && (cover.isEmpty || URL(string:cover)?.scheme=="https")
@@ -98,6 +101,11 @@ struct BrowserProfile: Codable, Identifiable {
     var portrait:Data?
     var externalID:String?
     var remoteName:String?
+    // Explicit user label only: never inferred from the nickname, price region,
+    // public profile or the IP address. Older ledger files decode this as nil.
+    var declaredRegion:String?
+    static let regions=["中国大陆","中国香港","中国台湾","日本","美国","其他"]
+    var regionLabel:String {declaredRegion.map{$0+"（自填）"} ?? "未提供"}
     // Optional stable numeric identity for GOG public stats; never a credential.
     var publicPlayerID:String?
     var games:[Candidate]?
@@ -168,7 +176,7 @@ struct BrowserProfile: Codable, Identifiable {
             if let i=positions[game.id] {
                 let old=merged[i]
                 if game.cover.isEmpty || chosenCovers?.contains(game.id)==true {game.cover=old.cover}
-                if game.title==old.title {game.steamMetadataID=old.steamMetadataID}
+                if game.title==old.title {game.steamMetadataID=old.steamMetadataID;game.steamMetadataTitle=old.steamMetadataTitle}
                 game.productKind=game.productKind ?? old.productKind
                 game.epicStoreURL=game.epicStoreURL ?? old.epicStoreURL
                 game.minutes=game.minutes ?? old.minutes
@@ -194,7 +202,7 @@ struct BrowserProfile: Codable, Identifiable {
         let checks=catalogueChecks ?? [:], selected=checked
         let due=library.filter { game in
             guard selected.contains(game.id),game.productKind != "dlc",game.productKind != "other",
-                  game.steamMetadataID==nil || game.cover.isEmpty else {return false}
+                  game.steamMetadataID==nil || game.cover.isEmpty || game.steamMetadataTitle==nil else {return false}
             guard !force,let check=checks[game.id],check.title==game.title else {return true}
             let elapsed=now.timeIntervalSince(check.checkedAt)
             return elapsed<0 || elapsed>=86400
@@ -208,7 +216,7 @@ struct BrowserProfile: Codable, Identifiable {
 
     // A catalogue result never changes an account ID, product ID, selection,
     // existing native artwork, or any platform playtime/achievement.
-    mutating func completeCatalogue(_ candidate:Candidate,steamID:Int?,artwork:String?=nil,nativeArtwork:String?=nil,now:Date=Date()) throws {
+    mutating func completeCatalogue(_ candidate:Candidate,steamID:Int?,artwork:String?=nil,nativeArtwork:String?=nil,steamTitle:String?=nil,now:Date=Date()) throws {
         guard site == .epic,checked.contains(candidate.id),
               let index=library.firstIndex(where:{$0.id==candidate.id && $0.title==candidate.title}),
               library[index].productKind != "dlc",library[index].productKind != "other" else {throw LedgerError.stale}
@@ -222,6 +230,9 @@ struct BrowserProfile: Codable, Identifiable {
             guard (1...Int(UInt32.max)).contains(steamID),
                   next[index].steamMetadataID==nil || next[index].steamMetadataID==steamID else {throw LedgerError.invalid}
             next[index].steamMetadataID=steamID
+            if let steamTitle {
+                next[index].steamMetadataTitle=steamTitle.trimmingCharacters(in:.whitespacesAndNewlines)
+            }
             if next[index].cover.isEmpty {
                 if let artwork,let url=URL(string:artwork),url.scheme=="https",
                    url.user==nil,url.password==nil,url.port==nil,
@@ -232,7 +243,7 @@ struct BrowserProfile: Codable, Identifiable {
                 }
             }
         }
-        guard next[index].valid else {throw LedgerError.invalid}
+        guard (steamTitle == nil || steamID != nil),next[index].valid else {throw LedgerError.invalid}
         var checks=catalogueChecks ?? [:]
         checks[candidate.id]=CatalogueCheckpoint(title:candidate.title,checkedAt:now)
         games=next;catalogueChecks=checks
@@ -366,6 +377,7 @@ struct AccountLedger {
                 guard !a.alias.isEmpty, a.library.count<=10000, a.library.allSatisfy(\.valid),
                       Set(a.library.map(\.id)).count==a.library.count,
                       (a.catalogueChecks?.count ?? 0)<=10000,
+                      a.declaredRegion==nil || BrowserProfile.regions.contains(a.declaredRegion ?? ""),
                       a.publicPlayerID==nil || (a.site == .gog && a.publicPlayerID?.range(of:"^[1-9][0-9]{0,19}$",options:.regularExpression) != nil),
                       (a.catalogueChecks ?? [:]).values.allSatisfy({$0.title.count<=300 && $0.checkedAt.timeIntervalSince1970.isFinite})
                 else {throw LedgerError.invalid}
@@ -437,18 +449,26 @@ extension BrowserProfile {
 
 /// Index catalogue links by platform, account and original product ID. No
 /// title-based merging of ownership, no cross-platform playtime attribution.
-struct CatalogueVersionIndex {
+struct CatalogueVersionIndex:Equatable {
     private struct Key:Hashable {let platform,account,product:String}
     private var matches=[Key:Int]()
+    private var names=[Key:String]()
     private var epicURLs=[Key:URL]()
     init(_ profiles:[BrowserProfile]) {
         for profile in profiles {
             for game in profile.library {
                 let key=Key(platform:profile.site.rawValue,account:profile.alias,product:game.id)
-                if let id=game.steamMetadataID {matches[key]=id}
+                if let id=game.steamMetadataID {
+                    matches[key]=id
+                    if let title=game.steamMetadataTitle {names[key]=title}
+                }
                 if profile.site == .epic,let value=game.epicStoreURL,let url=Candidate.epicProductURL(value) {epicURLs[key]=url}
             }
         }
+    }
+    func displayTitle(_ row:Session)->String? {
+        guard row.platform=="Epic",let product=row.appId else {return nil}
+        return names[Key(platform:row.platform,account:row.account ?? "",product:product)]
     }
     func epicURL(_ row:Session)->URL? {
         guard row.platform=="Epic",let product=row.appId else {return nil}

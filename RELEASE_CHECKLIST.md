@@ -4,12 +4,12 @@
 
 1. 合并前从已在默认分支登记的 `PlayLog release candidate` 手动运行 `fix/ios-unified-experience`。待工作流进入 main 后，在 main 手动运行 `PlayLog iOS unified validation`。同 SHA 已有完整有效结果时直接取证。
 2. 核对同一 SHA 的 Swift 契约、iOS 26 测试目标、XCTest 单元和导航、独立 iPhoneOS arm64。下载实际 `PlayLog-iOS-unsigned.ipa`、`SHA256SUMS` 和 `BUILD_INFO.txt`，核对 Xcode、SDK、最低系统、版本、Build、bundle ID、归档资源、架构及签名状态。
-3. 按 [iOS 验收](IOS_ACCEPTANCE.md) 完成对应真实场景。签名安装与原签名升级需要可用的开发团队或用户签名。设备专用候选可用于验收准备，保留其自动化实际范围。
+3. 按 [iOS 验收](docs/mobile/IOS_ACCEPTANCE.md) 完成对应真实场景。签名安装与原签名升级需要可用的开发团队或用户签名。设备专用候选可用于验收准备，保留其自动化实际范围。
 4. 发行门槛与授权满足后，从已验证的 main SHA 创建未使用的版本标签。上传实际 IPA 与校验文件，写明已知不足及安装方式；从 GitHub Release 重新下载并核对，不覆盖历史发行。
 
 ## 2026-12-22 · 0.4 构建 7
 
-从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](DEVELOPMENT_LOG.md)、[预发布说明](RELEASE_NOTES.md) 和 [实机验收](IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。
+从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](docs/development/DEVELOPMENT_LOG.md)、[预发布说明](RELEASE_NOTES.md) 和 [实机验收](docs/mobile/IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。
 
 本轮收紧账号部分读取、时长识别、合并确认和文件版本检查。按顺序继续真实多账号登录、双机与网盘延迟、撤销授权、原签名升级。模拟器验证与真实设备分开记录。未完成这些验收前维持 0.4 候选，不进入 1.0。
 
@@ -17,7 +17,7 @@
 
 ## 状态
 
-0.4 是功能冻结后的源码候选阶段，不是已经构建、签名、安装或发布的版本。截至 [0.4 收尾记录](FINAL_HANDOFF.md)，本地源码回归通过 114 项 Python 测试、24 个 Node 测试脚本（22 个 Web 脚本），另执行纽约时区 DST 统计检查及 JS 语法检查；本轮独立 Linux 实际进程冒烟测试通过。HTTP 测试使用隔离 SQLite、临时 HTTP 服务和上游响应夹具；未登录任何真实账号，也没有真实运行三端。
+0.4 是功能冻结后的源码候选阶段，不是已经构建、签名、安装或发布的版本。截至 [0.4 收尾记录](docs/development/FINAL_HANDOFF.md)，本地源码回归通过 114 项 Python 测试、24 个 Node 测试脚本（22 个 Web 脚本），另执行纽约时区 DST 统计检查及 JS 语法检查；本轮独立 Linux 实际进程冒烟测试通过。HTTP 测试使用隔离 SQLite、临时 HTTP 服务和上游响应夹具；未登录任何真实账号，也没有真实运行三端。
 
 ## 普通玩家路径
 
@@ -44,7 +44,7 @@
 | 范围 | 操作及通过标准 | 当前 |
 |---|---|---|
 | 服务端与 Web | Python/Node 回归；并发编辑、撤销设备、空快照、备份恢复、登录超时、Steam 请求合并、限流隔离、Web 发现页档案隔离；存储异常时场次、冲突队列、个人档案及版本分组保持原状态，恢复后重试；网络超时且回执丢失时安全补传；损坏缓存原文导出与确认重建；PWA 缓存失败降级 | 本地夹具通过 |
-| M7 记录与回顾 | 待玩分组、三项指标、补录、周目、价格、布局包、年度图导出 | [脚本结果与剩余验收](M7_ACCEPTANCE.md)。需核验下载文件、真实多设备、无障碍和用户任务 |
+| M7 记录与回顾 | 待玩分组、三项指标、补录、周目、价格、布局包、年度图导出 | [脚本结果与剩余验收](docs/acceptance/M7_ACCEPTANCE.md)。需核验下载文件、真实多设备、无障碍和用户任务 |
 | M6 链接与跨端 | 公开文件页、Raw、超限、跳转、离线文件、权限扩大、跨档案、夏令时、VoiceOver | Web 模拟响应与工程清单检查通过。需执行 --swift-contract、--browser，并在 iOS 17 与真实公开仓库验证。反向代理 CSP 须允许 HTTPS raw.githubusercontent.com |
 | M5 本地 JSON | 示例下载、校验失败、更新重新授权、离线固定与重开、取消卸载、配额失败、切档迟到文件 | VM 已过。真实文件选择器、断网重开、跨页竞争、卸载中断与读屏待实测 |
 | M4 我的七天 | 未授权零读取、跨日合并、停用及撤权、固定后隐藏与恢复、切档、配额失败、历史暂停 | VM 已过。三宽授权流程、触控、辅助功能与离线升级待实测 |
@@ -84,4 +84,4 @@
 - 2026-12-21 核对 Steamworks IUserReviewsService 文档；本环境无法直接取回公共 Steam API 响应，以上真实联网检查尚未完成。
 
 
-最终收尾：性能基准与全部剩余实机操作/恢复门槛见 [FINAL_HANDOFF.md](FINAL_HANDOFF.md)。本地源码与隔离 HTTP 通过，不同于真实浏览器、设备、生产部署副本、签名或发布。
+最终收尾：性能基准与全部剩余实机操作/恢复门槛见 [FINAL_HANDOFF.md](docs/development/FINAL_HANDOFF.md)。本地源码与隔离 HTTP 通过，不同于真实浏览器、设备、生产部署副本、签名或发布。

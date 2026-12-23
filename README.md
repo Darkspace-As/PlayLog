@@ -1,84 +1,138 @@
 <div align="center">
-  <img src="web/app-icon.svg" width="96" alt="PlayLog 游迹" />
+  <img src="web/app-icon.svg" width="92" alt="PlayLog 游迹" />
   <h1>PlayLog · 游迹</h1>
-  <p><strong>你的游戏，你的回忆，你的档案。</strong></p>
-  <p>一个跨平台、以个人数据为中心的游戏库与游玩记录工具。</p>
-  <p><strong>iOS · Android · Web · Desktop</strong> &nbsp;|&nbsp; 0.4 / iOS Build 9 候选</p>
+  <p><strong>让每一次游玩，都成为自己的游戏档案。</strong></p>
+  <p>Local-first · 跨平台游戏库与个人游玩记录</p>
+  <p>
+    <a href="https://github.com/Darkspace-As/PlayLog/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Darkspace-As/PlayLog?include_prereleases&label=Release"></a>
+    <a href="https://github.com/Darkspace-As/PlayLog/actions"><img alt="GitHub Actions" src="https://img.shields.io/badge/GitHub-Actions-24292f?logo=github"></a>
+    <img alt="Local first" src="https://img.shields.io/badge/Privacy-Local%20first-2d8b6b">
+  </p>
   <p>
     <a href="#下载与安装">下载</a> ·
-    <a href="#核心体验">功能</a> ·
+    <a href="#两个独立项目">产品</a> ·
     <a href="docs/QUICK_START.md">快速开始</a> ·
-    <a href="NEXT_WORK_PLAN.md">开发路线</a>
+    <a href="docs/README.md">完整文档</a>
   </p>
 </div>
 
 <p align="center">
-  <img src="docs/images/ios-preview.jpg" width="100%" alt="游迹的游戏账号、封面游戏库、商店发现与深色首页界面" />
+  <img src="docs/images/ios-preview.jpg" width="100%" alt="PlayLog iPhone 界面预览：账号、封面游戏库、发现与首页" />
   <br />
-  <sub>早期 iPhone 模拟器预览 · 使用合成玩家档案与公开商店图片。</sub>
+  <sub>早期 iPhone 模拟器预览，使用合成档案与公开商店图片；不是最新 Build 的实机截图。</sub>
 </p>
+
+## 两个独立项目
+
+| PlayLog · 游迹 | PlayLog Agent |
+| :--- | :--- |
+| **iOS / Android / Web** | **Windows 后台游戏记录器** |
+| 游戏库、发现、账号、游玩历史、通关、相册与统计 | 计划独立采集进程、时长、截图、存档与游戏配置 |
+| 用户管理自己的档案，选择导入和同步方式 | 运行于后台，不必通过特定启动器启动游戏 |
+| [iOS 源码](ios/) · [Android 源码](android/) · [Web 源码](web/) | [独立项目目录](agent/) · [Agent 审阅 PR](https://github.com/Darkspace-As/PlayLog/pull/7) |
+
+两个项目同仓库、独立开发。电脑端提供采集数据，手机端提供展示及管理；ZIP / JSON 及云盘增量交换为 Agent 后续设计，**新 Agent 暂处于项目初始化阶段，尚无独立 Windows 安装包或已实测的手机导入器**。既有 Python 桌面记录器仍保留。
 
 ## 核心体验
 
-| 游戏库 | 游戏发现 | 游玩记录 |
+| 游戏库与发现 | 个人游戏历史 | 你的档案 |
 | :--- | :--- | :--- |
-| 封面墙、列表、多平台多账号、收藏与版本管理 | Steam 游戏检索、年份与评价筛选、游戏详情、DLC 与类似游戏 | 手机补录、桌面进程自动记录、时长与成就 |
-| **足迹与回顾** | **个性化** | **数据与同步** |
-| 入库日期、游玩日历、月度及年度回顾 | 首页组件、主题、布局、可导入 JSON 小程序 | 本机保存、文件互传、冲突预览、自托管服务 |
+| 封面、背景、搜索、筛选、多平台版本 | 游玩场次、时长、通关进度、月度与年度回顾 | 本机保存、备份、跨设备文件、可选自托管 |
+| 多平台、多账号、Steam 公共商品资料 | 手动补录、电脑进程记录、来源与账号区分 | 组件与主题、布局、小程序扩展 |
 
-### Build 8 源码更新
-
-- 重新组织「今天」「我的」、游戏详情和报告的二三级导航，时间编辑及分享卡采用独立弹层。
-- Steam 读取增加分页与现代页面兼容；选择账号后自动保存观察到的游戏，部分读取保留旧库。
-- Epic 自动尝试使用唯一精确匹配的 Steam 公共资料与封面；保留原 Epic 商品身份、时长及拥有状态。
-- 游戏库增强平台版本、独立搜索、筛选、入库足迹，以及应用内 DLC 和类似游戏浏览。
-
-以上为源码已实现的能力，真实账号的识别范围、封面覆盖率和完整数量仍需设备验收。
+- **iOS 主线：** 原生 SwiftUI 五栏导航，iOS 26 使用原生 Liquid Glass；详情与管理分级导航。UI 及真实账号仍在独立验收。
+- **平台数据：** 不把未知时长或成就填为零，不将游戏资料等同于拥有权益。
+- **个人数据：** 默认保存在本机，导出或同步由用户选择；不向仓库提交密码、令牌、数据库、私密截图和存档。
 
 ## 下载与安装
 
-> **iOS Build 9 统一体验候选**。审阅提交 `5856875` 的 iOS 26.2、arm64 未签名设备包已核验。模拟器编译与 54 项单元测试通过，导航测试仍待修复；真机、真实账号与签名升级待验收。[设备 IPA 与校验文件（Actions ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768) · [模拟器测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917)
-
-正式产品分支为 `main`。当前公开预发行仍是 [v0.4.0-rc.2（Build 7）](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)。开发与验收进度见 [任务看板](TASK_BOARD.md)、[统一体验审阅](https://github.com/Darkspace-As/PlayLog/pull/6) 和 [当前验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51247406122)。
-
-以下为 **历史 Build 7** 已验证候选，供需要原版本的用户使用。
-
-| 平台 | 下载入口 | 环境与说明 |
+| 平台 | 下载入口 | 状态 |
 | :--- | :--- | :--- |
-| iPhone / iPad | [IPA（ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17537077330) | iOS 17+ · 未签名 |
-| Android | [APK（ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17537102191) | Android 9+ · 临时签名 |
-| Web / PWA | [整合包](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17535872932) | Python 3.12 + 浏览器 |
-| Windows / macOS / Linux | [整合包](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17535872932) | Python 3.12、Tk、psutil |
-| 自托管 | [整合包](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936/artifacts/17535872932) | Python 或 Docker Compose |
+| iPhone / iPad | [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) · [构建记录](https://github.com/Darkspace-As/PlayLog/actions) | iOS 17+；公开候选未签名，需要适用的签名方式 |
+| Android | [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) | Android 9+；早期测试候选临时签名 |
+| Web / 自托管 / 既有桌面 | [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) · [快速开始](docs/QUICK_START.md) | Python 3.12、浏览器；桌面使用 Tk / psutil |
+| Windows Agent | [独立开发计划](agent/PLAN.md) | 规划与初始化，尚无独立可执行文件 |
 
-[历史发布](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2) · [历史候选 SHA-256 与来源](docs/builds/3f7898f/README.md) · [安装与升级](MOBILE.md) · [构建记录](https://github.com/Darkspace-As/PlayLog/actions)
+**公开预发行：** [v0.4.0-rc.2（Build 7）](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)。Build 9 的历史未签名候选曾核验 iOS 26.2 arm64 设备归档（审阅 SHA `5856875`），但导航测试、真机、真实账号和签名升级未完成。见 [历史设备包](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768) 与 [实际测试记录](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917)。
 
-> GitHub Actions 产物有保留期限。升级前请先导出备份；iOS 需要自己的签名，Android 签名不同则不能覆盖安装。
+**当前 main 源码（V4）不是新发行版。** 已整合五栏原生 Liquid Glass、统一 UI、分层详情、平台读取/匹配、搜索、足迹与成就、即时筛选与设备统计。第四轮 [iOS 验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150) 通过 Xcode 26.3 原生编译、63 项单元测试；账号/外观/足迹/发现/游戏库等多项导航场景通过，但收缩开关、UI 自动化超时及其他界面验证仍失败，视觉步骤未完成，暂无 V4 IPA。等待后续修复及同 SHA 验证；不改变旧 Release。
+
+[V4 计划](docs/mobile/IOS_REDESIGN_PLAN.md) · [验收与失败记录](docs/mobile/IOS_ACCEPTANCE.md)
+
+> Actions 临时产物可能过期。升级前先导出备份；不要覆盖安装不同签名的应用。详见 [移动安装](docs/mobile/MOBILE.md)、[实机验收](docs/mobile/IOS_ACCEPTANCE.md)。
 
 ## 平台接入
 
-| 平台 | iOS | Android |
+| 平台 | iOS 当前来源 | Android 当前来源 |
 | :--- | :--- | :--- |
-| Steam | 网页可见游戏库、公共玩家 | 本机账号、跨端导入 |
-| Epic / GOG | 平台网页读取（实验性） | 本机账号、跨端导入 |
-| PlayStation / Xbox | 玩家 ID 与公开资料（范围有限） | 本机账号、跨端导入 |
-| Nintendo Switch | 可见购买记录、手动补录 | 本机账号、跨端导入 |
+| Steam | 可见网页游戏库与公共玩家 | 本机档案和跨端导入 |
+| Epic / GOG | 平台网页读取（实验性） | 本机档案和跨端导入 |
+| PlayStation / Xbox | 玩家 ID 与公开资料（范围有限） | 本机档案和跨端导入 |
+| Nintendo Switch | 可见购买记录、手动补录 | 本机档案和跨端导入 |
 
-平台数据范围取决于账号和网站可见性；未知时长/成就不填成零，跨平台资料不等于拥有权益。不向项目提交密码、Cookie 或令牌。详情见 [账号说明](IOS_ACCOUNTS.md) 与 [平台边界](PLATFORM_LIMITS.md)。
+账号可见性与平台接口决定实际读取范围；真实账号验收尚未全部完成。[平台边界](docs/architecture/PLATFORM_LIMITS.md) · [账号配置](docs/mobile/IOS_ACCOUNTS.md)
+
+## 仓库结构
+
+```text
+PlayLog/
+├── ios/                        # 原生 iOS
+├── ios-tests/                  # iOS 单元测试
+├── ios-ui-tests/               # iOS 导航/UI 测试
+├── android/                    # Android 应用
+├── web/                        # Web/PWA 界面
+├── miniapps/                   # 小程序协议与实例
+├── agent/                      # 独立 Windows Agent
+├── tests/
+│   ├── python/                 # Python 单元、数据与接口回归
+│   ├── javascript/             # JS 业务回归与性能脚本
+│   └── integration/            # 独立进程、HTTP 与历史浏览器冒烟
+├── docs/
+│   ├── development/            # 路线、任务、日志、交接
+│   ├── architecture/           # 架构、UI 和平台边界
+│   ├── mobile/                 # 移动安装、账号、同步、验收
+│   ├── research/               # 开源调研
+│   ├── acceptance/             # 阶段验收
+│   ├── archive/                # 历史 README
+│   ├── builds/                 # 已核验构建信息
+│   ├── releases/               # 历史发行资料
+│   └── images/                 # 预览与设计素材
+├── .github/workflows/          # 构建与验证工作流
+├── server.py / tracker.py      # 既有兼容入口，暂保留根路径
+├── verify_source.py            # 统一源码测试入口
+├── build_release.py            # 既有打包入口
+├── RELEASE_NOTES.md            # 打包依赖，保持根路径
+├── RELEASE_CHECKLIST.md        # 打包依赖，保持根路径
+├── AGENTS.md
+└── README.md
+```
+
+根目录中的既有 Python 模块、Swift 契约、依赖清单、Compose、浏览器冒烟入口及发布说明暂时保留：它们与既有打包、测试和移动开发分支存在路径契约。剩余源码迁移必须先完成对应平台构建及兼容检查，不能为了整洁破坏产品入口。
 
 ## 快速开始
 
-- **手机：** 添加账号或导入 → 浏览游戏库 → 记录游玩。
-- **个性化：** 今天 → 首页组件；我的 → 小程序。见 [小程序作者手册](miniapps/README.md)。
-- **电脑 / Web：** 见 [快速启动](docs/QUICK_START.md)，包含本地服务器、桌面自动记录和容器部署。
+- **使用手机：** 添加平台账号或导入自己的数据 → 浏览游戏库 → 记录游玩与备份。参阅 [移动使用帮助](docs/mobile/MOBILE.md)。
+- **使用既有电脑/Web 模式：** 参阅 [本地启动、桌面记录与容器部署](docs/QUICK_START.md)。
+- **同步与恢复：** 参阅 [跨设备文件与云盘](docs/mobile/MOBILE_SYNC.md)。
+- **小程序扩展：** 参阅 [开发者手册](miniapps/README.md)。
 
-## 项目文档
+## 开发与贡献
 
-| 方向 | 入口 |
+```bash
+python -m pip install -r requirements.txt
+python verify_source.py
+# Linux 环境中的隔离真实进程、HTTP 和性能回归：
+python verify_source.py --integration --recorder --performance
+```
+
+正式产品分支为 `main`。iOS 和 Agent 使用独立开发分支与工作树，经测试及审阅后合并；不要同时修改共享数据协议或另一项目的目录。真实设备、真实账号、签名和 Release 分别验收。
+
+| 文档 | 入口 |
 | :--- | :--- |
-| 开发路线 | [下一阶段计划](NEXT_WORK_PLAN.md) · [开发日志](DEVELOPMENT_LOG.md) |
-| 使用与数据 | [移动端安装](MOBILE.md) · [同步与备份](MOBILE_SYNC.md) |
-| 测试与发布 | [iPhone 实机验收](IOS_ACCEPTANCE.md) · [发布检查](RELEASE_CHECKLIST.md) · [Actions](https://github.com/Darkspace-As/PlayLog/actions) |
-| 贡献与接手 | [架构](ARCHITECTURE.md) · [界面规范](UI_SPEC.md) · [开发交接](AI_HANDOFF.md) |
+| 当前任务 | [任务看板](docs/development/TASK_BOARD.md) · [下一阶段计划](docs/development/NEXT_WORK_PLAN.md) |
+| 实际开发记录 | [开发日志](docs/development/DEVELOPMENT_LOG.md) · [AI 接手](docs/development/AI_HANDOFF.md) |
+| 产品规范 | [架构](docs/architecture/ARCHITECTURE.md) · [UI 规范](docs/architecture/UI_SPEC.md) |
+| 验收与发行 | [iPhone 验收](docs/mobile/IOS_ACCEPTANCE.md) · [发布清单](RELEASE_CHECKLIST.md) · [Actions](https://github.com/Darkspace-As/PlayLog/actions) |
+| 全部文档 | [文档中心](docs/README.md) · [AI 开发约定](AGENTS.md) |
 
-<p align="center"><sub>PlayLog · 私人档案优先。游戏封面与平台标识归各自权利人。</sub></p>
+<p align="center"><sub>PlayLog · 个人数据优先。游戏封面、商标与平台素材归各自权利人。</sub></p>

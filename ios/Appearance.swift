@@ -45,6 +45,18 @@ enum PlayLogPalette: String, CaseIterable, Identifiable {
         }
     }
 }
+enum ShelfPresentationPreference {
+    static let choices=["automatic","grid","list","tree"]
+    static func resolved(_ raw:String,legacyGrid:Bool?)->String {
+        guard choices.contains(raw) else {return "automatic"}
+        if raw=="automatic",let legacyGrid {return legacyGrid ? "grid":"list"}
+        return raw
+    }
+    static func choose(_ value:String,defaults:UserDefaults = .standard) -> String {
+        defaults.removeObject(forKey:"shelfGrid")
+        return choices.contains(value) ? value:"automatic"
+    }
+}
 enum PlayLogMode: String, CaseIterable, Identifiable {
     case system, light, dark
     var id: String { rawValue }
@@ -83,14 +95,12 @@ enum PlayLogLayout: String, CaseIterable, Identifiable {
     var verticalDiscover: Bool { self == .focus || self == .stream || self == .cinema }
     var radius: CGFloat {
         switch self {
-        case .arena, .studio: 9
-        case .stream: 10
-        case .focus: 16
-        case .journal: 18
-        case .cinema: 24
+        case .arena, .studio, .stream: PlayLogUI.compactRadius
+        case .focus, .journal: PlayLogUI.cardRadius
+        case .cinema: PlayLogUI.featureRadius
         }
     }
-    var gap: CGFloat { self == .arena || self == .studio ? 9 : self == .cinema ? 20 : 15 }
+    var gap: CGFloat { dashboard ? PlayLogUI.small : self == .cinema ? PlayLogUI.section : PlayLogUI.standard }
     var heroInk: Color { neutralHero ? .primary : .white }
     var heroSecondary: Color { neutralHero ? .secondary : .white.opacity(0.72) }
     var historyWidth: CGFloat { self == .arena || self == .studio ? 82 : self == .cinema ? 100 : self == .focus ? 36 : 46 }
@@ -102,6 +112,130 @@ enum PlayLogLayout: String, CaseIterable, Identifiable {
     func surface(_ palette:PlayLogPalette) -> Color {
         // System semantic surfaces preserve contrast in both modes.
         self == .stream || self == .focus ? Color(uiColor:.systemBackground) : Color(uiColor:.systemGroupedBackground)
+    }
+}
+
+/// Shared spatial contract for V4. Themes may vary density and semantic
+/// surfaces, but not invent square cards or unrelated spacing scales.
+enum PlayLogUI {
+    static let tiny: CGFloat = 4
+    static let tight: CGFloat = 8
+    static let small: CGFloat = 12
+    static let standard: CGFloat = 16
+    static let section: CGFloat = 24
+    static let pageMargin: CGFloat = 16
+    static let compactRadius: CGFloat = 16
+    static let cardRadius: CGFloat = 18
+    static let featureRadius: CGFloat = 20
+    static let coverRadius: CGFloat = 10
+    static let touchTarget: CGFloat = 44
+
+    /// Inset-grouped lists already supply the horizontal group margin.
+    /// Adding a second margin clips rails and misaligns module surfaces.
+    static func moduleHorizontalInset(_ layout: PlayLogLayout) -> CGFloat {
+        layout == .focus || layout == .stream ? pageMargin : 0
+    }
+
+    static func metricWidth(total: CGFloat, count: Int, spacing: CGFloat) -> CGFloat {
+        guard count > 0 else { return 0 }
+        return max(0, (total - CGFloat(count - 1) * spacing) / CGFloat(count))
+    }
+}
+
+struct PlayLogCard: ViewModifier {
+    @Environment(\.playlogLayout) private var layout
+    @Environment(\.playlogPalette) private var palette
+    var hero = false
+    var inset: CGFloat = PlayLogUI.standard
+    func body(content: Content) -> some View {
+        content.padding(inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(hero ? layout.heroSurface(palette) : AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground)),
+                        in: RoundedRectangle(cornerRadius: layout.radius, style: .continuous))
+    }
+}
+
+struct PlayLogModuleRow: ViewModifier {
+    @Environment(\.playlogLayout) private var layout
+    func body(content: Content) -> some View {
+        let horizontal = PlayLogUI.moduleHorizontalInset(layout)
+        content.listRowInsets(EdgeInsets(top: PlayLogUI.tiny, leading: horizontal,
+                                        bottom: PlayLogUI.tight, trailing: horizontal))
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+}
+
+/// The entire row uses the tallest measured cell at the same width. A long
+/// localized metric or larger text cannot create a shorter neighboring card.
+/// Accessibility sizes use the caller's vertically stacked presentation.
+struct PlayLogEqualMetricRow: Layout {
+    var spacing: CGFloat = PlayLogUI.tight
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let naturalWidth = {
+            (subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0) * CGFloat(subviews.count)
+            + CGFloat(subviews.count - 1) * spacing
+        }
+        let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? naturalWidth()
+        let cellWidth = PlayLogUI.metricWidth(total: width, count: subviews.count, spacing: spacing)
+        let cellProposal = ProposedViewSize(width: cellWidth, height: nil)
+        return CGSize(width: width, height: subviews.map { $0.sizeThatFits(cellProposal).height }.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let cellWidth = PlayLogUI.metricWidth(total: bounds.width, count: subviews.count, spacing: spacing)
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (cellWidth + spacing), y: bounds.minY),
+                          anchor: .topLeading,
+                          proposal: ProposedViewSize(width: cellWidth, height: bounds.height))
+        }
+    }
+}
+
+/// Shared heading hierarchy and metric geometry for discovery and all
+/// game detail sources. Compact layout never truncates accessibility text.
+struct PlayLogSectionHeading: View {
+    let title:String
+    var body:some View {
+        Text(title).font(.title3.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct PlayLogDetailMetrics: View {
+    let values:[(String,String)] // (value, label)
+    @Environment(\.dynamicTypeSize) private var type
+    var body:some View {
+        let columns=type.isAccessibilitySize ? 1 : (values.count == 3 ? 3 : 2)
+        VStack(spacing:PlayLogUI.tight) {
+            ForEach(Array(stride(from:0,to:values.count,by:columns)),id:\.self) { start in
+                PlayLogEqualMetricRow {
+                    ForEach(start..<min(start+columns,values.count),id:\.self) { i in
+                        VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                            Text(values[i].0).font(.headline).monospacedDigit().fixedSize(horizontal:false,vertical:true)
+                            Text(values[i].1).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        }.modifier(PlayLogCard(inset:PlayLogUI.small)).accessibilityElement(children:.combine)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct PlayLogDetailArtwork: ViewModifier {
+    @Environment(\.playlogLayout) private var layout
+    let title:String
+    let subtitle:String
+    func body(content:Content)->some View {
+        content.overlay(alignment:.bottomLeading) {
+            VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                Text(title).font(.title2.bold()).lineLimit(3).accessibilityAddTraits(.isHeader)
+                if !subtitle.isEmpty {Text(subtitle).font(.subheadline)}
+            }.foregroundStyle(.white).padding(PlayLogUI.standard).padding(.top,PlayLogUI.section)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
+        }.clipShape(RoundedRectangle(cornerRadius:layout.radius,style:.continuous))
     }
 }
 
@@ -235,10 +369,11 @@ struct PlayLogChrome: ViewModifier {
 }
 
 struct PlayLogNativeTabs: ViewModifier {
+    @AppStorage("playlogTabMinimize") private var minimize = false
     @ViewBuilder func body(content:Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            content.tabBarMinimizeBehavior(.never)
+            content.tabBarMinimizeBehavior(minimize ? .onScrollDown : .never)
         } else {
             content
         }
@@ -248,8 +383,8 @@ struct PlayLogNativeTabs: ViewModifier {
     }
 }
 
-/// Let the TabView choose its native root visibility. Only a pushed page
-/// requests a visibility change, so it can hide the bar until popped.
+/// Title and secondary-page chrome. PlayLogRootStack owns the authoritative
+/// first-route visibility; deeper native destinations retain a hidden preference.
 struct PlayLogPageChrome: ViewModifier {
     let title: String
     var root = false
@@ -258,7 +393,7 @@ struct PlayLogPageChrome: ViewModifier {
         if root {
             page
         } else {
-            page.toolbar(.hidden,for:.tabBar)
+            page.modifier(PlayLogTabVisibility(hidden:true))
         }
     }
 }
@@ -288,6 +423,7 @@ struct AppearanceSettings: View {
     @AppStorage("appearanceMode") private var mode = PlayLogMode.system.rawValue
     @AppStorage("appearancePalette") private var palette = PlayLogPalette.sea.rawValue
     @AppStorage("appearanceGlass") private var glass = true
+    @AppStorage("playlogTabMinimize") private var minimizeTabs = false
     @AppStorage("appearanceLayout") private var layoutKey = PlayLogLayout.arena.rawValue
     @AppStorage("shelfPresentation") private var shelfPresentation = "automatic"
     @Environment(\.dynamicTypeSize) private var type
@@ -306,6 +442,16 @@ struct AppearanceSettings: View {
             Section {
                 NavigationLink { shelfSettings } label: { Label("游戏库布局",systemImage:"square.grid.2x2") }.accessibilityIdentifier("appearance.shelf")
                 NavigationLink { BottomBarSettings() } label: { Label("底部导航顺序",systemImage:"arrow.up.arrow.down") }.accessibilityIdentifier("appearance.tabs")
+                if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone {
+                    HStack {
+                        Text("滚动时收缩悬浮栏").accessibilityHidden(true)
+                        Spacer(minLength:0)
+                        Toggle("滚动时收缩悬浮栏",isOn:$minimizeTabs)
+                            .labelsHidden()
+                            .accessibilityLabel("滚动时收缩悬浮栏")
+                            .accessibilityIdentifier("appearance.tabMinimize")
+                    }
+                }
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"外观与主题"))
     }
@@ -351,7 +497,7 @@ struct AppearanceSettings: View {
                 }
             }.accessibilityHidden(true)
         }.foregroundStyle(layout.heroInk).padding(16)
-         .background(layout.heroSurface(current),in:Rectangle())
+         .background(layout.heroSurface(current),in:.rect(cornerRadius:layout.radius))
          .accessibilityLabel("主题示例，非实际游玩数据")
     }
 
@@ -435,17 +581,14 @@ struct AppearanceSettings: View {
     private var shelfSettings: some View {
         Form {
             Picker("游戏库布局",selection:Binding(get:{
-                if shelfPresentation == "automatic", let grid = UserDefaults.standard.object(forKey:"shelfGrid") as? Bool {
-                    return grid ? "grid" : "list"
-                }
-                return shelfPresentation
+                ShelfPresentationPreference.resolved(shelfPresentation,legacyGrid:UserDefaults.standard.object(forKey:"shelfGrid") as? Bool)
             },set:{ choice in
-                UserDefaults.standard.removeObject(forKey:"shelfGrid")
-                shelfPresentation = choice
+                shelfPresentation = ShelfPresentationPreference.choose(choice)
             })) {
                 Text("跟随界面风格").tag("automatic")
                 Text("固定封面墙").tag("grid")
                 Text("固定列表").tag("list")
+                Text("平台树").tag("tree")
             }.pickerStyle(.inline)
             Text("当前风格「"+layout.title+"」默认使用"+(layout.defaultGrid ? "封面墙" : "列表")+"。").font(.footnote).foregroundStyle(.secondary)
         }.navigationTitle("游戏库布局").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)

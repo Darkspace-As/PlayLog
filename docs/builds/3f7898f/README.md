@@ -1,6 +1,6 @@
 # 2026-12-22 · main 3f7898f 测试候选
 
-[PR #3（已合并）](https://github.com/Darkspace-As/PlayLog/pull/3) · [构建与测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936) · [实机验收](../../../IOS_ACCEPTANCE.md)
+[PR #3（已合并）](https://github.com/Darkspace-As/PlayLog/pull/3) · [构建与测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51034652936) · [实机验收](../../mobile/IOS_ACCEPTANCE.md)
 
 | GitHub Actions 产物 | 内容 |
 |---|---|

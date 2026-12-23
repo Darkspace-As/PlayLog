@@ -38,3 +38,23 @@ func daily(_ rows: [Session], count: Int, ending: Date = .now, calendar: Calenda
         return PlayDay(id:day,seconds:seconds)
     }
 }
+
+/// Calendar structure has no SwiftUI dependency; preserve actual day boundaries,
+/// Monday-first alignment and leap years instead of relying on List cell layout.
+struct ActivityMonth {
+    let days: [PlayDay]
+    let leading: Int
+    var weekCount: Int { (leading + days.count + 6) / 7 }
+    init(rows:[Session],selected:Date,calendar:Calendar = .current) {
+        guard let interval=calendar.dateInterval(of:.month,for:selected),
+              let range=calendar.range(of:.day,in:.month,for:selected) else {
+            days=[];leading=0;return
+        }
+        leading=(calendar.component(.weekday,from:interval.start)+5)%7
+        days=daily(rows,count:range.count,ending:interval.end.addingTimeInterval(-1),calendar:calendar)
+    }
+    func day(at index:Int)->PlayDay? {
+        let offset=index-leading
+        return days.indices.contains(offset) ? days[offset] : nil
+    }
+}

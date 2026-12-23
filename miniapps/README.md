@@ -1,12 +1,12 @@
 # 游迹小程序开发手册 · 工作台、Web 与 iOS API 1
 
-[返回项目](../README.md) · [正式接入与任务清单](../COMPONENT_PLAN.md) · [示例目录](examples/)
+[返回项目](../README.md) · [正式接入与任务清单](../docs/development/COMPONENT_PLAN.md) · [示例目录](examples)
 
 这里的“小程序”指游迹里的轻量工具。第一版让作者用 JSON 选择汇总指标，由工作台负责布局和展示。适合制作周报、待玩计数、个人游戏仪表卡。暂不支持执行作者脚本、联网、后台任务、跳转或写入档案。无需微信开发者账号。
 
 **当前边界**　Web 候选壳 v34 和 iOS 支持声明式清单。iOS Build 9 已编译，单元与导航实测按相应源码提交记录。工作台使用虚构数据，桌面暂未接入。
 
-测试示例和权限时，在仓库根目录运行 `node miniapps.test.js`、`node web-miniapps.test.js`。iOS 的 Swift 契约和引导流程随统一验证运行。声明式宿主只呈现允许的组件，并按安装实例获取用户同意。面向 App Store 的其他下载或扩展能力先按 [Apple 审核指南 2.5.2 与 4.7](https://developer.apple.com/app-store/review/guidelines/) 评估。
+测试示例和权限时，在仓库根目录运行 `node tests/javascript/miniapps.test.js`、`node tests/javascript/web-miniapps.test.js`。iOS 的 Swift 契约和引导流程随统一验证运行。声明式宿主只呈现允许的组件，并按安装实例获取用户同意。面向 App Store 的其他下载或扩展能力先按 [Apple 审核指南 2.5.2 与 4.7](https://developer.apple.com/app-store/review/guidelines/) 评估。
 
 ## 1 · 五分钟做出第一张卡片
 
@@ -88,7 +88,7 @@
 
 ~~~sh
 node miniapps/check.js miniapps/examples/*.json
-node miniapps.test.js
+node tests/javascript/miniapps.test.js
 ~~~
 
 验证自己的文件时替换路径。多个路径一起校验可发现重复 ID，出错时进程返回非零。命令行会打印样例名称和模拟值，清单中勿填私人内容。手动打开文件与命令行共用 [core.js](core.js) 的校验、展示函数。
@@ -104,7 +104,7 @@ node miniapps.test.js
 ## 4 · 开发者如何扩展
 
 - **增加一种组合**。复制示例，改 id、name、version 和 cards，放入 examples/，运行批量校验。同步说明计算范围、缺失值和示例输出。不要修改宿主代码来绕过清单限制。
-- **需要全新指标**。提交用途、最小必要数据、统计口径、刷新条件、空值语义、隐私风险和三个边界样例。先为 core.js 指标表、view、preview.js 的三套模拟数据和根目录 miniapps.test.js 增加测试，再更新本表。生产指标还需经过 [接入门槛](../COMPONENT_PLAN.md)。
+- **需要全新指标**。提交用途、最小必要数据、统计口径、刷新条件、空值语义、隐私风险和三个边界样例。先为 core.js 指标表、view、preview.js 的三套模拟数据和根目录 miniapps.test.js 增加测试，再更新本表。生产指标还需经过 [接入门槛](../docs/development/COMPONENT_PLAN.md)。
 - **需要自定义交互**。在提案中画出操作前后状态、失败和撤销路径。当前协议不会加载脚本，也不支持在清单中定义按钮事件。未来优先评估由宿主实现的固定动作。
 - **提交前**。检查 320px、宽屏、长中文、键盘焦点、全部隐藏、排序边界、错误输入后旧卡保留、下载再导入。PR 附清单、无隐私的预览图、命令结果、未验证项和撤回方式。当前没有自动商店发布或自动安装步骤。
 
@@ -115,23 +115,23 @@ node miniapps.test.js
 | [core.js](core.js) | parse 校验 JSON，view 将汇总值转为纯文本，edit 返回新布局 |
 | [index.html](index.html) · [preview.js](preview.js) | 界面、模拟快照、导入导出、焦点与布局操作 |
 | [check.js](check.js) | 本地文件批量校验及预览输出 |
-| [miniapps.test.js](../miniapps.test.js) | 规则、重复 ID、布局和最小 DOM 交互夹具 |
+| [miniapps.test.js](../tests/javascript/miniapps.test.js) | 规则、重复 ID、布局和最小 DOM 交互夹具 |
 
-Web 已支持本地安装和版本检查。修改 core.js 后同步复制到 web/manifest-api.js，按 AGENTS.md 切换 Web 壳代次，并运行 node web-local-tools.test.js。不要把工作台挂在含私人数据的服务目录中，开发期间只用本地独立端口。
+Web 已支持本地安装和版本检查。修改 core.js 后同步复制到 web/manifest-api.js，按 AGENTS.md 切换 Web 壳代次，并运行 node tests/javascript/web-local-tools.test.js。不要把工作台挂在含私人数据的服务目录中，开发期间只用本地独立端口。
 
 ## 对照内置实现 · M4
 
 1. 在工作台打开 examples/week.json，核对 week.minutes 与 week.activeDays。示例 ID demo.week 与宿主保留 ID builtin.myWeek 独立，不要通过改名尝试安装。
 2. Web 进入「我的 → 小程序 → 我的七天」，启用并授权。以两个跨午夜相交的场次做对照，第一场从 23:59 到 00:01，第二场从 00:00 到 00:02。若七天内仅有这两场，预期共 3 分钟、2 个活跃日。
 3. 阅读 [宿主实现](../web/miniapps.js) 中的 miniMetrics 与 renderMini。宿主负责合并时间区间与校验权限，展示层只消费两个数字。作者只需声明受支持的指标和标签。
-4. 从仓库根目录运行 node web-miniapps.test.js 验证内置工具。自制清单仍使用 node miniapps/check.js 文件路径 校验，两套测试覆盖不同范围。
+4. 从仓库根目录运行 node tests/javascript/web-miniapps.test.js 验证内置工具。自制清单仍使用 node miniapps/check.js 文件路径 校验，两套测试覆盖不同范围。
 
 ## 跨端回归 · M6
 
-[共享样例](contract.json) 覆盖地址规范化、合法与非法清单、纽约夏令时的 23/25 小时自然日、跨午夜合并。仓库根目录运行 node web-local-tools.test.js，具备 Swift 工具链时运行 python verify_source.py --swift-contract。浏览器执行 python verify_source.py --browser，链接测试拦截示例响应。真实 GitHub 网络、iOS 文件提供器、切档和读屏还需人工验收。
+[共享样例](contract.json) 覆盖地址规范化、合法与非法清单、纽约夏令时的 23/25 小时自然日、跨午夜合并。仓库根目录运行 node tests/javascript/web-local-tools.test.js，具备 Swift 工具链时运行 python verify_source.py --swift-contract。浏览器执行 python verify_source.py --browser，链接测试拦截示例响应。真实 GitHub 网络、iOS 文件提供器、切档和读屏还需人工验收。
 
 ## M7 · 增加待玩指标
 
 尝试 [dashboard.json](examples/dashboard.json) 的三个指标，或只安装 [backlog.json](examples/backlog.json)。只申请待玩计数时不会为该卡计算近七天时长。已授权周报增加待玩指标时，保留原 ID 并提高版本，更新后需再次允许。作者只能获得总数，无法读取游戏清单。远端档案缺少个人资料快照时展示暂无数据。
 
-可复现样例：将同一作品两个平台版本分别设为未玩和待玩，合并后应显示 1 款。另一款只设为普通收藏，计数仍为 1。再为它加上待玩标签，计数变为 2。执行 node web-recaps.test.js 检查分组、隐私和授权。
+可复现样例：将同一作品两个平台版本分别设为未玩和待玩，合并后应显示 1 款。另一款只设为普通收藏，计数仍为 1。再为它加上待玩标签，计数变为 2。执行 node tests/javascript/web-recaps.test.js 检查分组、隐私和授权。

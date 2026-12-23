@@ -401,7 +401,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 HStack(spacing:layout.gap) {
                     GameCover(title:item.title,source:item.cover ?? "",steam:item.platform=="Steam" ? Int(item.appId ?? ""):nil,resolution:.thumbnail)
                      .frame(width:layout.historyWidth,height:layout.historyHeight)
-                     .clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
+                     .clipShape(RoundedRectangle(cornerRadius:PlayLogUI.coverRadius,style:.continuous))
                     VStack(alignment:.leading,spacing:4) {
                         Text(item.title).font(.subheadline.bold()).foregroundStyle(.primary)
                         ViewThatFits(in:.horizontal) {
@@ -438,15 +438,11 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @ViewBuilder private func todaySection(_ module:TodayModule)->some View {
         switch module {
         case .metrics:
-            overviewMetrics.listRowBackground(Color.clear).listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16))
+            overviewMetrics.modifier(PlayLogModuleRow())
         case .week:
-                WeeklySummary(rows:visible,message:message)
-                    .padding(.horizontal,16).padding(.vertical,8)
-                    .frame(maxWidth:.infinity,alignment:.leading)
-                    .background(layout.heroSurface(palette),in:Rectangle())
-                    .listRowInsets(EdgeInsets(top:4,leading:16,bottom:8,trailing:16))
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            WeeklySummary(rows:visible,message:message)
+                .modifier(PlayLogCard(hero:true))
+                .modifier(PlayLogModuleRow())
         case .resume:
             if let toolScope {
                 ResumeRail(rows:rows,record:{createEntry($0)},recordNew:{createEntry()}).id(toolScope)
@@ -457,34 +453,46 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             }
         case .reports:
             Section {
-                NavigationLink {
+                PlayLogRootLink {
                     PlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true })
                 } label: { Label("游玩统计",systemImage:"chart.bar.fill") }
                 if let toolScope {
-                    NavigationLink {
+                    PlayLogRootLink {
                         PlayRecaps(rows:rows.filter { $0.deleted != true },record:{createEntry($0)}).id(toolScope)
                     } label: { Label("待玩与回顾",systemImage:"clock.arrow.circlepath") }
                 }
-                NavigationLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }.accessibilityIdentifier("today.annual")
+                PlayLogRootLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }.accessibilityIdentifier("today.annual")
             }
         case .recent:
-            Section("最近游玩") {
-                if visible.isEmpty {
+            let recent=RecentPlayPreview.events(visible)
+            Section {
+                if recent.isEmpty {
                     Button {createEntry()} label:{Label("记录第一场游戏",systemImage:"plus.circle").font(.subheadline)}
-                } else {history(Array(visible.prefix(8)))}
-            }
+                } else {
+                    history(Array(recent.prefix(RecentPlayPreview.limit)))
+                    if recent.count>RecentPlayPreview.limit {
+                        PlayLogRootLink {
+                            List {history(recent)}.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"最近游玩"))
+                        } label:{Label("全部游玩记录 · \(recent.count)",systemImage:"clock.arrow.circlepath")}
+                        .accessibilityIdentifier("today.recent.more")
+                    }
+                }
+                PlayLogRootLink {DayActivityPage(snapshot:DayActivitySnapshot(rows:rows,day:.now),day:.now)} label:{
+                    Label("今天玩了啥",systemImage:"calendar.day.timeline.left")
+                }.accessibilityIdentifier("today.activity")
+            } header:{PlayLogSectionHeading(title:"最近游玩")}
         }
     }
 
     private var todayTab: some View {
-        NavigationStack {
+        PlayLogRootStack { _ in
             List {
                 if connected && (recorderFailed || !(recorderSnapshot?.devices.isEmpty ?? true)) {
                     RecorderStatusPanel(snapshot:recorderSnapshot,received:recorderReceived,failed:recorderFailed,
                                         confirmed:Set(confirmedRows.map(\.id)))
                 }
                 if connected && !pendingRows.isEmpty {
-                    NavigationLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
+                    PlayLogRootLink { queueView } label: { Label("\(pendingRows.count) 条待同步记录",systemImage:"arrow.triangle.2.circlepath").foregroundStyle(palette.accent) }
                 }
                 if let toolScope {
                     TodaySections(scope:toolScope) { module in todaySection(module) }.id(toolScope)
@@ -497,7 +505,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             .toolbar {
                 ToolbarItem(placement:.topBarLeading) {
                     if let toolScope {
-                        NavigationLink {TodaySettings(scope:toolScope).id(toolScope)} label: {
+                        PlayLogRootLink {TodaySettings(scope:toolScope).id(toolScope)} label: {
                             Label("首页组件",systemImage:"slider.horizontal.3")
                         }.accessibilityIdentifier("today.edit")
                     }
@@ -517,41 +525,35 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
 
     private var libraryTab: some View {
-        NavigationStack {
+        PlayLogRootStack { _ in
             GameShelf(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key,record:{ createEntry($0) }) { editing = $0 }
         }
     }
 
     private var footprintTab: some View {
-        NavigationStack {
+        PlayLogRootStack { _ in
+            let day=DayActivitySnapshot(rows:rows,day:selected)
             List {
                 ActivityCalendar(rows:visible,selected:$selected)
-                let calendar=Calendar.current
-                let start=calendar.startOfDay(for:selected)
-                let span=calendar.dateInterval(of:.day,for:selected) ?? DateInterval(start:start,end:start)
-                let matches = visible.filter { $0.date < span.end && Double($0.end) > span.start.timeIntervalSince1970 }
-                Section("当天游玩") {
-                    if matches.isEmpty { Text("当天没有游玩记录").foregroundStyle(.secondary) }
-                    history(matches)
-                }
-                let added = rows.filter { $0.deleted != true && $0.kind=="library" && $0.start>0 && $0.start==$0.end && span.contains($0.date) }
-                Section("当天入库 · \(added.count)") {
-                    if added.isEmpty {Text("当天没有已知入库事件").foregroundStyle(.secondary)}
-                    ForEach(added) { row in
-                        HStack(spacing:12) {
-                            GameCover(title:row.title,source:row.cover ?? "",steam:row.platform=="Steam" ? Int(row.appId ?? ""):nil,resolution:.thumbnail)
-                                .frame(width:76,height:43).clipShape(.rect(cornerRadius:8))
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(row.title).font(.subheadline.bold())
-                                Text(row.platform+" · 入库 · "+row.date.formatted(date:.omitted,time:.shortened))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
                 Section {
-                    let unknown=rows.filter{$0.deleted != true && $0.kind=="library" && $0.start==0}.count
-                    if unknown>0 {Text("\(unknown) 项旧库记录没有入库日期，不追溯虚构日期。").font(.caption).foregroundStyle(.secondary)}
+                    PlayLogRootLink { DayActivityPage(snapshot:day,day:selected) } label: {
+                        Label(Calendar.current.isDateInToday(selected) ? "今天玩了啥":"当天活动",systemImage:"clock.arrow.circlepath")
+                    }.accessibilityIdentifier("footprint.day")
+                }
+                Section("当天游玩 · \(day.plays.count)") {
+                    if day.plays.isEmpty {Text("暂无已记录场次").foregroundStyle(.secondary)}
+                    DayActivityRows(rows:Array(day.plays.prefix(3)),kind:.play)
+                    if day.plays.count>3 {PlayLogRootLink {DayActivityPage(snapshot:day,day:selected)} label:{Text("更多")}}
+                }
+                Section("当天入库 · \(day.imports.count)") {
+                    if day.imports.isEmpty {Text("暂无已知入库事件").foregroundStyle(.secondary)}
+                    DayActivityRows(rows:Array(day.imports.prefix(3)),kind:.imported)
+                    if day.imports.count>3 {PlayLogRootLink {DayActivityPage(snapshot:day,day:selected)} label:{Text("更多")}}
+                }
+                Section("手动记录的成就 · \(day.achievementNotes.count)") {
+                    if day.achievementNotes.isEmpty {Text("暂无手动记录").foregroundStyle(.secondary)}
+                    DayActivityRows(rows:Array(day.achievementNotes.prefix(3)),kind:.note)
+                    if day.achievementNotes.count>3 {PlayLogRootLink {DayActivityPage(snapshot:day,day:selected)} label:{Text("更多")}}
                 }
             }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"足迹",root:true))
         }
@@ -561,7 +563,6 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var playerScope: String?
     @State private var playerReadError = false
     @State private var playerReload = 0
-    @State private var playerDestination: UUID?
 
     private func accountPage(_ id: UUID? = nil) -> some View {
         Accounts(base:connected ? URL(string:host) : nil,key:key,reload:{
@@ -593,7 +594,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         playerScope = target
     }
 
-    @ViewBuilder private var playerHeader: some View {
+    @ViewBuilder private func playerHeader(path: Binding<NavigationPath>) -> some View {
         if let target = toolScope {
             Section {
                 if playerScope != target {
@@ -604,10 +605,12 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                         Button("重新读取") { playerReload += 1 }
                     }.font(.subheadline)
                 } else if !players.isEmpty {
-                    AccountDeck(profiles:players) { playerDestination=$0.id }
-                        .listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0)).listRowBackground(Color.clear)
+                    AccountDeck(profiles:players) { player in
+                        let id = player.id
+                        path.wrappedValue.append(PlayLogRootRoute { accountPage(id) })
+                    }.modifier(PlayLogModuleRow())
                 } else if !connected {
-                    NavigationLink { accountPage() } label: {
+                    PlayLogRootLink { accountPage() } label: {
                         NewPlayerHero(link:true)
                     }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 }
@@ -616,59 +619,37 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
 
     private var profileTab: some View {
-        NavigationStack {
+        PlayLogRootStack { path in
             List {
-                playerHeader
+                playerHeader(path:path)
                 Section {
-                    NavigationLink { accountPage() } label: { Label("游戏账号",systemImage:"person.2.fill") }.accessibilityIdentifier("profile.accounts")
-                    NavigationLink { PersonalAchievementCenter(rows:rows.filter { $0.deleted != true }) } label: { Label("成就与里程碑",systemImage:"trophy") }
-                    NavigationLink {
+                    PlayLogRootLink { accountPage() } label: { Label("游戏账号",systemImage:"person.2.fill") }.accessibilityIdentifier("profile.accounts")
+                    PlayLogRootLink { PersonalAchievementCenter(rows:rows.filter { $0.deleted != true },profiles:playerScope == toolScope && toolScope != nil ? players : [],base:connected ? URL(string:host):nil,key:key) } label: { Label("成就与里程碑",systemImage:"trophy") }
+                    PlayLogRootLink {
                         PriceWatchShelf(base:connected ? URL(string:host) : nil,key:key,entries:rows.filter { $0.deleted != true })
-                    } label: { Label("收藏与降价提醒",systemImage:"bookmark") }
+                    } label: { Label("收藏与降价提醒",systemImage:"bookmark") }.accessibilityIdentifier("profile.wishlist")
                 }
                 Section {
-                    NavigationLink { syncSettings } label: { Label("同步与备份",systemImage:"arrow.triangle.2.circlepath.icloud") }
+                    PlayLogRootLink { syncSettings } label: { Label("同步与备份",systemImage:"arrow.triangle.2.circlepath.icloud") }
                         .accessibilityIdentifier("profile.sync")
                     if let toolScope {
-                        // Native first-party report needs no miniapp installation
-                        // or authorization. Imported tools retain their permission flow.
-                        NavigationLink {
-                            PlayReport(rows:visible,identityRows:rows.filter{$0.deleted != true},fixedWeek:true)
-                        } label:{Label("我的七天",systemImage:"chart.bar.xaxis")}
-                            .accessibilityIdentifier("profile.week")
-                        NavigationLink {
+                        PlayLogRootLink {
                             ToolShelf(scope:toolScope,rows:rows.filter { $0.deleted != true },home:false).id(toolScope)
                         } label: {
                             Label("小程序",systemImage:"square.grid.2x2")
                         }.accessibilityIdentifier("profile.tools")
                     } else { Text("小程序已暂停，请先确认档案连接。") }
-                    NavigationLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
+                    PlayLogRootLink { AppearanceSettings() } label: { Label("外观与主题",systemImage:"paintpalette") }
                         .accessibilityIdentifier("profile.appearance")
-                    NavigationLink { PlayLogSettingsHelp() } label: { Label("设置",systemImage:"gearshape") }
+                    PlayLogRootLink { DevicePlatformStatistics(rows:rows) } label: {
+                        Label("设备与平台统计",systemImage:"chart.pie")
+                    }.accessibilityIdentifier("profile.devices")
+                    PlayLogRootLink { PlayLogSettingsHelp() } label: { Label("设置",systemImage:"gearshape") }
                         .accessibilityIdentifier("profile.settings")
-                }
-                Section {
-                    NavigationLink {
-                        List {
-                            Section("按设备") {
-                                ForEach(Set(visible.map(\.device)).sorted(),id:\.self) { name in
-                                    LabeledContent(name,value:duration(visible.filter{$0.device == name}))
-                                }
-                            }
-                            Section("按平台") {
-                                ForEach(Set(visible.map(\.platform)).sorted(),id:\.self) { name in
-                                    LabeledContent(name,value:duration(visible.filter{$0.platform == name}))
-                                }
-                            }
-                        }.navigationTitle("设备与平台").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-                    } label: { Label("设备与平台统计",systemImage:"chart.pie") }
                 }
 
             }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"我的",root:true))
              .task(id:[toolScope ?? "",String(playerReload)]) { await loadPlayers(toolScope) }
-             .navigationDestination(isPresented:Binding(get:{playerDestination != nil},set:{if !$0 {playerDestination=nil}})) {
-                accountPage(playerDestination)
-             }
         }
     }
 
@@ -700,10 +681,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 NavigationLink { JournalBackupView(reload:{ loadLocal() }) } label: {
                     Label("本机游戏库与场次",systemImage:"internaldrive")
                 }.disabled(connected || busy)
-            } header: { Text("文件备份与恢复") } footer: {
-                Text("导出时在“文件”中选择我的 iPhone、iCloud 云盘或已接入的网盘。文件备份需手动更新。本机游戏库恢复前请切回本机。")
-            }
-        }.navigationTitle("同步与备份").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+            } header: { Text("文件备份与恢复") }
+        }.modifier(PlayLogPageChrome(title:"同步与备份"))
     }
 
     private var serverSettings: some View {

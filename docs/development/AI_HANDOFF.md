@@ -1,0 +1,219 @@
+# PlayLog · AI 接手说明
+
+## 2026-12-23 · 三分支源代码整合 / 第四轮 iOS 实际结果
+
+- 用户明确批准只将新 Agent（PR #7，bdd383f）、目录整理（PR #8，a36db44）、iOS V4（efee4cc）源码汇入默认 main。保持两个独立项目、全部历史分支和旧产物；不正式 Release、不新建安装包。诊断分支不作为产品源码合并。
+- [第四轮 iOS #51332880150](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150)：共享源回归、Xcode 26.3 编译及 **63 项 XCTest 单元测试全通过**。账号/收藏、外观三级和库筛选、足迹日历/日期选择、发现搜索、库工具栏、原生返回手势通过；足迹此前闪退场景本次通过。收缩开关未改变、根页查询超时、若干应用启动/终止超时，导航作业仍失败；视觉证据作业被取消，未生成 V4 IPA，不能当完整测试或真机通过。
+- 合并基线 f428792，目录移动后 V4 新增文档/测试同步至 docs/ 与 tests/，iOS/Android/Web 源码及根运行/打包路径保留；新 Agent 仅 A0 文档骨架，仍无实现或独立可执行文件。下一轮以实际 main HEAD 继续；[Agent 合同](../../agent/CONTRACT.md) 为待协商提案。
+- 合并候选所需源码按远端 blob 重建后执行 `python verify_source.py --integration --recorder --performance`，退出码 0；132 项 Python、30 个 Node 脚本、DST、JS 语法、实际 Linux 记录器、HTTP 同步/恢复集成与性能基准通过。此为共享源码回归，不是合并提交的 Xcode、完整浏览器或真机验收。
+- 真实账号、完整视觉、真机、签名升级与发行仍待验收。历史章节所写的旧工作分支、路径和当时的授权仅供追溯。
+
+## V4-08 · 第三轮实际失败与第四轮修复（2026-12-23）
+
+- [第三轮 #51319867735](https://github.com/Darkspace-As/PlayLog/actions/runs/51319867735) 源码 61fe627：共享回归、Xcode 26.3 原生编译与 62 项 iOS 单元测试成功；导航测试失败，25 分钟步骤超时，未启动 device，未生成 V4 IPA。
+- 实际 xcresult 录像确认点击足迹后应用意外退出到系统主屏幕；两次复现。报告没有崩溃堆栈，尚不能确定根因。将 List 内嵌日期选择器与 LazyVGrid 重构为稳定的周行日历、原生独立日期选择弹层、明确的前后月份，并测试闰年、周对齐与边界；保留当天统计及下钻。
+- 账号、外观和搜索控件在录像中可见，但原有 AX 复合谓词短超时或错误命中元素；改为实际控件点击、等待目标页面、检查根栏选中并验证多级隐藏。记录时间/手动展开改成明确可点击控件；收缩开关使用单独可访问的原生 Switch，并等待变化和恢复。既有断言不删除；新增月份与日期弹层交互回归。
+- 八配色截图测试真实超过三分钟。导航与三项视觉证据分步、单项合理时限、独立报告；所有测试仍是同 SHA 必过门槛，新增合成应用崩溃报告附件。固定 Xcode 26.3，保持共享布局、五栏/二三级隐藏、原记录和其他平台不变。
+- 本轮 Linux 可做 YAML/Bash、源码和测试覆盖审阅；新版本的原生编译、61fe627 已复现崩溃是否消失、全部 XCTest、实际视觉和真实平台/真机仍需远端与本人确认。候选未签名，未正式 Release，不合并 main。
+
+## V4-07 接续 · 源码复查和质量门槛（2026-12-23）
+基于 373bd0b，分支 fix/ios-v4-ui-foundation；main f428792 不变。详见开发日志。新增 ShelfPresentationPreference、限定平台和别名的账号选择、请求票据、平台活动与成就快照合法性、PriceWatchScope 隔离及统一封面；新增两条单元场景及三个模拟器视觉证据测试，截图保存在导航 xcresult 附件。Node 两套通过，待同 SHA 远端验证，独立 unified validation 的 push 仅限 V4 分支；旧 release 和 device-preview 均排除 V4，device job 保持跳过。不得把已启动/排队或旧 Build 9 当本轮通过；无新 IPA，不合并、不正式发行。
+
+- 实际验证：[V4-07 Actions #51313141023](https://github.com/Darkspace-As/PlayLog/actions/runs/51313141023) 针对源码 `fda819b9d4c68b371db9cb3d4468dc06dfc3ebc2`。shared-source 全部通过，132 项 Python、30 个 Node 脚本、DST、真实 Linux 记录器及 HTTP/恢复集成通过；1 万条合成记录年报中位数 63.68 ms（Web/Node 基准，不代表 iPhone 性能）。iPhone Xcode 26.3、Swift Foundation 契约和 iOS 26 模拟器选择已通过，原生编译及 XCTest/截图待最终结果。未生成 IPA；下一轮从此运行核实实际结果再决定 V4-08。
+
+- 19:10 CST：上次 [原生验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51313141023) 的编译失败（PlayerJournal.swift:636，catch 隐式 error 遮蔽 UI 状态变量）。仅将成就中心状态改名为 refreshError，保持失败时保留旧数据的行为，重新启动相同原生门槛。上次共享回归通过，XCTest 未运行；未发布。
+
+- 19:13 CST：修复提交 6587b1a（[第二轮原生与共享验证 #51317703806](https://github.com/Darkspace-As/PlayLog/actions/runs/51317703806)），共享回归再次通过，原生编译中。新增独立 V4 gated iOS IPA candidate 工作流，固定检验 run ID、workflow ID、源码 SHA、成功的 shared-source / iPhone 单元和导航步骤及三个结果附件；失败、取消、缺附件、超时或 SHA 不符均阻断打包。门控脚本用六类本地合成响应测试通过，YAML/bash 语法通过。门控通过后仅用 Xcode 26.3/arm64 编译该精确源码，核验版本、Build、Bundle ID、签名状态、IPA 结构、SHA256，上传候选 ZIP；保留 0.4 Build 9 不变，不正式发布、不构建其他端、不改 main。此工作流提交只变更 CI 和记录，实际源仍是 6587b1a。真实设备与逐图视觉验收仍待进行。
+
+- [V4-08 自动门控候选 #51318347282](https://github.com/Darkspace-As/PlayLog/actions/runs/51318347282) 已实际启动（门控 job 正在运行，设备编译尚未开始）；CI 配置提交 f72d88c，验证目标仍为 6587b1a。后续先读原生结果，再检查候选任务与产物附件；如任何原生测试失败，门控将拒绝并跳过设备作业。
+
+- 19:21 CST：第二轮 [#51317703806](https://github.com/Darkspace-As/PlayLog/actions/runs/51317703806) 的 shared-source 和 Swift 契约成功，但 Library.swift 519、562 两处类型缺少 layout 环境属性，原生编译失败。上次成就 error 遮蔽没有再出现。补齐 SteamPlatformActivityCard / AccountProgressList 的同一 @Environment 布局（不硬编码圆角）；复查其他 layout/palette 访问和 catch 状态。上一轮 [独立门控 #51318347282](https://github.com/Darkspace-As/PlayLog/actions/runs/51318347282) 按设计拒绝打包。现在统一验证工作流直接通过 needs=[shared-source,iphone] 和 success() 后调用原有独立 device job，V4 仅有 simulator_validated=true 才可运行；验证/打包同 SHA，原生结果附件存在检查，macOS 26/Xcode 26.3 与 IPA 签名状态核验。保留旧门控记录，无额外触发、无正式发行。不改 Build 9 或 main。
+
+- [第三轮统一验证与条件候选 #51319867735](https://github.com/Darkspace-As/PlayLog/actions/runs/51319867735)，固定源码 61fe627。shared-source 已通过；iPhone 原生仍运行，device 必须等待共享和原生均 success 才开始。完整 IPA 尚未生成，不称验收通过。
+
+## V4-05 / V4-06 接续（2026-12-23）
+基于 V4-04 7865339。DayActivitySnapshot/DayActivityPage、RecordedPlatformStatistics、AchievementTotals 与成就中心为新增核心；真实时间、半开日边界、重叠区间并集、各账号版本计数、未知保持未知。游戏库根页菜单直筛并增加平台树（跨平台组只显示一次）；深层路由按原生栈隐藏底栏。我的去掉独立周报入口但保留小程序；收藏与提醒地区顶置；导入来源增加三级详情，地区为 BrowserProfile 可选自填字段（旧数据兼容，不推断，不承诺云端同步），本机成功入库用明确 lastImport，服务端保留原 source/synced。集中 FAQ，备份导入确认与合并保护不改。仅静态核对；新增 XCTest 与 UI 测试待 macOS，未运行真机、无新 IPA。下一阶段 V4-07；不合并、不发行。
+
+## V4-04 接续 · 核心页（2026-12-23）
+基于 V4-03 ecf1028 继续 iOS。TodayModules/PlayLog：最近游玩按真实已记录场次倒序，前三项与独立全列表，原有首页组件顺序和数据保留。Appearance 新增共享 PlayLogSectionHeading/PlayLogDetailMetrics/PlayLogDetailArtwork；Discover 推荐/榜单/搜索统一价格块、真实类型或已知 Steam 标签、空词不请求榜单、搜索框下直接菜单筛选、请求票据与上限；公共 Steam 成就读取独立入口，无账号解锁语义，失效可重试/打开官方网页。Library 和 PlayerShelf 使用相同详情卡片、指标、页面 chrome；Epic 中文名仅按账号与商品 ID 展示及搜索，自定义组名/原始记录保留。已新增 Swift 搜索/成就与 UI/首页/账号名称契约，Python 仅验证源码与合成正则夹具，未运行 Swift/XCTest/实际渲染。公开成就页面是基于公开社区 DOM 结构参考的保守实现（实际接口未验证）。下一阶段 V4-05 足迹、真实个人成就/里程碑、游戏库交互和设备数据；不构建、不合并、不发布。
+
+## V4-03 接续 · 平台数据（2026-12-23）
+基于 V4-02（1354c31）更新 Steam 受限 DOM 回退：可信 CDN App ID、单游戏祖先、可见总时长/成就标志、内部滚动容器、4 次零项无进展/10 次已有项无新增截止，原位置恢复。登录页 Steam 自动读取最多两次后交给用户；零项映射 noResults。GOG 读取限定购买库入口，不从商店首页或设置读取。Epic 移除总览匹配任务，详情页自动顺序匹配，可暂停/继续/重试；原生封面命中后仍查 Steam，已确认 App ID 后请求简中详情，新增可选 steamMetadataTitle，仅在账号视图使用，保留原始商品名/ID/时长/成就。历史无本地化名的记录可逐步补齐，24h 冷却防止重复。两套 Node 夹具通过，Swift 契约/XCTest 新增但未运行；实际账号、游戏数量、国区网页和覆盖率待验。不改 main、不构建、不发布，V4-04 继续首页、发现、搜索与统一详情，后续整合游戏库中文名称显示和真实成就。
+
+## V4-02 接续 · 原生导航（2026-12-23）
+以 V4-01 提交 40cc25e 续接 fix/ios-v4-ui-foundation；main f428792 未改。已迁移实际五根导航栈和根级首次推入：NavigationGlyph.swift PlayLogRootRoute、PlayLogRootStack、PlayLogRootLink、PlayLogTabVisibility 和 PlayLogTabPolicy；PlayLog.swift（含账号卡片程序化入栈）、Discover.swift、Library.swift、RecorderStatus.swift。深层原生 NavigationLink 与 item/isPresented 保留，根路由仍在时系统底栏请求隐藏；根 path 清空显式恢复，避免仅靠每页的局部偏好。外观与主题新增滚动时收缩悬浮栏（默认关闭、iOS 26 iPhone 支持），顺序设置及旧 SDK 降级不变。新增 NavigationTests 与 NavigationUITests 回归，账户管理与收藏测试用标识；统一工作流 V4 分支可手动模拟器编译/测试，V4 分支禁 device 作业和正式发行。仅静态差异与路由迁移检查，未执行 Xcode/模拟器/真机；切忌把预期写成实际成功。下一阶段 V4-03 真实 Steam/Epic/GOG 读库与来源匹配；候选阶段需补齐 V4-01/02 实际测试，保留用户隐私和旧数据，其他端暂停。
+
+## V4 当前接手点（优先于下方历史记录）
+以 GitHub main f428792 为基线，单独审阅分支 fix/ios-v4-ui-foundation。用户批准逐步执行 [V4 计划](../mobile/IOS_REDESIGN_PLAN.md)，统一 UI 为硬性验收。阶段 01 已完成第一批源码：Appearance.swift 共享 PlayLogUI、PlayLogCard、PlayLogModuleRow、等高指标 Layout；PlayLog.swift/TodayModules.swift/Insights.swift 今日首页、PlayerShelf.swift 账号摘要轨道，以及 TodayTests 中新增几何规范断言。Linux 执行静态核对，未做 Swift 编译或 UI 渲染；先核对本分支真实 HEAD，再在 V4-02 修复导航并安排 iOS 26 测试，禁止把旧测试结果作为 V4 通过证据。后续按看板顺序，候选 IPA 优先、正式发布另确认、暂停其他端。不改变历史授权和已有档案，不提交隐私材料。
+
+## 目录整理候选（2026-12-23）
+
+本分支 chore/repository-layout 仅整理文档和测试路径，现有移动工程与构建路径保持。先阅 [目录整理指南](REPOSITORY_LAYOUT.md)、[文档中心](../README.md)、[测试入口](../../tests/README.md)。不要取代正在编译的 iOS 分支。真实设备、账号、签名和后续核心源码迁移待验证；Agent PR #7 独立。
+
+## 当前接续 · S0
+
+先核对 `main` 与 `fix/ios-unified-experience` 实际远端。以 [任务看板](TASK_BOARD.md) 分配下一批工作，优先处理 iOS 导航、CI 与共享数据回归。已核验 `5856875` 的 [iOS 26 设备 IPA](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768)。同 SHA 的 [模拟器运行](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917) 54 项单元通过，导航失败。保留真实设备和账号、原签名升级的验收门槛，完成后再合并与发行。下方记录供历史追溯。
+
+当前在 `fix/ios-unified-experience` 继续 Build 9。已获授权运行 iOS Actions 和交付 IPA，沿用既有测试与发布门槛。旧 arm64 作业因 runner 容量未启动，现用 Intel runner 进行验证。工作流、结果与 Windows 限制见 [开发日志](DEVELOPMENT_LOG.md)。以实际提交和 Actions 产物为准。
+
+当前接续 fix/ios-unified-experience（基线 ec9ed7f）。先读 IOS_REDESIGN_PLAN.md、UI_SPEC.md 和 AGENTS.md。R1–R4 首批源码及 R5 验证流程已准备，等待明确授权启动 release.yml（选择 fix/ios-unified-experience，独立 iOS 验证、不发布）。先核对真实 HEAD、固定 Xcode 26.3 与 iOS 26 模拟器；先契约/单元/导航通过才生成未签名候选 IPA。真实账号、设备、完整 UI 与图片命中均未验收；禁止把旧验证升级为当前状态。
+
+
+## 最新接手点 · iOS Build 9
+
+先核对 fix/p0-p1-quality 远端 HEAD 以及 ios-only-release.yml 实际运行记录。前次 51123152845 取消且未开始；此次先设备编译上传 IPA，模拟器全部成功后自动创建预发行，其他端暂停。未经验证不宣称成功；#2 保持开放，未签名 IPA 需本人签名验收。
+
+## 最新接手点 · P4 受限验收
+
+用户已授权按 P3 报告进入 P4。接续远端 fix/p0-p1-quality 的 5ad6ff8；先查 p4-simulator.yml 的独立编译、单元与导航日志，以及 Chromium。只执行测试编译并处理真实失败，不生成 IPA、APK、portable，不合并、不发版。132 Python、30 Node 与实际 HTTP/记录器/性能已通过；[5a2fb92 的 Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51123497384) 全部通过，修正 GOG 原封面地址的旧 DOM 断言并新增第二页失败数据保护。[扩展真实浏览器](https://github.com/Darkspace-As/PlayLog/actions/runs/51124929249)（00f7f6a）八色深浅、模糊开关及全部回归通过。iOS 070dc57 的 [独立测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51123152845) 仍待运行。真实六平台账号/设备/签名升级留在 IOS_ACCEPTANCE.md，Issue #2 继续开放。
+
+## 最新接手点 · P3 核心源码收尾
+
+2026-12-23 接续审阅分支 `8e03c01`，用户确认完成 P3。Steam/GOG 已绑定公开玩家直接更新、来源覆盖与失败状态；个人档案新增可选 `pastCompletions`，server/iOS/Web/Android 文件口径兼容，重复读/旧客户端提交不抹去旧轮次；年度通关次数和里程碑纳入历史。iOS 本地缓存损坏阻止写入；Web 冲突比较仅取经保护 GET 的记录，重载继续读取，iOS 从 confirmedRows 展示，Android 无配对冲突提示。Web 壳 v34。同一源码版本测试、更新 Issue #2，未构建、发行或合并。下一轮先核对远端、计划/日志，再由用户明确授权受限模拟器测试。真实账号、真实平台、浏览器、签名升级、双机尚待验证；不可宣称 1.0 已完成。
+
+## 最新接手点 · P2/P3 六平台导入优先
+
+2026-12-23 接续 `fix/p0-p1-quality` 的 addf9e5。新增 `ios/GOGPublic.swift`、`library_sync.public_gog_games`、`POST /gog/public/import`、原子来源回执与可选公开玩家 ID，iOS 本机/服务器与 Web 更新入口；原 GOG 购买库不移除。Android transfer 对可选 ID 保真。Steam 未知总量滚动、PSN 显式连续分页、PSN/Xbox 简化 ID 流程，Switch 不自动认定所有权；资料能力及待核对二三级页。Web v33 全套资源一起变更，旧用户存档仍保持。不启动 Build/Release/合并；独立模拟器测试仍需明确许可。先查远端、Issue #2 和最新回归记录，实际账号、iOS 与 Chromium 尚未验证。
+
+## 最新接手点 · P2 源码精修
+
+接续远端 fix/p0-p1-quality 18c285e 并更新审阅分支；先核对实际 HEAD。P2 源码实现首页/七天/年度任务隔离、日区间扫过、排行预计算、外观三级导航、共享半透明材质、库筛选、账号/商店自适应、图像分辨率缓存和评价字段。122 Python、30 Node、HTTP/记录器/性能、Android transfer、静态清单、YAML/Git 检查通过。iOS 和 Chromium 未执行。仅在用户明确允许后，手动 dispatch 已存在 release.yml 到 fix/p0-p1-quality；该分支只编译模拟器测试目标，测试与结果分离，禁止 portable/IPA，不合并、不 Release。#2 继续打开。详见 [计划](NEXT_WORK_PLAN.md)、[验收](../mobile/IOS_ACCEPTANCE.md)、[规范](../architecture/UI_SPEC.md)。
+
+## 最新接手点 · P0/P1 源码审阅
+
+用户已授权 P0/P1 开发，仍未授权新 Build/Release。从 main f5d275a 派生 fix/p0-p1-quality，先核对远端实际提交与 [计划](NEXT_WORK_PLAN.md)、[日志](DEVELOPMENT_LOG.md)、[验收](../mobile/IOS_ACCEPTANCE.md)。本轮公共 Steam 搜索/详情分页、DLC/Deck、七天、选库、图片、Epic 覆盖与导航源码已整改；122 Python、30 Node、进程/HTTP/性能与 Android transfer 通过。无 Swift/Xcode 且 Chromium 二进制缺失，新增原生测试待运行。不能拿既往 Build 8 自动化结果作为本轮结果。保护真实账号、签名与历史数据；不自动启动 CI、合并或发布，#2 未关闭。
+
+## 最新接手点 · Build 8 暂停构建 / PR #4
+
+用户最新要求只归并本轮产品改动至默认分支 main 并重写 README，暂不 Build、不发布。先核对实际 main 与 [PR #4](https://github.com/Darkspace-As/PlayLog/pull/4)。此授权替代旧「全部验证通过才合并」门槛，但不替代发布/实机验收。#2 保持打开，诊断分支不合并。
+
+- Build 8 已实施多级导航、自动入库、Steam 滚动读取、Epic 精确匹配和前台补图续跑、应用内 DLC/类似游戏、平台版本及入库足迹。保留平台和账号身份、旧封面及历史值，未知不当零。没有系统后台长期补图。
+- 本地 120 Python、30 Node、HTTP 集成/记录器/性能通过。[Chromium](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349985) 与 [Android APK/模拟器](https://github.com/Darkspace-As/PlayLog/actions/runs/51054349893) 通过。
+- [iOS 复测](https://github.com/Darkspace-As/PlayLog/actions/runs/51069052192) 的 Swift 契约、跨端夹具和 Release 模拟器编译通过；iPhone 单元导航测试取消。[独立设备构建](https://github.com/Darkspace-As/PlayLog/actions/runs/51076191133) 取消。未验证 Build 8 IPA、真实账号、实机、签名及升级。
+- 下次用户明确同意 Build 时，先检查两个独立 CI 的实际日志及产物，再执行完整验收。不重做已完成的源码功能，不把历史 Build 7 冒充 Build 8。见 [接续计划](NEXT_WORK_PLAN.md) 与 [实机表](../mobile/IOS_ACCEPTANCE.md)。
+
+## 当前审阅 · 真机反馈第二轮
+
+`fix/ios-build7-quality` 从 main 开始，#2 保持打开。优先看 NEXT_WORK_PLAN。新增的 Steam DOM / 自动本机入库 / Epic 精确匹配、搜索及导航尚须模拟器与真实账号复验。不以本次源码编辑冒充发布。匹配独立于付费权益、平台时长和商品身份；旧日期不造数。已增加单独平台与账号版本页、明确 DLC 分类和导入来源分步选择。真实 Steam 现代 DOM、全量数量、Epic 匹配覆盖率及全部设备布局仍待验；不自动发布。
+
+
+> **本轮交付入口**：[PR #3](https://github.com/Darkspace-As/PlayLog/pull/3) 已获用户授权并合入主分支 3f7898f；[统一构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/mobile.yml?query=branch%3Amain) 验证全部平台候选。以 main、BUILD_INFO.txt 和最新 CI 证据为准；不假定旧 Review 分支或历史 Release 为最新。真实授权、原签名及实际设备仍需要用户验收。
+
+## 2026-12-22 · 当前接手点
+
+最终 main 候选自动化验收：iOS 43 单元 + 5 界面、Chromium 六平台离线 DOM 和 Web、Android 14 个恢复逻辑用例 + APK 模拟器、Python 120 和 30 个 Node 脚本均通过。候选汇总 job 未启动两次，实际三个 CI 产物已下载并使用 verify_candidate.py 校验全部五个文件。见 [候选下载与证据](../builds/3f7898f/README.md)。证据及提交见 [最新计划](NEXT_WORK_PLAN.md)。真实账号、iCloud/网盘双机和固定签名升级仍未验证。
+
+继续本轮时优先检查 `BrowserProfile.acknowledge`（消费已确认字段）、`ReceptionStore`（iOS 接收恢复）和 Android 的 `FolderStore` / `FolderRecovery` / `MobileControls.chooseGame`。不要清空恢复记录或把未完成的合并自动发送。Android 通过 [独立 CI](https://github.com/Darkspace-As/PlayLog/actions/workflows/android-review.yml) 复用临时构建和模拟器流程，不需要发布权限。
+
+先看 [三个 P0 的执行结果](NEXT_WORK_PLAN.md)、[开发日志的最新条目](DEVELOPMENT_LOG.md) 和 [iPhone 实机表](../mobile/IOS_ACCEPTANCE.md)。从先前发布分支 `c9d94b5` 继续的整改现已通过 PR #3 合并 main。历史 Release 下载页的 Build 7 仍为此前版本。下一位开发者先核对 main HEAD 与候选构建来源，不要覆盖本轮工作。
+
+- 账号预览和本机游戏库分开保存。查看 `BrowserProfile.importPlan`、`AccountPanel`、`AccountReading` 和 `SavedProgress`。恢复的旧快照不能据此回写时长，封面可以单独确认。变更平台、账号或商品 ID 时禁止按同名游戏串联。
+- 组件入口在「今天」左上角。布局按本机或已验证档案保存。游戏库查询与版本索引不依赖当前导航状态。保留原六种布局、八套配色、权限开关和历史数据。
+- 常规回归运行 `python3 verify_source.py --integration --recorder --performance` 及 `node android/transfer.test.js`。安装好 Chromium 和 Playwright 后用 `python3 verify_source.py --browser` 复查 Web 与六平台离线页面样本。iPhone 模拟器的单元、界面测试和图片预览见 GitHub Actions。
+- [#2](https://github.com/Darkspace-As/PlayLog/issues/2) 保留待验。先检查真实登录、授权变化、Epic 数量、缺图与重启，记录脱敏结果后再评估后续发布。下方构建授权及测试数字只属于历史版本。
+
+## 2026-12-22 · 0.4 构建 7
+
+从 7aa8e99 继续，用户已授权 Build 与 Release。使用独立发布分支 release/0.4.0-rc.2。核对 [最新开发记录](DEVELOPMENT_LOG.md)、[预发布说明](../../RELEASE_NOTES.md) 和 [实机验收](../mobile/IOS_ACCEPTANCE.md)。构建 5 链接与早期计划仅供追溯。
+
+本轮收紧账号部分读取、时长识别、合并确认和文件版本检查。按顺序继续真实多账号登录、双机与网盘延迟、撤销授权、原签名升级。模拟器验证与真实设备分开记录。未完成这些验收前维持 0.4 候选，不进入 1.0。
+
+> **2026-12-22 · 移动构建 5**　[iPhone ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504373402) · [Android ZIP](https://github.com/Darkspace-As/PlayLog/actions/runs/50958506022/artifacts/17504964502) · [安装](../mobile/MOBILE.md) · [同步与备份](../mobile/MOBILE_SYNC.md) · [账号说明](../mobile/IOS_ACCOUNTS.md)。iOS 未签名，Android 临时签名。升级前请先导出并核对备份。
+
+### 构建 5 交接
+
+- iOS 账号页允许手动刷新、停止和自动检查选定的 Steam 玩家。通过 `AccountPanel.swift` 的公开资料入口或原登录入口添加。PSN、Xbox 只提取玩家标识，Switch 需要主动读取。所有真实账号验收仍待完成。
+- Android 的 `MobileControls.java` 负责原生记录与同步入口，`FolderStore.java` 负责目录操作。数据由 `android/transfer.js` 通过原档案写入器保存。前台可自动写出，接收需预览确认。Android 平台登录与全原生界面仍未实现。
+- Web 壳为 v32。保留原存储字段，通过 Storage 方法读写连接信息。避免再把浏览器内置方法当作连接状态。
+- 最新验证集中在 [同步与测试记录](../mobile/MOBILE_SYNC.md)，下一项见 [执行顺序](NEXT_WORK_PLAN.md)。下方历史记录仅作追溯。
+
+
+
+> **历史版本 · 手机优先**　[移动预发布 v0.4.0-mobile.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-mobile.1) 已基于 853b804 发布。[工作流](https://github.com/Darkspace-As/PlayLog/actions/runs/50945890224) 验证 Android 本地 WebView APK 的临时 v3 签名、入口与资源，以及 iPhoneOS 未签名 IPA 的 arm64 与归档。下一步按优先级验证 Android 真机离线新增、重启与导出恢复，确定长期签名，再用 Apple 开发团队签名验证 iPhone 真机及 TestFlight。未经验证不得宣称真机通过。详见 [安装说明](../mobile/MOBILE.md)。
+
+> **2026-12-22 · 发布结果**　[PR #1](https://github.com/Darkspace-As/PlayLog/pull/1) 已合入 main。[v0.4.0-rc.1](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.1) 基于 5e1a8b2，三个 Python/Web 包与本地 SHA-256 一致。iOS 请取 main 的 d729b16 或后续版本，标签源码未含编译修复。[模拟器 Release 编译](https://github.com/Darkspace-As/PlayLog/actions/runs/50944312162) 和 Swift 契约通过。尚无签名 IPA，下一步为真机、真实浏览器及桌面 GUI 验收。下文旧状态仅作历史记录。
+
+> **2026-12-22 · 合并后**　PR #1 已合并，Web 与桌面预发布已上线。iOS 修复跟踪见开发日志末尾。
+
+> **2026-12-22 · v0.4.0-rc.1**　用户已授权合并 PR #1、构建和预发布。Web 单文件、桌面 Python 包与自托管整合包使用 python build_release.py 构建。以 [版本说明](../../RELEASE_NOTES.md) 和 [GitHub Releases](https://github.com/Darkspace-As/PlayLog/releases) 为准。下文的早期冻结状态保留作历史记录，iOS 无签名发行包。
+
+> **2026-12-22 · 组件与小程序**　[近期计划 M0–M7](COMPONENT_PLAN.md) · [作者手册与示例](../../miniapps/README.md)。M7 已接入待玩、回忆、月报、年卡及快捷补录等功能。M6、M7 验收见 [验证记录](../acceptance/M7_ACCEPTANCE.md)。浏览器、iOS 编译与真机、真实公网及玩家任务仍待验证。
+
+> **后续规划更新** · 2026-12-22 以 21c9f00 为研究基线。见 [未来规划及 A1–D1 任务](FUTURE_PLAN.md) 和 [11 个开源项目调研](../research/OPEN_SOURCE_RESEARCH.md)。原交接保留 0.4 的验收证据。实施状态见上方更新。
+
+**本轮接手**　Web 壳 v30，先看 [M7 验证记录](../acceptance/M7_ACCEPTANCE.md)、web/recaps.js、ios/Recaps.swift、web-recaps.test.js。已跑 Node、Python、Linux 进程、回环 HTTP、万场模拟、JavaScriptCoreGTK 脚本夹具。下一步在有 Swift、Xcode 和浏览器的环境运行 --swift-contract、--browser，核验实际文件下载、公开链接、iOS、无障碍、升级与跨设备竞争。没有实机或用户任务数据，不据此改变默认布局或发布。
+
+最后更新时间：2026-12-22（北京时间）  
+适用：下一位开发者或 AI。先确认实际 HEAD 与 PR，分支内容优先于旧聊天。
+
+**最终交接入口：[FINAL_HANDOFF.md](FINAL_HANDOFF.md)**。此处记录 0.4 收尾，后续以本文顶部更新为准。不要将 R5/R6 外部验收虚报为完成，也不要反复重复同一源码重构。
+
+## 当前基线与证据
+
+- 私有仓库 Darkspace-As/PlayLog；工作分支 `fix/web-storage-durability`，开放 [PR #1](https://github.com/Darkspace-As/PlayLog/pull/1)，未合并。进入本轮 HEAD `1a9eabc`，main `ea6b48c`。最新开发版本以本文件所在分支 Git 日志为准。
+- 用户确认继续开发剩余既有范围。R2 五栏 Web 源码、R3 小步核心与页面拆分、R4 既有功能可靠性收尾已实施并通过下述回归。新增大功能候选 C01–C06 未逐项确认；iOS Xcode、安装、版本号、发布与 main 合并未授权。
+- 本轮测试：114 Python、24 Node（22 Web）、纽约 DST、Web 语法、独立 Linux 实际进程、真实回环 HTTP/SQLite 恢复演练（独立 Web VM 与记录器队列）通过。真实浏览器启动器报 `/usr/lib/chromium/chromium: not found`，未获得 UI 渲染或 PWA/真实 Web Locks 证据。iOS 源码及项目清单已完整检出并校验但 Swift CLI/Xcode 缺失、未编译；平台真实账号、多设备仍待测试。
+
+## 阶段进度
+
+| 阶段 | 真实状态 | 本轮与既有成果 |
+|---|---|---|
+| R0 基线审查 | 源码通过 | 130 个已有 Web/Python/测试/文档与远端 blob 一致，开始时确认 HEAD |
+| R1 数据安全 | 源码与夹具通过；多页面实测待办 | Web Locks、快照比较、存储事件、BFCache、档案身份与历史证明、离线恢复；桌面和 Web 补传只在确认匹配回执后清理 |
+| R2 UI 信息架构 | 五栏 Web 源码及夹具通过；真实视觉待办 | 今天、发现、游戏库/详情、足迹/统计、我的/设置；保留 6 布局、8 配色 |
+| R3 模块化 | Web 核心与页面、服务端小边界、跨端文档完成第一轮 | core/sync/personal/profile/pages.js；journal_schema.py、web_shell.py；仍为经典脚本共享状态，iOS、桌面更深拆分与后端大路由未贸然重写 |
+| R4 既有功能精修 | 本轮确认范围源码/夹具通过；集成实测仍待 | 账号/设备请求隔离、回执与记录校验、个人备份计数、页面状态、统一验证命令；已知平台能力限制不变 |
+| R5 外部验收 | 部分（Linux 实进程、真实回环 HTTP/SQLite 恢复演练），其余受环境和许可限制 | Chromium/Safari、PWA、真实账号、Windows/macOS、iOS、多端 HTTPS、生产副本恢复/升级 |
+| R6 发布评审 | 待 R5 且用户明确授权 | 不改版本、不 Build/签名/安装、不 Release、不合并 main |
+
+## 下一位 AI 的具体顺序
+
+1. 确认 PR 当前 HEAD、阅读 [ARCHITECTURE.md](../architecture/ARCHITECTURE.md)、[RELEASE_CHECKLIST.md](../../RELEASE_CHECKLIST.md) 和最新 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md)。不要重复改造已实现的五栏。部署必须包含新 `web_shell.py`、`journal_schema.py` 模块和更新后的 Compose；桌面完整目录必须有 journal_schema.py。
+2. 有可运行真实 Chromium/Safari 时，运行 `python verify_source.py --browser`（隔离回环静态服务器，无账号），完成三宽/六布局、搜索、详情草稿、足迹、我的/设置、真实两页 Web Locks、SW 安装/接管/断网补录保留脚本；继续实测旧/新缓存混合、BFCache、焦点、缩放、对比度。**无 Web Locks 的 raw 比较 + storage 事件不是原子事务，旧客户端不遵循锁**；不要宣布 P0 已全部解决，也不要清除站点数据。升级时关闭旧页面。个人草稿与一次性设备码不保证刷新/崩溃恢复。v30 代际 URL 与完整安装已实现，但 v23 旧 worker 不遵守新策略，旧新升级仍未实测。不要清除站点数据；整体部署、关闭旧页面后联网重开。
+3. 在用户授权并提供真实设备/账号和合法测试环境后，从 RELEASE_CHECKLIST.md 的 R5 项逐个核实。Linux 隔离进程仅证明该测试进程检测和本机落盘，不等于真实 Steam/Windows/macOS/多端运行。iOS Swift 源码与工程清单已核对，后续先运行 --swift-contract，再确认 XcodeGen / 工程，明确 Build 许可后方始编译。
+4. R3/R4 后续工程工作以实测证据为准：进一步将共享全局依赖显式化、拆后端业务路由和桌面 UI 仅在行为测试覆盖足够时进行；iOS 分层迁移结合 Xcode。禁止整库重写、破坏性迁移或自动新增 C01–C06。真实验收通过后才讨论 R6、版本号与发布。
+
+## 最终新增证据
+
+- iOS Session.swift 纯数据模型，历史与回执校验、重复 ID 缓存/outbox 防护、个人及本机合并回执范围校验，project.yml 静态清单测试。Swift CLI/Xcode 不可用，代码未编译；接手先走 --swift-contract。
+- Web interval union 统计：独立参考实现等价测试 + 一万条固定样本全年 5026.18→74.97ms（当前环境五次中位数，非手机或 UI 延迟）。--performance 可重跑。SW v30，并补合成次代升级自动化入口；真实浏览器仍未启动。
+- 最终阶段按 FINAL_HANDOFF.md 表格逐条在具备环境时验收；无权限/环境则保留阻塞，不自动发布。
+
+## R5 新增证据和下一步
+
+- `python verify_source.py --integration`：真实本地 API + 临时 SQLite + 两个独立 Web VM + recorder store；断网、回执丢失、去重、成功编辑与 409 保留、真实 backup.py CLI 在线快照/隔离恢复；3 事件 / 2 场次一致、原文件字节未变、旧设备撤销、旧 Web/桌面队列拒绝误传。不是实际浏览器或真实设备，不触及生产。
+- PWA v30：HTML/manifest/所有静态资源版本化；精确白名单仅接受本代请求及旧式无查询路径；SW 完整预缓存后正常激活，缓存优先，无运行时写入；缺失网络降级不混入旧 cache。需在部署时整体替换文件与 Python 注册表，有旧 worker 的浏览器仍待实测。
+- 下一步在可用 Chromium 机器运行 --browser；再 Safari/iOS、实际账号/平台、Win/macOS、跨设备 HTTPS 和生产备份副本演练。真实 UI/PWA/跨端没通过前不进入发布阶段。
+
+## R2–R4 已落实边界
+
+- `web-profile-settings.test.js`：本机/服务器状态、授权所有者/独立设备、发码去重、迟到响应、跨档案 412、确认离开、备份计数、非法时间以及缺模块时禁止启动。设备码仅在当前页面内存/DOM 展示，未保存离开有确认；请求失败可能服务器已签发，刷新列表、撤销未保存连接码而非盲目重复。
+- `web-sync-receipt.test.js`：不完整历史、相同 ID 不同内容的成功响应、有效回执、损坏附加快照；Web 不清待传队列。桌面 `test_recorder_resilience.py` 新增异样回执和并发替换本地队列条目的保留测试；提交 receipt 必须对齐业务字段和 revision，保留历史证明。
+- `web_shell.py` 与 `test_web_shell.py` 对照脚本顺序、Service Worker 缓存清单、静态白名单和 Compose 模块路径；应用壳已从 v29 升为 v30；参见上面的部署与升级限制。
+- [ARCHITECTURE.md](../architecture/ARCHITECTURE.md) 记录 Web 各模块、后端/桌面/iOS 边界、HTTP/JSON 字段、安全及时间口径、验收。API、档案数据格式和产品版本不改。
+
+## 回归入口（仓库根目录）
+
+```sh
+python3 verify_source.py
+python3 verify_source.py --recorder --integration --performance # 最终本地回归
+python3 verify_source.py --swift-contract # 需要 Swift CLI，非应用 Build
+python3 verify_source.py --integration # 临时真实 HTTP 与恢复演练
+python3 verify_source.py --browser    # 需要 Playwright 和可用 Chromium；本环境阻塞
+```
+
+也可单独运行：
+
+```sh
+python3 -m unittest discover -p 'test*.py'
+for f in *.test.js; do node "$f" || exit; done
+TZ=America/New_York node tests/javascript/stats.test.js
+for f in web/*.js; do node --check "$f" || exit; done
+python3 -m tests.integration.recorder_smoke
+```
+
+真实脚本只允许回环地址、隔离 context，阻止外部请求，常规页面/多标签 context 禁用 SW，新增独立允许 SW 的 PWA 测试；真实浏览器未启动，BFCache/混合版本仍需单独验证。支持 CHROMIUM_PATH 指定浏览器。未在真实账号、线上数据库或真实个人记录上试验。
+
+## 交接纪律
+
+继续遵循 AGENTS.md、NEXT_WORK_PLAN.md、UI_SPEC.md、PLAN.md。每阶段以实际提交与证据更新日志、README 和验收状态；没有持续任务时日志由每次实施者更新。未达条件不得标记全部发布就绪。

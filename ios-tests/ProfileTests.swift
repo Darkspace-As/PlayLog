@@ -87,5 +87,8 @@ final class ProfileTests:XCTestCase {
         XCTAssertFalse(LibrarySite.gog.accepts(URL(string:LibrarySite.epic.address)))
         XCTAssertTrue(LibrarySite.gog.accepts(URL(string:"https://www.gog.com/en/account")))
         XCTAssertFalse(LibrarySite.steam.accepts(URL(string:"https://steamcommunity.com/login")))
+        XCTAssertTrue(LibrarySite.gog.accepts(URL(string:"https://www.gog.com/en/account/games")))
+        XCTAssertFalse(LibrarySite.gog.accepts(URL(string:"https://www.gog.com/")))
+        XCTAssertFalse(LibrarySite.gog.accepts(URL(string:"https://www.gog.com/account/settings")))
     }
 }

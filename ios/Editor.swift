@@ -26,7 +26,7 @@ struct EntryEditor: View {
                     Text(Date(timeIntervalSince1970:Double(value)).formatted(date:.abbreviated,time:.shortened))
                     Image(systemName:"chevron.right").font(.caption)
                 }.foregroundStyle(.secondary)
-            }
+            }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier(field == .start ? "record.start":"record.end")
     }
     private let platforms = ["Epic","GOG","Amazon Games","Steam","Xbox","PSN","Switch","本地"]
@@ -89,7 +89,18 @@ struct EntryEditor: View {
                             RecordingLabel(row:entry)
                         }
                     }.accessibilityIdentifier("record.library")
-                    DisclosureGroup("手动输入",isExpanded:$manual) { manualFields }.accessibilityIdentifier("record.manual")
+                    Button {
+                        withAnimation(.easeInOut(duration:0.2)) { manual.toggle() }
+                    } label: {
+                        HStack {
+                            Text("手动输入")
+                            Spacer()
+                            Image(systemName:manual ? "chevron.up" : "chevron.down")
+                                .font(.caption.bold()).foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("record.manual")
+                        .accessibilityValue(manual ? "已展开":"已收起")
+                    if manual { manualFields }
                     Picker("进度",selection:text(\.status)) {
                         Text("未设置").tag("")
                         ForEach(["在玩","通关","搁置","未玩"],id:\.self) { Text($0).tag($0) }

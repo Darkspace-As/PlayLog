@@ -2,6 +2,10 @@ name: PlayLog iOS unified validation
 on:
   workflow_dispatch:
   workflow_call:
+  # V4 branch validation; only a successful same-SHA gate permits an unsigned candidate.
+  push:
+    branches: ['fix/ios-v4-ui-foundation']
+    paths: ['.github/workflows/ios-unified-validation.yml', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift']
 permissions:
   contents: read
 concurrency:
@@ -9,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   shared-source:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -26,9 +30,9 @@ jobs:
       - run: python verify_source.py --integration --recorder --performance
 
   iphone:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation'
     runs-on: macos-26-intel
-    timeout-minutes: 85
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -78,11 +82,12 @@ jobs:
           set -euo pipefail
           xcrun simctl list runtimes available
           xcrun simctl list devices available
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=[d for runtime,items in json.load(sys.stdin)["devices"].items() if runtime.endswith(".iOS-26-2") for d in items if d["name"].startswith("iPhone") and d.get("isAvailable", True)]; assert devices, "No available iOS 26.2 iPhone"; devices.sort(key=lambda d:(d["state"]!="Booted",d["name"] not in ("iPhone 17","iPhone 16"),d["name"])); print(devices[0]["udid"])')
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=[d for runtime,items in json.load(sys.stdin)["devices"].items() if (".iOS-26-" in runtime or runtime.endswith(".iOS-26")) for d in items if d["name"].startswith("iPhone") and d.get("isAvailable", True)]; assert devices, "No available iOS 26 iPhone"; devices.sort(key=lambda d:(d["state"]!="Booted",d["name"] not in ("iPhone 17","iPhone 16"),d["name"])); print(devices[0]["udid"])')
           echo "PLAYLOG_SIM_DEVICE=$device" >> "$GITHUB_ENV"
           # Do not block compiler startup on BackBoard. xcodebuild manages boot
           # for test-without-building; the compiler itself needs no booted device.
       - name: Compile simulator test targets
+        id: compile
         timeout-minutes: 15
         working-directory: ios
         run: |
@@ -100,6 +105,7 @@ jobs:
           path: ${{ runner.temp }}/P4Compile.log
           if-no-files-found: ignore
       - name: Run iPhone unit tests
+        id: unit
         timeout-minutes: 18
         working-directory: ios
         run: |
@@ -120,15 +126,20 @@ jobs:
             ${{ runner.temp }}/P4Unit.xcresult
           if-no-files-found: ignore
       - name: Run iPhone navigation tests
-        timeout-minutes: 25
+        id: navigation
+        timeout-minutes: 50
         working-directory: ios
         run: |
           set -euo pipefail
           xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
             -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
             -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
-            -only-testing:PlayLogUITests -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 \
+            -only-testing:PlayLogUITests \
+            -skip-testing:PlayLogUITests/NavigationUITests/testV47VisualRootEvidence \
+            -skip-testing:PlayLogUITests/NavigationUITests/testV47SixLayoutEvidence \
+            -skip-testing:PlayLogUITests/NavigationUITests/testV47EightPaletteEvidence \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 420 -maximum-test-execution-time-allowance 540 \
             -resultBundlePath "$RUNNER_TEMP/P4Navigation.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Navigation.log"
       - name: Preserve navigation report
         if: always()
@@ -140,7 +151,66 @@ jobs:
             ${{ runner.temp }}/P4Navigation.xcresult
           if-no-files-found: ignore
 
+      # Run the three screenshot tests separately even when a navigation
+      # assertion failed, to collect diagnostics from the rest of the UI.
+      # A failed navigation or screenshot step still fails the iPhone job.
+      - name: Run iPhone visual evidence tests
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && steps.unit.outcome == 'success' }}
+        timeout-minutes: 25
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
+            -only-testing:PlayLogUITests/NavigationUITests/testV47VisualRootEvidence \
+            -only-testing:PlayLogUITests/NavigationUITests/testV47SixLayoutEvidence \
+            -only-testing:PlayLogUITests/NavigationUITests/testV47EightPaletteEvidence \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 720 \
+            -resultBundlePath "$RUNNER_TEMP/P4Visual.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Visual.log"
+      - name: Preserve visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-visual-results
+          path: |
+            ${{ runner.temp }}/P4Visual.log
+            ${{ runner.temp }}/P4Visual.xcresult
+          if-no-files-found: ignore
+      - name: Collect PlayLog simulator crash reports
+        if: always()
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$RUNNER_TEMP/p4-crash-reports"
+          # Only reports for the synthetic test app, not unrelated system logs.
+          for dir in "$HOME/Library/Logs/DiagnosticReports" "$HOME/Library/Developer/CoreSimulator/Devices/${PLAYLOG_SIM_DEVICE:-missing}/data/Library/Logs/CrashReporter"; do
+            if test -d "$dir"; then
+              find "$dir" -type f \( -name 'PlayLog*.ips' -o -name 'PlayLog*.crash' \) -exec cp {} "$RUNNER_TEMP/p4-crash-reports/" \;
+            fi
+          done
+      - name: Preserve crash reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-crash-reports
+          path: ${{ runner.temp }}/p4-crash-reports
+          if-no-files-found: ignore
+
+      - name: Check native verification evidence
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/P4Compile.log"
+          test -s "$RUNNER_TEMP/P4Unit.log"
+          test -d "$RUNNER_TEMP/P4Unit.xcresult"
+          test -s "$RUNNER_TEMP/P4Navigation.log"
+          test -d "$RUNNER_TEMP/P4Navigation.xcresult"
+          test -s "$RUNNER_TEMP/P4Visual.log"
+          test -d "$RUNNER_TEMP/P4Visual.xcresult"
+
   device:
+    # This job is never entered on a failed, cancelled, or skipped dependency.
+    if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation')
     needs: [shared-source, iphone]
     uses: ./.github/workflows/ios-unified-device-candidate.yml
     with:

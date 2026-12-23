@@ -311,47 +311,66 @@ struct PriceWatchShelf: View {
     @State private var alerts = AlertPage(unread:0,entries:[])
     @State private var loading = false
     @State private var failure = ""
+    @State private var loadedScope:ActivityScope?
+    @State private var loadTicket=UUID()
+    @State private var marking=false
+    private var scope:ActivityScope {ActivityScope(base:base,key:key,archive:archive)}
     private var client: PriceWatchClient { PriceWatchClient(archive:archive,proof:proof,base:base,key:key) }
+    private var visibleGames:[WatchedGame] {loadedScope==scope ? games:[]}
+    private var visibleAlerts:AlertPage {loadedScope==scope ? alerts:AlertPage(unread:0,entries:[])}
     @MainActor private func load(refresh:Bool = false) async {
-        guard !loading else { return }
-        loading = true; failure = ""
-        defer { loading = false }
+        let target=scope,source=client,ticket=UUID()
+        if loadedScope != target {
+            games=[];alerts=AlertPage(unread:0,entries:[]);loadedScope=target;marking=false
+        } else if loading || marking {return}
+        loadTicket=ticket;loading=true;failure=""
+        defer {if loadTicket==ticket {loading=false}}
         do {
-            games = try await client.list(refresh:refresh)
-            alerts = try await client.alerts()
-        } catch { if !Task.isCancelled { failure = "暂时无法更新收藏与提醒" } }
+            let nextGames=try await source.list(refresh:refresh)
+            let nextAlerts=try await source.alerts()
+            guard !Task.isCancelled,scope==target,loadTicket==ticket else{return}
+            games=nextGames;alerts=nextAlerts
+        } catch {if !Task.isCancelled,scope==target,loadTicket==ticket {failure="暂时无法更新收藏与提醒"}}
     }
     @MainActor private func markSeen() async {
+        guard loadedScope==scope,!loading,!marking else{return}
+        let target=scope,source=client,pending=alerts
+        marking=true;defer{if scope==target{marking=false}}
         do {
-            if alerts.unread > 0 { try await client.seen(alerts.entries.map(\.id).max() ?? 0) }
-            if (alerts.releaseUnread ?? 0) > 0 { try await client.seenRelease((alerts.releases ?? []).map(\.id).max() ?? 0) }
-            alerts = try await client.alerts()
-        } catch { failure = "无法更新已读状态" }
+            if pending.unread>0 {try await source.seen(pending.entries.map(\.id).max() ?? 0)}
+            guard !Task.isCancelled,scope==target else{return}
+            if (pending.releaseUnread ?? 0)>0 {try await source.seenRelease((pending.releases ?? []).map(\.id).max() ?? 0)}
+            let next=try await source.alerts()
+            guard !Task.isCancelled,scope==target else{return}
+            alerts=next
+        } catch {if !Task.isCancelled,scope==target {failure="无法更新已读状态"}}
     }
     var body: some View {
         ScrollView {
             LazyVStack(alignment:.leading,spacing:14) {
                 Picker("价格追踪",selection:$mode) {
                     Text("收藏").tag("收藏")
-                    Text(alerts.totalUnread > 0 ? "提醒 · \(alerts.totalUnread)" : "提醒").tag("提醒")
+                    Text(visibleAlerts.totalUnread > 0 ? "提醒 · \(visibleAlerts.totalUnread)" : "提醒").tag("提醒")
                 }.pickerStyle(.segmented)
-                if loading { ProgressView().frame(maxWidth:.infinity) }
-                if !failure.isEmpty { Button(failure+" · 重试") { Task { await load() } } }
-                if mode == "收藏" {
-                    Text(base == nil ? "本机收藏 · 打开此页时检查到期报价" : "多端收藏 · 服务端约每4小时检查价格").font(.caption).foregroundStyle(.secondary)
-                    if games.isEmpty && !loading { ContentUnavailableView("还没有收藏",systemImage:"bookmark",description:Text("打开 Steam 游戏详情，收藏感兴趣的游戏。")) }
+                HStack {
+                    Label("地区",systemImage:"globe").font(.subheadline.weight(.medium))
+                    Spacer()
                     Picker("地区",selection:$regionFilter) {
                         Text("全部地区").tag("")
                         ForEach(SteamStore.regions.keys.sorted(),id:\.self) { r in Text(SteamStore.regions[r] ?? r).tag(r) }
-                    }
-                    ForEach(games.filter { regionFilter.isEmpty || $0.region == regionFilter }) { row in
+                    }.pickerStyle(.menu).accessibilityIdentifier("wishlist.region")
+                }.modifier(PlayLogCard(inset:PlayLogUI.small))
+                if loading { ProgressView().frame(maxWidth:.infinity) }
+                if !failure.isEmpty { Button(failure+" · 重试") { Task { await load() } } }
+                if mode == "收藏" {
+                    if visibleGames.filter({regionFilter.isEmpty || $0.region==regionFilter}).isEmpty && !loading { ContentUnavailableView(visibleGames.isEmpty ? "还没有收藏":"此地区暂无收藏",systemImage:"bookmark",description:Text(visibleGames.isEmpty ? "打开 Steam 游戏详情，收藏感兴趣的游戏。":"切换地区查看其他收藏。")) }
+                    ForEach(visibleGames.filter { regionFilter.isEmpty || $0.region == regionFilter }) { row in
                         NavigationLink {
                             SteamDetail(seed:StoreItem(id:row.appid,name:row.name,image:row.image),entries:entries,base:base,key:key,shopRegion:row.region)
                         } label: {
                             HStack(spacing:12) {
-                                AsyncImage(url:URL(string:row.image)) { image in image.resizable().scaledToFill() }
-                                    placeholder: { Image(systemName:"gamecontroller").foregroundStyle(.secondary) }
-                                    .frame(width:116,height:55).background(Color.secondary.opacity(0.12)).clipShape(.rect(cornerRadius:8))
+                                GameCover(title:row.name,source:row.image,steam:row.appid,resolution:.thumbnail)
+                                    .frame(width:116,height:55).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(row.name).font(.subheadline.bold()).lineLimit(2)
                                     Text((SteamStore.regions[row.region] ?? row.region)+(row.failed != 0 ? " · 报价未更新" : "")).font(.caption).foregroundStyle(.secondary)
@@ -365,9 +384,9 @@ struct PriceWatchShelf: View {
                         Divider()
                     }
                 } else {
-                    if alerts.totalUnread > 0 { Button("全部标为已读") { Task { await markSeen() } }.font(.subheadline) }
-                    if alerts.entries.isEmpty && (alerts.releases ?? []).isEmpty && !loading { ContentUnavailableView("暂无追踪提醒",systemImage:"bell",description:Text("收藏的游戏发行或出现同币种降价时，将在此提醒。")) }
-                    ForEach(alerts.releases ?? []) { alert in
+                    if visibleAlerts.totalUnread > 0 { Button("全部地区标为已读") { Task { await markSeen() } }.font(.subheadline).disabled(loading || marking) }
+                    if visibleAlerts.entries.filter({regionFilter.isEmpty || $0.region==regionFilter}).isEmpty && (visibleAlerts.releases ?? []).filter({regionFilter.isEmpty || $0.region==regionFilter}).isEmpty && !loading { ContentUnavailableView("此地区暂无追踪提醒",systemImage:"bell",description:Text("收藏的游戏发行或出现同币种降价时，将在此提醒。")) }
+                    ForEach((visibleAlerts.releases ?? []).filter{regionFilter.isEmpty || $0.region==regionFilter}) { alert in
                         NavigationLink {
                             SteamDetail(seed:StoreItem(id:alert.appid,name:alert.name),entries:entries,base:base,key:key,shopRegion:alert.region)
                         } label: {
@@ -379,7 +398,7 @@ struct PriceWatchShelf: View {
                         }.buttonStyle(.plain)
                         Divider()
                     }
-                    ForEach(alerts.entries) { alert in
+                    ForEach(visibleAlerts.entries.filter{regionFilter.isEmpty || $0.region==regionFilter}) { alert in
                         NavigationLink {
                             SteamDetail(seed:StoreItem(id:alert.appid,name:alert.name),entries:entries,base:base,key:key,shopRegion:alert.region)
                         } label: {
@@ -397,9 +416,8 @@ struct PriceWatchShelf: View {
                     }
                 }
             }.padding()
-        }.navigationTitle("收藏与发行提醒").navigationBarTitleDisplayMode(.inline)
-         .toolbar(.hidden,for:.tabBar)
-         .task { await load(refresh:true) }
+        }.modifier(PlayLogPageChrome(title:"收藏与发行提醒"))
+         .task(id:scope) { await load(refresh:true) }
          .refreshable { await load(refresh:true) }
     }
 }
