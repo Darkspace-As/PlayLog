@@ -55,7 +55,7 @@
 
 **公开预发行：** [v0.4.0-rc.2（Build 7）](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)。Build 9 的历史未签名候选曾核验 iOS 26.2 arm64 设备归档（审阅 SHA `5856875`），但导航测试、真机、真实账号和签名升级未完成。见 [历史设备包](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768) 与 [实际测试记录](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917)。
 
-**当前 main 源码（V4）不是新发行版。** 已整合五栏原生 Liquid Glass、统一 UI、分层详情、平台读取/匹配、搜索、足迹与成就、即时筛选与设备统计。第四轮 [iOS 验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150) 通过 Xcode 26.3 原生编译、63 项单元测试；账号/外观/足迹/发现/游戏库等多项导航场景通过，但收缩开关、UI 自动化超时及其他界面验证仍失败，视觉步骤未完成，暂无 V4 IPA。等待后续修复及同 SHA 验证；不改变旧 Release。
+**当前 main 源码（V4）不是新发行版。** 已整合五栏原生 Liquid Glass、统一 UI、分层详情、平台读取/匹配、搜索、足迹与成就、即时筛选与设备统计。第四轮 [iOS 验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150) 通过 Xcode 26.3 原生编译、63 项单元测试；账号/外观/足迹/发现/游戏库等多项导航场景通过，但收缩开关、UI 自动化超时及其他界面验证仍失败，视觉步骤未完成，暂无 V4 IPA。V4-09 已针对收缩设置与模拟器超时重整控件和验证流程，尚待新 SHA 原生运行；不改变旧 Release。
 
 [V4 计划](docs/mobile/IOS_REDESIGN_PLAN.md) · [验收与失败记录](docs/mobile/IOS_ACCEPTANCE.md)
 
@@ -125,7 +125,7 @@ python verify_source.py
 python verify_source.py --integration --recorder --performance
 ```
 
-正式产品分支为 `main`。iOS 和 Agent 使用独立开发分支与工作树，经测试及审阅后合并；不要同时修改共享数据协议或另一项目的目录。真实设备、真实账号、签名和 Release 分别验收。
+正式产品分支为 `main`，两项工程都从最新 main 接续并提交回 main；短期审阅分支仅用于验收与合并，勿同时修改共享协议或另一项目目录。iOS 通过 [专用验证工作流](https://github.com/Darkspace-As/PlayLog/actions/workflows/ios-unified-validation.yml) 手动执行，默认测试而不生成 IPA；显式选择 build_candidate 且所有独立测试组通过才生成未签名候选。真实设备、真实账号、签名和 Release 分别验收。
 
 | 文档 | 入口 |
 | :--- | :--- |

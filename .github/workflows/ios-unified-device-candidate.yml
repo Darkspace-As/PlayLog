@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       simulator_validated:
-        description: The unified workflow passed unit and navigation tests on this commit
+        description: The unified workflow passed unit, navigation and visual evidence tests on this commit
         type: boolean
         default: false
 permissions:
@@ -88,7 +88,7 @@ jobs:
           test -s "$app/PlayLog"
           xcrun lipo "$app/PlayLog" -verify_arch arm64
           signing="not requested (CODE_SIGNING_ALLOWED=NO)"
-          if [[ "$GITHUB_REF" == 'refs/heads/fix/ios-v4-ui-foundation' ]]; then
+          if [[ "$GITHUB_REF" == 'refs/heads/main' || "$GITHUB_REF" == 'refs/heads/fix/ios-v4-ui-foundation' ]]; then
             test "$(xcrun lipo "$app/PlayLog" -archs)" = arm64
             if codesign -dv --verbose=4 "$app" > "$RUNNER_TEMP/signing.txt" 2>&1; then
               cat "$RUNNER_TEMP/signing.txt"
@@ -108,7 +108,7 @@ jobs:
           (cd "$RUNNER_TEMP/ios-release" && unzip -tq PlayLog-iOS-unsigned.ipa && shasum -a 256 PlayLog-iOS-unsigned.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
           validation='Swift Foundation contracts and arm64 device build passed; simulator unit and UI navigation tests not run'
           if [[ "$SIMULATOR_VALIDATED" == true ]]; then
-            validation='Swift Foundation contracts, simulator unit and UI navigation tests, and arm64 device build passed'
+            validation='Swift Foundation contracts, simulator unit, UI navigation and visual evidence tests, and arm64 device build passed'
           fi
           printf 'commit=%s\nworkflow=%s\nversion=%s\nbuild=%s\nplatform=iphoneos arm64 unsigned\nsigning=%s (requires user signing)\nxcode=%s\nsdk=%s\nminimum_os=%s\nvalidation=%s; on-device verification pending\n' \
             "$GITHUB_SHA" "$GITHUB_RUN_ID" "$version" "$build" "$signing" "$(xcodebuild -version | sed -n '1p')" "$sdk" "$minimum_os" "$validation" > "$RUNNER_TEMP/ios-release/BUILD_INFO.txt"
