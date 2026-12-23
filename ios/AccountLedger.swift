@@ -443,18 +443,26 @@ extension BrowserProfile {
 
 /// Index catalogue links by platform, account and original product ID. No
 /// title-based merging of ownership, no cross-platform playtime attribution.
-struct CatalogueVersionIndex {
+struct CatalogueVersionIndex:Equatable {
     private struct Key:Hashable {let platform,account,product:String}
     private var matches=[Key:Int]()
+    private var names=[Key:String]()
     private var epicURLs=[Key:URL]()
     init(_ profiles:[BrowserProfile]) {
         for profile in profiles {
             for game in profile.library {
                 let key=Key(platform:profile.site.rawValue,account:profile.alias,product:game.id)
-                if let id=game.steamMetadataID {matches[key]=id}
+                if let id=game.steamMetadataID {
+                    matches[key]=id
+                    if let title=game.steamMetadataTitle {names[key]=title}
+                }
                 if profile.site == .epic,let value=game.epicStoreURL,let url=Candidate.epicProductURL(value) {epicURLs[key]=url}
             }
         }
+    }
+    func displayTitle(_ row:Session)->String? {
+        guard row.platform=="Epic",let product=row.appId else {return nil}
+        return names[Key(platform:row.platform,account:row.account ?? "",product:product)]
     }
     func epicURL(_ row:Session)->URL? {
         guard row.platform=="Epic",let product=row.appId else {return nil}

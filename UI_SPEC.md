@@ -1,5 +1,11 @@
 # PlayLog · 核心界面设计规范（R2 / v1.4）
 
+## V4-04 核心页共享组件
+- PlayLogSectionHeading：有含义的栏目统一 title3 semibold，支持辅助功能；PlayLogDetailMetrics：同一行等宽等高，三项三列、四项两列，大字号单列；PlayLogDetailArtwork：统一圆角、封面渐变、标题和来源。
+- 发现默认两列，保留主题预设与大字号单列；同一标题保留两行空间，价格块单独分组，显示实际价格/原价/折扣、已知类型或店铺标签。未提供不造数据。详情采用 PlayLogPageSurface、PlayLogPageChrome 与 PlayLogCard。
+- 搜索是独立路由，输入框下方直接年份/类型/好评率菜单；空词没有推荐或网络请求，非空限时并支持停止/重试。
+- 首页及账号详情最多三条最近游玩，完整记录是二级/三级真实导航。公共成就目录也是单独下级页，不以全球解锁率标记个人完成。
+
 ## V4-02 · 原生导航实现合同
 五个根页使用单独的 PlayLogRootStack，首次 push 通过 PlayLogRootLink 或该栈的 NavigationPath；关联内容临时存在内存。路径非空由栈向系统 TabView 请求隐藏，第一路由包装同样请求隐藏；深层使用现有的原生链接、目的绑定和统一 PageChrome。根路径清空时显式请求可见。不得通过自绘浮栏、隐藏根导航或全局 UIKit 外观 hack 解决局部问题；登录、录入、筛选 sheet 保留原生呈现。
 外观与主题内“滚动时收缩悬浮栏”仅 iOS 26 iPhone 可见；默认关闭，开启后采用 Apple 原生 onScrollDown；深层一律隐藏。原有底栏顺序设置不变，六主题八配色继续保留。源级实现仍需 Xcode 编译与 iOS 26 截图验证。

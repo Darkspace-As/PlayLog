@@ -105,7 +105,17 @@ struct ShelfQuery:Equatable {
     let observations:[SteamAccountActivity]
     let platform,account,order,search,progressFilter,collectionFilter:String
     let day:Date
+    var catalogue=CatalogueVersionIndex([])
 
+    private func displayTitle(_ key:String,_ rows:[Session],identity:GameIdentity)->String {
+        // Preserve the user's custom version group title and never apply a
+        // translated name across an unmatched product or account.
+        if !key.hasPrefix("group:") {
+            let names=Set(rows.compactMap{catalogue.displayTitle($0)})
+            if names.count==1,let name=names.first {return name}
+        }
+        return identity.title(rows)
+    }
     func result()->ShelfResult {
         let options=Set(entries.filter{platform=="全部" || $0.platform==platform}.compactMap(\.account).filter{!$0.isEmpty}).sorted()
         let games=sortedGames(options.contains(account) ? account : "")
@@ -121,14 +131,14 @@ struct ShelfQuery:Equatable {
         }
         let identity = GameIdentity(entries,links:groups)
         let personalIndex=Dictionary(profiles.map{($0.identity,$0)},uniquingKeysWith:{first,_ in first})
-        let grouped = identity.groups(filtered).filter { _,rows in
+        let grouped = identity.groups(filtered).filter { group,rows in
             if Task.isCancelled {return false}
             let matchedProfiles = Set(rows.map{PersonalIdentity($0)}).map{personalIndex[$0] ?? PersonalProfile(identity:$0)}
             let match = matchedProfiles.contains { p in
                 (progressFilter.isEmpty || (progressFilter=="收藏" ? p.favorite : p.status==progressFilter)) &&
                 (collectionFilter.isEmpty || p.collections.contains(collectionFilter))
             }
-            return match && (search.isEmpty || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { ($0.title+" "+$0.platform).localizedCaseInsensitiveContains(search) })
+            return match && (search.isEmpty || displayTitle(group,rows,identity:identity).localizedCaseInsensitiveContains(search) || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { ($0.title+" "+$0.platform).localizedCaseInsensitiveContains(search) })
 
         }
         let index = SteamActivityService.index(observations)
@@ -137,7 +147,7 @@ struct ShelfQuery:Equatable {
             for row in pair.value where row.kind == "library" && row.platform == "Steam" {
                 if let uid = row.account,let appId = row.appId,let value = index[uid]?[appId] { activity[row.id] = value }
             }
-            return ShelfGame(pair.key,pair.value,Int(since.timeIntervalSince1970),title:identity.title(pair.value),activity:activity)
+            return ShelfGame(pair.key,pair.value,Int(since.timeIntervalSince1970),title:displayTitle(pair.key,pair.value,identity:identity),activity:activity)
         }.sorted { a,b in
             if order == "记录近两周",a.recent != b.recent { return a.recent > b.recent }
             if order == "平台近两周",a.platformRecent != b.platformRecent { return (a.platformRecent ?? -1) > (b.platformRecent ?? -1) }
@@ -182,6 +192,17 @@ struct GameShelf: View {
     @State private var observationRequest = UUID()
     private var scope: ActivityScope { ActivityScope(base:base,key:key,archive:archive) }
     @State private var snapshot:ShelfResult?
+    @State private var catalogue=CatalogueVersionIndex([])
+    @State private var catalogueScope:ActivityScope?
+    @MainActor private func refreshCatalogue() async {
+        let target=scope
+        let ledgerScope=base==nil ? "local":archive ?? "unverified"
+        let result=await Task.detached(priority:.userInitiated) {
+            CatalogueVersionIndex((try? AccountLedger(scope:ledgerScope).read().accounts) ?? [])
+        }.value
+        guard !Task.isCancelled,scope==target else {return}
+        catalogue=result;catalogueScope=target
+    }
     @State private var retryArt=Date.distantPast
 
     @MainActor private func refreshActivity(_ target: ActivityScope) async {
@@ -217,7 +238,8 @@ struct GameShelf: View {
         let input=ShelfQuery(entries:entries,groups:versionGroups.snapshot.groups,profiles:personal.profiles,
                              observations:observationScope==scope ? observations : [],platform:platform,
                              account:account,order:order,search:search,progressFilter:progressFilter,
-                             collectionFilter:collectionFilter,day:Calendar.current.startOfDay(for:.now))
+                             collectionFilter:collectionFilter,day:Calendar.current.startOfDay(for:.now),
+                             catalogue:catalogueScope==scope ? catalogue:CatalogueVersionIndex([]))
         let ready=snapshot?.source==input ? snapshot : nil
         let options=ready?.aliases ?? []
         let games=ready?.games ?? []
@@ -362,6 +384,7 @@ struct GameShelf: View {
              snapshot=value
          }
          .task(id:scope) {
+             await refreshCatalogue()
              let target = scope
              while !Task.isCancelled {
                  await refreshActivity(target)
@@ -369,7 +392,8 @@ struct GameShelf: View {
                  do { try await Task.sleep(for:.seconds(60)) } catch { break }
              }
          }
-         .refreshable { retryArt=Date();await refreshActivity(scope);await personal.refresh() }
+         .onAppear {Task{await refreshCatalogue()}}
+         .refreshable { retryArt=Date();await refreshCatalogue();await refreshActivity(scope);await personal.refresh() }
          .searchable(text:$search,prompt:"搜索游戏")
          .toolbar {
              ToolbarItemGroup(placement:.topBarTrailing) {
@@ -528,23 +552,18 @@ private struct GameProfile: View {
     @State private var linkedVersions=[Session]()
     @State private var catalogueIndex=CatalogueVersionIndex([])
     private var related:[Session] {linkedVersions.isEmpty ? game.versions:linkedVersions}
+    private var detailMetrics:[(String,String)] {
+        var values=[(hours(game.total),"记录时长")]
+        if let minutes=game.platformMinutes {values.append((hours(minutes*60),game.knownPlatformMinutes.count>1 ? "平台最长":"平台累计"))}
+        values.append((hours(game.recent),"记录近两周"));values.append((String(game.sessions.count),"场次"))
+        return values
+    }
     var body: some View {
         ScrollView {
-            Artwork(game:game,portrait:false,fallback:(game.versions+game.sessions).compactMap{personal.metadata[PersonalIdentity($0)]?.cover}.compactMap{URL(string:$0)}.first,hero:true)
-                .overlay(alignment:.bottomLeading) {
-                    VStack(alignment:.leading) {
-                        Text(game.title).font(.title2.bold())
-                        Text(game.platforms).font(.caption)
-                    }.foregroundStyle(.white).padding().frame(maxWidth:.infinity,alignment:.leading)
-                     .background(LinearGradient(colors:[.clear,.black.opacity(0.9)],startPoint:.top,endPoint:.bottom))
-                }
-            HStack {
-                metric(hours(game.total),"记录时长")
-                if let minutes = game.platformMinutes { metric(hours(minutes*60),game.knownPlatformMinutes.count > 1 ? "平台最长" : "平台累计") }
-                metric(hours(game.recent),"记录近两周")
-                metric(String(game.sessions.count),"场次")
-            }.padding(.vertical)
-            VStack(alignment:.leading,spacing:16) {
+            VStack(alignment:.leading,spacing:PlayLogUI.standard) {
+                Artwork(game:game,portrait:false,fallback:(game.versions+game.sessions).compactMap{personal.metadata[PersonalIdentity($0)]?.cover}.compactMap{URL(string:$0)}.first,hero:true)
+                    .modifier(PlayLogDetailArtwork(title:game.title,subtitle:game.platforms))
+                PlayLogDetailMetrics(values:detailMetrics)
                 Picker("分类",selection:$tab) {
                     ForEach(["概览","成就","足迹"],id:\.self) { Text($0).tag($0) }
                 }.pickerStyle(.segmented)
@@ -564,7 +583,10 @@ private struct GameProfile: View {
                         }
                     }
                     if let row=(game.versions+game.sessions).first(where:{!($0.appId ?? "").isEmpty && $0.platform != "Steam"}) {
-                        DisclosureGroup("游戏详细资料") { GameMetadataCard(row:row) }
+                        NavigationLink {
+                            ScrollView {GameMetadataCard(row:row).padding(PlayLogUI.pageMargin)}
+                                .modifier(PlayLogPageSurface()).modifier(PlayLogPageChrome(title:"游戏详细资料"))
+                        } label:{Label("游戏详细资料",systemImage:"info.circle")}
                     }
                     if let id=catalogueID {
                         NavigationLink {
@@ -581,13 +603,18 @@ private struct GameProfile: View {
                     }
                     if let row = game.sessions.first {
                         LabeledContent("最近本地记录",value:Date(timeIntervalSince1970:Double(row.end)).formatted())
-                        WeeklySummary(rows:game.sessions,message:"近七天").padding(.horizontal)
-                            .background(layout.heroSurface(palette),in:.rect(cornerRadius:layout.radius))
+                        WeeklySummary(rows:game.sessions,message:"近七天").modifier(PlayLogCard(hero:true))
                     }
 
                 } else {
                     let steam = game.versions.filter { row in
                         row.platform == "Steam" && (row.account ?? "").range(of:"^[0-9]{17}$",options:.regularExpression) != nil && UInt32(row.appId ?? "") != nil
+                    }
+                    if tab == "成就",let catalogueID {
+                        NavigationLink {
+                            SteamPublicAchievementsPage(appID:catalogueID)
+                        } label:{Label("Steam 公共成就目录",systemImage:"trophy")}
+                            .accessibilityIdentifier("library.public.achievements")
                     }
                     if tab == "成就",base==nil {
                         AccountProgressList(versions:game.versions,manualCount:game.medals.count)
@@ -613,8 +640,8 @@ private struct GameProfile: View {
                         Divider()
                     }
                 }
-            }.padding(.horizontal)
-        }.navigationTitle("游戏详情").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+            }.padding(PlayLogUI.pageMargin)
+        }.modifier(PlayLogPageSurface()).modifier(PlayLogPageChrome(title:"游戏详情"))
          .task(id:game.id) {
              let index=CatalogueVersionIndex((try? AccountLedger(scope:base==nil ? "local":archive ?? "unverified").read().accounts) ?? [])
              catalogueIndex=index
@@ -684,6 +711,6 @@ private struct GamePlatformVersions:View {
                     Text("匹配只共享公共资料；各平台拥有状态、时长与成就独立。").font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.navigationTitle("平台与账号版本").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"平台与账号版本"))
     }
 }

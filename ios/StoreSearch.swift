@@ -1,9 +1,15 @@
 import Foundation
 
 enum StoreSearch {
-    struct Hit: Equatable { let id:Int; let name:String; let price:String?; var image:String?=nil; var discount:Int=0; var original:String?=nil; var year:Int?=nil; var positivePercent:Int?=nil }
+    struct Hit: Equatable { let id:Int; let name:String; let price:String?; var image:String?=nil; var discount:Int=0; var original:String?=nil; var year:Int?=nil; var positivePercent:Int?=nil; var tags:[String]=[] }
     struct Page { let hits:[Hit]; let next:Int? }
     enum Issue: Error { case format, unavailable, httpStatus(Int) }
+
+    // A search screen with an empty query is not a recommendation feed.
+    static func nonemptyQuery(_ input:String)->String? {
+        let value=input.trimmingCharacters(in:.whitespacesAndNewlines)
+        return value.isEmpty ? nil:value
+    }
 
     static func normalize(_ value:String) -> String {
         let folded=value.folding(options:[.caseInsensitive,.widthInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US"))
@@ -96,9 +102,17 @@ enum StoreSearch {
             // Only read the actual review-summary element, otherwise leave unknown.
             let reviewElement=try first(#"(<span\b[^>]*class=["'][^"']*\bsearch_review_summary\b[^"']*["'][^>]*>)"#,fragment)
             let review=try reviewElement.flatMap{try first(#"data-tooltip-html=["'][^"']*?(\d{1,3})\s*%"#,$0)}.flatMap(Int.init)
+            let tagAttribute=try first(#"data-ds-tagids\s*=\s*["'](\[[0-9,\s]+\])["']"#,fragment)
+            var tags=[String]()
+            if let tagAttribute,tagAttribute.utf8.count<=2048,
+               let ids=try? JSONDecoder().decode([Int].self,from:Data(tagAttribute.utf8)) {
+                let names=Dictionary(uniqueKeysWithValues:genreTags.map{($0.value,$0.key)})
+                var seen=Set<String>()
+                tags=ids.compactMap{names[$0]}.filter{seen.insert($0).inserted}
+            }
             if !name.isEmpty {
                 hits.append(Hit(id:id,name:name,price:price,image:image,discount:min(100,percent),original:original,
-                    year:year,positivePercent:review.flatMap{(0...100).contains($0) ? $0:nil}))
+                    year:year,positivePercent:review.flatMap{(0...100).contains($0) ? $0:nil},tags:tags))
             }
         }
         guard !hits.isEmpty || total<=start else { throw Issue.format }
@@ -181,6 +195,73 @@ enum StoreSearch {
         config.timeoutIntervalForResource=18
         return URLSession(configuration:config)
     }()
+
+    // Public community catalogue only. This is not a player's schema or
+    // unlock history, and cannot be used to mark achievements completed.
+    struct PublicAchievement: Identifiable, Equatable {
+        let id:Int
+        let name:String
+        let description:String
+        let icon:String?
+        let percent:Double?
+    }
+    static func parseAchievements(_ html:String,appID:Int) throws -> [PublicAchievement] {
+        guard appID>0,appID<=Int(UInt32.max),html.utf8.count<=4_000_000 else {throw Issue.format}
+        let flags:NSRegularExpression.Options=[.caseInsensitive,.dotMatchesLineSeparators]
+        let rows=try NSRegularExpression(pattern:#"<div\b[^>]*\bclass\s*=\s*["']achieveRow["'][^>]*>"#,options:flags)
+        let marks=rows.matches(in:html,range:NSRange(html.startIndex...,in:html))
+        guard !marks.isEmpty,marks.count<=5000 else {throw Issue.format}
+        func first(_ pattern:String,in input:String)->String? {
+            guard let regex=try? NSRegularExpression(pattern:pattern,options:flags),
+                  let match=regex.firstMatch(in:input,range:NSRange(input.startIndex...,in:input)),
+                  let range=Range(match.range(at:1),in:input) else {return nil}
+            return String(input[range])
+        }
+        func plain(_ raw:String)->String {
+            raw.replacingOccurrences(of:"<[^>]*>",with:"",options:.regularExpression)
+                .replacingOccurrences(of:"&quot;",with:"\"").replacingOccurrences(of:"&#39;",with:"'")
+                .replacingOccurrences(of:"&lt;",with:"<").replacingOccurrences(of:"&gt;",with:">")
+                .replacingOccurrences(of:"&nbsp;",with:" ").replacingOccurrences(of:"&amp;",with:"&")
+                .trimmingCharacters(in:.whitespacesAndNewlines)
+        }
+        var result=[PublicAchievement]()
+        for (index,mark) in marks.enumerated() {
+            let start=mark.range.location+mark.range.length
+            let end=index+1<marks.count ? marks[index+1].range.location:(html as NSString).length
+            guard let range=Range(NSRange(location:start,length:end-start),in:html) else {throw Issue.format}
+            let row=String(html[range])
+            guard let text=first(#"<div\b[^>]*\bclass\s*=\s*["']achieveTxt["'][^>]*>(.*?)</div>"#,in:row),
+                  let rawName=first(#"<h3\b[^>]*>(.*?)</h3>"#,in:text) else {continue}
+            let name=plain(rawName)
+            guard !name.isEmpty,name.count<=300 else {continue}
+            let description=String(plain(first(#"<h5\b[^>]*>(.*?)</h5>"#,in:text) ?? "").prefix(2000))
+            var icon:String?
+            if let raw=first(#"<img\b[^>]*\bsrc\s*=\s*["'](https://[^"']+)["']"#,in:row),
+               let url=URL(string:plain(raw)),url.scheme=="https",url.user==nil,url.password==nil,url.port==nil,
+               let host=url.host,(host.hasSuffix(".steamstatic.com") || host=="steamcdn-a.akamaihd.net"),
+               url.path.contains("/apps/\(appID)/") {
+                icon=url.absoluteString
+            }
+            let rate=first(#"<div\b[^>]*\bclass\s*=\s*["']achievePercent["'][^>]*>\s*(\d{1,3}(?:[.,]\d+)?)\s*%"#,in:row)
+                .flatMap{Double($0.replacingOccurrences(of:",",with:"."))}
+                .flatMap{(0...100).contains($0) ? $0:nil}
+            result.append(PublicAchievement(id:index,name:name,description:description,icon:icon,percent:rate))
+        }
+        guard !result.isEmpty else {throw Issue.format}
+        return result
+    }
+    static func publicAchievements(_ appID:Int) async throws -> [PublicAchievement] {
+        guard appID>0,appID<=Int(UInt32.max),
+              let url=URL(string:"https://steamcommunity.com/stats/\(appID)/achievements/?l=schinese") else {throw Issue.format}
+        var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
+        request.httpShouldHandleCookies=false
+        let (data,response)=try await publicSession.data(for:request)
+        guard let http=response as? HTTPURLResponse,http.statusCode==200,
+              let final=http.url,final.scheme=="https",final.host==url.host,final.user==nil,final.password==nil,final.port==nil,
+              final.path.trimmingCharacters(in:CharacterSet(charactersIn:"/"))=="stats/\(appID)/achievements",
+              data.count<=4_000_000,let html=String(data:data,encoding:.utf8) else {throw Issue.unavailable}
+        return try parseAchievements(html,appID:appID)
+    }
 
     static func page(board:String,query:String,region:String,start:Int,tag:Int?=nil,language:String="schinese") async throws -> Page {
         var parts=URLComponents(string:"https://store.steampowered.com/search/results/")!

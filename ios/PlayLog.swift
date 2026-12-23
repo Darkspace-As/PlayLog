@@ -464,11 +464,20 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 PlayLogRootLink { AnnualPlayReport(rows:visible,identityRows:rows.filter { $0.deleted != true }) } label: { Label("年度游戏报告",systemImage:"calendar") }.accessibilityIdentifier("today.annual")
             }
         case .recent:
-            Section("最近游玩") {
-                if visible.isEmpty {
+            let recent=RecentPlayPreview.events(visible)
+            Section {
+                if recent.isEmpty {
                     Button {createEntry()} label:{Label("记录第一场游戏",systemImage:"plus.circle").font(.subheadline)}
-                } else {history(Array(visible.prefix(8)))}
-            }
+                } else {
+                    history(Array(recent.prefix(RecentPlayPreview.limit)))
+                    if recent.count>RecentPlayPreview.limit {
+                        PlayLogRootLink {
+                            List {history(recent)}.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"最近游玩"))
+                        } label:{Label("全部游玩记录 · \(recent.count)",systemImage:"clock.arrow.circlepath")}
+                        .accessibilityIdentifier("today.recent.more")
+                    }
+                }
+            } header:{PlayLogSectionHeading(title:"最近游玩")}
         }
     }
 

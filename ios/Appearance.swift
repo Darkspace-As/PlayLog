@@ -181,6 +181,52 @@ struct PlayLogEqualMetricRow: Layout {
     }
 }
 
+/// Shared heading hierarchy and metric geometry for discovery and all
+/// game detail sources. Compact layout never truncates accessibility text.
+struct PlayLogSectionHeading: View {
+    let title:String
+    var body:some View {
+        Text(title).font(.title3.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct PlayLogDetailMetrics: View {
+    let values:[(String,String)] // (value, label)
+    @Environment(\.dynamicTypeSize) private var type
+    var body:some View {
+        let columns=type.isAccessibilitySize ? 1 : (values.count == 3 ? 3 : 2)
+        VStack(spacing:PlayLogUI.tight) {
+            ForEach(Array(stride(from:0,to:values.count,by:columns)),id:\.self) { start in
+                PlayLogEqualMetricRow {
+                    ForEach(start..<min(start+columns,values.count),id:\.self) { i in
+                        VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                            Text(values[i].0).font(.headline).monospacedDigit().fixedSize(horizontal:false,vertical:true)
+                            Text(values[i].1).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        }.modifier(PlayLogCard(inset:PlayLogUI.small)).accessibilityElement(children:.combine)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct PlayLogDetailArtwork: ViewModifier {
+    @Environment(\.playlogLayout) private var layout
+    let title:String
+    let subtitle:String
+    func body(content:Content)->some View {
+        content.overlay(alignment:.bottomLeading) {
+            VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                Text(title).font(.title2.bold()).lineLimit(3).accessibilityAddTraits(.isHeader)
+                if !subtitle.isEmpty {Text(subtitle).font(.subheadline)}
+            }.foregroundStyle(.white).padding(PlayLogUI.standard).padding(.top,PlayLogUI.section)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
+        }.clipShape(RoundedRectangle(cornerRadius:layout.radius,style:.continuous))
+    }
+}
+
 private struct PlayLogLayoutKey: EnvironmentKey { static let defaultValue = PlayLogLayout.arena }
 private struct PlayLogPaletteKey: EnvironmentKey { static let defaultValue = PlayLogPalette.sea }
 extension EnvironmentValues {

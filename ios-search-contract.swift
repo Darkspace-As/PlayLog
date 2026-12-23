@@ -38,3 +38,23 @@ precondition(StoreSearch.epicImage(in:epicOG,title:"Example Game Deluxe")==nil)
 precondition(StoreSearch.epicImage(in:epicOG.replacingOccurrences(of:"cdn1.epicgames.com",with:"cdn1.epicgames.com.example.org"),title:"Example Game")==nil)
 precondition(StoreSearch.epicImage(in:epicOG+#"<meta property="og:image" content="https://cdn1.epicgames.com/other.jpg">"#,title:"Example Game")==nil)
 print("Epic product page artwork validation passed")
+
+precondition(StoreSearch.nonemptyQuery("  \n ")==nil)
+precondition(StoreSearch.nonemptyQuery("  Example  ")=="Example")
+let tagged=try StoreSearch.parse(#"<a class="search_result_row" data-ds-appid="55" data-ds-tagids="[19,21,999999,19]"><span class="title">Tags</span></a>"#,start:0,total:1)
+precondition(tagged.hits.first?.tags==["动作","冒险"])
+precondition(sample.hits.first?.tags.isEmpty==true)
+let publicRows = """
+<div class="achieveRow"><div class="achieveImg"><img src="https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/55/a.jpg"></div>
+<div class="achievePercent">42.1%</div><div class="achieveTxt"><h3>First &amp; second</h3><h5>Public description</h5></div></div>
+<div class="achieveRow"><img src="https://steamstatic.com.invalid/apps/55/b.jpg"><div class="achievePercent">120%</div><div class="achieveTxt"><h3>Second</h3></div></div>
+<div class="achieveRow"><img src="https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/99/c.jpg"><div class="achievePercent">0%</div><div class="achieveTxt"><h3>Third</h3></div></div>
+"""
+let publicAchievement=try StoreSearch.parseAchievements(publicRows,appID:55)
+precondition(publicAchievement.count==3 && publicAchievement[0].name=="First & second")
+precondition(publicAchievement[0].percent==42.1 && publicAchievement[0].icon != nil)
+precondition(publicAchievement[1].percent==nil && publicAchievement[1].icon==nil)
+precondition(publicAchievement[2].percent==0 && publicAchievement[2].icon==nil)
+do { _=try StoreSearch.parseAchievements("<h3>Login</h3>",appID:55);fatalError("unknown page must not be empty success") }
+catch StoreSearch.Issue.format {}
+print("V4-04 search empty, explicit Steam tags and public achievement catalogue")

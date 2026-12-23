@@ -19,6 +19,28 @@ final class TodayTests:XCTestCase {
         XCTAssertEqual(PlayLogUI.metricWidth(total: 300, count: 0, spacing: 8), 0)
     }
 
+    func testRecentPreviewAndCataloguePresentation() throws {
+        let rows=(1...5).map{i in Session(id:"play-\(i)",title:"Game",platform:"Epic",device:"PC",start:i,end:i+1,rev:1,account:"Epic1",appId:"a")}
+        var deleted=rows[0];deleted.id="deleted";deleted.deleted=true
+        var library=rows[0];library.id="library";library.kind="library"
+        let recent=RecentPlayPreview.events(rows+[deleted,library])
+        XCTAssertEqual(recent.count,5)
+        XCTAssertEqual(Array(recent.prefix(RecentPlayPreview.limit)).map(\.id),["play-5","play-4","play-3"])
+        var profile=BrowserProfile(site:.epic,alias:"Epic1",id:UUID())
+        let item=Candidate(title:"Game",appId:"a",cover:"")
+        try profile.receive([item])
+        try profile.completeCatalogue(item,steamID:10,steamTitle:"中文名称")
+        let index=CatalogueVersionIndex([profile])
+        var other=library;other.account="Epic2";other.id="other"
+        XCTAssertNil(index.displayTitle(other))
+        XCTAssertEqual(index.displayTitle(library),"中文名称")
+        let query=ShelfQuery(entries:[library,other]+rows,groups:[],profiles:[],observations:[],platform:"Epic",account:"Epic1",order:"名称",search:"中文名称",progressFilter:"",collectionFilter:"",day:Date(),catalogue:index)
+        let result=query.result()
+        XCTAssertEqual(result.games.first?.title,"中文名称")
+        XCTAssertEqual(result.games.first?.versions.first?.title,"Game")
+        XCTAssertEqual(result.games.first?.sessions.count,5)
+    }
+
     func testArchiveSpecificOrderSurvivesReloadAndInvalidData() throws {
         var value=TodayLayout.read(Data(),dashboard:false)
         XCTAssertFalse(value.visible.contains(.metrics))

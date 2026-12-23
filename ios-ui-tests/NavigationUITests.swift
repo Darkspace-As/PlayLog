@@ -185,9 +185,14 @@ final class NavigationUITests: XCTestCase {
         app.tabBars.buttons["发现"].tap()
         tap(app,"discover.search")
         expectPage(app,"搜索游戏")
-        app.navigationBars.buttons["筛选"].tap()
-        XCTAssertTrue(app.navigationBars["筛选游戏"].waitForExistence(timeout:8))
-        app.navigationBars["筛选游戏"].buttons["完成"].tap()
+        let query=app.textFields["search.query"]
+        let filters=app.descendants(matching:.any).matching(identifier:"search.year").firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout:8))
+        XCTAssertTrue(filters.waitForExistence(timeout:8))
+        XCTAssertGreaterThanOrEqual(filters.frame.minY,query.frame.maxY)
+        XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"search.empty").firstMatch.waitForExistence(timeout:5))
+        XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"search.result").firstMatch.exists)
+        filters.tap()
         XCTAssertTrue(app.navigationBars["搜索游戏"].waitForExistence(timeout:8))
     }
 

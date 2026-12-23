@@ -126,3 +126,56 @@ struct SteamAchievements: View {
         }
     }
 }
+
+/// Read-only product achievement catalogue, without access to an account.
+/// No private progress, fabricated unlock dates or default "locked" state.
+struct SteamPublicAchievementsPage:View {
+    let appID:Int
+    @State private var rows:[StoreSearch.PublicAchievement]=[]
+    @State private var loading=false
+    @State private var failed=false
+    @State private var ticket=UUID()
+    @MainActor private func load() async {
+        let active=UUID()
+        ticket=active;loading=true;failed=false
+        defer {if ticket==active {loading=false}}
+        do {
+            let result=try await StoreSearch.publicAchievements(appID)
+            guard !Task.isCancelled,ticket==active else {return}
+            rows=result
+        }catch{
+            guard !Task.isCancelled,ticket==active else {return}
+            failed=true
+        }
+    }
+    var body:some View {
+        List {
+            Section {
+                if !rows.isEmpty {LabeledContent("已读取",value:"\(rows.count) 项")}
+                if loading {ProgressView("读取 Steam 成就目录")}
+                if failed {
+                    Button("目录暂不可用 · 重试"){Task{await load()}}
+                    if let url=URL(string:"https://steamcommunity.com/stats/\(appID)/achievements/") {
+                        Link("查看 Steam 官方成就页面",destination:url)
+                    }
+                }
+            } header:{Text("Steam 公共成就")} footer:{Text("全球解锁率不代表个人完成情况。")}
+            ForEach(rows) {row in
+                HStack(alignment:.top,spacing:PlayLogUI.small) {
+                    PublicArtwork(url:row.icon.flatMap{URL(string:$0)},resolution:.thumbnail) {
+                        Image(systemName:"trophy").foregroundStyle(.secondary)
+                    }.frame(width:48,height:48).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                    VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                        Text(row.name).font(.subheadline.bold())
+                        if !row.description.isEmpty {Text(row.description).font(.caption).foregroundStyle(.secondary)}
+                        if let percent=row.percent {
+                            Text(String(format:"全球解锁率 %.1f%%",percent)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                }.padding(.vertical,PlayLogUI.tiny)
+            }
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"游戏成就"))
+         .task(id:appID){await load()}.refreshable{await load()}
+         .onDisappear{ticket=UUID();loading=false}
+    }
+}

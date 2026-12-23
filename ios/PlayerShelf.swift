@@ -51,7 +51,7 @@ struct PlatformCaption:View {
 
 extension Candidate {
     func artwork(_ site:LibrarySite,_ shape:ArtShape = .wide,resolution:ArtworkResolution?=nil)->GameCover {
-        GameCover(title:title,source:cover,steam:site == .steam ? Int(appId):nil,shape:shape,resolution:resolution)
+        GameCover(title:displayTitle,source:cover,steam:site == .steam ? Int(appId):nil,shape:shape,resolution:resolution)
     }
     var timeLabel:String {
         guard let minutes else {return "未提供"}
@@ -273,21 +273,11 @@ struct PlayerGamePage:View {
     }
     var body:some View {
         ScrollView {
-            GameCover(title:game.title,source:art,steam:profile.site == .steam ? Int(game.appId):nil,shape:.hero)
-                .aspectRatio(1.78,contentMode:.fit)
-                .overlay(alignment:.bottomLeading){
-                    VStack(alignment:.leading,spacing:6) {
-                        Text(game.displayTitle).font(.title2.bold())
-                        Text(profile.alias+"   /   "+profile.display).font(.caption)
-                    }.foregroundStyle(.white).frame(maxWidth:.infinity,alignment:.leading).padding().padding(.top,48)
-                        .background(LinearGradient(colors:[.clear,.black.opacity(0.92)],startPoint:.top,endPoint:.bottom))
-                }
-            VStack(alignment:.leading,spacing:18) {
-                HStack {
-                    metric(game.timeLabel,"平台时长")
-                    metric(duration(rows),"本机记录")
-                    metric("\(rows.count)","游玩场次")
-                }
+            VStack(alignment:.leading,spacing:PlayLogUI.standard) {
+                GameCover(title:game.displayTitle,source:art,steam:profile.site == .steam ? Int(game.appId):nil,shape:.hero)
+                    .aspectRatio(1.78,contentMode:.fit)
+                    .modifier(PlayLogDetailArtwork(title:game.displayTitle,subtitle:profile.display+" · "+profile.alias))
+                PlayLogDetailMetrics(values:[(game.timeLabel,"平台时长"),(duration(rows),"本机记录"),("\(rows.count)","游玩场次")])
                 if let earned=game.earned {
                     Label(profile.site == .psn ? "奖杯进度":"成就进度",systemImage:"trophy.fill").font(.headline)
                     Text(game.trophyLabel).font(.title2.bold())
@@ -300,7 +290,7 @@ struct PlayerGamePage:View {
                             Text("Epic 商店").font(.subheadline.bold())
                             Spacer()
                             Image(systemName:"arrow.up.right.square")
-                        }.padding(14).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
+                        }.modifier(PlayLogCard(inset:PlayLogUI.small))
                     }.buttonStyle(.plain)
                 }
                 if let id=profile.site == .steam ? Int(game.appId):game.steamMetadataID,id>0 {
@@ -312,20 +302,32 @@ struct PlayerGamePage:View {
                             Text(profile.site == .steam ? "游戏资料、DLC 与评测":"Steam 公共资料、DLC 与评测").font(.subheadline.bold())
                             Spacer()
                             Image(systemName:"chevron.right").font(.caption)
-                        }.padding(14).background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:14))
+                        }.modifier(PlayLogCard(inset:PlayLogUI.small))
+                    }.buttonStyle(.plain)
+                    NavigationLink {
+                        SteamPublicAchievementsPage(appID:id)
+                    } label:{
+                        Label("Steam 公共成就目录",systemImage:"trophy").modifier(PlayLogCard(inset:PlayLogUI.small))
                     }.buttonStyle(.plain)
                 } else {
                     Button {picker=true} label:{Label("从 Steam 匹配封面",systemImage:"photo.badge.plus")}.buttonStyle(.bordered)
                     Text("仅更换本账号的预览图。确认入库后更新游戏库，不会改变平台或游戏 ID。").font(.caption).foregroundStyle(.secondary)
                 }
                 Divider()
-                Text("最近游玩").font(.headline)
+                PlayLogSectionHeading(title:"最近游玩")
                 if rows.isEmpty { Text("这个账号还没有记录本机场次。").foregroundStyle(.secondary) }
-                ForEach(rows.prefix(30)) { row in
+                ForEach(rows.prefix(RecentPlayPreview.limit)) { row in
                     LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
                 }
-            }.padding()
-        }.modifier(PlayLogPageChrome(title:"游戏详情"))
+                if rows.count>RecentPlayPreview.limit {
+                    NavigationLink {
+                        List(rows) {row in
+                            LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
+                        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"全部游玩记录"))
+                    } label:{Label("全部游玩记录 · \(rows.count)",systemImage:"clock.arrow.circlepath")}
+                }
+            }.padding(PlayLogUI.pageMargin)
+        }.modifier(PlayLogPageSurface()).modifier(PlayLogPageChrome(title:"游戏详情"))
          .sheet(isPresented:$picker) {
             CoverMatch(title:game.title) { address in
                 var changed=game;changed.cover=address
@@ -333,12 +335,7 @@ struct PlayerGamePage:View {
             }
          }
     }
-    private func metric(_ amount:String,_ label:String)->some View {
-        VStack(spacing:6) {
-            Text(amount).font(.headline).minimumScaleFactor(0.65).lineLimit(1)
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }.frame(maxWidth:.infinity)
-    }
+
 }
 private struct CoverMatch:View {
     @Environment(\.dismiss) private var dismiss

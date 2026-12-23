@@ -143,6 +143,15 @@ struct TodaySettings:View {
 
 /// Use confirmed artwork for the same platform, product and account. Keep the
 /// original play event intact. Never reuse another account's edition by name.
+enum RecentPlayPreview {
+    static let limit=3
+    static func events(_ rows:[Session])->[Session] {
+        rows.filter(\.countsAsPlay).sorted {
+            $0.end==$1.end ? $0.id<$1.id:$0.end>$1.end
+        }
+    }
+}
+
 struct ResumeGames {
     let games:[Session]
     init(_ rows:[Session]) {
@@ -185,7 +194,7 @@ struct ResumeTile:View {
             .overlay(alignment:.topTrailing) {
                 Image(systemName:"plus").font(.caption.bold()).frame(width:29,height:29)
                     .background(.black.opacity(0.55),in:Circle()).padding(9)
-            }.foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius:PlayLogUI.coverRadius,style:.continuous))
+            }.foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius:PlayLogUI.cardRadius,style:.continuous))
             .contentShape(Rectangle())
     }
 }
@@ -215,8 +224,7 @@ struct ResumeRail:View {
     var body:some View {
         VStack(alignment:.leading,spacing:PlayLogUI.small) {
             HStack {
-                Text(games.first?.kind=="library" ? "从游戏库开始" : "接着玩").font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
+                PlayLogSectionHeading(title:games.first?.kind=="library" ? "从游戏库开始" : "接着玩")
                 Spacer(minLength:PlayLogUI.tiny)
                 if !games.isEmpty {
                     Button(action:recordNew) { Label("记录游玩",systemImage:"plus.circle").font(.subheadline.weight(.medium)) }
