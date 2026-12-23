@@ -71,6 +71,14 @@ struct LoginSheet: View {
     @State private var identityDeclined=false
 
     private var accountPage: Bool { profile.site.accepts(browser.url) }
+    @MainActor private func stopReading() async {
+        guard busy,!sending else {return}
+        loadTicket=UUID();browsingMore=true
+        error="已停止读取，保留现有游戏。"
+        _ = try? await browser.callAsyncJavaScript(
+            "if(globalThis.playlogReadState)globalThis.playlogReadState.cancelled=true;return true",
+            arguments:[:],in:nil,contentWorld:.defaultClient)
+    }
     private func visitLibrary() {
         error="";browsingMore=false
         if let url=profile.page { browser.load(URLRequest(url:url,timeoutInterval:15)) }
@@ -321,8 +329,9 @@ struct LoginSheet: View {
                     Label(progressText,systemImage:sending ? "checkmark.circle.fill":"arrow.triangle.2.circlepath")
                     Label(sending ? "正在写入游戏库":"等待读取完成后保存预览",systemImage:sending ? "tray.and.arrow.down":"clock").foregroundStyle(.secondary)
                     ProgressView().progressViewStyle(.linear)
-                }.font(.subheadline).padding(22).frame(maxWidth:320)
-                 .background(.regularMaterial,in:.rect(cornerRadius:22)).padding()
+                    if !sending {Button("停止读取"){Task{await stopReading()}}.buttonStyle(.bordered).frame(minHeight:PlayLogUI.touchTarget)}
+                }.font(.subheadline).padding(PlayLogUI.section).frame(maxWidth:320)
+                 .background(.regularMaterial,in:.rect(cornerRadius:PlayLogUI.featureRadius)).padding()
             }
         }
     }

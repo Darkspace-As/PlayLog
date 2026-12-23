@@ -75,7 +75,7 @@ extension BrowserProfile {
               let file=Bundle.main.url(forResource:"AccountRead",withExtension:"js") else {throw LedgerError.invalid}
         if site == .steam {
             let privatePage = try? await browser.callAsyncJavaScript(
-                "return Boolean(document.querySelector('.profile_private_info, .profile_private_info_text'))",
+                "return Array.from(document.querySelectorAll('.profile_private_info, .profile_private_info_text')).some(el=>!el.hidden && el.getClientRects().length>0 && getComputedStyle(el).visibility!=='hidden')",
                 arguments:[:],in:nil,contentWorld:.defaultClient) as? Bool
             if privatePage == true {throw ProfileReadIssue.privateProfile}
         }
@@ -135,6 +135,7 @@ extension BrowserProfile {
         let view=WKWebView(frame:CGRect(x:0,y:0,width:390,height:840),configuration:configuration)
         defer {view.stopLoading()}
         view.load(URLRequest(url:url,timeoutInterval:12))
+        var attempts=0
         for index in 0..<8 {
             try await Task.sleep(for:.seconds(2))
             guard !view.isLoading else {continue}
@@ -142,9 +143,14 @@ extension BrowserProfile {
                 throw ProfileReadIssue.signIn
             }
             guard site.accepts(view.url) else {continue}
-            do {return try await preview(in:view)}
-            catch ProfileReadIssue.empty where index<7 {continue}
-            catch let error as NSError where error.domain == WKError.errorDomain && index<7 {
+            attempts+=1
+            do {
+                let result=try await preview(in:view)
+                guard result.profile.externalID==owner else {throw LedgerError.identity}
+                return result
+            }
+            catch ProfileReadIssue.empty where index<7 && attempts<2 {continue}
+            catch let error as NSError where error.domain == WKError.errorDomain && index<7 && attempts<2 {
                 // A navigation or SPA can replace the document during a read.
                 continue
             }
@@ -224,15 +230,16 @@ extension Candidate {
         try Task.checkCancellation()
         // Native art does not resolve the Steam metadata identity. Continue
         // matching even when the Epic product image was found successfully.
-        let found:Int?
-        if let known=steamMetadataID {found=known}
-        else {found=try await StoreSearch.catalogueMatch(title)?.id}
+        let hit:StoreSearch.Hit?
+        if steamMetadataID != nil {hit=nil}
+        else {hit=try await StoreSearch.catalogueMatch(title)}
+        let found=steamMetadataID ?? hit?.id
         guard let id=found else {return (nil,nil,native,nil)}
         try Task.checkCancellation()
         let detail=try? await SteamStore.details(id)
         try Task.checkCancellation()
         // A confirmed Steam App ID supplies a localized name, not entitlement
         // or personal progress. A failed details request leaves it retryable.
-        return (id,nil,native,detail?.name)
+        return (id,detail?.image ?? hit?.image,native,detail?.name)
     }
 }
