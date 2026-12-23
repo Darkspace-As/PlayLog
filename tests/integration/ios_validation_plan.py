@@ -8,11 +8,13 @@ ROOT = Path(__file__).resolve().parents[2]
 UI_TARGET = "PlayLogUITests/NavigationUITests/"
 SUITES = {
     "unit": ("PlayLogTests",),
-    "navigation-roots": (
-        "testRootTabsAndHelpHierarchy",
+    # Isolate the two cases with previous AX/idle timeouts from the
+    # long-running swipe/minimize cases; every original method remains required.
+    "navigation-roots": ("testRootTabsAndHelpHierarchy",),
+    "navigation-appearance": ("testAppearanceThirdLevelAndLibraryFilters",),
+    "navigation-resilience": (
         "testNativeBackSwipeKeepsSecondLevelHidden",
         "testMinimizeSettingDoesNotExposeTabsInDeepPages",
-        "testAppearanceThirdLevelAndLibraryFilters",
     ),
     "navigation-library": (
         "testLibraryToolbarAndReturn",
