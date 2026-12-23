@@ -1,0 +1,30 @@
+# Agent ↔ PlayLog 数据交换（提案，未定稿 / 不可视为现有接口）
+
+现有产品契约（根 journal_schema.py、MOBILE_SYNC.md、ARCHITECTURE.md）是兼容基线。此文档仅供双方开发对话协调，不直接改变现有共享格式，不宣称现有手机端可读以下包。
+
+## 本地模型
+- 设备：随机稳定 device_id；不透传电脑名、Windows 用户名。作品 canonical_game_id、平台商品身份 platform/appId、本地安装 instance_id 与账号/档案身份分别保存；未知值显式未知。
+- 场次：session_id（稳定）、game_id、device_id、安装/来源、start/end（UTC 时间戳）、运行时长、活跃时长及未知值、修订。暂停、休眠与重启策略单独记录。平台累计时长单独作为来源快照，不构造历史会话。
+- 成就：来源、achievement_id、game_id、实际解锁时间/未知；不伪造官方解锁。截图/录像/备份：独立 media_id、内容摘要、时间、可选 session_id、游戏归属及类型；仅用相对路径；没有可靠关联的放待分类。
+- 存档与配置：按游戏/安装/档案隔离，快照 ID、生成时间、内容摘要、规则版本、恢复所需的脱敏位置标识；原始绝对路径只留本机。只复制用户选定的内容。
+
+## 交换包草图
+```
+manifest.json       # schema_version, package_id, device_id, created_at, export_kind, files (sha256/size)
+games.json          # 游戏与来源
+sessions.json       # 实际观察到的会话
+achievements.json   # 可验证来源
+media.json          # 媒体索引
+saves.json          # 可选存档索引
+games/<game_id>/screenshots/
+games/<game_id>/thumbnails/
+games/<game_id>/saves/
+games/<game_id>/configs/
+```
+数据类型与文件可选，包可按游戏、日期区间或记录增量导出。仅索引优先，媒体/存档原件按需。临时文件写完后核验并替换；云盘未完成下载不读取。严格版本、UUID/稳定 ID、长度、文件数、解压后总大小及校验限制，拒绝路径穿越、绝对路径、链接、未知必需字段和不支持版本。导入预览后事务提交；包/会话重复幂等，冲突不静默覆盖。累计来源与实际会话不盲目相加；同设备重复来源去重，跨设备重叠不确定时保留来源及人工确认。默认仅本地；同步必须明确启用，凭据保存在安全存储且不导出。
+
+## 集成步骤
+1. 阅读现有移动导入与 event schema，整理兼容映射和共享夹具。
+2. Agent 端产出合成样例（无私人信息），与手机端开发者确认版本/冲突行为。
+3. 新导入器必须同时兼容已有个人与跨设备备份；确认前不得修改根共享文件或直接向旧备份写入新字段。
+4. 真实 Windows 文件包→iPhone/Android 导入，重导、损坏包、云盘延迟、旧版数据、重叠时长、升级恢复均需验收。
