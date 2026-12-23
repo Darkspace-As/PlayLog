@@ -418,7 +418,7 @@ struct PlatformTile:View {
         case .steam:return remote ? "授权读取":"登录游戏库"
         case .epic:return "读取购买记录"
         case .gog:return "公开库与时长"
-        case .nintendo:return "查看购买记录"
+        case .nintendo:return "手动录入与购买记录"
         case .psn:return "输入在线 ID"
         case .xbox:return "输入玩家代号"
         }

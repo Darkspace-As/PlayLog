@@ -425,7 +425,9 @@ struct AccountRoute: Identifiable {
     let profile: BrowserProfile
     let start: Start
     var id: UUID { profile.id }
-    var startWeb: Bool { start == .login && (!profile.site.console || profile.site == .nintendo) }
+    // Console accounts start at their native profile, where users can choose
+    // manual entry or explicitly open the platform's webpage.
+    var startWeb: Bool { start == .login && !profile.site.console }
 
     init(_ profile: BrowserProfile, start: Start = .profile) {
         self.profile = profile

@@ -248,15 +248,18 @@ struct PlayLogNativeTabs: ViewModifier {
     }
 }
 
-/// Apply to the actual page (not the NavigationStack), so a pushed page
-/// can hide the tab bar and popping restores the root preference.
+/// Let the TabView choose its native root visibility. Only a pushed page
+/// requests a visibility change, so it can hide the bar until popped.
 struct PlayLogPageChrome: ViewModifier {
     let title: String
     var root = false
-    func body(content:Content) -> some View {
-        content.navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(root ? .visible : .hidden,for:.tabBar)
+    @ViewBuilder func body(content:Content) -> some View {
+        let page = content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        if root {
+            page
+        } else {
+            page.toolbar(.hidden,for:.tabBar)
+        }
     }
 }
 

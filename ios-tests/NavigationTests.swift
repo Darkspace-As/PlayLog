@@ -4,8 +4,9 @@ import UIKit
 
 final class NavigationTests: XCTestCase {
     @MainActor func testTabSymbolsAndPreferences() {
+        XCTAssertEqual(NavigationGlyph.ordered(""),[.today,.discover,.library,.footprint,.profile])
         let tabs = NavigationGlyph.ordered("profile,footprint,library,discover,today")
-        XCTAssertEqual(tabs.first,.profile)
+        XCTAssertEqual(tabs,[.profile,.footprint,.library,.discover,.today])
         XCTAssertEqual(Set(tabs.map(\.symbol)).count,5)
         for tab in tabs { XCTAssertNotNil(UIImage(systemName:tab.symbol)) }
         XCTAssertEqual(NavigationGlyph.ordered("profile,profile"),NavigationGlyph.standard)

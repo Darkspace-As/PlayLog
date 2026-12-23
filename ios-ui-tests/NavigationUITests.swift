@@ -3,6 +3,8 @@ import XCTest
 #if targetEnvironment(simulator)
 /// Runs only in the iPhone simulator. No web login or signed device is required.
 final class NavigationUITests: XCTestCase {
+    private let rootTabs = ["今天","发现","游戏库","足迹","我的"]
+
     @MainActor private func launch() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -20,9 +22,20 @@ final class NavigationUITests: XCTestCase {
 
     @MainActor private func expectPage(_ app:XCUIApplication,_ title:String) {
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:10),"Missing \(title)")
-        let hidden = NSPredicate(format:"exists == false OR hittable == false")
-        let check = XCTNSPredicateExpectation(predicate:hidden,object:app.tabBars.firstMatch)
+        // The system can keep a tab bar container in the accessibility tree
+        // even when its tab controls are hidden by a pushed page.
+        let tabs = rootTabs.map { app.tabBars.buttons[$0] }
+        let hidden = NSPredicate { _,_ in !tabs.contains { $0.exists && $0.isHittable } }
+        let check = XCTNSPredicateExpectation(predicate:hidden,object:nil)
         XCTAssertEqual(XCTWaiter.wait(for:[check],timeout:5),.completed,"Unexpected bottom bar on \(title)")
+    }
+
+    @MainActor private func expectRoot(_ app:XCUIApplication,_ title:String) {
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:15),"Missing root page \(title)")
+        let tab = app.tabBars.buttons[title]
+        let ready = NSPredicate(format:"exists == true AND hittable == true")
+        let check = XCTNSPredicateExpectation(predicate:ready,object:tab)
+        XCTAssertEqual(XCTWaiter.wait(for:[check],timeout:8),.completed,"Missing root tab \(title)")
     }
 
     @MainActor private func back(_ app: XCUIApplication) {
@@ -33,11 +46,11 @@ final class NavigationUITests: XCTestCase {
 
     @MainActor func testRootTabsAndHelpHierarchy() {
         let app=launch()
-        for title in ["今天","发现","游戏库","足迹","我的"] {
+        for title in rootTabs {
             let tab=app.tabBars.buttons[title]
             XCTAssertTrue(tab.waitForExistence(timeout:15))
             tab.tap()
-            XCTAssertTrue(tab.isHittable,"Root tab must stay accessible")
+            expectRoot(app,title)
         }
         tap(app,"profile.settings")
         expectPage(app,"设置")
@@ -46,7 +59,7 @@ final class NavigationUITests: XCTestCase {
         back(app)
         expectPage(app,"设置")
         back(app)
-        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout:10))
+        expectRoot(app,"我的")
     }
 
     @MainActor func testLibraryToolbarAndReturn() {
@@ -58,7 +71,7 @@ final class NavigationUITests: XCTestCase {
             tap(app,id)
             expectPage(app,title)
             back(app)
-            XCTAssertTrue(library.waitForExistence(timeout:5))
+            expectRoot(app,"游戏库")
         }
     }
 
@@ -182,6 +195,7 @@ final class NavigationUITests: XCTestCase {
         profile.tap()
         tap(app,"profile.accounts")
         tap(app,"account.add.Switch")
+        expectPage(app,"Switch1")
         tap(app,"account.manual")
         let field=app.textFields["console.title"]
         XCTAssertTrue(field.waitForExistence(timeout:10))

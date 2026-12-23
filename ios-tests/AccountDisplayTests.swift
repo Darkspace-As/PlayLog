@@ -9,7 +9,7 @@ final class AccountDisplayTests: XCTestCase {
             let value = try XCTUnwrap(AccountRoute.existing(in:profiles,site:site,alias:"A"))
             let route = AccountRoute(value,start:.login)
             XCTAssertEqual(route.profile.page?.host,host)
-            XCTAssertEqual(route.startWeb,!site.console || site == .nintendo)
+            XCTAssertEqual(route.startWeb,!site.console)
             XCTAssertTrue(route.matches(value))
             XCTAssertFalse(route.matches(BrowserProfile(site:site,alias:"A",id:UUID())))
             XCTAssertFalse(route.matches(BrowserProfile(site:site == .steam ? .gog : .steam,alias:"A",id:value.id)))
