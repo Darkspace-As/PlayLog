@@ -498,7 +498,7 @@ struct PersonalAchievementCenter: View {
     let base:URL?
     let key:String
     @State private var games=[CachedAchievement]()
-    @State private var error=""
+    @State private var refreshError=""
     @State private var loading=true
     private var titles:[PersonalIdentity:String] {
         Dictionary(rows.map{(PersonalIdentity($0),$0.title)},uniquingKeysWith:{first,_ in first})
@@ -586,7 +586,7 @@ struct PersonalAchievementCenter: View {
         List {
             Section("已同步的 Steam 成就") {
                 if loading {ProgressView()}
-                if games.isEmpty && !loading {Text(error.isEmpty ? "暂无已读取的 Steam 成就快照":error).foregroundStyle(.secondary)}
+                if games.isEmpty && !loading {Text(refreshError.isEmpty ? "暂无已读取的 Steam 成就快照":refreshError).foregroundStyle(.secondary)}
                 if !games.isEmpty {
                     PlayLogDetailMetrics(values:[
                         (totals.covered>0 ? "\(totals.unlocked)/\(totals.total)":"—","已获取成就"),
@@ -602,7 +602,7 @@ struct PersonalAchievementCenter: View {
                     }
                     NavigationLink {steamList()} label:{Label("全部 Steam 成就 · \(games.count) 个版本",systemImage:"trophy")}
                 }
-                if !error.isEmpty && !games.isEmpty {Text(error).font(.caption).foregroundStyle(.secondary)}
+                if !refreshError.isEmpty && !games.isEmpty {Text(refreshError).font(.caption).foregroundStyle(.secondary)}
             }
             Section("游戏账号进度") {
                 if cachedAccounts.isEmpty {Text("暂无账号进度").foregroundStyle(.secondary)}
@@ -632,8 +632,8 @@ struct PersonalAchievementCenter: View {
     }
     @MainActor private func load() async {
         loading=true;defer{loading=false}
-        do {games=try await model.achievementCenter();error=""}
-        catch {if !Task.isCancelled {error="暂时无法刷新平台成就，保留上次数据。"}}
+        do {games=try await model.achievementCenter();refreshError=""}
+        catch {if !Task.isCancelled {refreshError="暂时无法刷新平台成就，保留上次数据。"}}
     }
 }
 

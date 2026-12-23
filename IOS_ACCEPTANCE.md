@@ -7,6 +7,8 @@
 
 - 实际验证：[V4-07 Actions #51313141023](https://github.com/Darkspace-As/PlayLog/actions/runs/51313141023) 针对源码 `fda819b9d4c68b371db9cb3d4468dc06dfc3ebc2`。shared-source 全部通过，132 项 Python、30 个 Node 脚本、DST、真实 Linux 记录器及 HTTP/恢复集成通过；1 万条合成记录年报中位数 63.68 ms（Web/Node 基准，不代表 iPhone 性能）。iPhone Xcode 26.3、Swift Foundation 契约和 iOS 26 模拟器选择已通过，原生编译及 XCTest/截图待最终结果。未生成 IPA；下一轮从此运行核实实际结果再决定 V4-08。
 
+- 19:10 CST：上次 [原生验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51313141023) 的编译失败（PlayerJournal.swift:636，catch 隐式 error 遮蔽 UI 状态变量）。仅将成就中心状态改名为 refreshError，保持失败时保留旧数据的行为，重新启动相同原生门槛。上次共享回归通过，XCTest 未运行；未发布。
+
 ## V4-05 / V4-06 · 档案和设置（待原生执行）
 - 足迹：跨午夜区间、午夜边界、已删除、无入库日期、仅平台累计时长与记录场次分离；最多三项、更多与当天活动二级隐藏底栏。对照真实可用的近期 Steam 解锁时间，手动成就仅标场次结束。
 - 成就：已知总数、完成率、全成就需有效总数；未知不可填零；账号进度和 Steam 已同步快照不做重复汇总。图标、完整 Steam 列表真实版本、全部里程碑和空态。
