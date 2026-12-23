@@ -1,5 +1,14 @@
 # PlayLog · AI 接手说明
 
+## V4-09 · main 主线续接：原生收缩开关与分段验证（2026-12-23）
+
+- 用户确认今后本对话专注 PlayLog 游迹本体、从最新 `main` 续接；独立 agent/ 不动。基线 `9817cde`，保留所有已有数据、六布局八配色及原生五栏导航。
+- [第四轮失败日志](https://github.com/Darkspace-As/PlayLog/actions/runs/51332880150/job/158584323904) 显示收缩开关点击后未改变值；连续导航测试还遇到事件循环未空闲、AX 查询超时、应用启动/终止超时，不能据此断言根因是产品还是模拟器。
+- 外观收缩设置使用单个原生 SwiftUI Toggle 列表行，系统标签、点击与无障碍语义统一；UI 测试点击开关实际尾部控件、验证切换与恢复、三级隐藏、返回及冷启动后持久保存。二三级隐藏检测改为一次查询集合，不删除断言。
+- Actions 以 main 的 `PlayLog iOS unified validation` 手动入口为主：共享回归后按 7 个独立 macOS/Xcode 26.3 runner 作业运行全量单元、3 组导航、3 组视觉测试；每组独立日志/xcresult，最多 3 组并行，任何失效都阻断候选。Python 验证计划覆盖每个 UI 测试恰好一次；证据必须包含对应通过记录。历史开源分支触发仅验证；默认不生成 IPA，显式选择 `build_candidate` 且所有组成功才打包。main 的 IPA 同样校验实际 arm64 和未签名/ad-hoc 状态。
+- 合并候选的必要源码按远端 blob 重建后，执行 `python verify_source.py --integration --recorder --performance` 退出码 0；135 项 Python、30 个 Node 脚本、DST、JS 语法、实际 Linux 记录器、HTTP 同步/恢复及性能基准通过；YAML/Bash 语法与 16 个 UI 测试无遗漏/重复验证通过。使用第四轮实际测试结果复测门槛，未通过的根页/记录与视觉组均正确拒绝。
+- 尚未实际运行本轮 macOS/XCTest/视觉或真机，未生成 IPA、未正式发行。当前优先完成同 SHA 测试、再逐项实测 Steam 国区读取、Epic 自动匹配、真实成就与 GOG，未知值不伪造。不需要新增截图；待有新候选时按实机清单提供脱敏结果。
+
 ## 2026-12-23 · 三分支源代码整合 / 第四轮 iOS 实际结果
 
 - 用户明确批准只将新 Agent（PR #7，bdd383f）、目录整理（PR #8，a36db44）、iOS V4（efee4cc）源码汇入默认 main。保持两个独立项目、全部历史分支和旧产物；不正式 Release、不新建安装包。诊断分支不作为产品源码合并。

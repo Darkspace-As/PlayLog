@@ -1,8 +1,18 @@
 name: PlayLog iOS unified validation
 on:
   workflow_dispatch:
+    inputs:
+      build_candidate:
+        description: Generate unsigned iOS IPA only after all verification lanes pass
+        type: boolean
+        default: false
   workflow_call:
-  # V4 branch validation; only a successful same-SHA gate permits an unsigned candidate.
+    inputs:
+      build_candidate:
+        description: Generate unsigned iOS IPA only after all verification lanes pass
+        type: boolean
+        default: false
+  # Historical branch trigger runs validation only. Main uses explicit dispatch.
   push:
     branches: ['fix/ios-v4-ui-foundation']
     paths: ['.github/workflows/ios-unified-validation.yml', 'ios/**', 'ios-tests/**', 'ios-ui-tests/**', 'ios-*.swift']
@@ -16,6 +26,8 @@ jobs:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,13 +40,27 @@ jobs:
           node-version: '24'
       - run: python -m pip install -r requirements.txt
       - run: python verify_source.py --integration --recorder --performance
+      - name: Validate complete native test plan
+        id: plan
+        run: |
+          set -euo pipefail
+          matrix=$(python tests/integration/ios_validation_plan.py --matrix)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   iphone:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation'
+    # Fresh runner and simulator per lane: one stalled AX or launch session
+    # cannot poison every later navigation/visual test. No lane is optional.
+    needs: shared-source
+    name: iPhone (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.shared-source.outputs.matrix) }}
     runs-on: macos-26-intel
-    timeout-minutes: 120
+    timeout-minutes: 65
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      PLAYLOG_SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -69,6 +95,7 @@ jobs:
           "$executable" --version
           dirname "$executable" >> "$GITHUB_PATH"
       - name: Swift Foundation contracts
+        if: matrix.suite == 'unit'
         run: |
           set -euo pipefail
           cat ios/Session.swift ios/PlayDays.swift ios/ToolManifest.swift ios-session-contract.swift ios-tool-contract.swift | swift -
@@ -101,83 +128,37 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: p4-compile-log
+          name: p4-compile-${{ matrix.suite }}
           path: ${{ runner.temp }}/P4Compile.log
           if-no-files-found: ignore
-      - name: Run iPhone unit tests
-        id: unit
-        timeout-minutes: 18
+      - name: Run required iPhone test lane
+        id: native
+        timeout-minutes: 35
         working-directory: ios
         run: |
           set -euo pipefail
+          selection=$(python3 ../tests/integration/ios_validation_plan.py --suite "$PLAYLOG_SUITE")
+          test -n "$selection"
+          tests=()
+          while IFS= read -r target; do
+            tests+=("-only-testing:$target")
+          done <<< "$selection"
           xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
             -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
             -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
-            -only-testing:PlayLogTests -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
-            -resultBundlePath "$RUNNER_TEMP/P4Unit.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Unit.log"
-      - name: Preserve unit report
+            "${tests[@]}" -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 720 \
+            -resultBundlePath "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
+      - name: Preserve lane report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: p4-unit-results
+          name: p4-results-${{ matrix.suite }}
           path: |
-            ${{ runner.temp }}/P4Unit.log
-            ${{ runner.temp }}/P4Unit.xcresult
-          if-no-files-found: ignore
-      - name: Run iPhone navigation tests
-        id: navigation
-        timeout-minutes: 50
-        working-directory: ios
-        run: |
-          set -euo pipefail
-          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
-            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
-            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
-            -only-testing:PlayLogUITests \
-            -skip-testing:PlayLogUITests/NavigationUITests/testV47VisualRootEvidence \
-            -skip-testing:PlayLogUITests/NavigationUITests/testV47SixLayoutEvidence \
-            -skip-testing:PlayLogUITests/NavigationUITests/testV47EightPaletteEvidence \
-            -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 420 -maximum-test-execution-time-allowance 540 \
-            -resultBundlePath "$RUNNER_TEMP/P4Navigation.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Navigation.log"
-      - name: Preserve navigation report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: p4-navigation-results
-          path: |
-            ${{ runner.temp }}/P4Navigation.log
-            ${{ runner.temp }}/P4Navigation.xcresult
+            ${{ runner.temp }}/P4-${{ matrix.suite }}.log
+            ${{ runner.temp }}/P4-${{ matrix.suite }}.xcresult
           if-no-files-found: ignore
 
-      # Run the three screenshot tests separately even when a navigation
-      # assertion failed, to collect diagnostics from the rest of the UI.
-      # A failed navigation or screenshot step still fails the iPhone job.
-      - name: Run iPhone visual evidence tests
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' && steps.unit.outcome == 'success' }}
-        timeout-minutes: 25
-        working-directory: ios
-        run: |
-          set -euo pipefail
-          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
-            -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
-            -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
-            -only-testing:PlayLogUITests/NavigationUITests/testV47VisualRootEvidence \
-            -only-testing:PlayLogUITests/NavigationUITests/testV47SixLayoutEvidence \
-            -only-testing:PlayLogUITests/NavigationUITests/testV47EightPaletteEvidence \
-            -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 720 \
-            -resultBundlePath "$RUNNER_TEMP/P4Visual.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4Visual.log"
-      - name: Preserve visual evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: p4-visual-results
-          path: |
-            ${{ runner.temp }}/P4Visual.log
-            ${{ runner.temp }}/P4Visual.xcresult
-          if-no-files-found: ignore
       - name: Collect PlayLog simulator crash reports
         if: always()
         timeout-minutes: 3
@@ -193,7 +174,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: p4-crash-reports
+          name: p4-crash-reports-${{ matrix.suite }}
           path: ${{ runner.temp }}/p4-crash-reports
           if-no-files-found: ignore
 
@@ -201,16 +182,13 @@ jobs:
         run: |
           set -euo pipefail
           test -s "$RUNNER_TEMP/P4Compile.log"
-          test -s "$RUNNER_TEMP/P4Unit.log"
-          test -d "$RUNNER_TEMP/P4Unit.xcresult"
-          test -s "$RUNNER_TEMP/P4Navigation.log"
-          test -d "$RUNNER_TEMP/P4Navigation.xcresult"
-          test -s "$RUNNER_TEMP/P4Visual.log"
-          test -d "$RUNNER_TEMP/P4Visual.xcresult"
+          test -s "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
+          test -d "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.xcresult"
+          python3 tests/integration/ios_validation_plan.py --verify-log "$PLAYLOG_SUITE" --log "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
 
   device:
-    # This job is never entered on a failed, cancelled, or skipped dependency.
-    if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation')
+    # Only an explicit request AND every same-SHA lane can permit device work.
+    if: success() && inputs.build_candidate == true && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation')
     needs: [shared-source, iphone]
     uses: ./.github/workflows/ios-unified-device-candidate.yml
     with:
