@@ -1,4 +1,5 @@
 """Release-candidate safety checks on an isolated HTTP/SQLite archive."""
+from contextlib import closing
 import concurrent.futures,json,sqlite3,tempfile,threading,unittest
 from pathlib import Path
 from urllib.request import Request,urlopen
@@ -17,7 +18,7 @@ class CandidateTests(unittest.TestCase):
         backup.copy_archive(server.DB,self.path)
         override=patch.object(server,'DB',str(self.path))
         override.start();self.addCleanup(override.stop)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.identity=server.archive_id(db)
             self.proof=archive_history.headers(archive_history.get(db))
             db.execute('delete from watches')
@@ -59,21 +60,21 @@ class CandidateTests(unittest.TestCase):
         with patch.object(store_catalog,'details',side_effect=fetch):
             self.assertEqual(self.call('/watch/add',{'id':10,'region':'cn'},device['token']),
                              (403,{'error':'device_revoked'}))
-        with sqlite3.connect(self.path) as db:self.assertEqual(db.execute('select count(*) from watches').fetchone()[0],0)
+        with closing(sqlite3.connect(self.path)) as db, db:self.assertEqual(db.execute('select count(*) from watches').fetchone()[0],0)
     def test_archive_changed_during_store_read(self):
         def fetch(*args):
-            with sqlite3.connect(self.path) as db:db.execute("update archive_meta set value=? where key='id'",('f'*32,))
+            with closing(sqlite3.connect(self.path)) as db, db:db.execute("update archive_meta set value=? where key='id'",('f'*32,))
             return game()
         with patch.object(store_catalog,'details',side_effect=fetch):
             self.assertEqual(self.call('/watch/add',{'id':10,'region':'cn'}),(412,{'error':'archive_changed'}))
-        with sqlite3.connect(self.path) as db:self.assertEqual(db.execute('select count(*) from watches').fetchone()[0],0)
+        with closing(sqlite3.connect(self.path)) as db, db:self.assertEqual(db.execute('select count(*) from watches').fetchone()[0],0)
     def test_payload_minimization_and_empty_snapshot(self):
         row=dict(id='rc04-session',title='Demo',platform='Epic',device='PC',start=1,end=2,rev=0,token='do not store',appPath='/private/path')
         code,saved=self.call('/events',row)
         self.assertEqual(code,200);self.assertNotIn('token',saved);self.assertNotIn('appPath',saved)
         record=library_sync.records([dict(title='Demo',platform='Epic',appId='rc04')],'test')[0]
         self.assertEqual(self.call('/library',[dict(record,cookie='do not store')])[0],200)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             stored=json.loads(db.execute('select body from events where id=?',(record['id'],)).fetchone()[0])
             self.assertNotIn('cookie',stored)
         bundle=dict(format='playlog-personal',version=1,profiles=[],shelves=[self.shelf()])
@@ -93,7 +94,7 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(backup.inspect_archive(restored),before)
         self.assertIsNone(device_access.authenticate(restored,device['token']))
         self.assertIsNotNone(device_access.authenticate(self.path,device['token']))
-        with sqlite3.connect(self.path) as a,sqlite3.connect(restored) as b:
+        with closing(sqlite3.connect(self.path)) as a, a, closing(sqlite3.connect(restored)) as b, b:
             self.assertNotEqual(server.archive_id(a),server.archive_id(b))
             self.assertNotEqual(a.execute('select generation from watches').fetchone(),b.execute('select generation from watches').fetchone())
         with patch.object(server,'DB',str(restored)):
@@ -105,12 +106,12 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(code,200)
         token=result['attempt']
         self.assertEqual(steam_login.outcome(token,'owner'),{'state':'pending'})
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("update archive_meta set value=? where key='id'",('f'*32,))
         self.assertEqual(steam_login.outcome(token,'owner'),{'state':'expired'})
     def test_inspector_rejects_invalid_journal(self):
         bad=self.path.with_name('bad.db')
-        with sqlite3.connect(bad) as db:
+        with closing(sqlite3.connect(bad)) as db, db:
             db.execute('create table events(seq integer primary key,id text,body text)')
             db.execute("insert into events values(1,'wrong','{}')")
         with self.assertRaises(ValueError):backup.inspect_archive(bad)

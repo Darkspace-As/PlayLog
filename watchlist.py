@@ -1,4 +1,5 @@
 """Persistent regional price observations, favorites and in-app price alerts."""
+from contextlib import closing
 import sqlite3
 import time
 import secrets
@@ -54,19 +55,19 @@ def data(c,app,region,history=False):
     return out
 
 def list_items(db):
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         keys=c.execute('select appid,region from watches order by added desc,appid').fetchall()
         return [data(c,*row) for row in keys]
 
 def get(db,app,region):
     app,region=identifier(app,region)
-    with connect(db) as c:return data(c,app,region,True)
+    with closing(connect(db)) as c, c:return data(c,app,region,True)
 
 def add(db,app,region,guard=None):
     app,region=identifier(app,region)
     current=get(db,app,region)
     game=None if current else store_catalog.details(app,region)
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('begin immediate')
         if guard:guard(c)
         item=data(c,app,region,True)
@@ -82,7 +83,7 @@ def add(db,app,region,guard=None):
 
 def remove(db,app,region,guard=None):
     app,region=identifier(app,region)
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('begin immediate')
         if guard:guard(c)
         c.execute('delete from watches where appid=? and region=?',(app,region))
@@ -118,7 +119,7 @@ def observe(c,app,region,game,stamp):
 
 def refresh_one(db):
     stamp=int(time.time())
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('begin immediate')
         row=c.execute('select * from watches where checked<=? and attempted<=? order by attempted limit 1',(stamp-INTERVAL,stamp-RETRY)).fetchone()
         if not row:return False
@@ -126,17 +127,17 @@ def refresh_one(db):
         c.execute('update watches set attempted=? where appid=? and region=?',(stamp,app,region))
     try: game=store_catalog.details(app,region)
     except (store_catalog.Unavailable,store_catalog.Throttled):
-        with connect(db) as c:
+        with closing(connect(db)) as c, c:
             c.execute('update watches set failed=1 where appid=? and region=? and generation=?',(app,region,generation))
         return False
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('begin immediate')
         row=c.execute('select generation from watches where appid=? and region=?',(app,region)).fetchone()
         if row and row[0]==generation:observe(c,app,region,game,int(time.time()))
     return True
 
 def alerts(db):
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         unread=c.execute('select count(*) from price_alerts where seen=0').fetchone()[0]
         rows=c.execute('select * from price_alerts order by id desc limit 100').fetchall()
         releases=c.execute('select * from release_alerts order by id desc limit 100').fetchall()
@@ -146,7 +147,7 @@ def alerts(db):
 
 def mark_seen(db,through,guard=None):
     if type(through) is not int or not 0<=through<2**63:raise ValueError('alert id')
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         if guard:guard(c)
         c.execute('update price_alerts set seen=1 where id<=?',(through,))
@@ -154,7 +155,7 @@ def mark_seen(db,through,guard=None):
 
 def mark_release_seen(db,through,guard=None):
     if type(through) is not int or not 0<=through<2**63:raise ValueError('alert id')
-    with connect(db) as c:
+    with closing(connect(db)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         if guard:guard(c)
         c.execute('update release_alerts set seen=1 where id<=?',(through,))

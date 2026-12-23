@@ -1,4 +1,5 @@
 """Multiple installs, archive-safe queue drain, and partial failures."""
+from contextlib import closing
 import json,os,sqlite3,tempfile,unittest,uuid
 from pathlib import Path
 from unittest.mock import patch
@@ -71,9 +72,8 @@ class PendingTests(unittest.TestCase):
         self.tmp.cleanup()
     def enqueue(self,count):
         rows=[dict(id='drain-'+uuid.uuid4().hex,title='Fixture',platform='Steam',device='PC',start=100+i,end=101+i,rev=0) for i in range(count)]
-        with store.open_db(self.path) as db:
+        with closing(store.open_db(self.path)) as db, db:
             db.executemany('insert into queue values(?,?)',[(x['id'],json.dumps(x)) for x in rows])
-        db.close()
         return rows
     def flush(self,key=server.KEY,**kwargs):
         return store.flush_pending(self.path,url,key,self.archive,**kwargs)
@@ -82,7 +82,7 @@ class PendingTests(unittest.TestCase):
         self.assertEqual(self.flush(max_items=1),dict(sent=1,remaining=2,blocked=0,status='pending'))
         self.assertEqual(self.flush(),dict(sent=2,remaining=0,blocked=0,status='complete'))
         self.assertEqual(self.flush()['sent'],0)
-        with sqlite3.connect(server.DB) as db:
+        with closing(sqlite3.connect(server.DB)) as db, db:
             for x in rows:
                 raw=json.loads(db.execute('select body from events where id=? order by seq desc limit 1',(x['id'],)).fetchone()[0])
                 self.assertEqual(raw['title'],x['title'])
@@ -92,14 +92,14 @@ class PendingTests(unittest.TestCase):
         post(dict(first,title='Divergent server copy'))
         result=self.flush()
         self.assertEqual(result,dict(sent=1,remaining=1,blocked=1,status='blocked'))
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(db.execute('select id from queue').fetchall(),[(first['id'],)])
     def test_wrong_auth_and_wrong_binding_preserve_queue(self):
         self.enqueue(1)
         self.assertEqual(self.flush('wrong')['status'],'unauthorized')
         store.remember_binding(url,'a'*32 if self.archive!='a'*32 else 'b'*32)
         with self.assertRaises(store.ArchiveChanged):self.flush()
-        with sqlite3.connect(self.path) as db:self.assertEqual(store.queue_counts(db),(1,0))
+        with closing(sqlite3.connect(self.path)) as db, db:self.assertEqual(store.queue_counts(db),(1,0))
 
 
 class ReceiptTests(unittest.TestCase):

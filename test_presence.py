@@ -1,4 +1,5 @@
 """Live state and durable journal are intentionally independent."""
+from contextlib import closing
 import json, sqlite3, tempfile, time, unittest, os, io
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +12,7 @@ class PresenceTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.path=self.temp.name+'/test.db'
-        with sqlite3.connect(self.path) as c:
+        with closing(sqlite3.connect(self.path)) as c, c:
             presence.init(c);device_access.init(c)
             c.execute('CREATE TABLE events(seq INTEGER PRIMARY KEY,id TEXT,body TEXT)')
         self.now=1000
@@ -26,13 +27,13 @@ class PresenceTests(unittest.TestCase):
         self.assertNotIn('exe',data['sessions'][0])
         data=presence.listing(self.path,self.now+76)['devices'][0]
         self.assertEqual((data['state'],data['sessions']),('unknown',[]))
-        with sqlite3.connect(self.path) as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM events').fetchone()[0],0)
+        with closing(sqlite3.connect(self.path)) as c, c:self.assertEqual(c.execute('SELECT COUNT(*) FROM events').fetchone()[0],0)
         self.assertEqual(presence.update(self.path,'owner',dict(self.payload,stopped=True,sessions=[],sampled=1080),1080),200)
         self.assertEqual(presence.listing(self.path,1200)['devices'][0]['state'],'stopped')
     def test_finalized_and_revoked(self):
         device=device_access.issue(self.path,'PC')['id']
         self.assertEqual(presence.update(self.path,device,self.payload,self.now),200)
-        with sqlite3.connect(self.path) as db:db.execute("INSERT INTO events(id,body) VALUES('session1','{}')")
+        with closing(sqlite3.connect(self.path)) as db, db:db.execute("INSERT INTO events(id,body) VALUES('session1','{}')")
         self.assertEqual(presence.listing(self.path,self.now)['devices'][0]['sessions'],[])
         device_access.revoke(self.path,device)
         self.assertEqual(presence.listing(self.path,self.now)['devices'],[])
@@ -74,7 +75,7 @@ class RecorderQueue(unittest.TestCase):
         self.assertFalse(a.exists())
         target=tracker_store.import_legacy('https://example.com')
         self.assertEqual(a,target);self.assertTrue(Path('tracker.db').exists())
-        with tracker_store.open_db(a) as db:self.assertEqual(db.execute('SELECT count(*) FROM queue').fetchone()[0],1)
+        with closing(tracker_store.open_db(a)) as db, db:self.assertEqual(db.execute('SELECT count(*) FROM queue').fetchone()[0],1)
         with self.assertRaises(FileExistsError):tracker_store.import_legacy('https://other.example')
     def test_checkpoint_and_offline(self):
         db=tracker_store.open_db(tracker_store.database('https://example.com'))

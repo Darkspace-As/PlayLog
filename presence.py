@@ -1,4 +1,5 @@
 """Short-lived recorder observations, separate from the durable journal."""
+from contextlib import closing
 import json, re, sqlite3, time
 
 TTL = 75
@@ -37,7 +38,7 @@ def validated(payload, now):
 def update(path,principal,payload,now=None,guard=None):
     now=int(time.time()) if now is None else now
     instance,name,stamp,stopped,sessions=validated(payload,now)
-    with sqlite3.connect(path,timeout=10) as db:
+    with closing(sqlite3.connect(path,timeout=10)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         if guard:guard(db)
         if principal!='owner' and not db.execute('SELECT 1 FROM devices WHERE id=? AND revoked=0',(principal,)).fetchone():
@@ -54,7 +55,7 @@ def update(path,principal,payload,now=None,guard=None):
 
 def listing(path,now=None):
     now=int(time.time()) if now is None else now
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         devices=[]
         rows=db.execute("""SELECT principal,instance,device,received,stopped,sessions FROM recorder_presence
           WHERE received>=? AND (principal='owner' OR principal IN (SELECT id FROM devices WHERE revoked=0))

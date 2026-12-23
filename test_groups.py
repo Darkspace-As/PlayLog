@@ -1,3 +1,4 @@
+from contextlib import closing
 import json, sqlite3, tempfile, unittest
 import game_groups
 from urllib.request import Request,urlopen
@@ -8,7 +9,7 @@ class GroupTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.path=self.temp.name+'/test.db'
-        with sqlite3.connect(self.path) as c: game_groups.init(c)
+        with closing(sqlite3.connect(self.path)) as c, c: game_groups.init(c)
         self.group=dict(id='group-1',title='Demo',members=[dict(platform='Steam',appId='11'),dict(platform='GOG',appId='44')])
     def tearDown(self): self.temp.cleanup()
     def test_revision_and_undo(self):
@@ -58,4 +59,4 @@ class LoginHTTPTests(unittest.TestCase):
                 result=urlopen(url+'/steam/return?'+urlencode(fields))
                 self.assertIn('Steam 连接成功',result.read().decode())
             self.assertEqual(json.load(urlopen(Request(status,headers=headers)))['state'],'success')
-            with sqlite3.connect(server.DB) as db:db.execute('delete from linked_steam where uid=?',(uid,))
+            with closing(sqlite3.connect(server.DB)) as db, db:db.execute('delete from linked_steam where uid=?',(uid,))

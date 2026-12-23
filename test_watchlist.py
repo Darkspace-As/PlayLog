@@ -1,3 +1,4 @@
+from contextlib import closing
 from test import server,url
 import unittest,json,sqlite3,time
 from unittest.mock import patch
@@ -11,14 +12,14 @@ def game(amount=3500,currency='CNY'):
 
 class WatchTests(unittest.TestCase):
     def setUp(self):
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             for table in ('watches','price_history','price_alerts'):c.execute('delete from '+table)
     def call(self,path,body=None,auth=True):
         req=Request(url+path, None if body is None else json.dumps(body).encode(),
                     {'Authorization':'Bearer '+server.KEY} if auth else {})
         with urlopen(req) as r:return json.load(r)
     def due(self):
-        with sqlite3.connect(server.DB) as c:c.execute('update watches set checked=0,attempted=0')
+        with closing(sqlite3.connect(server.DB)) as c, c:c.execute('update watches set checked=0,attempted=0')
     @patch.object(catalog,'details',return_value=game())
     def test_add_drop_currency_and_seen(self,fetch):
         item=self.call('/watch/add',dict(id=10,region='cn'))

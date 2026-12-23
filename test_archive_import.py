@@ -1,3 +1,4 @@
+from contextlib import closing
 import unittest,json,sqlite3,tempfile,os
 from pathlib import Path
 from urllib.request import Request,urlopen
@@ -18,7 +19,7 @@ class ArchiveImport(unittest.TestCase):
     def copy(self,rows,ident=None):
         return self.request('/archive/import',dict(archiveId=ident or self.ident,rows=rows))
     def latest(self,ident):
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             row=c.execute('select body from events where id=? order by seq desc limit 1',(ident,)).fetchone()
             return json.loads(row[0]) if row else None
     def test_idempotent_large_archive(self):
@@ -29,7 +30,7 @@ class ArchiveImport(unittest.TestCase):
     def test_conflict_and_tombstone_retained(self):
         first=self.row('modified')
         self.copy([first])
-        with sqlite3.connect(server.DB) as db:
+        with closing(sqlite3.connect(server.DB)) as db, db:
             rev=db.execute('select max(seq) from events where id=?',(first['id'],)).fetchone()[0]
         changed=post(dict(first,title='Cloud edit',rev=rev))
         self.assertEqual(self.copy([first])['retained'],1)
@@ -66,7 +67,7 @@ class ArchiveImport(unittest.TestCase):
             previous=Path.cwd()
             try:
                 os.chdir(folder)
-                with tracker_store.open_db(tracker_store.database()) as db:
+                with closing(tracker_store.open_db(tracker_store.database())) as db, db:
                     row=self.row('desktop',exe='private')
                     db.execute('insert into queue values(?,?)',(row['id'],json.dumps(row)))
                     active=self.row('desktop-active')
