@@ -39,7 +39,7 @@
 
 > **iOS Build 9 统一体验候选**。审阅提交 `5856875` 的 iOS 26.2、arm64 未签名设备包已核验。模拟器编译与 54 项单元测试通过，导航测试仍待修复；真机、真实账号与签名升级待验收。[设备 IPA 与校验文件（Actions ZIP）](https://github.com/Darkspace-As/PlayLog/actions/runs/51171377030/artifacts/17595838768) · [模拟器测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51171376917)
 
-正式产品分支为 `main`。当前公开预发行仍是 [v0.4.0-rc.2（Build 7）](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)。开发与验收进度见 [任务看板](TASK_BOARD.md)。
+正式产品分支为 `main`。当前公开预发行仍是 [v0.4.0-rc.2（Build 7）](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2)。开发与验收进度见 [任务看板](TASK_BOARD.md)、[统一体验审阅](https://github.com/Darkspace-As/PlayLog/pull/6) 和 [当前验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51247406122)。
 
 以下为 **历史 Build 7** 已验证候选，供需要原版本的用户使用。
 

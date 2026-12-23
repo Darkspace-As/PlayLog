@@ -12,6 +12,10 @@
 - 下一批源码审查定位账号三段写入确认的恢复缺口、外部图片加载路径与统一加载器的策略差异，以及 Files 外发文件写入和回执持久化之间的窗口。已纳入 S1–S3 可复现任务。项目当前没有 CloudKit 容器或 entitlement，现有 iCloud Drive 通过用户选择的 Files 目录访问。
 - `33bc967` 为短期 SQLite 连接补充事务结束后的显式关闭，覆盖服务端、记录器、设备授权、游戏分组、市场提醒及相关测试。Windows 132 项 Python 全通过，无临时文件清理异常；30 个 Node 脚本、HTTP/备份恢复、离线队列与性能测试通过。
 - `6966683` 去除旧审阅分支的自动发布入口，合并统一模拟器与设备构建的校验逻辑。候选分支与 main 支持显式触发，保留版本、SDK、来源和签名状态。候选验证包含 Linux 共享回归与真实记录器冒烟，不打包其他平台。全工作流通过 actionlint 1.7.12。
+- 本轮依赖初查：psutil 7.2.2（BSD-3-Clause）为 Python 运行依赖，Playwright 1.56.1（Apache-2.0）用于浏览器测试，XcodeGen 2.46.0（MIT）用于生成工程。OSV 按已安装版本查询 psutil、playwright 与 playwright-core，当前未返回匹配告警。XcodeGen 保留上游固定二进制与 SHA-256 检查。[psutil](https://pypi.org/project/psutil/7.2.2/) · [Playwright](https://github.com/microsoft/playwright) · [XcodeGen](https://github.com/yonaskolb/XcodeGen/releases/tag/2.46.0) · [OSV](https://osv.dev/)
+- 草稿 [PR #6](https://github.com/Darkspace-As/PlayLog/pull/6) 从统一体验分支进入审查。候选 `f859c17` 的 [同 SHA 验证](https://github.com/Darkspace-As/PlayLog/actions/runs/51247406122) 保留 Linux 共享回归与隔离实进程结果，Swift 契约、iOS 26 测试目标和 [54 项单元测试](https://github.com/Darkspace-As/PlayLog/actions/runs/51247406122/artifacts/17628410419) 均通过。
+- S1 的 `4b47cc3`、S2 的 `3926bc0` 与 S3 的 `433d5e8` 各自在本地工作分支，已执行静态检查并添加 XCTest，未纳入 S0 候选。三项分别处理自动入库回执写失败后的旧字段重放、外部 HTTPS 封面的有界下载与降采样、目录外发在跨存储写入中断时的摘要恢复。
+- 阶段收尾只同步文档，原生验证继续对应 `f859c17`。本次快照中导航测试仍在执行，新设备 IPA 尚待该门槛。正式分支仍为 `f5d275a`，PR #6 保持草稿，公开预发行仍为 Build 7；后续合并取决于导航结果、真机、账号和签名验收。
 
 ## 2026-12-23 · Windows 接续 iOS 验证
 

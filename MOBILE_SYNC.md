@@ -1,5 +1,11 @@
 # 游迹 · 构建 5 跨设备同步
 
+## 当前范围
+
+iPhone 通过系统文件选择器授权具体目录，可使用本机 Files、iCloud Drive 和兼容的文件提供程序。合并沿用现有版本、来源和冲突凭据；授权失效、文件尚未下载或摘要出现冲突时，暂停交换并保留待核对的数据。具体提供程序是否按预期支持原子替换及延迟下载，见 [实机验收](IOS_ACCEPTANCE.md)。
+
+原生 CloudKit 数据库是独立评估项。现有 iOS 工程没有 CloudKit 容器或 entitlement；测试该模式需要配置相应的开发团队、能力和签名。参见 [Apple CloudKit 工程配置](https://developer.apple.com/documentation/cloudkit/enabling-cloudkit-in-your-app)。
+
 ## P3 · 通关历史与旧客户端
 
 个人档案 v1 内新增可选 `pastCompletions`（历史完成时间戳，最多 100 项）；未提供仍可读。当前 `completedAt` 与历史合计在年度报告显示次数，不改变已有游玩场次。新版 iOS/Web/Android 导出可携带历史。旧客户端在服务器更新档案时省略该字段不会删除历史；未升级客户端的本机文件导出不能保证保真。建议更新后重新备份。配对文件接收若会减少已保存历史则保留本机并提示；Android 无配对接收仍只新增缺失档案，差异报告为冲突。iOS/Web 服务器队列支持已验证版本逐字段比较，网盘自动配对仍保留原冲突清单，不自动传播删除。
