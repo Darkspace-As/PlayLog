@@ -33,6 +33,7 @@ PRAGMA user_version=2;
 
 #[derive(Debug, Serialize)]
 pub struct InstallRecord {
+    pub linked_game_id: Option<String>,
     pub app_id: u32,
     pub title: String,
     pub build_id: Option<u64>,
@@ -42,6 +43,7 @@ pub struct InstallRecord {
 }
 #[derive(Debug, Serialize)]
 pub struct HistoryRecord {
+    pub linked_game_id: Option<String>,
     pub profile_id: String,
     pub app_id: u32,
     pub cumulative_minutes: Option<u64>,
@@ -51,6 +53,7 @@ pub struct HistoryRecord {
 }
 #[derive(Debug, Serialize)]
 pub struct ShortcutRecord {
+    pub linked_game_id: Option<String>,
     pub profile_id: String,
     pub shortcut_id: u32,
     pub shortcut_game_id: String,
@@ -106,7 +109,7 @@ pub(crate) fn import(tx: &Transaction<'_>, snapshot: &Inventory, now: i64) -> Re
     Ok(())
 }
 pub(crate) fn catalog(db: &Connection) -> Result<Catalog> {
-    let mut q=db.prepare("SELECT app_id,title,build_id,last_updated_unix,directory_present,observed_at_unix FROM steam_installations ORDER BY app_id,install_key")?;
+    let mut q=db.prepare("SELECT s.app_id,s.title,s.build_id,s.last_updated_unix,s.directory_present,s.observed_at_unix,i.game_id FROM steam_installations s LEFT JOIN identities i ON i.provider='Steam' AND i.product_id=CAST(s.app_id AS TEXT) AND i.scope='' ORDER BY s.app_id,s.install_key")?;
     let installations = q
         .query_map([], |r| {
             Ok(InstallRecord {
@@ -116,10 +119,11 @@ pub(crate) fn catalog(db: &Connection) -> Result<Catalog> {
                 last_updated_unix: r.get(3)?,
                 directory_present_when_scanned: r.get(4)?,
                 observed_at_unix: r.get(5)?,
+                linked_game_id: r.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut q=db.prepare("SELECT profile_id,app_id,cumulative_minutes,last_played_unix,minutes_observed_at_unix,last_played_observed_at_unix FROM steam_history ORDER BY profile_id,app_id")?;
+    let mut q=db.prepare("SELECT s.profile_id,s.app_id,s.cumulative_minutes,s.last_played_unix,s.minutes_observed_at_unix,s.last_played_observed_at_unix,i.game_id FROM steam_history s LEFT JOIN identities i ON i.provider='Steam' AND i.product_id=CAST(s.app_id AS TEXT) AND i.scope='' ORDER BY s.profile_id,s.app_id")?;
     let history = q
         .query_map([], |r| {
             Ok(HistoryRecord {
@@ -129,10 +133,11 @@ pub(crate) fn catalog(db: &Connection) -> Result<Catalog> {
                 last_played_unix: r.get(3)?,
                 minutes_observed_at_unix: r.get(4)?,
                 last_played_observed_at_unix: r.get(5)?,
+                linked_game_id: r.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut q=db.prepare("SELECT profile_id,shortcut_id,shortcut_game_id,title,target_has_absolute_exe_path,last_played_unix,observed_at_unix FROM steam_shortcuts ORDER BY profile_id,shortcut_id")?;
+    let mut q=db.prepare("SELECT s.profile_id,s.shortcut_id,s.shortcut_game_id,s.title,s.target_has_absolute_exe_path,s.last_played_unix,s.observed_at_unix,i.game_id FROM steam_shortcuts s LEFT JOIN identities i ON i.provider='SteamShortcut' AND i.product_id=s.shortcut_game_id AND i.scope=s.profile_id ORDER BY s.profile_id,s.shortcut_id")?;
     let shortcuts = q
         .query_map([], |r| {
             Ok(ShortcutRecord {
@@ -143,6 +148,7 @@ pub(crate) fn catalog(db: &Connection) -> Result<Catalog> {
                 target_has_absolute_exe_path: r.get(4)?,
                 last_played_unix: r.get(5)?,
                 observed_at_unix: r.get(6)?,
+                linked_game_id: r.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

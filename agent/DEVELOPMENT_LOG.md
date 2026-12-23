@@ -35,3 +35,13 @@
 - DB schema v1→v2 新增 4 张来源表，保留 A1 session、规则及设备 ID。每账号本地随机 UUID，重复导入 upsert，缺项不覆写已有历史，旧观测不覆盖更新值。历史累计从不写入实时场次/总运行毫秒。当前仅目录分组及数量/字节预览，尚未复制图片或读取真实图像格式；媒体归档 A4、正式手机导入 A6/A8。
 - Linux Rust/Cargo 1.100.1：20 测试通过、0 失败、1 个合成子进程夹具默认忽略（实际 smoke 调用）；8 个新增测试（2 个 VDF 解析，6 个合成 Steam 多库、多账号、shortcut、截图、重复/缺失/坏源隔离、迁移、CLI、越界链接相关测试）。Clippy -D warnings、fmt、Windows x64 GNU 无默认特性的 all-targets 类型检查通过。未真实运行 Windows 或使用玩家私人数据，未构建发行产物。
 - 下一步 A2-02/03：Epic/GOG/本地候选发现、明确确认 Steam 安装/快捷方式与真实 EXE、作品/商品/安装/档案身份映射。然后 A3/A4/A5 完整档案目录、原图去重与 Ludusavi 备份。历史版本、性能、进度、日记目前为实施草图，未声明已接入。
+
+
+## 2026-12-23 · A2/A3 核心源码检查点
+
+- 用户明确要求完成 A2 和 A3；在 feat/agent-a1 / PR #10 继续，前一远端提交 b738c4c0fc3e09c85b65d6712804c9742cb47637；核对当时 main a77e572f392df2e65fcbc272cc89d6e8cf7ff59d，未修改根或手机端。
+- A2-02：Steam/Epic/GOG（含 Windows 注册表）/Heroic/手选本地游戏目录候选扫描；只读预览与显式保存分开，限定目录、精确目标优先、辅助 EXE 排除、歧义不自动登记。
+- A2-03：稳定作品、商品、安装、账号档案 UUID；重装/改名/跨来源显式关联，切换账号不改写旧场次；Steam 历史关联；旧 tracker SQLite queue/JSON 库白名单导入、重复幂等、保留源记录；AppDetails 离线 JSON 资料原型，自动在线获取后置。
+- A3-01/02：schema v3、备份后事务迁移 v1/v2、完整性/外键检查、会话观察、媒体/备份/对象索引、变更日志与回执基础；按游戏 UUID、SHA-256 隔离和去重；显式单文件归档、限额与保留预览、原件不动、验证备份、日志轮替。尚不自动删除、恢复或生成 ZIP。
+- Linux/Cargo 1.100.1：32 通过、0 失败、1 辅助子进程夹具默认忽略；本轮新增 12 项。clippy --locked --all-targets -- -D warnings、fmt --check 通过；Windows x86_64-pc-windows-gnu 无默认特性 all-targets 类型检查通过，不代表原生链接或 Windows 实机运行。
+- 剩余：真实 Windows 安装/账号/长路径/ACL/物理磁盘满/可移动盘/断电验收；未实际接触私人账号、存档、游戏进程。A4 自动截图/录像、A5 Ludusavi、A6 交换 ZIP、A7 托盘/同步、A8 手机导入、A9 Windows 正式交付。没有触发远端 CI、Build/Release 或合并；源码检查点不等同正式可运行版本。

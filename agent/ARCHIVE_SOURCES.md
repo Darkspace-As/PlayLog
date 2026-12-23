@@ -6,11 +6,11 @@
 
 | 项目 | 首选来源和策略 | 实际状态 / 关联阶段 |
 |---|---|---|
-| 游戏档案 | Steam AppID、本地 ACF、许可范围内的 Steam 官方商店/公开接口；SteamDB 仅人工查看或有明确许可后使用。区分作品和平台/安装/档案，不以名称猜测拥有权。 | A2-01 本地标题、AppID 已实现；A2-02/03 身份关联、其他平台及元数据完善待做 |
-| 实时游玩 | [PlayCounter](https://github.com/zntr1/PlayCounter) 独立识别进程的行为参考；[ActivityWatch watchers](https://github.com/ActivityWatch/docs/blob/master/src/watchers.rst) 参考前台/空闲判据，禁记录全局窗口标题或键位内容。 | A1 已有独立只读 Win32 + SQLite；Windows 实机待验。A2 当前识别目录但尚需确认 EXE 到会话身份的绑定 |
+| 游戏档案 | Steam AppID、本地 ACF、许可范围内的 Steam 官方商店/公开接口；SteamDB 仅人工查看或有明确许可后使用。区分作品和平台/安装/档案，不以名称猜测拥有权。 | A2 已实现多平台候选、精确身份关联、离线 AppDetails 标题/开发商/发行商/类型/发行日期及匹配 header URL 提示；在线官方资料 P1 |
+| 实时游玩 | [PlayCounter](https://github.com/zntr1/PlayCounter) 独立识别进程的行为参考；[ActivityWatch watchers](https://github.com/ActivityWatch/docs/blob/master/src/watchers.rst) 参考前台/空闲判据，禁记录全局窗口标题或键位内容。 | A1 已有独立只读 Win32 + SQLite；Windows 实机待验。A2 已实现候选确认及 EXE 到对应安装/档案身份的绑定 |
 | Steam 历史 | 本地 `userdata/<account>/config/localconfig.vdf` 的 Apps Playtime（分钟）、LastPlayed；`shortcuts.vdf` 的二进制快捷方式 ID、标题、LastPlayTime（若有）。 | A2-01 已实现 VDF/ACF 多库、账号范围、SQLite 独立历史导入；不存在的数据不推测，非 Steam 快捷方式不声称有累计游玩分钟 |
-| 截图 | `userdata/<account>/760/remote/<media_game_id>/screenshots/`；Steam 媒体目录可能因版本与自定义设置不同。仅扫描原图层、不递归缩略图；完整 64 位快捷方式 ID 字符串，不能可靠匹配就待分类。 | A2-01 已实现按账号、游戏 ID 的图片数量与字节预览；A4 复制原图、内容哈希去重、缩略图、稳定文件检测、截图索引时间与场次关联待做 |
-| 存档 | [Ludusavi](https://github.com/mtkennerly/ludusavi) Rust 项目及 [CLI](https://github.com/mtkennerly/ludusavi/blob/master/docs/help/command-line.md)，规则库 [ludusavi-manifest](https://github.com/mtkennerly/ludusavi-manifest)。先按 CLI 版本验证 preview/API，用户确认选择后增量备份，不默认恢复或调用未知命令。 | A5 优先通过可选本机 CLI 集成，后续考察嵌入规则。代码 MIT，生成数据来自 PCGamingWiki，分开核验数据来源及再分发条件，保留许可声明；本轮未引入其代码或清单 |
+| 截图 | `userdata/<account>/760/remote/<media_game_id>/screenshots/`；Steam 媒体目录可能因版本与自定义设置不同。仅扫描原图层、不递归缩略图；完整 64 位快捷方式 ID 字符串，不能可靠匹配就待分类。 | A2-01 已实现按账号、游戏 ID 的图片数量与字节预览；A3 单文件显式复制、内容哈希去重及可选场次关联已实现；A4 自动原图采集、缩略图、稳定文件检测与 Steam 索引时间待做 |
+| 存档 | [Ludusavi](https://github.com/mtkennerly/ludusavi) Rust 项目及 [CLI](https://github.com/mtkennerly/ludusavi/blob/master/docs/help/command-line.md)，规则库 [ludusavi-manifest](https://github.com/mtkennerly/ludusavi-manifest)。先按 CLI 版本验证 preview/API，用户确认选择后增量备份，不默认恢复或调用未知命令。 | A3 可显式归档单个存档文件；A5 优先通过可选本机 CLI 集成，后续考察嵌入规则。代码 MIT，生成数据来自 PCGamingWiki，分开核验数据来源及再分发条件，保留许可声明；本轮未引入其代码或清单 |
 | 成就 | Steam 官方 [ISteamUserStats](https://partner.steamgames.com/doc/webapi/ISteamUserStats) 的个人成就/Schema（需合适 API 访问权限），以及经过验证的本地缓存或游戏内公开格式。 | P1；官方全成就清单与个人解锁分开。Steamworks 说明存在离线缓存，但这不保证外部程序可直接解码、可靠获取非 Steam 的解锁记录 |
 | 游戏进度 | 真正进度有游戏专用解析器才自动取得，例如存档中可验证章节/任务/完成度；通用情况下用会话、成就、最近存档、手动状态、周目和目标呈现。 | 见下方数据雏形；手机端独立 UI，Agent 不伪造通关百分比 |
 | 录像 | Steam [Game Recording](https://store.steampowered.com/gamerecording) 支持玩家设置录制目录；区分 Steam 原始时间轴/分段和已导出的 MP4。优先用户已导出视频和已确认目录，保留原始录制文件，不能把分段直接当成可播放 MP4。 | A4/P1 待实现；不自动录屏、采集语音或上传 |

@@ -38,6 +38,8 @@ pub struct Shortcut {
     pub shortcut_game_id: String,
     pub title: String,
     pub target_has_absolute_exe_path: bool,
+    #[serde(skip_serializing)]
+    pub(crate) target: Option<PathBuf>,
     pub last_played_unix: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize)]
@@ -372,6 +374,7 @@ fn shortcuts(obj: &Object) -> Option<Vec<Shortcut>> {
             shortcut_game_id: (((id as u64) << 32) | 0x0200_0000).to_string(),
             title: title.to_owned(),
             target_has_absolute_exe_path: target.is_some(),
+            target,
             last_played_unix: timestamp(o.number("LastPlayTime")),
         };
         if all.insert(id, item).is_some() {

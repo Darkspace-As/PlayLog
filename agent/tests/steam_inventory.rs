@@ -222,8 +222,9 @@ fn schema1_upgrade_preserves_game_and_device() {
         .register(Some("fixture"), None, None, "/fixture/game.exe")
         .unwrap();
     drop(db);
-    // Exact v1 shape: drop the v2-only tables and set schema back to 1.
+    // Exact v1 shape: remove only tables and triggers introduced after v1.
     let conn = Connection::open(&path).unwrap();
+    remove_v3(&conn);
     conn.execute_batch("DROP TABLE steam_history; DROP TABLE steam_shortcuts; DROP TABLE steam_profiles; DROP TABLE steam_installations; PRAGMA user_version=1;").unwrap();
     drop(conn);
     let db = Database::open(&path).unwrap();
@@ -235,7 +236,23 @@ fn schema1_upgrade_preserves_game_and_device() {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
+    let backup = fs::read_dir(t.path().join("backups"))
+        .unwrap()
+        .find_map(|e| {
+            let p = e.ok()?.path();
+            (p.extension()?.to_str()? == "db").then_some(p)
+        })
+        .unwrap();
+    let backup = Connection::open(backup).unwrap();
+    let old: i64 = backup
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(old, 1);
+    let count: i64 = backup
+        .query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
 }
 #[test]
 fn cli_scan_does_not_create_database_and_import_is_explicit() {
@@ -279,4 +296,81 @@ fn rejects_link_outside_account_directory() {
     let scan = steam::scan(&root, Accounts::One(111111111), false).unwrap();
     assert!(scan.accounts[0].history.is_empty());
     assert_eq!(scan.warnings["history_file_unreadable"], 1);
+}
+
+#[test]
+fn steam_discovery_confirms_product_and_account_scoped_shortcut() {
+    use playlog_agent::discovery::catalog;
+    let (t, root, extra) = fixture();
+    put(&root.join("steamapps/common/One/one.exe"), b"fixture");
+    put(&extra.join("steamapps/common/Two/two.exe"), b"fixture");
+    put(&root.join("private-fixture.exe"), b"fixture");
+    let mut db = Database::open(&t.path().join("agent.db")).unwrap();
+    let inventory = steam::scan(&root, Accounts::All, false).unwrap();
+    db.import_steam(&inventory, 100).unwrap();
+    let candidates = catalog::scan("steam", Some(&root), Accounts::All, None, None).unwrap();
+    assert_eq!(candidates.candidates.len(), 3);
+    db.import_candidates(&candidates, 100).unwrap();
+    let candidates = db.candidates().unwrap();
+    let app = candidates
+        .iter()
+        .find(|c| c.provider == "Steam" && c.product_id.as_deref() == Some("100"))
+        .unwrap();
+    let game = db.confirm_candidate(&app.id, None, None).unwrap();
+    let shortcut = candidates
+        .iter()
+        .find(|c| c.provider == "SteamShortcut")
+        .unwrap();
+    let shortcut_game = db.confirm_candidate(&shortcut.id, None, None).unwrap();
+    let catalog = db.steam_catalog().unwrap();
+    assert_eq!(
+        catalog.installations[0].linked_game_id.as_deref(),
+        Some(game.game_id.as_str())
+    );
+    assert!(catalog
+        .history
+        .iter()
+        .filter(|h| h.app_id == 100)
+        .all(|h| h.linked_game_id.as_deref() == Some(game.game_id.as_str())));
+    assert_eq!(
+        catalog.shortcuts[0].linked_game_id.as_deref(),
+        Some(shortcut_game.game_id.as_str())
+    );
+    let identities = db.identity_catalog().unwrap();
+    assert!(identities
+        .products
+        .iter()
+        .any(|p| p.provider == "SteamShortcut" && p.profile_id.is_some()));
+    assert_eq!(db.rules().unwrap().len(), 2);
+}
+
+fn remove_v3(conn: &Connection) {
+    conn.execute_batch("DROP TRIGGER steam_app_insert; DROP TRIGGER steam_app_update; DROP TRIGGER steam_history_insert; DROP TRIGGER steam_history_update; DROP TRIGGER steam_shortcut_insert; DROP TRIGGER steam_shortcut_update; DROP TRIGGER session_insert; DROP TRIGGER session_update; DROP TRIGGER game_insert; DROP TRIGGER game_update; DROP TRIGGER installation_insert; DROP TRIGGER profile_insert; DROP TRIGGER identity_insert; DROP TRIGGER install_profile_guard; DROP TRIGGER identity_profile_guard; DROP TABLE media; DROP TABLE save_snapshots; DROP TABLE objects; DROP TABLE steam_details; DROP TABLE retention_policy; DROP TABLE transfer_receipts; DROP TABLE legacy_records; DROP TABLE candidates; DROP TABLE install_details; DROP TABLE identities; DROP TABLE profiles; DROP TABLE observations; DROP TABLE devices; DROP TABLE change_log; PRAGMA user_version=2;").unwrap();
+}
+
+#[test]
+fn schema2_preserves_steam_history_and_backup() {
+    let (t, root, _) = fixture();
+    let path = t.path().join("agent.db");
+    let mut db = Database::open(&path).unwrap();
+    db.import_steam(&steam::scan(&root, Accounts::All, false).unwrap(), 100)
+        .unwrap();
+    let old = db.steam_catalog().unwrap().history[0].profile_id.clone();
+    drop(db);
+    let conn = Connection::open(&path).unwrap();
+    remove_v3(&conn);
+    drop(conn);
+    let db = Database::open(&path).unwrap();
+    let catalog = db.steam_catalog().unwrap();
+    assert_eq!(catalog.history.len(), 4);
+    assert!(db
+        .identity_catalog()
+        .unwrap()
+        .profiles
+        .iter()
+        .any(|p| p.id == old));
+    let files = fs::read_dir(t.path().join("backups"))
+        .unwrap()
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), 1);
 }

@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
-pub const DB_SCHEMA: i64 = 2;
+pub const DB_SCHEMA: i64 = 3;
 
 #[derive(Debug, Serialize)]
 pub struct GameInfo {
@@ -52,6 +52,12 @@ fn validate_label(s: &str, field: &str, max: usize) -> Result<()> {
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
+        if let Ok(m) = std::fs::symlink_metadata(path) {
+            ensure!(
+                m.is_file() && !m.file_type().is_symlink() && m.len() > 0,
+                "database is not a nonempty normal file"
+            );
+        }
         let mut conn = Connection::open(path).context("open local database")?;
         conn.busy_timeout(Duration::from_secs(4))?;
         conn.pragma_update(None, "foreign_keys", true)?;
@@ -107,13 +113,13 @@ impl Database {
                     )?;
                 } else {
                     ensure!(
-                        matches!(current, 1 | DB_SCHEMA),
+                        matches!(current, 1 | 2 | DB_SCHEMA),
                         "unsupported database schema"
                     );
                 }
                 tx.commit()?;
             }
-            1 | DB_SCHEMA => {}
+            1 | 2 | DB_SCHEMA => {}
             _ => bail!("unsupported database schema {version}; keeping original database"),
         }
         let device_id: String = conn
@@ -125,6 +131,11 @@ impl Database {
         // Preserve schema-1 user data and upgrade only after identifying the
         // existing PlayLog database. Recheck the version under the write lock.
         if version != DB_SCHEMA {
+            // A live SQLite online backup includes committed WAL data. Never
+            // copy just agent.db or overwrite a previous recovery copy.
+            if matches!(version, 1 | 2) {
+                crate::archive::migration_backup(&conn, path, version)?;
+            }
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
             if version == 1 {
@@ -138,10 +149,22 @@ impl Database {
                 }
                 tx.execute_batch(crate::steam_store::SCHEMA)?;
             } else {
-                ensure!(version == DB_SCHEMA, "unsupported database schema");
+                ensure!(
+                    matches!(version, 2 | DB_SCHEMA),
+                    "unsupported database schema"
+                );
+            }
+            let next: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if next == 2 {
+                tx.execute_batch(crate::identity::SCHEMA)?;
             }
             tx.commit()?;
         }
+        let core_count:i64=conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('meta','devices','games','installations','rules','sessions','observations','profiles','identities','install_details','candidates','objects','media','save_snapshots','transfer_receipts','change_log','retention_policy','legacy_records','steam_installations','steam_profiles','steam_history','steam_shortcuts','steam_details')",[],|r|r.get(0))?;
+        ensure!(
+            core_count == 23,
+            "recognized version but incomplete database schema; original preserved"
+        );
         // Configure durability only after recognizing the schema.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
@@ -157,6 +180,7 @@ impl Database {
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         crate::steam_store::import(&tx, snapshot, observed_at_unix)?;
+        crate::identity::sync_steam_profiles(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -165,6 +189,129 @@ impl Database {
         crate::steam_store::catalog(&self.conn)
     }
 
+    pub fn import_candidates(
+        &mut self,
+        scan: &crate::discovery::catalog::Discovery,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        crate::identity::ingest(&tx, scan, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn candidates(&self) -> Result<Vec<crate::identity::CandidateInfo>> {
+        crate::identity::candidates(&self.conn)
+    }
+    pub fn confirm_candidate(
+        &mut self,
+        id: &str,
+        game: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<GameKey> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let result = crate::identity::confirm(&tx, id, game, profile, false)?;
+        tx.commit()?;
+        Ok(result)
+    }
+    /// Explicit profile change: historical sessions keep their old installation.
+    /// CLI requires the recorder to be stopped before invoking this method.
+    pub fn switch_candidate_profile(
+        &mut self,
+        id: &str,
+        game: &str,
+        profile: Option<&str>,
+    ) -> Result<GameKey> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let result = crate::identity::confirm(&tx, id, Some(game), profile, true)?;
+        tx.commit()?;
+        Ok(result)
+    }
+    pub fn rename_game(&mut self, id: &str, title: &str) -> Result<()> {
+        validate_label(title, "title", 512)?;
+        ensure!(
+            self.conn
+                .execute("UPDATE games SET title=?1 WHERE id=?2", params![title, id])?
+                == 1,
+            "game not found"
+        );
+        Ok(())
+    }
+    pub fn create_profile(
+        &mut self,
+        provider: &str,
+        label: &str,
+    ) -> Result<crate::identity::ProfileInfo> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let result = crate::identity::new_profile(&tx, provider, label)?;
+        tx.commit()?;
+        Ok(result)
+    }
+    pub fn identity_catalog(&self) -> Result<crate::identity::IdentityCatalog> {
+        crate::identity::catalog(&self.conn)
+    }
+    pub fn attach_installation(
+        &mut self,
+        game: &str,
+        installation: &str,
+        exe: &str,
+    ) -> Result<GameKey> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let actual: String = tx.query_row(
+            "SELECT game_id FROM installations WHERE id=?1",
+            [installation],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            actual == game,
+            "installation does not belong to specified game"
+        );
+        let root: Option<String> = tx
+            .query_row(
+                "SELECT root_key FROM install_details WHERE installation_id=?1",
+                [installation],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(root) = root {
+            crate::discovery::catalog::recheck(&root, exe)?;
+        }
+        let prior: Option<String> = tx
+            .query_row(
+                "SELECT installation_id FROM rules WHERE executable_key=?1",
+                [exe],
+                |r| r.get(0),
+            )
+            .optional()?;
+        ensure!(
+            prior.as_deref().is_none_or(|i| i == installation),
+            "executable assigned elsewhere"
+        );
+        tx.execute(
+            "INSERT OR IGNORE INTO rules VALUES(?1,?2)",
+            params![exe, installation],
+        )?;
+        tx.commit()?;
+        Ok(GameKey {
+            game_id: game.to_owned(),
+            installation_id: installation.to_owned(),
+        })
+    }
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.conn
+    }
+    pub(crate) fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
@@ -252,6 +399,16 @@ impl Database {
             )?;
             key
         };
+        let root: Option<String> = tx
+            .query_row(
+                "SELECT root_key FROM install_details WHERE installation_id=?1",
+                [&key.installation_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(root) = root {
+            crate::discovery::catalog::recheck(&root, executable_key)?;
+        }
         tx.execute(
             "INSERT INTO rules(executable_key,installation_id) VALUES(?1,?2)",
             params![executable_key, key.installation_id],

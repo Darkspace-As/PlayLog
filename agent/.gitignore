@@ -20,3 +20,6 @@ __pycache__/
 /recorder.lock
 /run.state
 /stop-*.request
+/games/
+/logs/
+/archive.lock
