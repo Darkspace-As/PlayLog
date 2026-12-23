@@ -26,3 +26,12 @@
 - 验收：隔离环境 Rust/Cargo 1.100.1；`cargo test --locked --all-targets` 12 通过（1 解析、6 状态机、4 SQLite、1 真实 Linux 子进程测试），0 失败，1 子进程专用夹具默认忽略但由 smoke 调用。中文文件名的合成游戏从外部启动，验证重叠实例、重复记录器拒绝、退出/停止和预览隐私。`cargo clippy --locked --all-targets -- -D warnings`、`cargo fmt --check` 均通过。
 - `cargo check --locked --target x86_64-pc-windows-gnu --no-default-features --all-targets` 通过，包括 Windows adapter 与 Windows 可执行的 smoke 测试源码。该命令不完成原生 SQLite 链接，不生成 Windows EXE，不等于 Windows 运行；Windows x64 实机、MSRV、原生资源基准和完整依赖许可证审查待验。
 - 尚无 Steam 自动发现/历史累计、截图、存档、正式导出 ZIP/手机导入、自启动、托盘和云盘。下一步 A2 先实现只读 Steam 多库、快捷方式与可用历史元数据，累计不与实测会话相加；同时保留 A1 Windows 原生验收清单。仅 Agent 源码及本地测试，未触发移动端或 Windows GitHub Build/Release。
+
+## 2026-12-23 · A2-01 Steam 本地档案与历史原型
+
+- 用户补充了 Steam 官方档案、实时计时、Steam 截图与录像、Ludusavi 存档、成就、真实进度、素材、版本、可选性能、MOD（推定）与手机日记需求；新增 ARCHIVE_SOURCES.md 综合具体参考与分阶段提案。不自动抓取 SteamDB；未 vendoring 任何第三方项目代码/数据。
+- 远端 main 开工观察 a77e572f392df2e65fcbc272cc89d6e8cf7ff59d，较 9817cde 的 agent/ 无变动；接续独立 PR #10 源码提交 0288fc7a25c3a01a5479c1d8d28b438b087ad019，不动主分支或手机侧。新增 discovery/vdf、discovery/steam 和 steam_store。
+- 支持 `steam-scan`（纯预览，不创建 DB）、`steam-import`（显式写入）、`steam-catalog`（已保存来源）。阅读多库 ACF、Build ID、更新时间、指定本地账号 localconfig 累计分钟/最后游玩、binary shortcuts 完整长 ID 和已有截图分组。默认不读取账号；选择 all 或数字目录 ID 后才读账号相关文件；不输出真实目录标识、绝对路径和命令参数；不向 Steam 写入任何数据。未知媒体 ID 归 unresolved，不猜测。
+- DB schema v1→v2 新增 4 张来源表，保留 A1 session、规则及设备 ID。每账号本地随机 UUID，重复导入 upsert，缺项不覆写已有历史，旧观测不覆盖更新值。历史累计从不写入实时场次/总运行毫秒。当前仅目录分组及数量/字节预览，尚未复制图片或读取真实图像格式；媒体归档 A4、正式手机导入 A6/A8。
+- Linux Rust/Cargo 1.100.1：20 测试通过、0 失败、1 个合成子进程夹具默认忽略（实际 smoke 调用）；8 个新增测试（2 个 VDF 解析，6 个合成 Steam 多库、多账号、shortcut、截图、重复/缺失/坏源隔离、迁移、CLI、越界链接相关测试）。Clippy -D warnings、fmt、Windows x64 GNU 无默认特性的 all-targets 类型检查通过。未真实运行 Windows 或使用玩家私人数据，未构建发行产物。
+- 下一步 A2-02/03：Epic/GOG/本地候选发现、明确确认 Steam 安装/快捷方式与真实 EXE、作品/商品/安装/档案身份映射。然后 A3/A4/A5 完整档案目录、原图去重与 Ludusavi 备份。历史版本、性能、进度、日记目前为实施草图，未声明已接入。

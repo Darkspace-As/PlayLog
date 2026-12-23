@@ -2,6 +2,7 @@ use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
 use playlog_agent::{
     core::{ClockSample, Engine},
+    discovery::steam::{self, Accounts},
     process,
     storage::Database,
 };
@@ -25,6 +26,9 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   register --title NAME --exe PATH [--platform NAME]
   register --game-id UUID --exe PATH   attach another verified executable
   list | scan | status | export-preview
+  steam-scan [--root PATH] [--account all|ID] [--media yes]
+  steam-import [--root PATH] [--account all|ID] [--media yes]
+  steam-catalog
   enable UUID | disable UUID
   run [--poll-ms 500..10000] | stop
 Linux adapter is for tests; Windows is the intended product target.
@@ -238,6 +242,37 @@ fn main_impl() -> Result<()> {
         fs::create_dir_all(&dir)?;
         return run(&dir, poll);
     }
+    // A read-only Steam scan does not create or migrate an Agent database.
+    if command == "steam-scan" || command == "steam-import" {
+        check_flags(&args, &["--root", "--account", "--media"])?;
+        let selection = match flag(&args, "--account").as_deref() {
+            None => Accounts::None,
+            Some("all") => Accounts::All,
+            Some(id) => {
+                let id = id
+                    .parse::<u32>()
+                    .context("account must be a numeric local folder ID or all")?;
+                ensure!(id > 0, "account must be positive");
+                Accounts::One(id)
+            }
+        };
+        let media = match flag(&args, "--media").as_deref() {
+            None => false,
+            Some("yes") => true,
+            _ => bail!("--media accepts yes; omit to skip media"),
+        };
+        let root_arg = flag(&args, "--root").map(PathBuf::from);
+        let root = steam::resolve_root(root_arg.as_deref())?;
+        let inventory = steam::scan(&root, selection, media)?;
+        if command == "steam-import" {
+            // Explicit import, never modifies the Steam source. No media copied yet.
+            fs::create_dir_all(&dir)?;
+            let mut db = Database::open(&dir.join("agent.db"))?;
+            let seconds = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
+            db.import_steam(&inventory, seconds)?;
+        }
+        return print_json(&inventory);
+    }
     // Open/create only for supported local commands.
     ensure!(
         [
@@ -247,7 +282,8 @@ fn main_impl() -> Result<()> {
             "status",
             "export-preview",
             "enable",
-            "disable"
+            "disable",
+            "steam-catalog"
         ]
         .contains(&command.as_str()),
         "unknown command; use --help"
@@ -282,6 +318,10 @@ fn main_impl() -> Result<()> {
         "status" => {
             ensure!(args.is_empty(), "status has no arguments");
             print_json(&db.status()?)
+        }
+        "steam-catalog" => {
+            ensure!(args.is_empty(), "steam-catalog has no arguments");
+            print_json(&db.steam_catalog()?)
         }
         "export-preview" => {
             ensure!(args.is_empty(), "export-preview has no arguments");

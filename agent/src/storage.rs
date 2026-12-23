@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
-pub const DB_SCHEMA: i64 = 1;
+pub const DB_SCHEMA: i64 = 2;
 
 #[derive(Debug, Serialize)]
 pub struct GameInfo {
@@ -106,11 +106,14 @@ impl Database {
                         [Uuid::new_v4().to_string()],
                     )?;
                 } else {
-                    ensure!(current == DB_SCHEMA, "unsupported database schema");
+                    ensure!(
+                        matches!(current, 1 | DB_SCHEMA),
+                        "unsupported database schema"
+                    );
                 }
                 tx.commit()?;
             }
-            DB_SCHEMA => {}
+            1 | DB_SCHEMA => {}
             _ => bail!("unsupported database schema {version}; keeping original database"),
         }
         let device_id: String = conn
@@ -119,10 +122,47 @@ impl Database {
             })
             .context("missing device identity; refusing to rebuild")?;
         Uuid::parse_str(&device_id).context("invalid database device identity")?;
+        // Preserve schema-1 user data and upgrade only after identifying the
+        // existing PlayLog database. Recheck the version under the write lock.
+        if version != DB_SCHEMA {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if version == 1 {
+                for table in ["games", "installations", "rules", "sessions"] {
+                    let n: i64 = tx.query_row(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                        [table],
+                        |r| r.get(0),
+                    )?;
+                    ensure!(n == 1, "unrecognized schema-1 database");
+                }
+                tx.execute_batch(crate::steam_store::SCHEMA)?;
+            } else {
+                ensure!(version == DB_SCHEMA, "unsupported database schema");
+            }
+            tx.commit()?;
+        }
         // Configure durability only after recognizing the schema.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         Ok(Self { conn, device_id })
+    }
+
+    pub fn import_steam(
+        &mut self,
+        snapshot: &crate::discovery::steam::Inventory,
+        observed_at_unix: i64,
+    ) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        crate::steam_store::import(&tx, snapshot, observed_at_unix)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn steam_catalog(&self) -> Result<crate::steam_store::Catalog> {
+        crate::steam_store::catalog(&self.conn)
     }
 
     pub fn device_id(&self) -> &str {
