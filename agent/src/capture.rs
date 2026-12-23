@@ -394,6 +394,18 @@ pub fn add_source(db: &Database, managed: &Path, spec: SourceSpec<'_>) -> Result
         "unsupported capture kind"
     );
     let root = check_root(root, managed)?;
+    {
+        let mut q = db
+            .connection()
+            .prepare("SELECT locator FROM sync_targets WHERE kind='folder'")?;
+        for loc in q.query_map([], |r| r.get::<_, String>(0))? {
+            let p = PathBuf::from(loc?);
+            ensure!(
+                !root.starts_with(&p) && !p.starts_with(&root),
+                "capture source overlaps sync folder"
+            );
+        }
+    }
     if kind == "steam" {
         ensure!(
             game.is_none() && installation.is_none() && profile.is_some() && selected.is_empty(),

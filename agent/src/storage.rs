@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
-pub const DB_SCHEMA: i64 = 4;
+pub const DB_SCHEMA: i64 = 5;
 
 #[derive(Debug, Serialize)]
 pub struct GameInfo {
@@ -113,13 +113,13 @@ impl Database {
                     )?;
                 } else {
                     ensure!(
-                        matches!(current, 1 | 2 | 3 | DB_SCHEMA),
+                        matches!(current, 1 | 2 | 3 | 4 | DB_SCHEMA),
                         "unsupported database schema"
                     );
                 }
                 tx.commit()?;
             }
-            1 | 2 | 3 | DB_SCHEMA => {}
+            1 | 2 | 3 | 4 | DB_SCHEMA => {}
             _ => bail!("unsupported database schema {version}; keeping original database"),
         }
         let device_id: String = conn
@@ -133,7 +133,7 @@ impl Database {
         if version != DB_SCHEMA {
             // A live SQLite online backup includes committed WAL data. Never
             // copy just agent.db or overwrite a previous recovery copy.
-            if matches!(version, 1..=3) {
+            if matches!(version, 1..=4) {
                 crate::archive::migration_backup(&conn, path, version)?;
             }
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -150,7 +150,7 @@ impl Database {
                 tx.execute_batch(crate::steam_store::SCHEMA)?;
             } else {
                 ensure!(
-                    matches!(version, 2 | 3 | DB_SCHEMA),
+                    matches!(version, 2 | 3 | 4 | DB_SCHEMA),
                     "unsupported database schema"
                 );
             }
@@ -162,11 +162,15 @@ impl Database {
             if next == 3 {
                 tx.execute_batch(crate::capture::SCHEMA)?;
             }
+            let next: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if next == 4 {
+                tx.execute_batch(crate::sync::SCHEMA)?;
+            }
             tx.commit()?;
         }
-        let core_count:i64=conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('meta','devices','games','installations','rules','sessions','observations','profiles','identities','install_details','candidates','objects','media','save_snapshots','transfer_receipts','change_log','retention_policy','legacy_records','steam_installations','steam_profiles','steam_history','steam_shortcuts','steam_details','capture_sources','capture_entries','capture_pending','capture_thumbnails','capture_versions','capture_version_files')",[],|r|r.get(0))?;
+        let core_count:i64=conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('meta','devices','games','installations','rules','sessions','observations','profiles','identities','install_details','candidates','objects','media','save_snapshots','transfer_receipts','change_log','retention_policy','legacy_records','steam_installations','steam_profiles','steam_history','steam_shortcuts','steam_details','capture_sources','capture_entries','capture_pending','capture_thumbnails','capture_versions','capture_version_files','sync_targets')",[],|r|r.get(0))?;
         ensure!(
-            core_count == 29,
+            core_count == 30,
             "recognized version but incomplete database schema; original preserved"
         );
         // Configure durability only after recognizing the schema.

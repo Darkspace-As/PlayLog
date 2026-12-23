@@ -3,10 +3,12 @@ use fs2::FileExt;
 use playlog_agent::{
     archive, capture,
     core::{ClockSample, Engine},
+    desktop,
     discovery::catalog,
     discovery::steam::{self, Accounts},
-    legacy, process,
+    exchange, legacy, process,
     storage::Database,
+    sync as syncer,
 };
 use serde::Serialize;
 use std::{
@@ -52,6 +54,15 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   archive-list | archive-doctor
   archive-backup --destination NEW_DIRECTORY
   archive-policy [--max-bytes N] [--keep-days N] | changes [--since N]
+  package-preview [--include sessions,media,saves,history] [--files none|thumbnails|media|saves|all] [--games UUID,UUID] [--from UNIX] [--to UNIX] [--since N]
+  package-export --destination NEW_ZIP [same selection flags]
+  package-verify --file ZIP | package-ack --file ZIP | package-receipts
+  legacy-events-preview [--games UUID,UUID] [--from UNIX] [--to UNIX]
+  sync-config --kind folder|webdav --destination ROOT_OR_HTTPS --interval-sec 60..86400 [selection flags except --since]
+  sync-list | sync-enable --target UUID | sync-disable --target UUID
+  sync-now --target UUID | sync-now-all | sync-verify-ready --file READY_JSON
+  webdav-credential --target UUID --username NAME | webdav-forget --target UUID
+  tray | autostart-status | autostart-enable | autostart-disable
   enable UUID | disable UUID
   run [--poll-ms 500..10000] [--capture-poll-ms 2000..60000] | stop
 Linux adapter is for tests; Windows is the intended product target.
@@ -199,6 +210,30 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
             }
         }
     });
+    // Synchronization is opt-in and independent of the recorder and media worker.
+    let sync_stop = Arc::clone(&stop);
+    let sync_dir = dir.to_path_buf();
+    let sync_request = request.clone();
+    let sync_worker = thread::spawn(move || {
+        while !sync_stop.load(Ordering::SeqCst) && !sync_request.exists() {
+            if let (Ok(db), Ok(now)) = (Database::open(&sync_dir.join("agent.db")), unix_now()) {
+                if let Ok(ids) = syncer::due(&db, now) {
+                    for id in ids {
+                        if sync_stop.load(Ordering::SeqCst) || sync_request.exists() {
+                            break;
+                        }
+                        let _ = syncer::sync_now(&db, &sync_dir, &id, now);
+                    }
+                }
+            }
+            for _ in 0..50 {
+                if sync_stop.load(Ordering::SeqCst) || sync_request.exists() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
     let result = (|| -> Result<()> {
         while !stop.load(Ordering::SeqCst) && !request.exists() {
             let rules = db.rules()?;
@@ -230,6 +265,7 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
     if collector.join().is_err() {
         event(dir, "capture_warning");
     }
+    let _ = sync_worker.join();
     // On an I/O error, leave last committed observations for restart recovery.
     // Do not attempt to flush a possibly uncommitted in-memory state.
     if request.exists() {
@@ -302,6 +338,48 @@ fn ludusavi_input(args: &[String], root: &Path, title: &str) -> Result<capture::
         (None, Some(exe)) => capture::ludusavi_run(Path::new(&exe), root, title),
         _ => bail!("specify exactly one of --file or --exe"),
     }
+}
+fn selection(args: &[String]) -> Result<exchange::Selection> {
+    let mut s = exchange::Selection::default();
+    if let Some(include) = flag(args, "--include") {
+        s.sessions = false;
+        let mut seen = std::collections::BTreeSet::new();
+        for kind in include.split(',') {
+            ensure!(seen.insert(kind), "duplicate category");
+            match kind {
+                "sessions" => s.sessions = true,
+                "media" => s.media = true,
+                "saves" => s.saves = true,
+                "history" => s.history = true,
+                _ => bail!("unknown export category"),
+            }
+        }
+    }
+    match flag(args, "--files").as_deref().unwrap_or("none") {
+        "none" => {}
+        "thumbnails" => s.thumbnails = true,
+        "media" => {
+            s.thumbnails = true;
+            s.media_files = true
+        }
+        "saves" => s.save_files = true,
+        "all" => {
+            s.thumbnails = true;
+            s.media_files = true;
+            s.save_files = true
+        }
+        _ => bail!("invalid file selection"),
+    }
+    if let Some(ids) = flag(args, "--games") {
+        s.game_ids = ids.split(',').map(str::to_owned).collect();
+    }
+    s.from_unix = flag(args, "--from").map(|x| x.parse()).transpose()?;
+    s.to_unix = flag(args, "--to").map(|x| x.parse()).transpose()?;
+    s.normalize()?;
+    Ok(s)
+}
+fn since(args: &[String]) -> Result<Option<i64>> {
+    Ok(flag(args, "--since").map(|s| s.parse()).transpose()?)
 }
 fn main_impl() -> Result<()> {
     let mut args: Vec<String> = env::args().skip(1).collect();
@@ -426,6 +504,35 @@ fn main_impl() -> Result<()> {
         let title = flag(&args, "--title").context("--title required")?;
         return print_json(&ludusavi_input(&args, Path::new(&root), &title)?);
     }
+    if command == "package-verify" || command == "sync-verify-ready" {
+        check_flags(&args, &["--file"])?;
+        let file = flag(&args, "--file").context("--file required")?;
+        return if command == "package-verify" {
+            print_json(&exchange::inspect(Path::new(&file))?)
+        } else {
+            print_json(&syncer::verify_ready(Path::new(&file))?)
+        };
+    }
+    if command == "tray"
+        || matches!(
+            command.as_str(),
+            "autostart-status" | "autostart-enable" | "autostart-disable"
+        )
+    {
+        check_flags(&args, &[])?;
+        return if command == "tray" {
+            desktop::tray(&dir)
+        } else {
+            print_json(&desktop::autostart(
+                &dir,
+                match command.as_str() {
+                    "autostart-enable" => Some(true),
+                    "autostart-disable" => Some(false),
+                    _ => None,
+                },
+            )?)
+        };
+    }
     // Open/create only for supported local commands.
     ensure!(
         [
@@ -462,7 +569,20 @@ fn main_impl() -> Result<()> {
             "thumbnail-export",
             "restore-preview",
             "restore-copy",
-            "capture-retention"
+            "capture-retention",
+            "package-preview",
+            "package-export",
+            "package-ack",
+            "package-receipts",
+            "legacy-events-preview",
+            "sync-config",
+            "sync-list",
+            "sync-enable",
+            "sync-disable",
+            "sync-now",
+            "sync-now-all",
+            "webdav-credential",
+            "webdav-forget"
         ]
         .contains(&command.as_str()),
         "unknown command; use --help"
@@ -684,6 +804,132 @@ fn main_impl() -> Result<()> {
                 &flag(&args, "--asset").context("--asset required")?,
                 Path::new(&flag(&args, "--destination").context("--destination required")?),
             )
+        }
+        "package-preview" | "package-export" => {
+            check_flags(
+                &args,
+                if command == "package-export" {
+                    &[
+                        "--destination",
+                        "--include",
+                        "--files",
+                        "--games",
+                        "--from",
+                        "--to",
+                        "--since",
+                    ]
+                } else {
+                    &[
+                        "--include",
+                        "--files",
+                        "--games",
+                        "--from",
+                        "--to",
+                        "--since",
+                    ]
+                },
+            )?;
+            let selection = selection(&args)?;
+            let since = since(&args)?;
+            if command == "package-preview" {
+                print_json(&exchange::preview(&db, &dir, selection, since)?)
+            } else {
+                let dest = flag(&args, "--destination").context("--destination required")?;
+                print_json(&exchange::export(
+                    &db,
+                    &dir,
+                    Path::new(&dest),
+                    selection,
+                    since,
+                )?)
+            }
+        }
+        "package-ack" => {
+            check_flags(&args, &["--file"])?;
+            let f = flag(&args, "--file").context("--file required")?;
+            print_json(&exchange::acknowledge(&mut db, Path::new(&f), unix_now()?)?)
+        }
+        "package-receipts" => {
+            check_flags(&args, &[])?;
+            print_json(&exchange::receipts(&db)?)
+        }
+        "legacy-events-preview" => {
+            check_flags(&args, &["--games", "--from", "--to"])?;
+            print_json(&exchange::legacy_events(
+                &db,
+                &dir,
+                selection(&args)?,
+                unix_now()?,
+            )?)
+        }
+        "sync-config" => {
+            check_flags(
+                &args,
+                &[
+                    "--kind",
+                    "--destination",
+                    "--interval-sec",
+                    "--include",
+                    "--files",
+                    "--games",
+                    "--from",
+                    "--to",
+                ],
+            )?;
+            let kind = flag(&args, "--kind").context("--kind required")?;
+            let dest = flag(&args, "--destination").context("--destination required")?;
+            let interval = flag(&args, "--interval-sec")
+                .map(|x| x.parse())
+                .transpose()?
+                .unwrap_or(300);
+            print_json(&syncer::configure(
+                &db,
+                &dir,
+                &kind,
+                &dest,
+                selection(&args)?,
+                interval,
+            )?)
+        }
+        "sync-list" => {
+            check_flags(&args, &[])?;
+            print_json(&syncer::list(&db)?)
+        }
+        "sync-enable" | "sync-disable" => {
+            check_flags(&args, &["--target"])?;
+            let id = flag(&args, "--target").context("--target required")?;
+            syncer::enable(&db, &id, command == "sync-enable")?;
+            print_json(&syncer::list(&db)?)
+        }
+        "sync-now" => {
+            check_flags(&args, &["--target"])?;
+            let id = flag(&args, "--target").context("--target required")?;
+            print_json(&syncer::sync_now(&db, &dir, &id, unix_now()?)?)
+        }
+        "sync-now-all" => {
+            check_flags(&args, &[])?;
+            let mut reports = Vec::new();
+            for t in syncer::list(&db)?.into_iter().filter(|t| t.enabled) {
+                match syncer::sync_now(&db, &dir, &t.id, unix_now()?) {
+                    Ok(r) => reports.push(serde_json::to_value(r)?),
+                    Err(_) => {
+                        reports.push(serde_json::json!({"target_id":t.id,"status":"retry_needed"}))
+                    }
+                }
+            }
+            print_json(&reports)
+        }
+        "webdav-credential" => {
+            check_flags(&args, &["--target", "--username"])?;
+            syncer::set_credential(
+                &db,
+                &flag(&args, "--target").context("--target required")?,
+                &flag(&args, "--username").context("--username required")?,
+            )
+        }
+        "webdav-forget" => {
+            check_flags(&args, &["--target"])?;
+            syncer::forget_credential(&db, &flag(&args, "--target").context("--target required")?)
         }
         "capture-retention" => {
             check_flags(&args, &["--keep-days"])?;

@@ -640,6 +640,16 @@ pub fn backup(db: &Database, root: &Path, destination: &Path) -> Result<CopyRepo
         )?;
         backup_db(db.connection(), &stage.join("agent.db"))?;
         let snap = Connection::open(stage.join("agent.db"))?;
+        let schema: i64 = snap.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if schema >= 5 {
+            // A verified local copy is not permission to automatically
+            // publish from a duplicate device. Preserve targets/cursors but
+            // require explicit re-enabling from the copy.
+            snap.execute(
+                "UPDATE sync_targets SET enabled=0,status='disabled',last_attempt=NULL",
+                [],
+            )?;
+        }
         let objects = objects(&snap)?;
         let mut bytes = 0u64;
         for (game, hash, size) in &objects {

@@ -374,7 +374,7 @@ fn migration_v3_backup_retains_objects() {
     let a = archive::add(&mut db, &root, &g.game_id, "save", &p, 10).unwrap();
     drop(db);
     let conn = Connection::open(root.join("agent.db")).unwrap();
-    conn.execute_batch("DROP TABLE capture_version_files; DROP TABLE capture_versions; DROP TABLE capture_entries; DROP TABLE capture_pending; DROP TABLE capture_thumbnails; DROP TABLE capture_sources; PRAGMA user_version=3;").unwrap();
+    conn.execute_batch("DROP TABLE sync_targets; DROP TABLE capture_version_files; DROP TABLE capture_versions; DROP TABLE capture_entries; DROP TABLE capture_pending; DROP TABLE capture_thumbnails; DROP TABLE capture_sources; PRAGMA user_version=3;").unwrap();
     drop(conn);
     let db = Database::open(&root.join("agent.db")).unwrap();
     assert_eq!(archive::list(&db).unwrap()[0].id, a.id);

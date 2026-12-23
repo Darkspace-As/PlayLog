@@ -1,0 +1,18 @@
+{
+  "events": [
+    {
+      "appId": "",
+      "deleted": false,
+      "device": "11111111-1111-4111-8111-111111111111",
+      "end": 1700000060,
+      "id": "44444444-4444-4444-8444-444444444444",
+      "platform": "Local",
+      "rev": 0,
+      "start": 1700000000,
+      "title": "Synthetic Demo Game"
+    }
+  ],
+  "format": "legacy-event-preview",
+  "imported": false,
+  "skipped": 0
+}

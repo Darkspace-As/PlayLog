@@ -55,3 +55,11 @@
 - Schema v4：v1/v2/v3 备份迁移、媒体事件/来源/待分类/缩略图/版本文件索引及变更日志；doctor 验证版本数量、字节和关联；本地档案整体备份可携带 v4。未修改根或手机端交换协议。
 - Linux Rust/Cargo 1.100.1：42 passed、0 failed、1 child helper ignored（实际 smoke 调用），新增 10 个测试，包括真实后台采集、原图去重/缩略图、Steam 索引/账号/Shortcut、Ludusavi 固定调用参数合成程序、存档稳定/版本/配额、恢复/损坏拒绝、v3 保全。Clippy -D warnings、fmt、Windows x64 GNU 无默认特性 all-targets 类型检查通过。真实 Windows/Ludusavi 可执行程序、Steam 和 Game Bar、特殊文件锁/ACL/移动盘/物理 IO 等未验收。
 - 下一步 A6 正式 ZIP/JSON 交换和增量回执，A7 托盘/自启动/同步文件夹。仍无原生 Windows 安装包，不主动触发远端 CI/Build/Release、不合并 main。
+
+## 2026-12-23 · A6/A7 核心源码检查点
+
+- 用户批准继续 A6+A7。基于真实远端 feat/agent-a1 / PR #10 的 d880f4908a469cbe37c1b169f9810a46508e45c2；开始时 main 08556b06f3dd8584aa728e31a51498fae3b47b63，iOS 构建独立进行。仅改 agent/；不修改共享协议实现、手机端、根目录、CI 或发布。
+- A6：新增 exchange.rs 与 ZIP/JSON v1，类型/游戏/日期选择、快照全量/变更日志增量、稳定 ID 和内容寻址对象、原件/缩略图明确选择、严格版本/引用/文件数量/大小/中央目录/路径和 SHA-256 校验、原子新文件无覆盖、回执去重；已关闭场次毫秒观测与 Steam 累计、快捷方式、Build、脱敏商店资料、旧记录分开。保留旧 exact journal 场次预览，未改变旧协议。三份 JSON Schema、完全合成 fixture、生成 ZIP/ready 脚本和手机对接文档已加入。本地备份依然用于原路径恢复；手机交换包只含存档不透明文件 ID。摘要不是签名，交换包未加密；ACK 是本机验证而非手机接收。
+- A7：Windows 原生 Win32 托盘及当前用户 HKCU Run 登录启动（默认关闭），暂停/恢复、登记 EXE、发现、打开数据目录、立即同步和退出；CLI 负责详细设置；独立后台同步线程、每目标固定范围/游标、不可变 ZIP+ready、冲突不覆盖、校验后才推进、失败退避、无变化不重发；schema v5 事务迁移/原库备份，完整档案副本禁用同步。支持用户自行安装的云盘文件夹客户端和可选 HTTPS WebDAV，后者 Windows Credential Manager、TLS 验证、条件 PUT 和远端回读，撤权禁用、不自动删除远端、不给凭据进包。
+- Linux Rust/Cargo 1.100.1：57 passed、0 failed、1 子进程 helper ignored（实际 smoke 使用），A6/A7 新增 15。cargo test --locked --all-targets、clippy --locked --all-targets -- -D warnings、fmt --check、Windows x64 GNU cargo check --locked --target x86_64-pc-windows-gnu --no-default-features --all-targets 和 Linux cargo build --locked 通过；合成 fixture 实际生成 ZIP/ready 后使用 CLI 校验通过，三份 JSON Schema 结构验证通过，旧式场次用根 journal_schema 校验通过。模拟条件上传/冲突、真实临时文件夹及独立后台线程，不用私人资料或真实网盘密码。
+- 余项：原生 Windows EXE 链接、托盘/自启动/凭据库存取实机、真实 Steam/Ludusavi/游戏、真实 WebDAV/坚果云/iCloud/OneDrive、资源验证均未完成；停止时等待在途复制/传输，详细设置 CLI。A8 独立手机导入器需按 CONTRACT.md 接手并双端实测；A9 Windows 独立 Build/Release 需授权。本轮是源码检查点，不代表正式安装包或真实手机导入。
