@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: ['fix/ios-*']
+    branches: ['fix/ios-*', '!fix/ios-unified-experience']
     paths: [.github/workflows/release.yml, "ios/**", "ios-tests/**", "ios-ui-tests/**", "ios-*.swift", "android/transfer.js", "android/transfer.test.js"]
 permissions:
   contents: read
@@ -38,6 +38,8 @@ jobs:
           if-no-files-found: error
 
   ios-unified:
+    # This workflow already exists on main and can dispatch the candidate before
+    # the dedicated iOS workflow is available there.
     if: github.ref == 'refs/heads/fix/ios-unified-experience' && github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/ios-unified-validation.yml
 

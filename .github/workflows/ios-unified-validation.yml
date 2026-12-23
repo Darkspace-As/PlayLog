@@ -2,10 +2,6 @@ name: PlayLog iOS unified validation
 on:
   workflow_dispatch:
   workflow_call:
-  # Explicitly approved candidate trigger: only this workflow file on this branch.
-  push:
-    branches: ['fix/ios-unified-experience']
-    paths: ['.github/workflows/ios-unified-validation.yml']
 permissions:
   contents: read
 concurrency:
@@ -13,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   iphone:
-    if: github.ref == 'refs/heads/fix/ios-unified-experience'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience'
     runs-on: macos-26-intel
     timeout-minutes: 85
     env:
@@ -25,6 +21,7 @@ jobs:
       - name: Record toolchain
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -d "$DEVELOPER_DIR"
           xcodebuild -version | grep -Fx 'Xcode 26.3'
           xcrun --sdk iphoneos --show-sdk-version | grep -E '^26\.'
@@ -125,37 +122,9 @@ jobs:
             ${{ runner.temp }}/P4Navigation.log
             ${{ runner.temp }}/P4Navigation.xcresult
           if-no-files-found: ignore
-      - name: Build arm64 device IPA
-        timeout-minutes: 15
-        working-directory: ios
-        run: |
-          set -euo pipefail
-          xcodegen generate
-          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/DeviceBuild.log"
-          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/ios-release"
-          cp -R "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/PlayLog.app" "$RUNNER_TEMP/ipa/Payload/"
-          app="$RUNNER_TEMP/ipa/Payload/PlayLog.app"
-          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
-          plutil -extract DTSDKName raw "$app/Info.plist" | grep -E '^iphoneos26\.'
-          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = app.darkspace.playlog
-          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 9
-          test -s "$app/AccountRead.js"
-          xcrun lipo "$app/PlayLog" -verify_arch arm64
-          (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/ios-release/PlayLog-iOS-unsigned.ipa" Payload)
-          (cd "$RUNNER_TEMP/ios-release" && unzip -tq PlayLog-iOS-unsigned.ipa && shasum -a 256 PlayLog-iOS-unsigned.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
-          printf 'commit=%s\nworkflow=%s\nbuild=9\nplatform=iphoneos arm64 unsigned\nvalidation=Swift contracts, simulator unit and navigation tests passed\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/ios-release/BUILD_INFO.txt"
-      - name: Preserve device build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-device-build-log
-          path: ${{ runner.temp }}/DeviceBuild.log
-          if-no-files-found: ignore
-      - name: Upload verified unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: PlayLog-iOS-unified-candidate-${{ github.run_id }}
-          path: ${{ runner.temp }}/ios-release/
-          if-no-files-found: error
-          retention-days: 30
+
+  device:
+    needs: iphone
+    uses: ./.github/workflows/ios-unified-device-candidate.yml
+    with:
+      simulator_validated: true

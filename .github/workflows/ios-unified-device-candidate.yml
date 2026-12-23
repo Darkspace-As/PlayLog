@@ -1,10 +1,12 @@
 name: PlayLog iOS device-only candidate
 on:
   workflow_dispatch:
-  # Explicitly approved candidate trigger: only this workflow file on this branch.
-  push:
-    branches: ['fix/ios-unified-experience']
-    paths: ['.github/workflows/ios-unified-device-candidate.yml']
+  workflow_call:
+    inputs:
+      simulator_validated:
+        description: The unified workflow passed unit and navigation tests on this commit
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -12,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   iphone:
-    if: github.ref == 'refs/heads/fix/ios-unified-experience'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience'
     runs-on: macos-15-intel
     timeout-minutes: 35
     env:
@@ -24,6 +26,7 @@ jobs:
       - name: Record toolchain
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -d "$DEVELOPER_DIR"
           xcodebuild -version | grep -Fx 'Xcode 26.3'
           xcrun --sdk iphoneos --show-sdk-version | grep -E '^26\.'
@@ -50,6 +53,7 @@ jobs:
           "$executable" --version
           dirname "$executable" >> "$GITHUB_PATH"
       - name: Swift Foundation contracts
+        if: '!inputs.simulator_validated'
         run: |
           set -euo pipefail
           cat ios/Session.swift ios/PlayDays.swift ios/ToolManifest.swift ios-session-contract.swift ios-tool-contract.swift | swift -
@@ -58,6 +62,8 @@ jobs:
       - name: Build arm64 device IPA
         timeout-minutes: 15
         working-directory: ios
+        env:
+          SIMULATOR_VALIDATED: ${{ inputs.simulator_validated }}
         run: |
           set -euo pipefail
           xcodegen generate
@@ -67,15 +73,28 @@ jobs:
           cp -R "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/PlayLog.app" "$RUNNER_TEMP/ipa/Payload/"
           app="$RUNNER_TEMP/ipa/Payload/PlayLog.app"
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
-          plutil -extract DTSDKName raw "$app/Info.plist" | grep -E '^iphoneos26\.' 
+          sdk=$(plutil -extract DTSDKName raw "$app/Info.plist")
+          printf '%s\n' "$sdk" | grep -E '^iphoneos26\.'
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = app.darkspace.playlog
-          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 9
+          build=$(sed -n 's/.*CURRENT_PROJECT_VERSION: "\([0-9]*\)".*/\1/p' project.yml)
+          version=$(sed -n 's/.*MARKETING_VERSION: "\([0-9.]*\)".*/\1/p' project.yml)
+          test -n "$build"
+          test -n "$version"
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$build"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$version"
+          minimum_os=$(plutil -extract MinimumOSVersion raw "$app/Info.plist")
+          test -n "$minimum_os"
           test -s "$app/AccountRead.js"
           test -s "$app/PlayLog"
           xcrun lipo "$app/PlayLog" -verify_arch arm64
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/ios-release/PlayLog-iOS-unsigned.ipa" Payload)
           (cd "$RUNNER_TEMP/ios-release" && unzip -tq PlayLog-iOS-unsigned.ipa && shasum -a 256 PlayLog-iOS-unsigned.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
-          printf 'commit=%s\nworkflow=%s\nbuild=9\nplatform=iphoneos arm64 unsigned\nvalidation=Swift Foundation contracts and arm64 device build passed; simulator unit and UI navigation tests NOT run; on-device verification pending\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/ios-release/BUILD_INFO.txt"
+          validation='Swift Foundation contracts and arm64 device build passed; simulator unit and UI navigation tests not run'
+          if [[ "$SIMULATOR_VALIDATED" == true ]]; then
+            validation='Swift Foundation contracts, simulator unit and UI navigation tests, and arm64 device build passed'
+          fi
+          printf 'commit=%s\nworkflow=%s\nversion=%s\nbuild=%s\nplatform=iphoneos arm64 unsigned\nxcode=%s\nsdk=%s\nminimum_os=%s\nvalidation=%s; on-device verification pending\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$version" "$build" "$(xcodebuild -version | sed -n '1p')" "$sdk" "$minimum_os" "$validation" > "$RUNNER_TEMP/ios-release/BUILD_INFO.txt"
       - name: Preserve device build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -83,10 +102,10 @@ jobs:
           name: ios-device-build-log
           path: ${{ runner.temp }}/DeviceBuild.log
           if-no-files-found: ignore
-      - name: Upload device-only unsigned IPA (not UI validated)
+      - name: Upload unsigned IPA with validation record
         uses: actions/upload-artifact@v4
         with:
-          name: PlayLog-iOS-device-only-candidate-${{ github.run_id }}
+          name: PlayLog-iOS-${{ inputs.simulator_validated && 'unified' || 'device-only' }}-candidate-${{ github.run_id }}
           path: ${{ runner.temp }}/ios-release/
           if-no-files-found: error
           retention-days: 30
