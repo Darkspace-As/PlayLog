@@ -1,4 +1,8 @@
-# Windows x64 便携候选交接 · 桌面 0.5
+# Windows x64 便携候选交接 · 桌面 0.6
+
+## 0.6 交接
+
+沿用 feat/agent-windows-ready 和草稿 #17。下载件最终摘要和运行号见 PR。WPF 交互用 tests/live_window.py，独立存档引擎回归用 tests/managed.py，均在 agent/windows 下。按 [能力表](LUDUSAVI.md) 复测。下方保留历次记录。
 
 [下载与入门](../README.md) · [随包说明](START.txt) · [使用与恢复](USAGE.md) · [草稿 PR #17](https://github.com/Darkspace-As/PlayLog/pull/17)
 

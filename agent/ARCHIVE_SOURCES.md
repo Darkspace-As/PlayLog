@@ -1,5 +1,9 @@
 # PlayLog Agent · 游戏档案数据来源与实施约定
 
+## 0.6 受管存档
+
+使用 [Ludusavi 0.31.0](https://github.com/mtkennerly/ludusavi/releases/tag/v0.31.0) win64 发布件，遵守 [MIT 许可](windows/Ludusavi-LICENSE.txt)。内嵌与下方索引同源的完整 manifest.yaml，附上游许可。构建期在 windows/build.ps1 核对 ZIP 及规则 SHA-256，运行时再次核对解包内容。规则、范围及备份版本均仅在本机保存，实际边界见 [能力表](docs/LUDUSAVI.md)。
+
 ## 桌面 0.5 的位置资料
 
 离线索引只含 Windows 路径事实与 Steam、GOG 编号。固定 [Ludusavi Manifest ed36f195](https://github.com/mtkennerly/ludusavi-manifest/tree/ed36f19525e4ff03435b8daff7cf538cbe1f21b0)，上游从 PCGamingWiki 和 Steam 整理。见 [声明和许可](windows/Manifest-LICENSE.txt)。维护者从该提交取 data/manifest.yaml，核对 SHA-256 后用 Python 3 与 PyYAML 6 运行 python scripts/save_rules.py manifest.yaml。发行时直接内嵌已生成的 locations.gz，不请求外部清单、不加载清单代码。升级及回退随整版程序。已启用的来源须独立检查并按需停用。
