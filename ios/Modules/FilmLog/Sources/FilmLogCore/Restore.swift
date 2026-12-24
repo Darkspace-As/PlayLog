@@ -22,7 +22,12 @@ public struct FilmRestorePlan {
         guard !bytes.isEmpty, bytes.count <= FilmBackupInspector.maximumBytes else { throw FilmError.invalid }
         self.profile = profile
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("FilmLog-\(UUID()).sqlite")
+        try Task.checkCancellation()
+        #if os(iOS)
+        try bytes.write(to: file, options: [.withoutOverwriting, .completeFileProtection])
+        #else
         try bytes.write(to: file, options: .withoutOverwriting)
+        #endif
         defer { try? FileManager.default.removeItem(at: file) }
         let report = try FilmBackupInspector.inspect(url: file)
         inspection = report
@@ -43,6 +48,7 @@ public struct FilmRestorePlan {
             defer { sqlite3_finalize(stmt) }
             var results: [T] = []
             while true {
+                try Task.checkCancellation()
                 let status = sqlite3_step(stmt)
                 if status == SQLITE_DONE { return results }
                 guard status == SQLITE_ROW, sqlite3_column_type(stmt, 0) == SQLITE_BLOB,

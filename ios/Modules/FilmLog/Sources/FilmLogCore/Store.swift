@@ -133,7 +133,11 @@ public actor FilmStore {
     }
     public func backup(to url: URL) throws {
         // Destination must be new; reserve atomically. Never overwrite a prior backup.
-        try Data().write(to:url,options:.withoutOverwriting)
+        #if os(iOS)
+        try Data().write(to: url, options: [.withoutOverwriting, .completeFileProtection])
+        #else
+        try Data().write(to: url, options: .withoutOverwriting)
+        #endif
         var dest: OpaquePointer?; var success = false
         defer { if let dest { sqlite3_close(dest) }; if !success { try? FileManager.default.removeItem(at:url) } }
         guard sqlite3_open_v2(url.path,&dest,SQLITE_OPEN_READWRITE,nil) == SQLITE_OK, let dest, let b = sqlite3_backup_init(dest,"main",db,"main") else { throw FilmError.storage("backup init") }

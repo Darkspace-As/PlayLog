@@ -2,39 +2,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import FilmLogCore
-import CryptoKit
-
-private enum FilmBackupFile {
-    // SHA-256 detects accidental corruption, not authenticity. Original v4/v5
-    // SQLite snapshots can still be restored after the same validation.
-    static let magic = Data("FilmLog/1\n".utf8)
-    static func wrap(_ data: Data) -> Data {
-        magic + Data(SHA256.hash(data: data)) + data
-    }
-    static func read(_ url: URL, profile: UUID) throws -> (FilmRestorePlan, Bool) {
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let maximum = 64_000_000 + magic.count + 32
-        guard let data = try handle.read(upToCount: maximum + 1), data.count <= maximum else { throw FilmError.invalid }
-        let wrapped = data.starts(with: magic)
-        let bytes: Data
-        if wrapped {
-            let body = data.dropFirst(magic.count)
-            bytes = Data(body.dropFirst(32))
-            guard Data(body.prefix(32)) == Data(SHA256.hash(data: bytes)) else { throw FilmError.invalid }
-        } else { bytes = data }
-        return (try FilmRestorePlan(bytes: bytes, profile: profile), wrapped)
-    }
-}
 
 private struct FilmBackupDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
     var bytes: Data
     init(bytes: Data) { self.bytes = bytes }
     init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else { throw FilmError.invalid }
+        guard let data = configuration.file.regularFileContents, data.count <= FilmBackupFile.maximumBytes else {
+            throw FilmError.invalid
+        }
         bytes = data
     }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
@@ -43,6 +19,17 @@ private struct FilmBackupDocument: FileDocument {
 }
 @MainActor struct FilmBackupPage: View {
     @ObservedObject var model: LibraryModel
+    @Environment(\.filmLogBackupProtection) private var protection
+    @Environment(\.scenePhase) private var phase
+    @State private var creatingPassword = false
+    @State private var password = ""
+    @State private var repeatPassword = ""
+    @State private var confirmPlainExport = false
+    @State private var confirmPlainImport = false
+    @State private var pendingPlain: Data?
+    @State private var lockedFile: Data?
+    @State private var operation: Task<Void, Never>?
+    @State private var filename = "FilmLog-backup.filmlog"
     @State private var document: FilmBackupDocument?
     @State private var exporting = false
     @State private var inspecting = false
@@ -55,16 +42,34 @@ private struct FilmBackupDocument: FileDocument {
     private var busy: Bool { model.busy || staging || exporting || inspecting }
     var body: some View {
         List {
-            Section {
-                Button { Task { await prepare() } } label: { Label("创建并导出备份", systemImage: "externaldrive.badge.plus") }
-                    .disabled(busy || !model.ready)
-                    .accessibilityIdentifier("film.backup.export")
-            } footer: {
-                Text("备份含私人影视记录，未加密，不含访问令牌。请保存在可信位置。")
+            if creatingPassword, let protection {
+                passwordForm(protection, exporting: true)
+            } else if lockedFile == nil {
+                Section {
+                    if protection != nil {
+                        Button {
+                            clear()
+                            creatingPassword = true
+                        } label: { Label("加密导出备份", systemImage: "lock.shield") }
+                            .accessibilityIdentifier("film.backup.export")
+                        Button("导出未加密备份") { confirmPlainExport = true }
+                            .accessibilityIdentifier("film.backup.plain")
+                    } else {
+                        Button("导出未加密备份") { confirmPlainExport = true }
+                            .accessibilityIdentifier("film.backup.export")
+                    }
+                } footer: {
+                    Text("备份包含私人记录。账号密码、访问令牌、云配对和待确认内容留在本机。")
+                }.disabled(busy || !model.ready)
+            }
+            if lockedFile != nil, let protection {
+                passwordForm(protection, exporting: false)
             }
             Section("从文件恢复") {
-                Button("选择并检查备份") { inspecting = true }.disabled(busy || !model.ready)
-                    .accessibilityIdentifier("film.backup.inspect")
+                if !creatingPassword && lockedFile == nil {
+                    Button("选择并检查备份") { inspecting = true }.disabled(busy || !model.ready)
+                        .accessibilityIdentifier("film.backup.inspect")
+                }
                 if staging { ProgressView("正在处理档案…") }
                 if let plan {
                     LabeledContent("备份片库", value: "\(plan.inspection.libraryRows) 部")
@@ -87,7 +92,38 @@ private struct FilmBackupDocument: FileDocument {
             .fileImporter(isPresented: $inspecting, allowedContentTypes: [.data]) { result in
                 clear()
                 guard let url = try? result.get() else { return }
-                Task { await inspect(url) }
+                run { await select(url) }
+            }
+            .confirmationDialog("导出未加密的影视备份？", isPresented: $confirmPlainExport, titleVisibility: .visible) {
+                Button("继续导出未加密备份", role: .destructive) {
+                    clear()
+                    run { await prepare(using: nil, password: "", confirmation: "") }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { Text("持有文件的人可查看你的私人记录。请只保存在可信位置。") }
+            .confirmationDialog("检查未加密的影视备份？", isPresented: $confirmPlainImport, titleVisibility: .visible) {
+                Button("确认来源并预览") {
+                    guard let input = pendingPlain else { return }
+                    pendingPlain = nil
+                    run { await inspect(input, locked: false) }
+                }
+                Button("取消", role: .cancel) { pendingPlain = nil }
+            } message: { Text("校验和只能检查文件是否损坏。请确认这是你本人保存的档案。") }
+            .onChange(of: phase) { _, newPhase in
+                if newPhase != .active {
+                    password = ""
+                    repeatPassword = ""
+                }
+                if newPhase == .background {
+                    operation?.cancel()
+                    clear()
+                    document = nil
+                    exporting = false
+                }
+            }
+            .onDisappear {
+                operation?.cancel()
+                discardInput()
             }
             .confirmationDialog(merge == nil ? "将备份恢复到空档案？" : "确认只添加预览中的内容？",
                                 isPresented: $confirm, titleVisibility: .visible) {
@@ -105,7 +141,7 @@ private struct FilmBackupDocument: FileDocument {
                 }
             }
             .fileExporter(isPresented: $exporting, document: document, contentType: .data,
-                          defaultFilename: "FilmLog-backup.filmlog") { result in
+                          defaultFilename: filename) { result in
                 document = nil
                 switch result {
                 case .success: model.log(.backupSaved); message = "备份已导出。"
@@ -113,28 +149,116 @@ private struct FilmBackupDocument: FileDocument {
                 }
             }
     }
+    private func passwordForm(_ protection: FilmLogBackupProtection, exporting: Bool) -> some View {
+        let valid = protection.accepted(password) != nil && (!exporting || password == repeatPassword)
+        return Section {
+            SecureField("备份密码", text: $password)
+                .textContentType(exporting ? .newPassword : .password)
+                .accessibilityIdentifier("film.backup.password")
+            if exporting {
+                SecureField("再次输入密码", text: $repeatPassword)
+                    .textContentType(.newPassword)
+                    .accessibilityIdentifier("film.backup.confirmPassword")
+            }
+            Button(exporting ? "加密并导出" : "解锁并预览") {
+                let secret = password
+                let confirmation = repeatPassword
+                password = ""
+                repeatPassword = ""
+                if exporting {
+                    run { await prepare(using: protection, password: secret, confirmation: confirmation) }
+                } else if let input = lockedFile {
+                    run { await unlock(input, using: protection, password: secret) }
+                }
+            }
+            .disabled(!valid)
+            .accessibilityIdentifier("film.backup.submitPassword")
+            Button("取消", role: .cancel) { clear() }
+                .accessibilityIdentifier("film.backup.cancelPassword")
+        } header: {
+            Text(exporting ? "设置备份密码" : "解锁影视备份")
+        } footer: {
+            Text(exporting ? "至少 12 个字符。请妥善保管密码，遗失后无法恢复。" : "密码只用于本次解锁，核对预览后再确认恢复。")
+        }.disabled(busy || !model.ready)
+    }
+
+    private func discardInput() {
+        password = ""
+        repeatPassword = ""
+        creatingPassword = false
+        lockedFile = nil
+        pendingPlain = nil
+    }
+
     private func clear() {
+        discardInput()
         plan = nil
         merge = nil
         message = nil
     }
-    private func inspect(_ url: URL) async {
+
+    private func run(_ action: @escaping @MainActor () async -> Void) {
         guard !staging else { return }
         staging = true
-        defer { staging = false }
+        message = nil
+        operation = Task {
+            defer { staging = false; operation = nil }
+            if !Task.isCancelled { await action() }
+        }
+    }
+
+    private func select(_ url: URL) async {
+        do {
+            let bytes = try await FilmBackupFile.worker { try FilmBackupFile.read(url) }
+            let format = try FilmBackupFile.format(bytes)
+            guard format == .locked || url.pathExtension.lowercased() != "filmloglock" else { throw FilmError.invalid }
+            if format == .locked {
+                guard let protection, protection.recognizes(bytes) else {
+                    message = "此环境无法解锁该影视备份，请使用支持此格式的宿主。"
+                    return
+                }
+                lockedFile = bytes
+            } else {
+                pendingPlain = bytes
+                confirmPlainImport = true
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            model.log(.restoreFailed)
+            message = "无法读取影视备份，请核对文件类型及大小。"
+        }
+    }
+
+    private func unlock(_ input: Data, using protection: FilmLogBackupProtection, password: String) async {
+        do {
+            let bytes = try await protection.unlockBackup(input, password: password)
+            lockedFile = nil
+            await inspect(bytes, locked: true)
+        } catch {
+            guard !Task.isCancelled else { return }
+            model.log(.restoreFailed)
+            message = "无法解锁，请核对密码或文件后重试。"
+        }
+    }
+
+    private func inspect(_ data: Data, locked: Bool) async {
         let profile = model.profile
         do {
-            let (candidate, wrapped) = try await Task.detached(priority: .userInitiated) {
-                try FilmBackupFile.read(url, profile: profile)
-            }.value
-            // Select the path from the live store and freeze it before showing
-            // a confirmation. Neither path may silently fall back to the other.
-            if try await model.hasArchiveData() {
-                merge = try await model.previewMerge(candidate)
+            let candidate = try await FilmBackupFile.worker {
+                try FilmBackupFile.inspect(data, profile: profile, allowLegacy: !locked)
             }
+            // Freeze the destination mode before showing a confirmation.
+            let preview: FilmMergePreview?
+            if try await model.hasArchiveData() { preview = try await model.previewMerge(candidate) }
+            else { preview = nil }
+            try Task.checkCancellation()
+            merge = preview
             plan = candidate
-            message = wrapped ? "校验和与档案检查通过。" : "旧版 SQLite 档案检查通过，无附带校验和。"
+            if locked { message = "解锁与档案检查通过。" }
+            else if data.starts(with: FilmBackupFile.magic) { message = "未加密备份的校验和与档案检查通过。" }
+            else { message = "旧版 SQLite 档案检查通过，无附带校验和。" }
         } catch {
+            guard !Task.isCancelled else { return }
             model.log(.restoreFailed)
             message = "无法预览，请核对文件、档案归属和版本。"
         }
@@ -153,24 +277,34 @@ private struct FilmBackupDocument: FileDocument {
                 message = "档案已恢复。"
             }
         } catch FilmError.conflict {
-            message = "档案已变化，未执行导入。请重新选择文件并核对预览。"
+            message = "档案已变化或空档案仍在配对中。未导入，请核对档案与配对状态后重新选择。"
         } catch { message = "导入失败，原数据保留。请重新检查备份。" }
     }
-    private func prepare() async {
-        guard !staging else { return }
-        staging = true
-        defer { staging = false }
-        message = nil
+    private func prepare(using protection: FilmLogBackupProtection?, password: String, confirmation: String) async {
         do {
             let url = try await model.makeBackup()
-            defer { try? FileManager.default.removeItem(at:url) }
-            let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max
-            guard size <= 64_000_000 else { message = "备份超过当前64 MB导出限制。"; return }
-            document = try await Task.detached(priority: .userInitiated) {
-                FilmBackupDocument(bytes: FilmBackupFile.wrap(try Data(contentsOf: url)))
-            }.value
+            defer { try? FileManager.default.removeItem(at: url) }
+            let portable = try await FilmBackupFile.worker {
+                let data = try FilmBackupFile.read(url, ceiling: FilmBackupFile.databaseLimit)
+                return try FilmBackupFile.wrap(data)
+            }
+            let bytes: Data
+            if let protection {
+                bytes = try await protection.protectBackup(portable, password: password, confirmation: confirmation)
+                filename = "FilmLog-backup.filmloglock"
+            } else {
+                bytes = portable
+                filename = "FilmLog-backup.filmlog"
+            }
+            try Task.checkCancellation()
+            creatingPassword = false
+            document = FilmBackupDocument(bytes: bytes)
             exporting = true
-        } catch { model.log(.backupFailed); message = "无法创建备份，原数据库未被替换。" }
+        } catch {
+            guard !Task.isCancelled else { return }
+            model.log(.backupFailed)
+            message = "无法创建备份。请检查剩余空间及 64 MB 档案上限。"
+        }
     }
 }
 
