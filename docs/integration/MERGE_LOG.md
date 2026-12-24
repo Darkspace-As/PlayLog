@@ -21,8 +21,36 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | 备份头检查与窗口隔离 | d727610 | ba0db4a、d437e20 |
 | Open Library 与书籍最终交接 | 8702e8c806b8ca5765238ac595a333929188a2d2、0580fc149efc2e6802823f8d2878299503611f50 | 2cfd771、7aa1e05 |
 
-完整模块提交见 [当前交接](HANDOFF.md)。2cfd771 是最终整合回归的运行源码提交，7aa1e05 只合入书籍文档。未创建产品分支以外的新远端引用。
+完整模块提交见 [当前交接](HANDOFF.md)。2cfd771 是第一轮整合回归的运行源码提交，7aa1e05 只合入书籍文档。未创建产品分支以外的新远端引用。
 
 ## 审查发现
 
 两包均声明 CSQLite，已将书籍绑定改为 BookLogSQLite。以 1708801 与 4b2fe23 联编，实际观察到 ReedenStore 拒绝 FilmLog 备份时仍改变其字节。03652af 在启用 WAL 前做只读归属预检，写连接重验。重跑验证同名合成数据并发写入、双向错库打开与恢复均被安全处理、快照字节不变，各自恢复后的标识和账号隔离正确。
+
+## 第二轮合并与宿主开发
+
+起点 fd19b229ba555eaf42434bd0696c1fc4db0fcb64。本轮沿用原分支和 worktree。分批取回远端，对照祖先、目录与预期合并树。合并前已审查模块变更，宿主未暂存的独立修改与输入文件无交集。没有以目录替换历史成果。
+
+| 输入或工作 | 整合提交 |
+|---|---|
+| feat/book-prototype · ea945c97ebafe2c9961cd1df9b42025263162063 | 963215658ec04e820849136808eb80fccf7fe2e2 |
+| 组合包内层验证、分次添加和失败保留 | 5f54dfa2d9fc5c35a7366e0b77ac7ea6d57a4696 |
+| 窗口偏好增量合并 | 3d4073abeaa708609339a4ef410b103a877fd562 |
+| feat/book-prototype · 8ae91369dced830fd5040845f1b71d15237dc34e | 4a2475140ed10fad1d51bf02d772ed0baab27930 |
+| feat/film-prototype · 3b0b4dd125e8d5ad8a264232b5eab7a2de3d0fe1 | 3a3d68a41605b38c762fb35a8730ff77f8d84725 |
+| Games · e750c4a46498e408071d91ecabaa08173cfa06f5 | 4c8c33a847978b5e10a3bc31312483fe46ba7c5c |
+| BookLog 授权阅读摘要 | 3baf5f5fceb3294fff4aad65b9690d03df5056f2 |
+| feat/film-prototype · b4de17e4a3137b206266821a5808d0ccdfc0d495 | bace38ec7a2d6a68b26bba8fa6642a4b45f54624 |
+| 三方案原生测试证据核对 | 820921b1d406504f92c0c49386eef354361d3f3f |
+| Games · 6ffad1bd118165a86ef56703adca0f0fd9e54070 | 139711e9c21b01db22412c3b684aa659ea85d782 |
+| feat/book-prototype · 649c2097171a69e1ea62d258a16d6454489d3136 | f4a587a929556d547910536a74e1cc189191cbec |
+| feat/film-prototype · b559ce3138baf5adca0b722ab9b9939fd6d51567 | 2b8764f158728cb513c93667afea768f04bf7ddd |
+| feat/book-prototype · 41f69eea820db2440008649b415a65c9fcef3826 | 2debfab9d7d4db60128aaf819c6f32c278a51e42 |
+| Games · 5715481f4a2be812f1fd64911d47605af8abf248 | 83ed79beee971c9f1aae3c9386a807e35a8547b0 |
+| 游戏个人资料预检 | ba8202f0c8717f7925cb91dd5178ee096314aa5f |
+| iPad 多窗口声明及构建产物核对 | 2fabc6ff1b78efff6fe7c8a0680627143c6af510 |
+| feat/book-prototype · 12a376033516ff5df53a3826d7e8d2e10fdeeaff | f3db670c86b573b6a1e5d94e805e2ec81372e5b4 |
+| Games · 50affb4896f637ca91390c85126ec16998fa20eb | 10fd7f3972453a13092ca25a25705233f98c181c |
+| Games · d64020c3de879c614eb6143e22843b4b870a277e | b82eec9b001b17019c70f073ca9b69df54b1153c |
+
+复核发现旧备份中心未验证书籍 CRC，影视只比对摘要及文件头。现调用各模块公开校验接口。追加错误文件不再丢失之前的选择。并发逻辑测试还覆盖了旧授权、来源保护状态变化与非空影视合并并发冲突。Windows 单跑发现测试库句柄占用，修复范围仅在测试夹具。详见 [验证矩阵](TEST_MATRIX.md)。

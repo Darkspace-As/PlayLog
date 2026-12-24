@@ -42,7 +42,7 @@ PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，
 </p>
 <p align="center"><sub>既有游戏应用预览，仅代表历史游戏界面，不是多应用整合后的效果。</sub></p>
 
-围绕完整的个人游戏旅程，持续建设游戏库、多平台账号与资料、游玩场次、成就、个人进度、游戏日记、收藏、回顾及统计。支持已有的文件互传、备份和同步机制，并通过独立 Agent 扩展电脑游戏活动记录。
+游戏库可按标题、平台或商品 ID 查找。可按全球解锁率筛选 Steam 成就并起草个人挑战，重命名智能列表或确认替换筛选条件。挑战草稿不会产生解锁记录。支持已有的文件互传、备份和同步机制，并通过独立 Agent 扩展电脑游戏活动记录。
 
 [游戏开发分支](https://github.com/Darkspace-As/PlayLog/tree/Games) · [既有游戏文档](docs/README.md) · [平台能力边界](docs/architecture/PLATFORM_LIMITS.md)
 
@@ -50,13 +50,15 @@ PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，
 
 将作品、版本和阅读轮次分开管理。可手工录入、选择 EPUB 提取书目，或主动向 Open Library 发送书名或 ISBN 查询，核对版本后添加。页码、章节与阅读时长分别记录。月报区分来源汇总与手工阅读。
 
-可导入用户选择的 Reeden 备份，或连接获授权的 WebDAV 对象。无法解析的隐私状态会暂停访问。实际云端更新、删除与重读语义仍需验证。
+可从在读轮次继续，按书名、版本和日期筛选手工阅读历史，从月报查看记录。可导入用户选择的 Reeden 备份，或连接已授权的 WebDAV 对象，逐项审阅支持的笔记冲突。无法解析的隐私状态会暂停访问。实际云端更新、删除与重读语义仍需验证。
+
+在“我的 → 阅读偏好”可选择授权今日阅读摘要。整合宿主新增本机快捷指令，仅读取近期汇总，来源和手工时长分开显示。默认关闭，停用 BookLog 后不返回摘要。锁屏和 Siri 行为待真机验收。
 
 [书籍模块](ios/Modules/BookLog/README.md) · [来源研究](docs/book/RESEARCH.md) · [书籍交接](docs/book/HANDOFF.md)
 
 ### FilmLog · 影视
 
-片库、追踪、片单和档案分别承载电影、剧集及动漫。支持离线添加、逐集记录、重看、评价、日记、缓存播出日期和月年回顾。TMDB 需要用户配置令牌。Trakt 可核对历史后确认导入，Jellyfin 和 Emby 提供多页状态预览。播放位置不推算为观看历史。Bangumi、Plex 和 Simkl 仍限预览。
+片库、追踪、片单和档案分别承载电影、剧集及动漫。支持离线添加、逐集记录、重看、评价、日记、缓存播出日期和月年回顾。TMDB 需要用户配置令牌。Trakt 可核对历史后确认导入，Jellyfin 和 Emby 提供多页状态预览。播放位置不推算为观看历史。Bangumi、Plex 和 Simkl 仍限预览。年报可逐月查看，未提供日期的观看记录不会分摊到某月。
 
 [影视模块](ios/Modules/FilmLog/) · [来源研究](docs/film/RESEARCH.md) · [影视交接](docs/film/HANDOFF.md)
 
@@ -109,7 +111,9 @@ MusicLog 仅预留标识。Windows Agent 独立运行。游戏沿用原路径、
 
 用户决定记录哪些活动、连接哪些账号，以及何时导出和同步。各应用独立维护数据与凭据，不因切换应用而改变记录归属；关闭应用模块不等同于删除其数据。第三方服务遵守实际权限、授权范围与使用条款。
 
-组合备份只处理用户选择的已导出文件。组合包不加密，拆分后由各模块预检并确认恢复。PC 档案和周目请单独保存。旧客户端无法读取 BookLog v9，升级前保留原始快照。
+切换器的“备份与恢复”接收各应用已导出的文件。游戏选择本机跨设备同步导出的原始 JSON，书籍选择便携备份，影视选择带校验的新版备份。每种最多一份，合计最多 64 MB。可以分次添加或左滑移除。原始数据库、旧格式、大文件、PC 档案和周目继续走各应用原有入口。
+
+组合包未加密，校验和无法证明来源。添加和拆分都要验证内容，失败保留已有选择。拆分后在对应应用中预览确认。书籍恢复到独立档案，旧客户端无法读取 v9，升级前需保留原快照。影视可恢复到空档案，或对非空档案预览后只追加可确认的新记录。冲突事件单独留存，其他跳过项仍在原文件。合并成功后没有自动撤销，请先导出本机备份。
 
 禁止将私人档案、账号凭据、Cookie、真实媒体、存档及私人记录提交到仓库。不同应用在同一安装包内采用逻辑数据隔离，不宣称具有独立系统沙盒级的安全边界。
 
@@ -144,12 +148,13 @@ PlayLog/
 跨平台回归需要 Python、psutil、Node.js、Swift、SQLite 与 zlib 开发文件。在整合分支根目录运行以下命令。
 
 ~~~bash
-python3 verify_source.py --integration --performance --swift-contract
+python3 verify_source.py --integration --recorder --performance --swift-contract
 python3 -m tests.integration.game_recovery
+python3 -m tests.integration.game_journal
 bash tests/integration/check_modules.sh
 ~~~
 
-原生验证需要 macOS、Xcode 26、XcodeGen 与专用模拟器。先用 xcrun simctl list devices available 确认模拟器标识，再传入其 UUID 与新结果目录。脚本在临时副本生成工程。
+原生验证需要 macOS、Xcode 26、XcodeGen 与专用模拟器。先用 xcrun simctl list devices available 确认模拟器标识，再传入其 UUID 与新结果目录。脚本在临时副本生成工程。三个方案分别运行，核对测试方法、结果包和主应用产物中的 Bundle ID、设备支持及多窗口声明。完整导航验收使用 iOS 26 iPhone 模拟器，iPad 与旧系统另做专项验证。
 
 ~~~bash
 bash tests/integration/check_native.sh "$SIMULATOR_UDID" "$RESULTS_DIR"

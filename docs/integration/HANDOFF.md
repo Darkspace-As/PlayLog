@@ -6,18 +6,25 @@
 
 | 分支 | 本轮已集成的模块提交 | 交接 |
 |---|---|---|
-| Games | 0df32e3008de18b0f1bc402517303c5872ac593f | [游戏测试](../development/GAMES_TEST_REPORT.md) · [任务](../development/TASK_BOARD.md) |
-| feat/book-prototype | 0580fc149efc2e6802823f8d2878299503611f50 | [BookLog](../book/HANDOFF.md) · [就绪检查](../book/FINAL_READINESS.md) |
-| feat/film-prototype | 617d1a328ac52f43d48cad091861eb627aece00a | [FilmLog](../film/HANDOFF.md) · [测试](../film/TEST_REPORT.md) |
-| integration/multi-app | 2cfd7712a105d15cc65ef961b9a478fc1a66e611 | 最后运行源码，后续为交接文档。用 git rev-parse HEAD 获取当前文档版本 |
+| Games | d64020c3de879c614eb6143e22843b4b870a277e | [游戏测试](../development/GAMES_TEST_REPORT.md) · [任务](../development/TASK_BOARD.md) |
+| feat/book-prototype | 12a376033516ff5df53a3826d7e8d2e10fdeeaff | [BookLog](../book/HANDOFF.md) · [就绪检查](../book/FINAL_READINESS.md) |
+| feat/film-prototype | b559ce3138baf5adca0b722ab9b9939fd6d51567 | [FilmLog](../film/HANDOFF.md) · [测试](../film/TEST_REPORT.md) |
+| integration/multi-app | b82eec9b001b17019c70f073ca9b69df54b1153c | 最后运行源码，后续为交接文档。用 git rev-parse HEAD 获取当前文档版本 |
 | main | d0a4bc0def087dffe858d5c376ac1def0126105a | 未更新 |
+
+## 第二轮变化
+
+- 游戏按档案协调待同步队列和回执。防止另一窗口误改记住的服务器和旧草稿覆盖新值。新增成就解锁率筛选、个人挑战草稿、商品 ID 搜索和智能列表调整。
+- 书籍允许从在读轮次继续、按书名和月份查找手工记录、比对支持的笔记冲突。WebDAV 只读下载有可取消的有限重试。跨窗口共享档案代次和摘要授权状态。宿主接入用户主动授权的只读摘要指令。
+- 影视增加年度和月度历史明细、非空档案合并预览和冲突对比。独立开发宿主有隔离的 UI 测试入口。
+- 宿主启用 iPad 多场景声明，分离窗口选择和全局排序。备份校验调用模块的公开接口。证据脚本逐项检查测试结果和最终应用标识。所有 iOS 专属变更均待 Xcode 验收。
 
 ## 运行与恢复
 
 - 从 [README](../../README.md) 的本地验证开始，完整命令和实际结果见 [测试矩阵](TEST_MATRIX.md)。先核对分支、工作树、远端 SHA 和 [合并记录](MERGE_LOG.md)。独立开发目录见 [归属](OWNERSHIP.md)。
-- 应用菜单从首页和设置进入。切走保留当前进程内的视图，隐藏模块不接收交互。新窗口选择单独保存。停用不撤销账号。需撤权时到原模块设置操作。
+- 应用菜单从首页和设置进入。切走保留当前进程内的视图，隐藏模块不接收交互。各窗口单独记忆选择。快捷指令不会自动启动 WebDAV，停用书籍后不返回摘要。停用不撤销账号。需撤权时到原模块设置操作。
 - 游戏档案使用原路径。书籍从 V11 的 d2a036c 增量接续，BookLogSQLite 模块独立，数据库 v9 可读旧版，旧客户端不能倒读新库。影视 v5 独立，外部数据库不进入生产路径。先在测试副本验证旧档，保留原文件。禁止把来源历史或平台累计值当作新场次。
-- 组合备份只打包已导出的文件，分开检查和恢复。未加密。书籍先在新档案验证，影视仅允许空库恢复。PC 档案、周目、旧备份与其他资料保留原模块入口。详见 [模块合同](MODULE_CONTRACT.md)。
+- 组合备份只打包已导出的文件，分开检查和恢复。未加密。书籍先在新档案验证，影视可空库恢复或预览后只增合并。先备份本机，成功提交后无自动撤销。PC 档案、周目、旧备份与其他资料保留原模块入口。详见 [模块合同](MODULE_CONTRACT.md)。
 - 合并冲突时先复核祖先、文件归属和合并树。不可重置其他开发成果。现有 CI、主线、标签和预发行版本不属于本次变更。Windows Agent A9/A10 不在本轮范围。
 
 ## 仍需推进
