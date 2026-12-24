@@ -58,6 +58,7 @@ public partial class Dashboard {
         }catch(Exception e){Label(p,e.Message,13,"#FFB291");}
         w.ShowDialog();
     }
+    int archivePage;
     void ArchivePage(){
         Btn(surface,X+CW-289,45,133,40,"归档来源","folder",Sources);
         Btn(surface,X+CW-143,45,143,40,"管理自动化",null,Configure,true);
@@ -76,9 +77,17 @@ public partial class Dashboard {
         Box(surface,X,377,CW,385,Card,17,Line);
         Txt(surface,"游戏档案",X+24,396,17,Ink,true);
         if(data.Library.Count==0){Empty(surface,X,475,CW,"photo","还没有登记游戏","先从「发现游戏」启用自动记录。");return;}
+        int pages=(data.Library.Count+RowsPerPage-1)/RowsPerPage;
+        archivePage=Math.Max(0,Math.Min(archivePage,pages-1));
+        if(pages>1){
+            Txt(surface,"第 "+(archivePage+1)+" / "+pages+" 页",X+535,397,14,Dim,false,200,TextAlignment.Right);
+            if(archivePage>0)Btn(surface,X+754,389,79,36,"上一页",null,()=>{archivePage--;Go(6);});
+            if(archivePage+1<pages)Btn(surface,X+845,389,82,36,"下一页",null,()=>{archivePage++;Go(6);});
+        }
+        var visible=data.Library.Skip(archivePage*RowsPerPage).Take(RowsPerPage).ToList();
         list=new ScrollViewer{Width=CW-15,Height=309,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-        var panel=new Canvas{Width=CW-35,VerticalAlignment=VerticalAlignment.Top,Height=data.Library.Count*63};int idx=0;
-        foreach(var game in data.Library){
+        var panel=new Canvas{Width=CW-35,VerticalAlignment=VerticalAlignment.Top,Height=visible.Count*63};int idx=0;
+        foreach(var game in visible){
             var g=game;int y=idx++*63;Box(panel,23,y,893,1,Line);
             Txt(panel,g.Title,23,y+20,15,Ink,true,276).ToolTip=g.Title;
             Txt(panel,"截图 "+g.Shots+"    ·    录像 "+g.Videos+"    ·    存档 "+g.Saves,315,y+8,14,Ink,false,323);

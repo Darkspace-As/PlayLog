@@ -93,6 +93,17 @@ class Smoke {
                             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using(var f=File.Create(Path.Combine(args[1],"screen"+i+".png")))png.Save(f);
                         }
                     }
+                    // Large libraries must not instantiate an archive row for every game.
+                    snapshot=new Snapshot();
+                    for(int n=0;n<1201;n++)snapshot.Library.Add(new Item{Id=Guid.NewGuid().ToString(),Title="离线测试作品 "+n,Source="Local"});
+                    var field=typeof(Dashboard).GetField("archivePage",BindingFlags.Instance|BindingFlags.NonPublic);
+                    foreach(int n in new[]{0,39,40,100}){
+                        field.SetValue(d,n);d.RenderPreview(snapshot,6);
+                        var view=(System.Windows.Controls.ScrollViewer)typeof(Dashboard).GetField("list",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(d);
+                        var rows=(System.Windows.Controls.Canvas)view.Content;
+                        var titles=rows.Children.OfType<System.Windows.Controls.TextBlock>().Where(a=>a.Text.StartsWith("离线测试作品 ")).ToList();
+                        if(titles.Count!=(n>=40?1:30)||titles[0].Text!="离线测试作品 "+(Math.Min(n,40)*30))throw new Exception("archive page bounds");
+                    }
                     break;
                 case "read":break;
                 default:Console.WriteLine(Agent.Cli(args).GetAwaiter().GetResult());return 0;
