@@ -317,3 +317,24 @@ git diff --check 1dd26f7..HEAD
 | 对端应用及回复 | 1.907 | 0.619 | 0.399 |
 
 未在此处执行 `LiveDAVLoopbackTests`，由宿主统一安排。外层加密、Apple SDK 类型检查、18 项 DevHost XCUITest、系统后台与锁屏、Keychain、真实蜂窝切换、大文件内存和空间压力、真机双端尚须独立验收。
+
+## V12.10 · 2026-12-24 · 长笔记分轮、保存中断恢复与 Reeden 拒绝访问保护
+
+覆盖 `d51d6bc8e17bcd449df32890b58265cf3f90e840`，Swift 6.1.2 Linux x86_64，工作目录 `ios/Modules/BookLog`。临时合成数据与模拟传输，不联系第三方账号。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogCore/*.swift Sources/BookLogUI/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift Tests/BookLogUITests/*.swift
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r10books -j 3 --filter BookExchangeTests --filter BookCloudTests
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r10books -j 3 --filter BookCloudTests/testLargeNotes --filter BookCloudTests/testEscapedNotes
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r10books -j 3 --filter BookCloudTests/testInterrupted --filter BookCloudTests/testPendingSave --filter BookCloudTests/testForegroundSuccessful
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r10books -j 3 --filter ReedenTests
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r10books -j 3 --skip LiveDAVLoopbackTests
+python3 -B Tools/verify_reeden_check.py /tmp/r10books/debug/booklog-reeden-check
+python3 -B Tools/verify_privacy_resources.py /tmp/r10books/debug
+git diff --check a9b8363..HEAD
+```
+
+- 全量离线 217 项，0 失败，共 56.618 秒。CLI 13 项通过，两份 SwiftPM 隐私资源一致，iOS 语法解析与差异检查通过。10,000 本书、100,000 条日记录、50,000 条笔记合成导入、查询、完整性检查和重复导入耗时 8.520 秒。
+- 首次专项使用 265 条各 128 KiB 的合成笔记，等待时修改一条、删除一条。三次传输原文分别为 16,670,450、16,670,622、1,181,541 字节，接收端最终 264 条，首轮补存一致。仅三次实际接受新内容产生副本。另有 JSON 转义膨胀、云端删除冻结及本机 50,000 行边界测试。全套回归同用例耗时 22.364 秒，三包分别为 16,670,449、16,670,620、1,181,542 字节。每次按新生成的随机标识排序，分组后标题字节数可能略有不同。各时间为 Debug 单次观测。
+- 保存中断专项 4 项通过。外层测试字节为合成替身，用来验证原外层和明文均需一致。真实加密及 HTTPS 回环由宿主测试。Reeden 64 项通过，覆盖后台 401、前台 403、错误及正确 304、撤权重授和临时 503。
+- 新增第 19 项 DevHost 原生界面测试，仅完成语法检查。Apple SDK、系统分享、真实锁屏后台、蜂窝切换、低内存和真实授权仍待验收。
