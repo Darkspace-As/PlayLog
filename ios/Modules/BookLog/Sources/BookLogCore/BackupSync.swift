@@ -83,26 +83,52 @@ public actor BackupSynchronizer {
     public func synchronizeForeground(_ settings: DAVConnectionSettings, location: BookArchiveLocation,
                                       account: String, load: @escaping @Sendable (String) throws -> DAVConnectionSettings?,
                                       progress: (@Sendable (BackupSyncProgress) -> Void)? = nil) async throws -> BackupSyncResult {
-        guard let grant = settings.foregroundGrant, try settings.allowsForegroundRefresh(at: location),
-              let url = URL(string: settings.root) else { throw CancellationError() }
+        try await synchronizeSaved(settings, location: location, account: account, automatic: true,
+                                   forceDownload: false, load: load, progress: progress)
+    }
+
+    /// A manual refresh of a saved resource must also stop if its credential
+    /// is removed. One-off user-selected reads use synchronize as before.
+    public func synchronizeSaved(_ settings: DAVConnectionSettings, location: BookArchiveLocation,
+                                 account: String, automatic: Bool, forceDownload: Bool,
+                                 load: @escaping @Sendable (String) throws -> DAVConnectionSettings?,
+                                 progress: (@Sendable (BackupSyncProgress) -> Void)? = nil) async throws -> BackupSyncResult {
+        guard let url = URL(string: settings.root) else { throw DAVError.invalidEndpoint }
+        let grant: BookBackgroundGrant
+        if automatic {
+            guard !forceDownload, let existing = settings.foregroundGrant,
+                  try settings.allowsForegroundRefresh(at: location) else { throw CancellationError() }
+            grant = existing
+        } else {
+            grant = try BookBackgroundGrant(location: location, scope: settings.receiptScope)
+        }
         try await store.confirmReadTarget(grant, location: location)
         let check: @Sendable () throws -> Void = {
-            try settings.confirmAuthorization(current: load(grant.archive), at: location, background: false)
+            try Task.checkCancellation()
+            let current = try load(grant.archive)
+            if automatic {
+                try settings.confirmAuthorization(current: current, at: location, background: false)
+            } else {
+                guard let current, current.receiptScope == settings.receiptScope,
+                      current.sameResourceAndAuthorization(as: settings), try grant.matchesFile(location: location)
+                else { throw CancellationError() }
+            }
         }
         try check()
         let dav = try WebDAVReadOnly(root: url)
         let credentials = settings.user.isEmpty && settings.password.isEmpty ? nil :
             try DAVCredentials(username: settings.user, password: settings.password)
         return try await synchronizeChecked(dav: dav, segments: settings.path.components(separatedBy: "/"),
-            account: account, credentials: credentials, receiptScope: settings.receiptScope, forceDownload: false,
-            progress: progress, backgroundCheck: nil, commitCheck: check)
+            account: account, credentials: credentials, receiptScope: settings.receiptScope, forceDownload: forceDownload,
+            progress: progress, backgroundCheck: nil, commitCheck: check,
+            avoidCellular: automatic && !settings.allowsCellularForAutomatic)
     }
 
     func synchronizeChecked(dav: WebDAVReadOnly, segments: [String], account: String,
                             credentials: DAVCredentials?, receiptScope: UUID?, forceDownload: Bool,
                             progress: (@Sendable (BackupSyncProgress) -> Void)?,
                             backgroundCheck: (@Sendable () async throws -> Void)?,
-                            commitCheck: (@Sendable () throws -> Void)?) async throws -> BackupSyncResult {
+                            commitCheck: (@Sendable () throws -> Void)?, avoidCellular: Bool = false) async throws -> BackupSyncResult {
         guard !active else{throw BackupSyncError.busy};active=true;defer{active=false}
         let background = backgroundCheck != nil
         do {
@@ -116,6 +142,7 @@ public actor BackupSynchronizer {
             let key=Self.receiptKey(resource:resource,scope:receiptScope)
             let previous=receiptScope == nil || forceDownload ? nil : try await store.receipt(account:account,resource:key)
             var request=try dav.download(segments:segments,etag:previous);credentials?.authorize(&request)
+            if avoidCellular { request.allowsCellularAccess = false }
             let response = try await fetch(request, account: account, progress: progress, backgroundCheck: backgroundCheck,
                                            foregroundCheck: background ? nil : commitCheck)
             try Task.checkCancellation()

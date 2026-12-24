@@ -1061,3 +1061,79 @@ extension ReedenTests {
         }
     }
 }
+
+
+extension ReedenTests {
+    @MainActor func testCellularOptOutAppliesToForegroundAndBackgroundButNotExplicitRead() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let original = try XCTUnwrap(env.connection)
+        XCTAssertTrue(original.allowsCellularForAutomatic)
+        let limited = try original.settingAutomaticCellularAccess(false)
+            .settingForegroundRefresh(true, whileOpen: true, location: env.location)
+        let settings = try JSONDecoder().decode(DAVConnectionSettings.self, from: JSONEncoder().encode(limited)).validated()
+        XCTAssertFalse(settings.allowsCellularForAutomatic)
+        XCTAssertTrue(try settings.allowsForegroundRefresh(at: env.location))
+        XCTAssertTrue(try settings.allowsBackgroundRefresh(at: env.location))
+        env.connection = settings
+        let transfers = MockDAV([.init(status: 200, etag: "\"one\"", data: backup()),
+                                 .init(status: 304, etag: "\"one\"", data: Data()),
+                                 .init(status: 200, etag: "\"one\"", data: backup())])
+        let background = await env.run(transfers)
+        XCTAssertEqual(background, .updated)
+        let client = BackupSynchronizer(store: env.store, transport: transfers)
+        _ = try await client.synchronizeForeground(settings, location: env.location, account: env.account,
+                                                   load: { _ in settings })
+        _ = try await client.synchronizeSaved(settings, location: env.location, account: env.account,
+                                              automatic: false, forceDownload: true, load: { _ in settings })
+        let captured = await transfers.captured()
+        XCTAssertEqual(captured.map(\.allowsCellularAccess), [false, false, true])
+        XCTAssertEqual(captured.map { $0.value(forHTTPHeaderField: "If-None-Match") }, [nil, "\"one\"", nil])
+    }
+
+    @MainActor func testSavedManualRefreshRevokedMidWriteCannotReplaceCacheOrRecords() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        let settings = try XCTUnwrap(env.connection)
+        let replacement = try settings.retainingScope(from: nil)
+        let live = TestConsent(settings)
+        let transfers = MockDAV([.init(status: 200, etag: "\"one\"", data: backup()),
+                                 .init(status: 200, etag: "\"two\"", data: backup(seconds: 4700, revision: "2026-02-01 10:00:00")),
+                                 .init(status: 304, etag: "\"one\"", data: Data())])
+        let client = BackupSynchronizer(store: env.store, transport: transfers)
+        _ = try await client.synchronizeSaved(settings, location: env.location, account: env.account,
+                                              automatic: false, forceDownload: false, load: { _ in live.read() })
+        do {
+            _ = try await client.synchronizeSaved(settings, location: env.location, account: env.account,
+                automatic: false, forceDownload: true, load: { _ in live.read() }, progress: { progress in
+                    if case .applying = progress { live.replace(replacement) }
+                })
+            XCTFail("A fresh authorization must not revive an earlier manual read")
+        } catch is CancellationError {}
+        let summary = try await env.store.summary(account: env.account)
+        XCTAssertEqual(summary.seconds, 3600)
+        _ = try await client.synchronizeSaved(settings, location: env.location, account: env.account,
+                                              automatic: false, forceDownload: false, load: { _ in settings })
+        let captured = await transfers.captured()
+        XCTAssertEqual(captured.map { $0.value(forHTTPHeaderField: "If-None-Match") }, [nil, nil, "\"one\""])
+    }
+
+    @MainActor func testChangingNetworkPolicyStopsPendingAutomaticReadBeforeCommit() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        let settings = try XCTUnwrap(env.connection).settingForegroundRefresh(true, whileOpen: false, location: env.location)
+        let live = TestConsent(settings)
+        let transfers = MockDAV([.init(status: 200, etag: "\"one\"", data: backup())])
+        let client = BackupSynchronizer(store: env.store, transport: transfers)
+        do {
+            _ = try await client.synchronizeForeground(settings, location: env.location, account: env.account,
+                load: { _ in live.read() }, progress: { progress in
+                    if case .applying = progress { live.replace(settings.settingAutomaticCellularAccess(false)) }
+                })
+            XCTFail("Old cellular permission accepted")
+        } catch is CancellationError {}
+        let summary = try await env.store.summary(account: env.account)
+        XCTAssertEqual(summary.books, 0)
+    }
+}

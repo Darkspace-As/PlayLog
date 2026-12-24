@@ -120,6 +120,7 @@ struct BookBackgroundGrant: Codable, Sendable, Equatable {
             do { loaded = try load(archive) } catch { throw AccessError.unavailable }
             guard let current = loaded, current.backgroundGrant == settings.backgroundGrant,
                   current.sameResourceAndAuthorization(as: settings),
+                  current.allowsCellularForAutomatic == settings.allowsCellularForAutomatic,
                   try current.allowsBackgroundRefresh(at: location)
             else { throw CancellationError() }
         }
@@ -147,7 +148,7 @@ struct BookBackgroundGrant: Codable, Sendable, Equatable {
                             guard try settings.backgroundGrant?.matchesFile(location: location) == true
                             else { throw CancellationError() }
                         }
-                    })
+                    }, avoidCellular: !settings.allowsCellularForAutomatic)
             }
             guard let result else { return .skipped }
             if let digest, digest.isEnabled() {
