@@ -1,0 +1,25 @@
+# 整合记录
+
+2026-12-24。首次读取 23 个远端分支、226 个可达提交。BookLog 随后上传至 feat/book-prototype，远端共 24 个分支。14 个 PR 已合并，没有开放 PR。3 个标签与对应预发行版本保持原状。初始 main 为 d0a4bc0def087dffe858d5c376ac1def0126105a，整合起点为 17c6eaa2786b09fcf62d55198266b401e663dd28。另有历史克隆，7 个工作树检查时均无修改，未在其上切换或更新分支。
+
+Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner-diagnostic 的独立诊断提交不在产品范围。游戏、影视、书籍首次合并基点依次为 d0a4bc0、3529fbe、17c6eaa。既有标签 v0.4.0-rc.1、v0.4.0-rc.2、v0.4.0-mobile.1 未更新。
+
+每批重新 fetch，验证 origin/对应分支 是待合并 SHA 的祖先，审计从 merge-base 起的文件归属，再用 git merge-tree --write-tree 预检。按准确 SHA 普通 --no-ff 合并，提交前核对暂存树等于预检树。用户授权直接整合，未创建新 PR、未向 main 合并。提交信息含 [skip ci]，另核对实际工作流 push 分支过滤器均未匹配四个目标分支。未改工作流。
+
+| 内容 | 输入或依据 | 整合提交 |
+|---|---|---|
+| 注册中心与合同 | 17c6eaa | 663a19e09f001c22f4b0e5a4c9026f57d798c628 |
+| 切换器、恢复与测试 | 663a19e | 5e95610c20cd9b504b1769cb91762b4661406a42 |
+| 游戏首次接入 | d8fd8c2eca28caf3576b85957c646d4706f5d9ce | e2cbd2eafe355db7175a60b3dbb66d96077aa2ae |
+| 影视首次接入 | 4b2fe2373ff35678e137bcf4fb290ad391803e79 | 5ac2099b031f91f72349e6e9ed3bbeeff18adbb1 |
+| 书籍首次接入 | 03652af7c5edd0bc171e0a5fe7bfb8308ecbb578 | 67de5c43ff71ab1bea8cb3fc891fd7b03fb51bd3 |
+| 唯一宿主、工程、联编及 UI 测试 | 三个实际根 | 083e3302f5c489cf470172db4e0bdd833dc89f81 |
+| 游戏、影视、书籍功能增量 | ffdf4f0、9a10f3f、b167400 | 9b626a9、4294a83、0a7cb38 |
+| 组合备份 | 独立导出格式 | 645080a876d7342f1900b5720fe7401bca15cb52 |
+| 游戏分组防护、书籍位置与月报、影视交接 | 0df32e3、4c73f39、b7c19fb | 934325e、6e209cd、a9ec7b4 |
+| 书籍 V12、影视多页预览 | ebb66e1、617d1a3 | cba5e7b、d727610 |
+| 备份头检查与窗口隔离 | d727610 | ba0db4a、d437e20 |
+
+## 审查发现
+
+两包均声明 CSQLite，已将书籍绑定改为 BookLogSQLite。以 1708801 与 4b2fe23 联编，实际观察到 ReedenStore 拒绝 FilmLog 备份时仍改变其字节。03652af 在启用 WAL 前做只读归属预检，写连接重验。重跑验证同名合成数据并发写入、双向错库打开与恢复均被安全处理、快照字节不变，各自恢复后的标识和账号隔离正确。
