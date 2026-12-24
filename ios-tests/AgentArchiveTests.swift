@@ -314,4 +314,99 @@ final class AgentArchiveTests:XCTestCase {
         XCTAssertEqual(try Data(contentsOf:root.appending(path:"index.json")),original)
     }
 
+
+    func testProjectionReceiptBackupLegacyFormatAndAppendOnlyRestore() throws {
+        let root=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=ProjectionReceiptStore(url:root.appending(path:"receipts.json"))
+        let a="agent-"+String(repeating:"a",count:64),b="agent-"+String(repeating:"b",count:64)
+        XCTAssertTrue(try store.read().isEmpty)
+        XCTAssertEqual(try store.append([a]),1)
+        XCTAssertEqual(try JSONDecoder().decode([String].self,from:Data(contentsOf:store.url)),[a])
+        let baseline=try store.read()
+        let packet=try ProjectionReceiptBackup.decode(ProjectionReceiptBackup.make([a,b]).encode())
+        XCTAssertEqual(packet.ids,[a,b])
+        XCTAssertEqual(try store.append(Set(packet.ids),expected:baseline),1)
+        XCTAssertEqual(try store.append(Set(packet.ids)),0)
+        XCTAssertThrowsError(try store.append([],expected:baseline))
+        XCTAssertEqual(try store.read(),[a,b])
+        let bad=Data("invalid".utf8)
+        try bad.write(to:store.url)
+        XCTAssertThrowsError(try store.append([a]))
+        XCTAssertEqual(try Data(contentsOf:store.url),bad)
+    }
+
+    func testProjectionReceiptValidationAndDeletionEvidence() throws {
+        let root=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=ProjectionReceiptStore(url:root.appending(path:"receipts.json"))
+        let a="agent-"+String(repeating:"a",count:64),b="agent-"+String(repeating:"b",count:64)
+        let row=Session(id:a,title:"Fixture",platform:"Steam",device:"PC",start:1,end:2,rev:1)
+        var removed=row;removed.deleted=true
+        var absent=removed;absent.id=b
+        try store.rememberRemoved([removed,absent],existing:[row])
+        XCTAssertEqual(try store.read(),[a])
+        XCTAssertEqual(try store.snapshot(existing:[]),[a])
+        XCTAssertThrowsError(try ProjectionReceiptBackup.checked([a,a]))
+        XCTAssertThrowsError(try ProjectionReceiptBackup.checked(["agent-"+String(repeating:"A",count:64)]))
+        XCTAssertThrowsError(try ProjectionReceiptBackup.checked(["manual-row"]))
+        XCTAssertThrowsError(try ProjectionReceiptBackup.decode(Data(repeating:0,count:ProjectionReceiptBackup.limit+1)))
+        var future=try ProjectionReceiptBackup.make([a]);future.version=2
+        XCTAssertThrowsError(try ProjectionReceiptBackup.decode(JSONEncoder().encode(future)))
+        let wire=try JSONSerialization.jsonObject(with:ProjectionReceiptBackup.make([a]).encode()) as! [String:Any]
+        var extra=wire;extra["rows"]=[]
+        XCTAssertThrowsError(try ProjectionReceiptBackup.decode(JSONSerialization.data(withJSONObject:extra)))
+    }
+
+    func testRestoredProjectionReceiptBlocksPCReprojectionNotExplicitMobileImport() async throws {
+        let root=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let (full,ready)=try fixture("full",root:root)
+        let vault=AgentVault(root:root.appending(path:"vault"))
+        let preview=try await vault.prepareFile(full)
+        let index=try await vault.commit(preview)
+        let archive=try XCTUnwrap(index.devices[ready.device_id])
+        let game=try XCTUnwrap(archive.gameList.first)
+        let rows=try await MainActor.run {
+            try AgentProjection.plan(device:ready.device_id,game:game,archive:archive,existing:[],receipts:[])
+        }
+        XCTAssertFalse(rows.isEmpty)
+        let store=ProjectionReceiptStore(url:root.appending(path:"receipts.json"))
+        let packet=try ProjectionReceiptBackup.decode(ProjectionReceiptBackup.make(Set(rows.map(\.id))).encode())
+        try store.append(Set(packet.ids))
+        let known=try store.read()
+        let repeated=try await MainActor.run {
+            try AgentProjection.plan(device:ready.device_id,game:game,archive:archive,existing:[],receipts:known)
+        }
+        XCTAssertTrue(repeated.isEmpty)
+        // Receipt-only restore never acts like a deletion instruction. A
+        // separate explicit mobile restore may still recover actual rows.
+        let device=UUID()
+        let personal=PersonalBundle(profiles:[],shelves:[])
+        let incoming=MobileTransfer(device:device,accounts:[],rows:rows.map{var row=$0;row.rev=1;return row},personal:personal)
+        let current=MobileTransfer(device:UUID(),accounts:[],rows:[],personal:personal)
+        let book=AccountLedger.Book(version:1,revision:0,accounts:[])
+        let merge=try TransferMerge(incoming,current:current,book:book,previous:nil)
+        XCTAssertEqual(Set(merge.events.map(\.id)),known)
+    }
+
+
+    func testProjectionReceiptBoundsAndSymlinkProtection() throws {
+        let root=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let ids=Set((0..<ProjectionReceiptBackup.maxIDs).map{"agent-"+String(format:"%064x",$0)})
+        let data=try ProjectionReceiptBackup.make(ids).encode()
+        XCTAssertEqual(try ProjectionReceiptBackup.decode(data).ids.count,ProjectionReceiptBackup.maxIDs)
+        XCTAssertThrowsError(try ProjectionReceiptBackup.combined(ids,["agent-"+String(repeating:"a",count:64)]))
+        let store=ProjectionReceiptStore(url:root.appending(path:"receipts.json"))
+        let missing=root.appending(path:"missing.json")
+        try FileManager.default.createSymbolicLink(at:store.url,withDestinationURL:missing)
+        XCTAssertThrowsError(try store.append(["agent-"+String(repeating:"b",count:64)]))
+        let attributes=try FileManager.default.attributesOfItem(atPath:store.url.path)
+        XCTAssertEqual(attributes[.type] as? FileAttributeType,.typeSymbolicLink)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:missing.path))
+    }
+
 }

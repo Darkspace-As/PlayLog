@@ -126,6 +126,11 @@ struct AgentArchivePanel:View {
                 NavigationLink {
                     AgentBackupPage(onRestored:{index=$0})
                 }label:{Label("档案备份与校验",systemImage:"externaldrive.badge.checkmark")}
+                if allowProjection {
+                    NavigationLink {
+                        ProjectionReceiptPage()
+                    }label:{Label("兼容场次回执",systemImage:"checkmark.shield")}
+                }
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"PC 游戏档案"))
         .disabled(busy && prepared==nil)
@@ -169,6 +174,83 @@ struct AgentArchivePanel:View {
                     .toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){Task{await vault.discard(item);prepared=nil}}.disabled(busy)}}
             }.interactiveDismissDisabled()
         }
+    }
+}
+
+private struct ProjectionReceiptPage:View {
+    @State private var count:Int?
+    @State private var notice=""
+    @State private var document=TransferFile()
+    @State private var exporting=false
+    @State private var importing=false
+    @State private var pending:ProjectionReceiptBackup?
+    @State private var baseline:Set<String>?
+    @State private var journalBaseline:Set<String>?
+    @State private var additions=0
+    private var store:ProjectionReceiptStore {.local}
+
+    private func refresh() {
+        do {count=try store.snapshot(existing:LocalJournal.read()).count}
+        catch {count=nil;notice=error.localizedDescription}
+    }
+    private func preview(_ data:Data) throws {
+        let packet=try ProjectionReceiptBackup.decode(data)
+        let old=try store.read()
+        let journal=Set(try LocalJournal.read().map(\.id).filter(ProjectionReceiptBackup.validID))
+        let current=try ProjectionReceiptBackup.combined(old,journal)
+        let merged=try ProjectionReceiptBackup.combined(current,Set(packet.ids))
+        baseline=old;journalBaseline=journal;additions=merged.count-current.count
+        pending=packet
+    }
+    private func restore(_ packet:ProjectionReceiptBackup) {
+        defer {pending=nil;baseline=nil;journalBaseline=nil}
+        do {
+            guard let baseline,let journalBaseline else {throw AgentImportError.stale}
+            let current=Set(try LocalJournal.read().map(\.id).filter(ProjectionReceiptBackup.validID))
+            guard current==journalBaseline else {throw AgentImportError.stale}
+            let incoming=try ProjectionReceiptBackup.combined(current,Set(packet.ids))
+            _=try store.append(incoming,expected:baseline)
+            notice="已合并 \(additions) 条新回执。手机游玩记录未修改。"
+            refresh()
+        }catch {notice=error.localizedDescription}
+    }
+
+    var body:some View {
+        List {
+            Section {
+                LabeledContent("已知兼容场次",value:count.map(String.init) ?? "—")
+                Button("重新读取"){refresh()}
+            }footer:{Text("回执只记录已投影的 PC 场次身份，防止再次生成相同记录。它不是删除指令，也不包含游玩时间。")}
+            Section {
+                Button {
+                    do {
+                        let packet=try ProjectionReceiptBackup.make(store.snapshot(existing:LocalJournal.read()))
+                        document=TransferFile(try packet.encode());exporting=true
+                    }catch {notice=error.localizedDescription}
+                }label:{Label("导出回执 JSON",systemImage:"square.and.arrow.up")}
+                Button {importing=true}label:{Label("恢复回执",systemImage:"square.and.arrow.down")}
+            }footer:{Text("更换手机时，先恢复实际游玩记录，再合并此回执与 PC 档案。回执只能追加，不会自动恢复、删除或改写场次。仅接收自己可信的备份。")}
+            if !notice.isEmpty {Text(notice).font(.footnote).foregroundStyle(.secondary)}
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"兼容场次回执"))
+        .task {refresh()}
+        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"PlayLog-Projection-Receipts") {result in
+            switch result {
+            case .success:notice="已导出兼容场次回执。"
+            case .failure(let error):notice=error.localizedDescription
+            }
+        }
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) {result in
+            do {
+                let url=try result.get()
+                let access=url.startAccessingSecurityScopedResource()
+                defer {if access {url.stopAccessingSecurityScopedResource()}}
+                try preview(TransferFolder.read(url))
+            }catch {notice=error.localizedDescription}
+        }
+        .alert("合并兼容场次回执？",isPresented:Binding(get:{pending != nil},set:{if !$0{pending=nil}}),presenting:pending) {packet in
+            Button("合并"){restore(packet)}
+            Button("取消",role:.cancel){baseline=nil;journalBaseline=nil}
+        }message:{packet in Text("文件含 \(packet.ids.count) 条回执，其中 \(additions) 条此前未知。合并不修改现有场次。")}
     }
 }
 
@@ -291,7 +373,7 @@ private struct AgentBackupPage:View {
                         Button("恢复到空档案"){restoreConfirmation=true}
                             .accessibilityIdentifier("agent.backup.restore")
                     }
-                }header:{Text("备份校验结果")}footer:{Text("仅相同索引可补回缺失对象；只有本机尚无 PC 索引时可恢复整个档案。不会覆盖现有记录。旧版独立兼容场次投影回执及其他手机业务数据不包含在此备份。")}
+                }header:{Text("备份校验结果")}footer:{Text("仅相同索引可补回缺失对象；只有本机尚无 PC 索引时可恢复整个档案。不会覆盖现有记录。兼容场次回执请在上一级单独备份；其他手机业务数据不包含在此备份。")}
             }
             if busy {ProgressView("正在校验或复制…")}
             if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
