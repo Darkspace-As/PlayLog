@@ -80,9 +80,24 @@ private actor TransportLog: CloudTransport {
                   try BackupLock.open(bytes, password: "Synthetic-Game-Setup", for: .gameRelay) == Data([7]) else {
                 throw Failure.wrongRecord
             }
-            return .init(status: 201, tag: nil, bytes: Data())
+            guard request.value(forHTTPHeaderField: "If-None-Match") == "*" else { throw Failure.wrongRecord }
+            return .init(status: 412, tag: nil, bytes: Data())
         }
         if requests == 3 {
+            guard request.httpMethod == "GET", request.value(forHTTPHeaderField: "If-None-Match") == nil
+            else { throw Failure.wrongRecord }
+            let newer = try BackupLock.seal(Data([8]), password: "Synthetic-Game-Setup", for: .gameRelay)
+            return .init(status: 200, tag: "\"peer\"", bytes: newer)
+        }
+        if requests == 4 {
+            guard request.httpMethod == "PUT", request.value(forHTTPHeaderField: "If-Match") == "\"peer\"",
+                  request.value(forHTTPHeaderField: "If-None-Match") == nil,
+                  let bytes = request.httpBody,
+                  try BackupLock.open(bytes, password: "Synthetic-Game-Setup", for: .gameRelay) == Data([9])
+            else { throw Failure.wrongRecord }
+            return .init(status: 204, tag: nil, bytes: Data())
+        }
+        if requests == 5 {
             return .init(status: 429, tag: nil, bytes: Data(), retryAfter: Date().addingTimeInterval(10_800))
         }
         return .init(status: 403, tag: nil, bytes: Data())
@@ -96,9 +111,13 @@ private actor TransportLog: CloudTransport {
         if transient { throw RetryableChange() }
         return binding == Data([1])
     }
-    static func validateOutgoing(binding: Data, data: Data) async throws -> Bool { data == Data([7]) }
+    static func validateOutgoing(binding: Data, data: Data) async throws -> Bool { data == Data([7]) || data == Data([9]) }
     static func step(binding: Data, incoming: Data?, authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
         try authorize()
+        if let incoming {
+            guard incoming == Data([8]) else { throw Failure.wrongRecord }
+            return Data([9])
+        }
         return Data([7])
     }
 }
@@ -158,7 +177,7 @@ TEST = r"""
                 throw Failure.wrongRecord
             } catch CloudFailure.temporary {}
         }
-        guard await ScriptedTransport.shared.requests == 3 else { throw Failure.wrongRecord }
+        guard await ScriptedTransport.shared.requests == 5 else { throw Failure.wrongRecord }
         // Advance just the isolated receipt past expiry.
         var expired = prior
         expired.retryAfter = Date().addingTimeInterval(-10)
@@ -220,7 +239,8 @@ TEST = r"""
               await ScriptedTransport.shared.filmRequests == 2 else { throw Failure.wrongRecord }
         try manager.disconnect(.film, seen: filmID)
         guard CloudVault.items.isEmpty, manager.records.isEmpty, manager.busy.isEmpty,
-              await ScriptedTransport.shared.requests == 4 else { throw Failure.wrongRecord }
+              await ScriptedTransport.shared.requests == 6 else { throw Failure.wrongRecord }
+        print("PASS: automatic first-write race re-read a different authenticated packet before conditional replacement")
         print("PASS: independent pause, stale controls, persisted server backoff and recovery throttling")
         print("PASS: per-grant cellular policy, superseded permission and stale picker rejection")
         print("PASS: host cloud controller with test services, failed consent, interval, stale window and disconnect")

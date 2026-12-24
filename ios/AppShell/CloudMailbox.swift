@@ -201,6 +201,12 @@ struct CloudMailbox: Sendable {
     }
 
     func put(_ bytes: Data, replacing prior: Object?) async throws {
+        guard try await putIfCurrent(bytes, replacing: prior) else { throw CloudFailure.stale }
+    }
+
+    /// Only a failed HTTP precondition warrants re-reading a new version.
+    /// Other write failures, including 409 and lost replies, propagate.
+    func putIfCurrent(_ bytes: Data, replacing prior: Object?) async throws -> Bool {
         guard !bytes.isEmpty, bytes.count <= limit else { throw CloudFailure.incompatible }
         var upload = try request()
         upload.httpMethod = "PUT"
@@ -215,7 +221,9 @@ struct CloudMailbox: Sendable {
         try Task.checkCancellation()
         let response = try await transport.send(upload, limit: 64 * 1024)
         try Task.checkCancellation()
+        if response.status == 412 { return false }
         guard [200, 201, 204].contains(response.status) else { throw failure(response) }
+        return true
     }
 }
 

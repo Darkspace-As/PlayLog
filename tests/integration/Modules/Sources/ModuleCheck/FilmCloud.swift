@@ -36,7 +36,7 @@ import FilmLogUI
     }
 
     @discardableResult
-    func run(_ server: any CloudTransport, recovery: Bool = false) async throws -> CloudCycle.Result {
+    func run(_ server: any CloudTransport, recovery: Bool = false, automatic: Bool = false) async throws -> CloudCycle.Result {
         let file = file, binding = account.binding
         let check: @Sendable () throws -> Void = { [permit = self.permit!] in try permit.check() }
         let prior = idle
@@ -55,7 +55,7 @@ import FilmLogUI
                 next.observed = true
                 try next.save(.film, replacing: previous, in: settings)
             }, previous: prior, retainIdle: { [weak self] in self?.idle = $0 })
-        return try await request.run(recoveryOnly: recovery)
+        return try await request.run(recoveryOnly: recovery, automatic: automatic)
     }
 }
 
@@ -93,6 +93,19 @@ enum FilmCloudTest {
               try await b.run(server) == .uploaded, try await a.run(server) == .uploaded,
               try await b.run(server) == .waiting else { throw Failure.wrongRecord }
         try await b.store.save(item: movie, status: .completed, profile: profile)
+        if https == nil {
+            let initial = await fake.puts, reads = await fake.gets
+            await fake.race(count: 1, sameTag: true)
+            do { try await b.run(server, automatic: true); throw Failure.wrongRecord }
+            catch CloudFailure.stale {}
+            guard await fake.puts == initial + 1, await fake.gets == reads + 2 else { throw Failure.wrongRecord }
+            await fake.race(count: 2)
+            do { try await b.run(server, automatic: true); throw Failure.wrongRecord }
+            catch CloudFailure.stale {}
+            guard await fake.puts == initial + 3, await fake.gets == reads + 4,
+                  await fake.revision == 3 else { throw Failure.wrongRecord }
+            print("PASS: repeated FilmLog 412 bounded to one fresh read, unchanged ETag never reuploaded")
+        }
         guard try await b.run(server) == .uploaded, try await a.run(server) == .uploaded,
               try await b.run(server) == .waiting, try await b.store.library(profile: privateProfile).isEmpty
         else { throw Failure.wrongRecord }

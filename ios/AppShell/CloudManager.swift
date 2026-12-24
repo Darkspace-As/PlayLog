@@ -273,7 +273,7 @@ private enum CloudVault {
             }
             let account = try CloudVault.read(lane, grant: grant)
             let request = cycle(account, permit: permit, observed: prior.observed)
-            let task = Task { try await request.run(recoveryOnly: recovery) }
+            let task = Task { try await request.run(recoveryOnly: recovery, automatic: automatic) }
             running[lane] = (permit, task)
             let result = try await withTaskCancellationHandler {
                 try await task.value
