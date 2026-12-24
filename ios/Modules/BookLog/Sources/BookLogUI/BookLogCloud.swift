@@ -20,6 +20,8 @@ public extension EnvironmentValues {
 /// The host owns the single encrypted mailbox, HTTPS conditional requests,
 /// key storage and scheduling. The module handles only the local half-turn.
 @MainActor public enum BookLogCloud {
+    public typealias StorageIssue = BookCloudStorageIssue
+
     private static func checkAvailable() throws {
         try Task.checkCancellation()
         #if os(iOS)

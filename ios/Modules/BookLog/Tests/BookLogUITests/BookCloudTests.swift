@@ -323,6 +323,79 @@ final class BookCloudTests: XCTestCase {
         await rejected { try await a.step(left) }
     }
 
+    func testLowOrUnknownSpaceStopsBeforeCreatingCopyChangingDigestOrAdvancing() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        _ = try await a.work("A")
+        let packet = try await a.packet(left)
+        try b.digest.enable()
+        try await b.digest.publish(b.store.readingDigest(account: local))
+        let digest = b.digest.status()
+        let initial = try await b.status(), archives = try b.location.choices()
+        for issue in [BookLogCloud.StorageIssue.insufficient, .unavailable] {
+            do {
+                _ = try await BookCloudWorker.step(location: b.location, binding: right, incoming: packet,
+                    digest: b.digest, capacity: { _ in
+                        if issue == .unavailable { throw BookCloudStorageIssue.unavailable }
+                        return 1
+                    }, authorize: {})
+                XCTFail("No capacity for snapshot")
+            } catch { XCTAssertEqual(error as? BookLogCloud.StorageIssue, issue) }
+            let cursor = try await b.status(), count = try await b.count()
+            XCTAssertEqual(initial, cursor)
+            XCTAssertEqual(count, 0)
+            XCTAssertEqual(try b.location.choices(), archives)
+            XCTAssertEqual(b.digest.status(), digest)
+        }
+        let response = try await b.packet(right, packet)
+        XCTAssertEqual(try BookExchangeFile.unpack(response).turn, 4)
+        let after = try await b.status()
+        XCTAssertEqual(after?.cloudCopyCount, 1)
+        XCTAssertEqual(try b.location.choices().count, archives.count + 1)
+    }
+
+    func testEmptyTurnsEchoAndRetryDoNotCreateRecoveryFilesOrChargeSnapshotSpace() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        let initialA = try a.location.choices(), initialB = try b.location.choices()
+        var packet = try await a.packet(left)
+        for turn in 4...12 {
+            let device = turn.isMultiple(of: 2) ? b : a
+            let binding = turn.isMultiple(of: 2) ? right : left
+            let response = try await BookCloudWorker.step(location: device.location, binding: binding,
+                incoming: packet, digest: device.digest, capacity: { _ in
+                    XCTFail("An empty turn never needs a full recovery copy")
+                    return 0
+                }, authorize: {})
+            let data = try XCTUnwrap(response)
+            let retry = try await device.packet(binding, packet)
+            XCTAssertEqual(retry, data)
+            let echo = try await device.step(binding, data)
+            XCTAssertNil(echo)
+            packet = data
+            let status = try await device.status()
+            XCTAssertEqual(status?.turn, turn)
+            XCTAssertEqual(status?.cloudCopyCount, 0)
+            XCTAssertEqual(try BookExchangeFile.unpack(packet).changes.count, 0)
+        }
+        XCTAssertEqual(try a.location.choices(), initialA)
+        XCTAssertEqual(try b.location.choices(), initialB)
+    }
+
+    func testStorageEstimateIncludesWALPagesVacuumAndDeltaSize() async throws {
+        let mib: UInt64 = 1024 * 1024
+        let large = try BookCloudStorage.needed(pages: 4096, pageSize: 4096, incoming: 1, receipt: 1)
+        XCTAssertGreaterThanOrEqual(large, 3 * 16 * mib)
+        let small = try BookCloudStorage.needed(pages: 50, pageSize: 4096, incoming: 1, receipt: 1)
+        let increment = try BookCloudStorage.needed(pages: 50, pageSize: 4096, incoming: 8_000_000, receipt: 1)
+        XCTAssertGreaterThan(increment, small)
+        XCTAssertThrowsError(try BookCloudStorage.needed(pages: .max, pageSize: 4096, incoming: 0, receipt: 0))
+        let device = try Device()
+        let warning = try await device.store.cloudStorageWarning()
+        XCTAssertNil(warning)
+        try await device.store.checkCloudStorage(incoming: 1, available: { _ in UInt64.max })
+    }
+
     func testAppliedChangeSuspendsOnlyAuthorizedDigest() async throws {
         let a = try Device(), b = try Device()
         let (left, right) = try await a.pair(with: b)

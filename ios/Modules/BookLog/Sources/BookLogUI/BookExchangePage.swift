@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 import BookLogCore
 
 @MainActor struct BookExchangeActions {
+    let storageWarning: @MainActor () async throws -> BookCloudStorageIssue?
     let status: @MainActor () async throws -> BookExchangeStatus?
     let draft: @MainActor (Bool) async throws -> BookExchangeDraft
     let validate: @MainActor (BookExchangeDraft) async throws -> Void
@@ -48,8 +49,10 @@ private func exchangeMessage(_ error: Error) -> String {
     }
 }
 
-@MainActor struct BookExchangePage: View {
+@MainActor struct BookExchangePage<Archives: View>: View {
     let actions: BookExchangeActions
+    let archives: @MainActor () -> Archives
+    @State private var storageWarning: BookCloudStorageIssue?
     @Environment(\.bookLogCloudSupported) private var cloudSupported
     @Environment(\.scenePhase) private var phase
     @Environment(\.bookLogExchangeProtection) private var protection
@@ -106,6 +109,7 @@ private func exchangeMessage(_ error: Error) -> String {
                             if (status?.turn ?? 0) < 2 {
                                 Text("先手动发送并接收一次回传，完成两台设备的配对。")
                             } else {
+                                cloudStorageSection
                                 Text("从应用切换器进入“加密云同步”。出现冲突时可取回文件，在此核对。手动收发新轮次后需重新授权。")
                             }
                         }
@@ -219,6 +223,22 @@ private func exchangeMessage(_ error: Error) -> String {
                 Task { await refresh() }
             }
         }
+    }
+
+    @ViewBuilder private var cloudStorageSection: some View {
+        if let storageWarning {
+            Label(storageWarning == .insufficient ? "空间不足，已暂停自动合并" : "无法确认可用空间，已暂停自动合并",
+                  systemImage: "exclamationmark.triangle")
+                .accessibilityIdentifier("book.exchange.cloud.storage")
+            Text("请在系统设置中检查并释放设备储存空间，再从应用切换器重试。所有已存副本仍保留。")
+                .foregroundStyle(.secondary)
+            Button("重新检查空间") { Task { await refresh() } }
+        }
+        if let count = status?.cloudCopyCount, count > 0 {
+            LabeledContent("本配对累计生成的自动副本", value: "\(count) 份")
+                .accessibilityIdentifier("book.exchange.cloud.copies")
+        }
+        NavigationLink("查看本机档案") { archives() }
     }
 
     private var exchangeSection: some View {
@@ -351,6 +371,11 @@ private func exchangeMessage(_ error: Error) -> String {
     private func refresh() async {
         do {
             status = try await actions.status()
+            if cloudSupported, (status?.turn ?? 0) >= 2 {
+                storageWarning = try await actions.storageWarning()
+            } else {
+                storageWarning = nil
+            }
             ready = true
         } catch {
             if !Task.isCancelled { ready = false; message = exchangeMessage(error) }

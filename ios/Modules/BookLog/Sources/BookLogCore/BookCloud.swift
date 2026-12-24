@@ -207,6 +207,13 @@ private extension ReedenStore {
 
     public static func step(location: BookArchiveLocation, binding: Data, incoming: Data?,
                             digest: ReadingDigestChannel?, authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
+        try await step(location: location, binding: binding, incoming: incoming, digest: digest,
+                       capacity: { try BookCloudStorage.available($0) }, authorize: authorize)
+    }
+
+    static func step(location: BookArchiveLocation, binding: Data, incoming: Data?,
+                     digest: ReadingDigestChannel?, capacity: @escaping BookCloudStorage.Capacity,
+                     authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
         let session = BookArchiveSession.shared(for: location)
         let generation = session.generation
         let lease = try await BookCloudLease.load(location: location, binding: binding, authorize: authorize)
@@ -219,6 +226,11 @@ private extension ReedenStore {
         try lease.check()
         var affected = false
         if case .receive(let preview) = action, !preview.differences.isEmpty {
+            try await store.checkCloudStorage(incoming: incoming?.count ?? 0,
+                                              preview: preview,
+                                              available: capacity)
+            try session.check(window: generation, archive: archive)
+            try lease.check()
             affected = true
             _ = try session.beginDigestChange(window: generation, archive: archive)
             try digest?.suspend()
