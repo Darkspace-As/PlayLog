@@ -540,3 +540,62 @@ extension FilmStore {
         }
     }
 }
+
+extension FilmStore {
+    /// Explicit, reversible choice of the counted version. Both complete
+    /// payloads stay in SQLite. Never manufacture a second watch event.
+    public func preferConflict(_ candidate: WatchEvent, over current: WatchEvent, profile: UUID) throws {
+        guard candidate.source.profile == profile, candidate.source == current.source,
+              candidate.externalID == current.externalID, candidate != current else { throw FilmError.invalid }
+        let key = String(decoding: try encoder.encode(current.source), as: UTF8.self)
+        let external = current.externalID
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            let entries = try library(profile: profile)
+            for event in [current, candidate] {
+                _ = try WatchEvent(source: event.source, externalID: external, target: event.target,
+                                   watchedAt: event.watchedAt, observedSeconds: event.observedSeconds, diary: event.diary)
+                guard let entry = entries.first(where: { $0.id == event.target.work }) else { throw FilmError.invalid }
+                if let episode = event.target.episode {
+                    guard !entry.item.isFilm, try seasons(work: entry.id, profile: profile).contains(where: {
+                        $0.episodes.contains { $0.id == episode }
+                    }) else { throw FilmError.invalid }
+                } else if !entry.item.isFilm { throw FilmError.invalid }
+            }
+            func originalBytes(_ query: String, _ expected: WatchEvent) throws -> Data {
+                var result: Data?
+                try statement(query) { stmt in
+                    try bind(stmt, 1, key)
+                    try bind(stmt, 2, external)
+                    while true {
+                        let code = sqlite3_step(stmt)
+                        if code == SQLITE_DONE { break }
+                        guard code == SQLITE_ROW else { throw FilmError.storage("read conflict") }
+                        let bytes = try payload(stmt)
+                        guard try JSONDecoder().decode(WatchEvent.self, from: bytes) == expected else { continue }
+                        guard result == nil else { throw FilmError.conflict }
+                        result = bytes
+                    }
+                }
+                guard let result else { throw FilmError.conflict }
+                return result
+            }
+            let previous = try originalBytes("SELECT payload FROM events WHERE source=? AND external_id=?", current)
+            let chosen = try originalBytes("SELECT payload FROM conflicts WHERE source=? AND external_id=?", candidate)
+            func replace(_ query: String, _ from: Data, _ to: Data) throws {
+                try statement(query) { stmt in
+                    try bind(stmt, 1, to)
+                    try bind(stmt, 2, key)
+                    try bind(stmt, 3, external)
+                    try bind(stmt, 4, from)
+                    guard sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(db) == 1 else {
+                        throw FilmError.storage("choose history version")
+                    }
+                }
+            }
+            try replace("UPDATE events SET payload=? WHERE source=? AND external_id=? AND payload=?", previous, chosen)
+            try replace("UPDATE conflicts SET payload=? WHERE source=? AND external_id=? AND payload=?", chosen, previous)
+            try Self.exec(db, "COMMIT")
+        } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+}

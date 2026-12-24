@@ -237,25 +237,71 @@ private extension FilmMergePreview.Issue {
         List {
             if model.historyConflicts.isEmpty {
                 ContentUnavailableView("暂无历史冲突", systemImage: "checkmark.circle")
+                    .accessibilityIdentifier("film.conflicts.empty")
             } else {
                 Section {
                     ForEach(model.historyConflicts, id: \.self) { candidate in
                         NavigationLink {
-                            List {
-                                if let original = model.events.first(where: { $0.source == candidate.source && $0.externalID == candidate.externalID }) {
-                                    Section("本机记录") { detail(original) }
-                                }
-                                Section("冲突副本") { detail(candidate) }
-                            }.navigationTitle("记录对比")
-                        } label: { detail(candidate) }
+                            FilmConflictChoicePage(model: model, candidate: candidate,
+                                current: model.events.first { $0.source == candidate.source && $0.externalID == candidate.externalID })
+                        } label: { FilmEventDetail(entries: model.entries, event: candidate) }
                     }
                 } footer: { Text("冲突副本单独保存，不参与统计。") }
             }
         }.navigationTitle("历史冲突").toolbar(.hidden, for: .tabBar)
     }
-    private func detail(_ event: WatchEvent) -> some View {
+}
+
+@MainActor private struct FilmConflictChoicePage: View {
+    @ObservedObject var model: LibraryModel
+    let candidate: WatchEvent
+    let current: WatchEvent?
+    @State private var confirming = false
+    @State private var expected: WatchEvent?
+    @State private var message: String?
+    @State private var replaced: WatchEvent?
+
+    var body: some View {
+        List {
+            if let active = replaced == nil ? current : candidate {
+                Section("目前计入统计") { FilmEventDetail(entries: model.entries, event: active) }
+            }
+            Section("冲突副本") { FilmEventDetail(entries: model.entries, event: replaced ?? candidate) }
+            if let current, current != candidate, replaced == nil {
+                Section {
+                    Button("改用此副本") { expected = current; confirming = true }
+                        .disabled(!model.ready || model.busy)
+                        .confirmationDialog("将副本计入统计？", isPresented: $confirming, titleVisibility: .visible) {
+                            Button("切换版本") {
+                                if let expected { Task { await choose(over: expected) } }
+                            }
+                            Button("取消", role: .cancel) {}
+                        } message: {
+                            Text("原版本将保留为冲突副本，可以再次切换。")
+                        }
+                }
+            }
+            if let message { Text(message).foregroundStyle(.secondary) }
+        }.navigationTitle("记录对比")
+    }
+
+    private func choose(over expected: WatchEvent) async {
+        do {
+            try await model.preferConflict(candidate, over: expected)
+            replaced = expected
+            message = "已切换版本，原记录保留为副本。"
+        } catch FilmError.conflict {
+            message = "记录已更改，请重新打开档案核对。"
+        } catch { message = "未能切换版本，原记录保留。" }
+    }
+}
+
+private struct FilmEventDetail: View {
+    let entries: [LibraryEntry]
+    let event: WatchEvent
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(model.entries.first { $0.id == event.target.work }?.item.title ?? "未匹配作品").font(.headline)
+            Text(entries.first { $0.id == event.target.work }?.item.title ?? "未匹配作品").font(.headline)
             if let episode = event.target.episode {
                 Text("单集标识 " + String(episode.uuidString.prefix(8))).font(.caption)
             }
