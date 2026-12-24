@@ -2,7 +2,13 @@
 
 返回 [项目首页](../README.md) · [开发协作规则](../AGENTS.md)。
 
-> 当前暂停开发；[封存与恢复开发](development/FROZEN_STATUS.md) 是恢复时的第一入口。
+> 整合分支已恢复三应用开发。原 [封存交接](development/FROZEN_STATUS.md) 保留游戏与 Agent 的历史边界。
+
+## 多应用源码整合
+
+- [当前交接](integration/HANDOFF.md) · [测试矩阵](integration/TEST_MATRIX.md) · [任务看板](integration/TASK_BOARD.md)
+- [接入合同](integration/MODULE_CONTRACT.md) · [文件归属](integration/OWNERSHIP.md) · [合并记录](integration/MERGE_LOG.md)
+- [游戏回归](development/GAMES_TEST_REPORT.md) · [书籍交接](book/HANDOFF.md) · [影视交接](film/HANDOFF.md)
 
 ## 用户指南
 

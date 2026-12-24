@@ -1,5 +1,9 @@
 # PlayLog 协作说明
 
+## 整合分支接续 · 2026-12-24
+
+用户已明确恢复此次三应用开发与整合，当前范围见 [交接](docs/integration/HANDOFF.md) 和 [文件归属](docs/integration/OWNERSHIP.md)。以下为历史封存记录。独立 Agent A9/A10、合并 main、远端 CI、签名与发行仍不在本次授权内。
+
 ## 当前状态（2026-12-24）
 
 用户批准将最新 PlayLog 与 Agent 源码整合至默认 `main`，整理目录与文档后暂停开发。**不得自动续写、触发构建、发行、签名或远端 CI；重新开发需用户明确授权。** 封存是源码检查点，不是正式发布或原生验收通过。先读 [封存交接](docs/development/FROZEN_STATUS.md) 和 [文档中心](docs/README.md)。

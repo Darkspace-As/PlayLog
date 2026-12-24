@@ -1,5 +1,11 @@
 # 多应用容器总规划 · 2026-12-24
 
+## 当前阶段 · 2026-12-24
+
+用户已授权本轮三应用并行开发、测试、普通提交和安全整合。实际分支为 Games、feat/book-prototype、feat/film-prototype。合同 v1 及本地 Swift 包已接入 integration/multi-app。书籍确认以 Reeden 备份为既有来源。独立 Agent、main、远端 CI、签名与发行不在本轮范围。
+
+以 [交接](HANDOFF.md)、[合同](MODULE_CONTRACT.md)、[看板](TASK_BOARD.md)、[测试](TEST_MATRIX.md)、[合并记录](MERGE_LOG.md) 和 [归属](OWNERSHIP.md) 为当前状态。以下原始规划保留当时的候选名称、假设和验收要求。
+
 状态：用户确认产品方向并授权本次写入规划；本文件不是恢复所有开发、迁移生产数据、远端 CI、签名、构建或发行的授权。既有 PlayLog/Agent 的封存和验收限制仍有效，按用户明确的后续任务逐项恢复。
 基线：main d0a4bc0def087dffe858d5c376ac1def0126105a。执行前必须重新核对实际远端 SHA、活动分支、PR、工作区。
 配套：[AI 开发提示词](AI_PROMPTS.md)。

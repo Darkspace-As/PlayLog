@@ -19,6 +19,9 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | 游戏分组防护、书籍位置与月报、影视交接 | 0df32e3、4c73f39、b7c19fb | 934325e、6e209cd、a9ec7b4 |
 | 书籍 V12、影视多页预览 | ebb66e1、617d1a3 | cba5e7b、d727610 |
 | 备份头检查与窗口隔离 | d727610 | ba0db4a、d437e20 |
+| Open Library 与书籍最终交接 | 8702e8c806b8ca5765238ac595a333929188a2d2、0580fc149efc2e6802823f8d2878299503611f50 | 2cfd771、7aa1e05 |
+
+完整模块提交见 [当前交接](HANDOFF.md)。2cfd771 是最终整合回归的运行源码提交，7aa1e05 只合入书籍文档。未创建产品分支以外的新远端引用。
 
 ## 审查发现
 

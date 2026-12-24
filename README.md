@@ -22,15 +22,15 @@ PlayLog 是一个以个人数据为中心的多应用项目，致力于整理游
 
 项目以 **iOS 原生体验、本地优先、授权自动记录、数据自主可控** 为设计方向。目标是在同一个安装包中自由切换多个独立应用，同时保留现有 PlayLog 的跨平台能力和独立 Windows Agent。
 
-> **开发状态：多应用并行开发中。** 游戏应用已有历史预发行版本，书籍与影视正在独立开发，音乐暂为预留方向。统一安装包与应用切换器尚未完成；本分支描述产品方向，不代表所有功能已经实现或通过发行验收。
+> **iOS 多应用源码整合版** · 三个根界面已接入同一工程。Apple SDK 编译、模拟器和真机验证仍待完成。本分支没有对应安装包，历史预发行版本只包含当时的游戏应用。参见 [测试矩阵](docs/integration/TEST_MATRIX.md) 和 [交接](docs/integration/HANDOFF.md)。
 
 ## 应用矩阵
 
 | 应用 | 产品定位 | 开发状态 |
 | --- | --- | --- |
 | **PlayLog · 游迹** | 游戏库、游玩记录、账号、成就、收藏、游戏日记与统计 | 持续开发 |
-| **BookLog** | 书籍与小说管理、阅读进度、阅读历史、笔记与阅读统计 | 独立开发中 |
-| **FilmLog** | 电影、电视剧、动漫片库、观看进度、追剧与个人观影档案 | 独立原型与开发中 |
+| **BookLog** | 书籍与小说管理、阅读进度、阅读历史、笔记与阅读统计 | 本地书架、书目检索、授权导入及回顾已接入 |
+| **FilmLog** | 电影、电视剧、动漫片库、观看进度、追剧与个人观影档案 | 片库、逐集记录及来源预览已接入 |
 | **MusicLog** | 音乐记录与个人音乐档案 | 预留，需求待定 |
 
 PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，最终产品品牌、图标和命名将在整合阶段确定。
@@ -48,17 +48,17 @@ PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，
 
 ### BookLog · 阅读
 
-面向书籍、小说与电子书，独立设计书架、作品与版本管理、章节或页码进度、多次阅读记录、笔记、摘录及阅读统计。
+将作品、版本和阅读轮次分开管理。可手工录入、选择 EPUB 提取书目，或主动向 Open Library 发送书名或 ISBN 查询，核对版本后添加。页码、章节与阅读时长分别记录。月报区分来源汇总与手工阅读。
 
-优先研究阅读器的授权接口、同步与导出途径，在来源允许时减少手动记录。第三方阅读器身份、历史数据覆盖及自动化能力需要实际验证，不承诺读取其他 App 的私有数据。
+可导入用户选择的 Reeden 备份，或连接获授权的 WebDAV 对象。无法解析的隐私状态会暂停访问。实际云端更新、删除与重读语义仍需验证。
+
+[书籍模块](ios/Modules/BookLog/README.md) · [来源研究](docs/book/RESEARCH.md) · [书籍交接](docs/book/HANDOFF.md)
 
 ### FilmLog · 影视
 
-面向电影、电视剧和动漫，独立设计个人片库、搜索与资料、季集进度、观看历史、重看、片单、追剧日历及回顾统计。计划评估媒体服务器、观看记录平台和公开元数据服务的授权接入。
+片库、追踪、片单和档案分别承载电影、剧集及动漫。支持离线添加、逐集记录、重看、评价、日记、缓存播出日期和月年回顾。TMDB 需要用户配置令牌。Trakt 可核对历史后确认导入，Jellyfin 和 Emby 提供多页状态预览。播放位置不推算为观看历史。Bangumi、Plex 和 Simkl 仍限预览。
 
-目前独立原型已包含基础数据模型、SQLite 存储验证和 SwiftUI 界面探索；网络接入、完整持久化、原生宿主与最终整合仍在开发范围内。
-
-[影视原型分支](https://github.com/Darkspace-As/PlayLog/tree/feat/film-prototype) · [影视开发规划](https://github.com/Darkspace-As/PlayLog/blob/feat/film-prototype/docs/film/PLAN.md)
+[影视模块](ios/Modules/FilmLog/) · [来源研究](docs/film/RESEARCH.md) · [影视交接](docs/film/HANDOFF.md)
 
 ### PlayLog Agent · Windows
 
@@ -72,19 +72,17 @@ Agent 与手机应用独立运行、构建和发行。既有交换协议继续�
 
 ### 一体安装，独立体验
 
-目标架构采用最小化 Multi-App Shell。容器仅负责应用注册、启用、顺序、切换、生命周期与必要的全局偏好。各应用独立拥有首页、导航、主题、设置、业务逻辑、数据库、账号、缓存、同步和备份。
+从游戏的“今天”、书籍的“阅读”、影视的“片库”或各自设置进入切换器。可调整顺序、启用或停用应用。切换器记住最近选择，各模块保留独立导航、主题、数据库、账号与同步队列。停用不会删除档案。
 
-```text
-iOS Host / Multi-App Shell                 规划中
-    ├── PlayLog                            游戏
-    ├── BookLog                            阅读
-    ├── FilmLog                            影视
-    └── MusicLog                           预留
+~~~text
+PlayLog.app  /  app.darkspace.playlog
+├── AppShell        注册、切换、生命周期与备份文件管理
+├── Home            游戏原生五栏、六布局、八配色
+├── BookLogUI       阅读、书架、档案、我的
+└── FilmLogUI       片库、追踪、片单、档案
+~~~
 
-PlayLog Agent                              独立 Windows 项目
-```
-
-不强制共享业务模型、底部导航栏或页面模板。网络、日志和文件等公共工具仅按需采用。新架构不要求迁移现有 PlayLog 数据格式，也不改变 Agent 的既有数据交换合同。
+MusicLog 仅预留标识。Windows Agent 独立运行。游戏沿用原路径、历史格式与 Agent ZIP/JSON 合同。书籍和影视用本地 Swift Package 链接，开发宿主和测试样例不进入应用 target。详见 [模块合同](docs/integration/MODULE_CONTRACT.md)。
 
 ### 产品设计原则
 
@@ -111,17 +109,21 @@ PlayLog Agent                              独立 Windows 项目
 
 用户决定记录哪些活动、连接哪些账号，以及何时导出和同步。各应用独立维护数据与凭据，不因切换应用而改变记录归属；关闭应用模块不等同于删除其数据。第三方服务遵守实际权限、授权范围与使用条款。
 
+组合备份只处理用户选择的已导出文件。组合包不加密，拆分后由各模块预检并确认恢复。PC 档案和周目请单独保存。旧客户端无法读取 BookLog v9，升级前保留原始快照。
+
 禁止将私人档案、账号凭据、Cookie、真实媒体、存档及私人记录提交到仓库。不同应用在同一安装包内采用逻辑数据隔离，不宣称具有独立系统沙盒级的安全边界。
 
 ## 开发与文档
 
 ### 仓库结构
 
-以下为当前主线保留的目录；新模块目录与宿主接入以独立开发分支及最终合同为准。
+以下为整合分支的主要目录。
 
 ```text
 PlayLog/
-├── ios/              SwiftUI 原生游戏应用
+├── ios/              iOS 宿主和原有游戏应用
+│   ├── AppShell/      根工厂、切换器与组合备份
+│   └── Modules/       BookLog 和 FilmLog 本地包与开发宿主
 ├── ios-tests/        iOS 单元测试
 ├── ios-ui-tests/     iOS 界面测试
 ├── android/          既有 Android 应用
@@ -135,14 +137,25 @@ PlayLog/
 
 ### 开发路线
 
-| 阶段 | 工作内容 |
-| --- | --- |
-| 独立开发 | 游戏、书籍、影视分别建设与测试；音乐暂缓 |
-| 接入与整合 | 审查独立成果，确定最小接入协议、应用切换和数据隔离 |
-| 全量验收 | 原生编译、跨模块回归、旧数据升级、真实设备与账号验证 |
-| 候选与发行 | 经明确授权后再进行候选构建、签名与发布 |
+稳定主线 main 保留历史检查点。开发分支为 [Games](https://github.com/Darkspace-As/PlayLog/tree/Games)、[feat/book-prototype](https://github.com/Darkspace-As/PlayLog/tree/feat/book-prototype) 和 [feat/film-prototype](https://github.com/Darkspace-As/PlayLog/tree/feat/film-prototype)。总控在 integration/multi-app 逐批审查与合并。参见 [文件归属](docs/integration/OWNERSHIP.md)、[看板](docs/integration/TASK_BOARD.md) 和 [合并记录](docs/integration/MERGE_LOG.md)。
 
-稳定主线 `main` 保留既有成果；`Games` 为游戏开发分支；书籍、影视独立开发；`integration/multi-app` 管理总体架构及后续整合。并行开发期间不覆盖其他分支，不未经授权将其合并至主线。
+### 本地验证
+
+跨平台回归需要 Python、psutil、Node.js、Swift、SQLite 与 zlib 开发文件。在整合分支根目录运行以下命令。
+
+~~~bash
+python3 verify_source.py --integration --performance --swift-contract
+python3 -m tests.integration.game_recovery
+bash tests/integration/check_modules.sh
+~~~
+
+原生验证需要 macOS、Xcode 26、XcodeGen 与专用模拟器。先用 xcrun simctl list devices available 确认模拟器标识，再传入其 UUID 与新结果目录。脚本在临时副本生成工程。
+
+~~~bash
+bash tests/integration/check_native.sh "$SIMULATOR_UDID" "$RESULTS_DIR"
+~~~
+
+Linux 进程、HTTPS 回环、浏览器回归和设备清单见 [测试矩阵](docs/integration/TEST_MATRIX.md)。
 
 ### 文档索引
 
@@ -173,10 +186,10 @@ PlayLog/
 
 | 项目或资料 | 参考方向 |
 | --- | --- |
-| Open Library、Google Books、Openreads、BookWyrm | 书籍资料、书架与阅读记录的调研候选 |
+| [Open Library](https://openlibrary.org/dev/docs/api/search) · [Reeden](https://docs.reeden.app/backup) · [BookWyrm](https://github.com/bookwyrm-social/bookwyrm) | 书目检索、授权备份和阅读管理研究 |
 | [Yamtrack](https://github.com/FuzzyGrim/Yamtrack) · [Ryot](https://github.com/ignisda/ryot) | 媒体进度、重复体验与个人记录 |
 | [Jellyfin SDK](https://typescript-sdk.jellyfin.org/interfaces/generated-client.UserItemDataDto.html) · [Trakt API](https://trakt.docs.apiary.io/reference/sync) | 观看状态、历史事件与授权同步研究 |
-| Plex、Emby、Simkl、TMDB、Bangumi | 媒体资料与观看记录的候选来源，接入待验证 |
+| Plex、Emby、Simkl、TMDB、Bangumi | 媒体资料与授权接口，实际权限和配额待验 |
 
 ### 原生设计与技术
 
@@ -186,3 +199,9 @@ PlayLog/
 详细研究与许可边界见 [开源研究](docs/research/OPEN_SOURCE_RESEARCH.md)、[开源审阅](docs/research/OPEN_SOURCE_REVIEW.md)、[Agent 数据来源](agent/ARCHIVE_SOURCES.md) 及 [多应用规划](docs/integration/MASTER_PLAN.md)。
 
 参考不等于复用上游源码、专有界面、图片素材或凭据。任何第三方代码、资源、数据与服务的实际使用，均须单独核查其许可证、署名义务、授权范围和分发条件。
+
+### 第三方许可与致谢
+
+感谢 [SQLite](https://www.sqlite.org/copyright.html) 和 [zlib](https://zlib.net/zlib_license.html) 项目。两个 Swift 包使用系统 SQLite，书籍模块还使用系统 zlib。开发工具 [XcodeGen](https://github.com/yonaskolb/XcodeGen/blob/master/LICENSE) 采用 MIT 许可。旧端依赖 [psutil](https://github.com/giampaolo/psutil/blob/master/LICENSE)，分发时须保留适用声明。Windows Agent 的依赖另见 [Cargo 清单](agent/Cargo.toml)。
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. 公开分发前需复核 [TMDB 署名、标志与商业使用条款](https://developer.themoviedb.org/docs/faq)、[Open Library 使用规则](https://openlibrary.org/developers/api) 及其他来源授权。以上是已知依赖和参考资料索引，发行前仍须核对最终二进制和素材清单。

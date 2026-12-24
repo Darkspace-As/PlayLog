@@ -1,5 +1,9 @@
 # PlayLog 0.4 · 架构与数据契约
 
+## 多应用宿主 · 2026-12-24
+
+整合分支从 PlayLogHost 延迟挂载独立 Home、BookLogRoot 和 FilmLogRoot。宿主只持久化模块偏好和窗口选择。书籍与影视分别维护 SQLite 版本、来源、快照、账号和缓存。游戏存储与旧备份协议保持原路径，Agent 仍独立。下文为既有业务合同。详见 [数据边界](../integration/MODULE_CONTRACT.md)。
+
 2026-12-22（北京时间）。这是当前源码契约，不是未来功能承诺。用户数据、凭据、真实 SQLite 库不进入 Git。
 
 ## 当前 iOS 审阅基线
