@@ -194,3 +194,50 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | feat/film-prototype · 7c50937e5ccc7815b93dd35281c71c4ee79067b1 | 7654123172232bfa6f7883fdcab453f5f135767a |
 | 宿主接入、五任务调度、书籍独立加密备份与加密影视双库回归 | 36efab839f037aac8a12e96aa9ed50e2dc49a4c3 |
 | 影视 4,096 事件本地双端测试和回归入口 | 3941266b50ca39f7349271db6f7a47c7771de516 |
+
+## 第九轮 · 2026-12-24
+
+整合起点 dc63c9587fea33c07c9c6ce84c60969deb7a965a。保留各分支既有历史，沿用普通合并。每批先检查远端分支、共同祖先、变更清单、路径归属、工作区、空白错误和预合并树，合并后比对实际树。未改动 main、工作流及独立 Agent。独立开发的 Simkl 补丁经影视分支接收。
+
+| 应用分支 | 上轮远端 | 本轮交接 |
+|---|---|---|
+| Games | 78bf70304c0f6692a2c0792e3bc679fbbed47798 | af036426b98672b9b62b542789e126b8d4dfcc54 |
+| feat/book-prototype | 1dd26f712b418725becd1e490a5032c35bdad3c7 | a9b8363195be892304fc8e8ddccf1a93a761a0f7 |
+| feat/film-prototype | 7c50937e5ccc7815b93dd35281c71c4ee79067b1 | dc74d5c203b46ff60b6724951210fd8837209d2c |
+
+| 顺序与内容 | 整合分支提交 | 合入提交 |
+|---|---|---|
+| 1 · 游戏交换准备与收件 | eaeb01473f00eb6903c3e7df58b30998c4b3aa55 | d3208a17895d1bab4bc098a0134e1f2c660b6197 |
+| 2 · 书籍旧配对保护和网络偏好 | dc9dcef6f5042c0f05d46c32a24705e00b8f74ac | 8fbe3aaca4c7f84c8d0c700d9d78c6558465c97e |
+| 3 · 影视配对索引、Simkl 与独立备份 | 2efe4435ed93787accafff3617c393210c4379d9 | 8efffcf26803a2059e0492b8ea4c78e77d32a55e |
+| 4 · 宿主密文条件读取、任务与授权 | 2a9c8b2c011cf9c6528460407f96158402e3eabb | 宿主提交 |
+| 5 · 书籍恢复和档案容量 | a9aad05916dffe40e8b05787d114ebfd73a09aae | a9b8363195be892304fc8e8ddccf1a93a761a0f7 |
+| 6 · 游戏账号和本机校验 | 206e4ae7d84ba4fc4d372fab921adbff836587da | 9858e994ecfde1ee37bf6836d0f5586788fc0697 |
+| 7 · 影视冲突和容量检查 | 5fa7b8b01a1073d7a5ac651fc6d586fe33d138e6 | 91a0845c15f0a749f11793439d3029720756680f |
+| 8 · 宿主加密备份与联合回归 | 2fa4599ff7f09fb92119ff784355337307140e73 | 宿主提交 |
+| 9 · 游戏交接 | c64313d4ae6052b0d0f978b95f27f2cce9fbb73c | af036426b98672b9b62b542789e126b8d4dfcc54 |
+| 10 · 影视交接 | 93001568174c60892f695ab30b54c874bdbafecb | dc74d5c203b46ff60b6724951210fd8837209d2c |
+
+### 分支内提交
+
+| 范围 | 提交 | 内容 |
+|---|---|---|
+| Games | cac358263b07c185dab69ec84c603d76632b9e30 | Fence off-main Games cloud checks and notify when manual pairing supersedes a grant |
+| Games | c93edb54c3d81ccbb131685d5f31de0d2c41a1db | Prepare Games mailbox replies and exact retries outside the main actor |
+| Games | d3208a17895d1bab4bc098a0134e1f2c660b6197 | Compare incoming game records in background and preserve ordered recovery writes |
+| Games | 53bf9794e14e85e4402aac377cffa0cb087ce9e9 | Offer per-account public checks and stop other windows on opt-in revocation |
+| Games | 9858e994ecfde1ee37bf6836d0f5586788fc0697 | Reuse v1 validation without redundant decoding and verify large-library cancellation |
+| Games | af036426b98672b9b62b542789e126b8d4dfcc54 | Document Games background checks, mailbox recovery and multiwindow acceptance |
+| feat/book-prototype | 750d3e19b632c76dcb843de690c911f2ec31f7f4 | BookLog: retire old pair identities, announce committed disconnections and measure large mailbox rounds |
+| feat/book-prototype | fee394e43c60754148ec9848cd0f5d77c783aa2c | BookLog: reserve empty replies atomically and limit retry checks to the exact pending records |
+| feat/book-prototype | 8fbe3aaca4c7f84c8d0c700d9d78c6558465c97e | Respect automatic cellular opt-out and recheck saved Reeden reads through commit |
+| feat/book-prototype | 79a5f7688b02a50799a0f0a5ef7620988c756fdf | Preflight BookLog recovery, backups and manual merges and show archive file sizes |
+| feat/book-prototype | a9b8363195be892304fc8e8ddccf1a93a761a0f7 | Document BookLog disconnection scope, cloud timings and recovery checks |
+| feat/film-prototype | a430e028a8dd38e3cfdb2a1763a07e715859049c | Recheck Simkl grants on every page and honor foreground opt-out during renewal |
+| feat/film-prototype | 0ef70a04568b973657558d331cded3a4da74517b | Index FilmLog acknowledgements and avoid rescanning unchanged archives |
+| feat/film-prototype | be55932f49185a31cd59630f4fda64d50f5e3098 | Integrate revocable Simkl automatic reads |
+| feat/film-prototype | 8efffcf26803a2059e0492b8ea4c78e77d32a55e | Add purpose-bound FilmLog backup encryption, consent and restore preview |
+| feat/film-prototype | 91a0845c15f0a749f11793439d3029720756680f | Bound film snapshots and restore recent reviewed versions with stale-state checks |
+| feat/film-prototype | dc74d5c203b46ff60b6724951210fd8837209d2c | Document FilmLog backup protection, sync measurements and migration evidence |
+
+[联合回归基线](https://github.com/Darkspace-As/PlayLog/commit/2fa4599ff7f09fb92119ff784355337307140e73)包含全部运行时代码、回环和测试用例，后续两次合并仅同步模块文档。见[测试矩阵](TEST_MATRIX.md)、[交接](HANDOFF.md)和[文件归属](OWNERSHIP.md)。留存本轮完整远端结果时，以推送后的四个分支头、Actions 查询与独立验收报告为准。没有签名或发行。
