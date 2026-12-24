@@ -21,10 +21,44 @@ import UserNotifications
     }
     private func personRow(_ person: FilmCredit) -> some View {
         NavigationLink {
-            List { LabeledContent("姓名",value:person.name); if let role = person.character ?? person.job { LabeledContent("本作职务",value:role) }; LabeledContent("资料来源",value:"TMDB") }.navigationTitle(person.name)
+            PersonPage(credit: person)
         } label: { VStack(alignment:.leading) { Text(person.name); if let role = person.character ?? person.job { Text(role).font(.caption).foregroundStyle(.secondary) } } }
     }
 }
+@MainActor private struct PersonPage: View {
+    let credit: FilmCredit
+    @State private var person: FilmPerson?
+    @State private var failed = false
+    @State private var revision = UUID()
+    var body: some View {
+        List {
+            if let role = credit.character ?? credit.job, !role.isEmpty {
+                LabeledContent("本作角色或职务", value: role)
+            }
+            if let person {
+                if let department = person.known_for_department { LabeledContent("主要领域", value: department) }
+                if let names = person.also_known_as, !names.isEmpty {
+                    Section("别名") { Text(names.prefix(12).joined(separator: " · ")).textSelection(.enabled) }
+                }
+                Section("简介") {
+                    Text(person.biography.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无人物简介")
+                }
+            } else if failed {
+                Button("人物资料读取失败，重试") { revision = UUID() }
+            } else { ProgressView() }
+            LabeledContent("资料来源", value: "TMDB")
+        }.navigationTitle(person?.name ?? credit.name).toolbar(.hidden, for: .tabBar)
+            .task(id: revision) {
+                failed = false
+                do {
+                    guard let token = try FilmCredential.read() else { throw TMDBError.missingToken }
+                    let value = try await FilmPerson.fetch(id: credit.id, token: token)
+                    if !Task.isCancelled { person = value }
+                } catch { if !Task.isCancelled { failed = true } }
+            }
+    }
+}
+
 @MainActor struct FilmRecommendationsPage: View {
     @ObservedObject var model: LibraryModel
     var body: some View {

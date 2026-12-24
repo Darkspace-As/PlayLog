@@ -41,3 +41,30 @@ public enum LocalRecommendations {
         }
     }
 }
+
+
+public struct FilmPerson: Decodable {
+    public let id: Int64
+    public let name: String
+    public let biography: String?
+    public let known_for_department: String?
+    public let also_known_as: [String]?
+    private let adult: Bool?
+
+    static func decode(_ bytes: Data, expectedID: Int64) throws -> FilmPerson {
+        guard expectedID > 0, bytes.count <= 2_000_000 else { throw FilmError.invalid }
+        let person = try JSONDecoder().decode(FilmPerson.self, from: bytes)
+        guard person.id == expectedID, person.adult != true,
+              !person.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw FilmError.invalid }
+        return person
+    }
+
+    public static func fetch(id: Int64, token: String) async throws -> FilmPerson {
+        guard id > 0 else { throw FilmError.invalid }
+        var request = try TMDBSearch.request(query: "validation", token: token)
+        request.url = URL(string: "https://api.themoviedb.org/3/person/\(id)?language=zh-CN")
+        let (bytes, status) = try await TMDBSearch.fetchData(request)
+        guard status == 200 else { throw TMDBError.http(status) }
+        return try decode(bytes, expectedID: id)
+    }
+}

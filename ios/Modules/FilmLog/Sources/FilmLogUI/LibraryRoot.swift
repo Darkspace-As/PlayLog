@@ -386,6 +386,10 @@ private struct FilmRow: View {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if loading { ProgressView("读取热门影视…") }
                 if let message { Section { Text(message).font(.subheadline).foregroundStyle(.secondary); Button("重试") { revision = UUID() } } }
+                Section("TMDB 榜单") {
+                    NavigationLink("高分电影") { RankingPage(model: model, ranking: .movie) }
+                    NavigationLink("高分剧集") { RankingPage(model: model, ranking: .tv) }
+                }
                 if !results.isEmpty { Section("TMDB 本周热门") { DiscoveryShelf(items:results,model:model) } }
                 Section { Button("TMDB 连接设置") { showCredential = true }; Button("离线手动添加") { showManual = true } }
             } else {
@@ -431,6 +435,47 @@ private struct FilmRow: View {
             default: model.log(.searchFailed); message = "搜索失败，请检查网络后重试。"
             }
         }
+    }
+}
+
+@MainActor private struct RankingPage: View {
+    @ObservedObject var model: LibraryModel
+    let ranking: TMDBSearch.Ranking
+    @State private var page = 1
+    @State private var revision = UUID()
+    @State private var result: TMDBPage?
+    @State private var message: String?
+    var body: some View {
+        List {
+            if let result {
+                if result.items.isEmpty { ContentUnavailableView("暂无榜单资料", systemImage: "list.number") }
+                ForEach(result.items) { item in
+                    NavigationLink { WorkPage(model: model, item: item) } label: {
+                        FilmRow(item: item, status: model.entry(for: item)?.status)
+                    }
+                }
+                HStack {
+                    Button("上一页") { page -= 1 }.disabled(page <= 1)
+                    Spacer()
+                    Text("第 \(page) 页")
+                    Spacer()
+                    Button("下一页") { page += 1 }.disabled(page >= result.totalPages)
+                }.buttonStyle(.borderless)
+            } else if let message {
+                Text(message)
+                Button("重试") { revision = UUID() }
+            } else { ProgressView("读取榜单…") }
+        }.navigationTitle(ranking == .movie ? "TMDB 高分电影" : "TMDB 高分剧集")
+            .onChange(of: page) { _, _ in revision = UUID() }
+            .task(id: revision) {
+                result = nil
+                message = nil
+                do {
+                    guard let token = try FilmCredential.read() else { throw TMDBError.missingToken }
+                    let rows = try await TMDBSearch.topRated(ranking, page: page, token: token)
+                    if !Task.isCancelled { result = rows }
+                } catch { if !Task.isCancelled { message = "暂时无法读取榜单，请检查 TMDB 连接。" } }
+            }
     }
 }
 
