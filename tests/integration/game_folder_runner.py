@@ -108,6 +108,7 @@ enum TransferFolder {
         Fixture.fingerprints[input]=output
         return output
     }
+    static func read(_ url:URL,limit:Int) throws -> Data {try TransferDisk.read(url,limit:limit)}
     static func exchange(_ bookmark:Data,packet:MobileTransfer,previous:Data?,receipt:OutgoingReceipt,
                          operation:TransferOperation) throws -> ([MobileTransfer],Int,Data) {
         precondition(bookmark==Data([1]))
@@ -136,7 +137,36 @@ enum TransferFolder {
 
 def main():
     parts = runner_sources() + [
+        declaration("Sync/MobileSyncPanel.swift", "@MainActor final class GameFileReader"),
         r"""
+@MainActor func checkReader() async throws {
+    let reader=GameFileReader<Int>()
+    let entered=DispatchSemaphore(value:0),proceed=DispatchSemaphore(value:0),finished=DispatchSemaphore(value:0)
+    var delivered=[Int]()
+    reader.start({
+        entered.signal()
+        precondition(proceed.wait(timeout:.now()+15) == .success)
+        precondition(Task.isCancelled)
+        finished.signal()
+        return 1
+    }) {result in delivered.append((try? result.get()) ?? -1)}
+    await Task.detached {precondition(entered.wait(timeout:.now()+15) == .success)}.value
+    precondition(reader.active)
+    reader.cancel()
+    precondition(!reader.active)
+    reader.start({2}) {result in delivered.append((try? result.get()) ?? -1)}
+    proceed.signal()
+    await Task.detached {precondition(finished.wait(timeout:.now()+15) == .success)}.value
+    for _ in 0..<1000 where reader.active {try await Task.sleep(nanoseconds:5_000_000)}
+    precondition(!reader.active && delivered==[2])
+    reader.start({throw TransferFailure.invalid}) {result in
+        if case .failure(TransferFailure.invalid)=result {delivered.append(3)}
+    }
+    for _ in 0..<1000 where reader.active {try await Task.sleep(nanoseconds:5_000_000)}
+    precondition(!reader.active && delivered==[2,3])
+    print("PASS: cancelled file read cannot replace a newer preview and a new failure is delivered once")
+}
+try await checkReader()
 @MainActor func exercise() async throws {
     let root=Fixture.root
     try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)

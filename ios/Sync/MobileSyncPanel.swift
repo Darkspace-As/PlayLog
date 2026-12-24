@@ -203,6 +203,54 @@ private struct GameRelayUnlock:View {
     }
 }
 
+/// A view owns one cancellable file read. Dropping the completion releases
+/// preview state even while a file provider is still finishing its request.
+@MainActor final class GameFileReader<Value:Sendable>:ObservableObject {
+    @Published private(set) var active=false
+    private var ticket:UUID?
+    private var job:Task<Value,Error>?
+    private var completion:((Result<Value,Error>)->Void)?
+
+    func cancel() {
+        ticket=nil;completion=nil
+        job?.cancel();job=nil
+        active=false
+    }
+    func start(_ work:@escaping @Sendable () throws -> Value,
+               complete:@escaping (Result<Value,Error>)->Void) {
+        cancel()
+        let id=UUID()
+        ticket=id;completion=complete;active=true
+        let worker=Task.detached(priority:.userInitiated) {
+            try Task.checkCancellation()
+            let value=try work()
+            try Task.checkCancellation()
+            return value
+        }
+        job=worker
+        Task { @MainActor [weak self] in
+            let result=await worker.result
+            guard let self,self.ticket==id else {return}
+            let callback=self.completion
+            self.ticket=nil;self.job=nil;self.completion=nil;self.active=false
+            guard !Task.isCancelled,!worker.isCancelled else {return}
+            callback?(result)
+        }
+    }
+    nonisolated static func bytes(_ url:URL,limit:Int) throws -> Data {
+        try Task.checkCancellation()
+        let scoped=url.startAccessingSecurityScopedResource()
+        defer {if scoped {url.stopAccessingSecurityScopedResource()}}
+        let data=try TransferFolder.read(url,limit:limit)
+        try Task.checkCancellation()
+        return data
+    }
+}
+
+private enum GameRelayInput:Sendable {
+    case locked(Data),plain(GameRelay),unrecognized
+}
+
 struct MobileSyncPanel:View {
     @ObservedObject var sync:FolderSync
     @EnvironmentObject private var personal:PlayerJournalModel
@@ -216,7 +264,8 @@ struct MobileSyncPanel:View {
     @State private var revokeGeneration:UUID?
     @State private var exportName=""
     @State private var peerToRevoke:UUID?
-    @State private var importTicket=UUID()
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var fileReader=GameFileReader<MobileTransfer>()
     @State private var document=GameRelayDocument()
     @State private var pending:MobileTransfer?
     @State private var review:FolderSync.Review?
@@ -229,6 +278,21 @@ struct MobileSyncPanel:View {
     @State private var recoveryCopy:PendingReception?
     @State private var stagedCopy:PendingReception?
 
+    private func readSnapshot(_ url:URL) {
+        guard phase == .active,!sync.needsRecovery,!sync.working else {notice="请回到前台并完成当前同步后再选择文件。";return}
+        notice=""
+        let generation=sync.generation
+        fileReader.start({
+            try MobileTransfer.decode(GameFileReader<MobileTransfer>.bytes(url,limit:MobileTransfer.limit))
+        }) {result in
+            guard phase == .active,generation==sync.generation,!sync.needsRecovery,!sync.working else {
+                notice="同步状态已变化，请重新选择文件。";return
+            }
+            do {preview(try result.get(),fromFolder:false)}
+            catch is DecodingError {notice="无法读取快照，请核对文件格式。双向交换文件请从“双向增量交换”打开。"}
+            catch {notice=error.localizedDescription}
+        }
+    }
     private func stageCopy(_ item:PendingReception,packet:GameRelay,protected:Data?) {
         defer {recoveryCopy=nil}
         do {
@@ -382,7 +446,17 @@ struct MobileSyncPanel:View {
                     }
                     catch {notice=error.localizedDescription}
                 }
-                Button("从文件恢复或接收 Android 数据"){importing=true}.disabled(sync.needsRecovery || sync.working)
+                .disabled(fileReader.active || sync.needsRecovery || sync.working)
+                if fileReader.active {
+                    HStack {
+                        ProgressView("正在核对快照")
+                        Spacer()
+                        Button("停止") {fileReader.cancel();notice="已停止读取，未合并。"}
+                            .accessibilityIdentifier("games.snapshot.stop")
+                    }
+                } else {
+                    Button("从文件恢复或接收 Android 数据"){importing=true}.disabled(sync.needsRecovery || sync.working)
+                }
                 if !notice.isEmpty {Text(notice).font(.footnote)}
             } header:{Text("单次传输")} footer:{
                 Text("包含头像、账号预览、游戏库、场次、个人档案及智能列表。周目和 PC 兼容场次回执使用独立备份；PC 游戏档案、媒体与存档不包含在此文件。JSON 未加密，不传输登录凭据。恢复后需重新登录。")
@@ -449,24 +523,18 @@ struct MobileSyncPanel:View {
             do {try sync.choose(result.get());Task {await sync.run(personal)}} catch {notice=error.localizedDescription}
         }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
-            do {
-                let url=try result.get()
-                let ticket=UUID()
-                importTicket=ticket
-                Task {
-                    do {
-                        let packet=try await Task.detached {
-                            let scope=url.startAccessingSecurityScopedResource()
-                            defer {if scope {url.stopAccessingSecurityScopedResource()}}
-                            return try MobileTransfer.decode(TransferFolder.read(url))
-                        }.value
-                        guard ticket==importTicket,!Task.isCancelled else {return}
-                        preview(packet,fromFolder:false)
-                    } catch {if ticket==importTicket {notice=error.localizedDescription}}
-                }
-            } catch {notice=error.localizedDescription}
+            do {readSnapshot(try result.get())}
+            catch let error as CocoaError where error.code == .userCancelled {notice="已取消选择。"}
+            catch {notice=error.localizedDescription}
         }
-        .onDisappear {importTicket=UUID()}
+        .onDisappear {fileReader.cancel()}
+        .onChange(of:phase) {_,value in
+            guard value != .active else {return}
+            fileReader.cancel()
+            pending=nil;review=nil;details="";stagedCopy=nil;recoveryCopy=nil
+            recoveryPreview=nil;discardReception=false
+            if !exporting {document=GameRelayDocument()}
+        }
         .fileExporter(isPresented:$exporting,document:document,contentType:document.encrypted ? .data:.json,defaultFilename:exportName) {result in
             defer {document=GameRelayDocument()}
             switch result {
@@ -506,7 +574,7 @@ private struct GameRelayPanel:View {
     @State private var inspection:Preview?
     @State private var pendingExport:FolderSync.RelayStatus?
     @State private var activeExport:FolderSync.RelayStatus?
-    @State private var activeRead:UUID?
+    @StateObject private var fileReader=GameFileReader<GameRelayInput>()
     @State private var importing=false
     @State private var exporting=false
     @State private var document=GameRelayDocument()
@@ -559,31 +627,32 @@ private struct GameRelayPanel:View {
                                               relay:packet.header,keepExisting:true))
         inspection=Preview(packet:packet,outgoing:nil,incoming:incoming,additions:additions)
     }
+    private func stopReading() {
+        fileReader.cancel();locked=nil;readGeneration=nil
+    }
     private func open(_ url:URL) {
-        let ticket=UUID(),generation=sync.generation,service=protection
-        activeRead=ticket;message=""
-        Task { @MainActor in
-            defer {if activeRead==ticket {activeRead=nil}}
+        guard phase == .active,!sync.working,!sync.needsRecovery else {
+            message="请回到前台并完成当前同步后再选择文件。";return
+        }
+        let generation=sync.generation,service=protection
+        message="";readGeneration=generation
+        fileReader.start({
+            let bytes=try GameFileReader<GameRelayInput>.bytes(url,limit:GameRelayProtection.limit)
+            if service?.recognizes(bytes)==true {return .locked(bytes)}
+            if url.pathExtension.lowercased()=="gamerelay" {return .unrecognized}
+            return .plain(try GameRelay.decode(bytes))
+        }) {result in
+            defer {if locked==nil {readGeneration=nil}}
+            guard phase == .active,readGeneration==generation,generation==sync.generation,
+                  !sync.working,!sync.needsRecovery else {explain(TransferFailure.stalePreview);return}
             do {
-                let bytes=try await Task.detached(priority:.userInitiated) {
-                    let scoped=url.startAccessingSecurityScopedResource()
-                    defer {if scoped {url.stopAccessingSecurityScopedResource()}}
-                    return try TransferFolder.read(url,limit:GameRelayProtection.limit)
-                }.value
-                guard activeRead==ticket,!Task.isCancelled else {return}
-                guard generation==sync.generation,!sync.needsRecovery else {throw TransferFailure.stalePreview}
-                if service?.recognizes(bytes)==true {
-                    locked=bytes;readGeneration=generation
-                    return
-                }
-                guard url.pathExtension.lowercased() != "gamerelay" else {
+                switch try result.get() {
+                case .locked(let bytes):locked=bytes
+                case .plain(let packet):try review(packet,generation:generation)
+                case .unrecognized:
                     message=service==nil ? "请在支持加密交换的宿主中打开此文件。":"无法识别加密交换文件。"
-                    return
                 }
-                let packet=try await Task.detached(priority:.userInitiated) {try GameRelay.decode(bytes)}.value
-                guard activeRead==ticket,!Task.isCancelled else {return}
-                try review(packet,generation:generation)
-            } catch {if activeRead==ticket {explain(error)}}
+            } catch {explain(error)}
         }
     }
     private func unlock(_ packet:GameRelay?) {
@@ -648,6 +717,15 @@ private struct GameRelayPanel:View {
                         Label("上轮接收中断，请返回跨设备同步核对恢复。",systemImage:"exclamationmark.triangle")
                     }
                 }
+            } else if fileReader.active {
+                Section {
+                    HStack {
+                        ProgressView("正在核对交换文件")
+                        Spacer()
+                        Button("停止") {stopReading();message="已停止读取，交换轮次未变。"}
+                            .accessibilityIdentifier("games.relay.stopReading")
+                    }
+                }
             } else if let locked,let protection {
                 GameRelayUnlock(service:protection,data:locked,finish:unlock)
             } else if !blocked {
@@ -661,17 +739,16 @@ private struct GameRelayPanel:View {
                             Label(status==nil ? "接收对方的首包":"接收下一包",systemImage:"square.and.arrow.down")
                         }.accessibilityIdentifier("games.relay.import")
                     }
-                    if activeRead != nil {ProgressView("正在核对文件")}
                 } footer:{
                     if status?.hasCloudReceipt==true {
                         Text("手动推进轮次后，需要重新授权云同步。重新导出同一包不改变轮次。")
                     } else {
                         Text("首包包含本机档案。之后只传新增与变更，没有变化也可回包。不传播删除。")
                     }
-                }.disabled(sync.working || activeRead != nil)
+                }.disabled(sync.working || fileReader.active)
                 if let status {
                     Button("结束本次交换",role:.destructive) {closing=status}
-                        .disabled(sync.working || activeRead != nil).accessibilityIdentifier("games.relay.end")
+                        .disabled(sync.working || fileReader.active).accessibilityIdentifier("games.relay.end")
                 }
             }
             if !message.isEmpty {
@@ -681,12 +758,20 @@ private struct GameRelayPanel:View {
         .navigationTitle("双向交换").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         .task(id:sync.generation) {
             if let readGeneration,readGeneration != sync.generation {
-                locked=nil;self.readGeneration=nil;message="交换状态已变化，请重新选择文件。"
+                stopReading();message="交换状态已变化，请重新选择文件。"
             }
             refresh()
         }
-        .onChange(of:sync.needsRecovery) {_,_ in refresh()}
-        .onDisappear {activeRead=nil;locked=nil;readGeneration=nil}
+        .onChange(of:sync.needsRecovery) {_,needed in
+            if needed {stopReading()}
+            refresh()
+        }
+        .onChange(of:phase) {_,value in
+            guard value != .active else {return}
+            stopReading();inspection=nil;pendingExport=nil;closing=nil
+            if !exporting {document=GameRelayDocument()}
+        }
+        .onDisappear {stopReading()}
         .alert("结束本次交换？",isPresented:Binding(get:{closing != nil},set:{if !$0 {closing=nil}}),presenting:closing) {ticket in
             Button("结束交换",role:.destructive) {
                 do {try sync.closeRelay(ticket);message="已结束交换，游戏记录已保留。"}
@@ -708,7 +793,9 @@ private struct GameRelayPanel:View {
             }
         }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.json,.data]) {result in
-            do {open(try result.get())} catch {explain(error)}
+            do {open(try result.get())}
+            catch let error as CocoaError where error.code == .userCancelled {message="已取消选择。"}
+            catch {explain(error)}
         }
         .fileExporter(isPresented:$exporting,document:document,contentType:document.encrypted ? .data:.json,defaultFilename:name) {result in
             defer {document=GameRelayDocument();activeExport=nil}
