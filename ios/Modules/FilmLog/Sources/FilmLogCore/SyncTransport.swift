@@ -9,6 +9,10 @@ public enum SyncTransport {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     }
     public static func read(_ request: URLRequest) async throws -> Data {
+        try await response(request).data
+    }
+
+    static func response(_ request: URLRequest) async throws -> (data: Data, http: HTTPURLResponse) {
         guard request.httpMethod == "GET", let url = request.url, url.scheme == "https", url.user == nil, url.password == nil else { throw SyncReadError.invalidRequest }
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil; config.httpCookieStorage = nil; config.timeoutIntervalForResource = 30
@@ -23,12 +27,12 @@ public enum SyncTransport {
         default: throw SyncReadError.response(http.statusCode)
         }
         guard data.count <= 8_000_000 else { throw SyncReadError.invalidResponse }
-        return data
+        return (data, http)
     }
 }
-public struct TraktHistoryRow: Decodable {
-    public struct Item: Decodable {
-        public struct IDs: Decodable { public let trakt: Int64; public let tmdb: Int64? }
+public struct TraktHistoryRow: Decodable, Equatable {
+    public struct Item: Decodable, Equatable {
+        public struct IDs: Decodable, Equatable { public let trakt: Int64; public let tmdb: Int64? }
         public let ids: IDs
     }
     public let id: Int64
@@ -80,6 +84,9 @@ public enum TraktHistorySync {
         guard source.provider == .trakt, data.count <= 8_000_000 else { throw FilmError.invalid }
         let rows = try JSONDecoder().decode([TraktHistoryRow].self,from:data)
         guard rows.count <= 100 else { throw FilmError.invalid }
+        return try preview(rows, source: source, movies: movies, episodes: episodes)
+    }
+    static func preview(_ rows: [TraktHistoryRow], source: Source, movies: [Int64:Target], episodes: [Int64:Target]) throws -> TraktImportPreview {
         var events: [WatchEvent] = [], unmatched = 0
         let iso = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime,.withFractionalSeconds]

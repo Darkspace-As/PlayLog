@@ -76,15 +76,15 @@ struct DiagnosticEntry: Identifiable {
         catch { log(.refreshFailed); errorMessage = "状态已保存，请重新读取档案。" }
         return result
     }
-    func previewTrakt(_ data: Data, connection: UUID) async throws -> TraktImportPreview {
-        guard ready, let store else { throw FilmError.invalid }
-        return try await store.previewTraktHistory(data,profile:profile,connection:connection)
+    func previewTrakt(_ batch: TraktHistorySync.Batch) async throws -> TraktSelection {
+        guard ready, let store, batch.source.profile == profile else { throw FilmError.invalid }
+        return try await store.previewTraktHistory(batch)
     }
-    func importTrakt(_ data: Data, connection: UUID, expected: [WatchEvent]) async throws -> [ImportResult] {
+    func importTrakt(_ selection: TraktSelection, confirmOverlap: Bool) async throws -> [ImportResult] {
         guard ready, !busy, let store else { throw FilmError.invalid }
         busy = true; defer { busy = false }
         let result: [ImportResult]
-        do { result = try await store.importTraktHistory(data,profile:profile,connection:connection,expected:expected); log(.importSaved) }
+        do { result = try await store.importTraktHistory(selection, profile: profile, confirmOverlap: confirmOverlap); log(.importSaved) }
         catch { log(.importFailed); throw error }
         do { try await refresh() } catch { errorMessage = "已导入，请重新读取档案。" }
         return result
@@ -197,11 +197,18 @@ struct DiagnosticEntry: Identifiable {
         let followed = Set(entries.filter { $0.status == .watching || $0.status == .planned }.map(\.id))
         return Broadcast.schedule(seasons: seasons, profile: profile, followed: followed)
     }
-    func addLocalEpisode(_ entry: LibraryEntry, season: Int, number: Int, title: String) async throws {
+    func addLocalEpisode(_ entry: LibraryEntry, season: Int, number: Int, title: String, airDate: String?) async throws {
         guard ready, !busy, let store, entry.profile == profile else { throw FilmError.invalid }
         busy = true
         defer { busy = false }
-        try await store.addLocalEpisode(work: entry.id, profile: profile, season: season, number: number, title: title)
+        try await store.addLocalEpisode(work: entry.id, profile: profile, season: season, number: number,
+                                        title: title, airDate: airDate)
+    }
+    func editAirDate(_ entry: LibraryEntry, expected: StoredEpisode, day: String?) async throws -> StoredEpisode {
+        guard ready, !busy, let store, entry.profile == profile else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        return try await store.updateLocalAirDate(work: entry.id, profile: profile, expected: expected, airDate: day)
     }
     func cachedSeasons(_ entry: LibraryEntry) async throws -> [StoredSeason] {
         guard let store, entry.profile == profile else { throw FilmError.invalid }; return try await store.seasons(work:entry.id,profile:profile)
@@ -365,6 +372,7 @@ extension MediaKind {
     private var trackingPage: some View {
         List {
             NavigationLink { BroadcastPage(model: model) } label: { Label("追剧与新番日历", systemImage: "calendar") }
+                .accessibilityIdentifier("film.tracking.calendar")
             if model.entries.filter({ $0.status == .watching }).isEmpty { ContentUnavailableView("暂无在看作品", systemImage: "play.circle") }
             ForEach(model.entries.filter { $0.status == .watching }) { entry in NavigationLink { WorkPage(model: model, item: entry.item) } label: { FilmRow(item: entry.item, status: entry.status) } }
         }.filmSurface().navigationTitle("追踪")
@@ -699,7 +707,19 @@ struct HistoryPage: View {
     var body: some View {
         List {
             Section("外观") { NavigationLink("主题与色彩") { ThemePage(theme: $theme, appearance: $appearance) }; Toggle("滚动时收起悬浮栏（iOS 26+）", isOn: $minimize) }
-            Section("数据来源") { NavigationLink("TMDB 连接") { CredentialPage() }; NavigationLink("其他影视平台") { List { NavigationLink("Trakt") { TraktSyncPage(model:model) }; NavigationLink("Jellyfin") { ServerSyncPage(model:model,provider:.jellyfin) }; NavigationLink("Emby") { ServerSyncPage(model:model,provider:.emby) }; NavigationLink("Bangumi") { BangumiSyncPage() }; NavigationLink("Plex") { OtherProviderPage(provider:.plex) }; NavigationLink("Simkl") { OtherProviderPage(provider:.simkl) } }.navigationTitle("平台连接").toolbar(.hidden, for: .tabBar) } }
+            Section("数据来源") {
+                NavigationLink("TMDB 连接") { CredentialPage() }
+                NavigationLink("其他影视平台") {
+                    List {
+                        NavigationLink("Trakt") { TraktSyncPage(model:model) }.accessibilityIdentifier("film.platform.trakt")
+                        NavigationLink("Jellyfin") { ServerSyncPage(model:model,provider:.jellyfin) }
+                        NavigationLink("Emby") { ServerSyncPage(model:model,provider:.emby) }
+                        NavigationLink("Bangumi") { BangumiSyncPage() }
+                        NavigationLink("Plex") { OtherProviderPage(provider:.plex) }
+                        NavigationLink("Simkl") { OtherProviderPage(provider:.simkl) }
+                    }.navigationTitle("平台连接").toolbar(.hidden, for: .tabBar)
+                }.accessibilityIdentifier("film.settings.platforms")
+            }
             Section("数据管理") {
                 NavigationLink("导入观看历史") { HistoryImportPage(model:model) }
                 NavigationLink("备份与恢复") { FilmBackupPage(model:model) }.accessibilityIdentifier("film.settings.backup")
@@ -721,10 +741,13 @@ private struct FilmHelpPage: View {
         List {
             Section("搜索与入库") { Text("在 TMDB 连接页面保存访问令牌后即可搜索影视。选择想看、在看或已看即可自动保存到本地片库。离线时可手动添加，同名作品不会自动合并。") }
             Section("观影记录") { Text("已看状态不会自动生成观看时间。电影的每次重看可在作品详情内单独记录。实看时长可选填，不填即为未知。离线添加的动漫按剧集管理。收藏可在片单中查看。") }
+            Section("追剧日历") {
+                Text("日历只列出想看或在看作品中有明确播出日期的单集。日期来自手动录入或缓存的 TMDB 资料，保留原日期，不推测具体播出时间。今天和未来七天按设备当地日期计算。已看标记仅依据手动单集记录。")
+            }
             Section("备份与合并") {
                 Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突查看。其余未合并项目保留在来源文件。")
             }
-            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 按页确认导入。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。续读位置仅在当前页面保留，服务器片库变化后请从头重读。其余平台只读预览。当前档案保存在本机。") }
+            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 每次读取 1–10 页，核对账号并复查续读边界。服务未返回分页信息时只读一页。离开或断开会话后如需撤销授权，请在 Trakt 账号中管理已授权应用。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。续读位置仅在当前页面保留，服务器片库变化后请从头重读。其余平台只读预览。当前档案保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }
 }

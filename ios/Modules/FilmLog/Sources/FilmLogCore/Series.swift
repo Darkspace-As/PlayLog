@@ -110,17 +110,10 @@ public struct Broadcast: Identifiable, Equatable {
     public let episode: StoredEpisode
 
     public static func schedule(seasons: [StoredSeason], profile: UUID, followed: Set<UUID>) -> [Broadcast] {
-        let parser = DateFormatter()
-        parser.calendar = Calendar(identifier: .gregorian)
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        parser.timeZone = TimeZone(secondsFromGMT: 0)
-        parser.dateFormat = "yyyy-MM-dd"
-        parser.isLenient = false
         var items: [Broadcast] = []
         for season in seasons where season.profile == profile && followed.contains(season.work) {
             for episode in season.activeEpisodes {
-                guard let day = episode.remote.airDate, day.utf8.count == 10,
-                      let date = parser.date(from: day), parser.string(from: date) == day else { continue }
+                guard let day = episode.remote.airDate, BroadcastDay.isValid(day) else { continue }
                 items.append(Broadcast(work: season.work, day: day, season: season.number, episode: episode))
             }
         }

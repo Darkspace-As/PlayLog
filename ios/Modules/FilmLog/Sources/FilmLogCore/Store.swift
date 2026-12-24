@@ -39,8 +39,12 @@ public actor FilmStore {
     }
     private func payload(_ s: OpaquePointer) throws -> Data { guard let p = sqlite3_column_blob(s,0) else { throw FilmError.storage("empty payload") }; return Data(bytes:p,count:Int(sqlite3_column_bytes(s,0))) }
     public func ingest(_ events: [WatchEvent]) throws -> [ImportResult] {
+        try ingest(events, version: nil)
+    }
+    private func ingest(_ events: [WatchEvent], version: StoreVersion?) throws -> [ImportResult] {
         try Self.exec(db,"BEGIN IMMEDIATE;")
         do {
+            if let version, try storeVersion() != version { throw FilmError.conflict }
             var results: [ImportResult] = []
             for event in events {
                 // Codable synthesis bypasses initializer validation; revalidate at trust boundary.
@@ -154,9 +158,11 @@ extension FilmStore {
 
     // A local work's season/episode keys are meaningful only inside that
     // work. They are deliberately excluded from all provider ID lookups.
-    public func addLocalEpisode(work: UUID, profile: UUID, season: Int, number: Int, title: String) throws {
+    public func addLocalEpisode(work: UUID, profile: UUID, season: Int, number: Int, title: String,
+                                airDate: String? = nil) throws {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (0...10_000).contains(season), (1...100_000).contains(number),
+              airDate.map(BroadcastDay.isValid) ?? true,
               name.utf8.count <= 2048, !name.contains("\0") else { throw FilmError.invalid }
         try Self.exec(db, "BEGIN IMMEDIATE")
         do {
@@ -169,7 +175,7 @@ extension FilmStore {
             }
             let episode = RemoteEpisode(id: Int64(season * 100_001 + number), number: number,
                                         title: name.isEmpty ? "第 \(number) 集" : name,
-                                        airDate: nil, runtimeMinutes: nil, special: season == 0)
+                                        airDate: airDate, runtimeMinutes: nil, special: season == 0)
             episodes.append(StoredEpisode(id: UUID(), remote: episode, active: true))
             let row = StoredSeason(id: old?.id ?? UUID(), profile: profile, work: work,
                                    remoteID: Int64(season + 1), number: season,
@@ -177,6 +183,32 @@ extension FilmStore {
                                    updatedAt: Date(), episodes: episodes)
             try writeSeason(row)
             try Self.exec(db, "COMMIT")
+        } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+
+    @discardableResult
+    public func updateLocalAirDate(work: UUID, profile: UUID, expected: StoredEpisode,
+                                   airDate: String?) throws -> StoredEpisode {
+        guard expected.active, airDate.map(BroadcastDay.isValid) ?? true else { throw FilmError.invalid }
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            guard let entry = try library(profile: profile).first(where: { $0.id == work }),
+                  entry.item.source == .manual, !entry.item.isFilm else { throw FilmError.invalid }
+            let matches = try seasons(work: work, profile: profile).filter { season in
+                season.episodes.contains { $0.id == expected.id }
+            }
+            guard matches.count == 1, let season = matches.first,
+                  let index = season.episodes.firstIndex(of: expected) else { throw FilmError.conflict }
+            let previous = expected.remote
+            let remote = RemoteEpisode(id: previous.id, number: previous.number, title: previous.title,
+                                        airDate: airDate, runtimeMinutes: previous.runtimeMinutes, special: previous.special)
+            let updated = StoredEpisode(id: expected.id, remote: remote, active: true)
+            var episodes = season.episodes
+            episodes[index] = updated
+            try writeSeason(StoredSeason(id: season.id, profile: profile, work: work, remoteID: season.remoteID,
+                                         number: season.number, title: season.title, updatedAt: Date(), episodes: episodes))
+            try Self.exec(db, "COMMIT")
+            return updated
         } catch { try? Self.exec(db, "ROLLBACK"); throw error }
     }
 
@@ -263,6 +295,29 @@ extension FilmStore {
         for id in ambiguous { episodes.removeValue(forKey:id) }
         return (movies, episodes)
     }
+    public func previewTraktHistory(_ batch: TraktHistorySync.Batch) throws -> TraktSelection {
+        let profile = batch.source.profile
+        try Self.exec(db, "BEGIN")
+        do {
+            let version = try storeVersion()
+            let targets = try providerTargets(profile: profile)
+            let preview = try TraktHistorySync.preview(batch.rows, source: batch.source,
+                                                       movies: targets.movies, episodes: targets.episodes)
+            let review = preview.needsReview(against: try events(profile: profile))
+            try Self.exec(db, "COMMIT")
+            return TraktSelection(batch: batch, preview: preview, review: review, version: version)
+        } catch {
+            try? Self.exec(db, "ROLLBACK")
+            throw error
+        }
+    }
+
+    public func importTraktHistory(_ selection: TraktSelection, profile: UUID, confirmOverlap: Bool) throws -> [ImportResult] {
+        guard selection.batch.source.profile == profile, !selection.preview.events.isEmpty,
+              selection.review.isEmpty || confirmOverlap else { throw FilmError.invalid }
+        return try ingest(selection.preview.events, version: selection.version)
+    }
+
     public func previewTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> TraktImportPreview {
         let (movies, episodes) = try providerTargets(profile: profile)
         return try TraktHistorySync.preview(data,source:Source(.trakt,connection:connection,profile:profile),movies:movies,episodes:episodes)

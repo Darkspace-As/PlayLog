@@ -113,6 +113,41 @@ final class FilmLogDevUITests: XCTestCase {
         back(app, from: "观影统计", to: "档案")
     }
 
+    @MainActor func testClearTraktSessionWithoutReading() {
+        let app = launch()
+        openArchive(app)
+        tap(app, "film.archive.settings")
+        tap(app, "film.settings.platforms")
+        tap(app, "film.platform.trakt")
+        expect(app, page: "Trakt 历史")
+        let read = element(app, "film.trakt.preview")
+        XCTAssertTrue(read.waitForExistence(timeout: 10))
+        XCTAssertFalse(read.isEnabled)
+        tap(app, "film.trakt.client")
+        app.textFields["film.trakt.client"].typeText("synthetic")
+        XCTAssertFalse(read.isEnabled)
+        tap(app, "film.trakt.clear")
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                object: element(app, "film.trakt.clear"))
+        XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 10), .completed)
+        XCTAssertFalse(read.isEnabled)
+        back(app, from: "Trakt 历史", to: "平台连接")
+    }
+
+    @MainActor func testEmptyBroadcastCalendarAndNativeBack() {
+        let app = launch()
+        app.tabBars.buttons["追踪"].tap()
+        expect(app, page: "追踪")
+        tap(app, "film.tracking.calendar")
+        expect(app, page: "追剧与新番日历")
+        XCTAssertTrue(element(app, "film.calendar.empty").waitForExistence(timeout: 10))
+        tap(app, "film.calendar.anime")
+        tap(app, "film.calendar.hideSeen")
+        XCTAssertTrue(element(app, "film.calendar.empty").exists)
+        capture(app, "broadcast-empty")
+        back(app, from: "追剧与新番日历", to: "追踪")
+    }
+
     @MainActor func testAccessibleDarkEmptyLibrary() {
         let app = launch(accessible: true)
         capture(app, "accessible-dark-empty")
