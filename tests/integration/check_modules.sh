@@ -7,9 +7,14 @@ trap 'rm -rf -- "$temp"' EXIT
 swift --version
 swiftc ios/AppShell/ModuleRegistry.swift tests/integration/shell_contract.swift -o "$temp/shell"
 "$temp/shell"
-swiftc ios/AppShell/ModuleRegistry.swift ios/AppShell/BackupSet.swift tests/integration/backup_contract.swift -o "$temp/backup"
-"$temp/backup"
-swift run --package-path tests/integration/Modules --scratch-path "$temp/modules" -j 4 ModuleCheck
+# Stage the actual host sources beside the two package products. Never alter a checkout.
+joint="$temp/tests/integration/Modules"
+mkdir -p "$joint/Sources/ModuleCheck"
+ln -s "$PWD/ios" "$temp/ios"
+cp tests/integration/Modules/Package.swift "$joint"
+cp tests/integration/Modules/Sources/ModuleCheck/Check.swift tests/integration/backup_contract.swift \
+    ios/AppShell/{ModuleRegistry,BackupSet}.swift "$joint/Sources/ModuleCheck"
+swift run --package-path "$joint" --scratch-path "$temp/modules" -j 4 -Xswiftc -DCHECK_HOST_BACKUP ModuleCheck
 swift test --package-path ios/Modules/FilmLog --scratch-path "$temp/film" -j 4
 BOOKLOG_SCALE=1 swift test --package-path ios/Modules/BookLog --scratch-path "$temp/book" -j 4 --skip LiveDAVLoopbackTests
 echo 'HTTPS loopback requires its own trusted local test server. Run book_dav_linux.sh separately in disposable Linux.'

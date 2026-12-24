@@ -12,8 +12,12 @@ targets:
     dependencies:
       - package: BookLog
         product: BookLogUI
+      - package: BookLog
+        product: BookLogCore
       - package: FilmLog
         product: FilmLogUI
+      - package: FilmLog
+        product: FilmLogCore
     sources: [AppShell/BackupSet.swift, AppShell/BackupCenter.swift, AppShell/PlayLogHost.swift, {path: PlatformMarks.xcassets, buildPhase: resources}, {path: ../miniapps/examples, buildPhase: resources}, AppShell/ModuleRegistry.swift, AppShell/MultiAppShell.swift, Session.swift, PlayDays.swift, Journal/Recaps.swift, ToolManifest.swift, Journal/ToolShelf.swift, Library/ArtworkCache.swift, Journal/PlayerJournal.swift, Journal/RecorderStatus.swift, Design/Appearance.swift, App/HelpCenter.swift, Library/MarketData.swift, Sync/PendingWrites.swift, Sync/Devices.swift, Library/GameIdentity.swift, Library/LibraryIndex.swift, Library/GameGroups.swift, Library/PriceWatch.swift, Design/NavigationGlyph.swift, Library/SteamAchievements.swift, Library/SteamStore.swift, StoreSearch.swift, Design/PageWindow.swift, Journal/TodayModules.swift, Library/Discover.swift, App/PlayLog.swift, Library/Editor.swift, Sync/Archive.swift, Journal/Insights.swift, Library/Library.swift, Sync/MobileTransfer.swift, Agent/AgentZIP.swift, Agent/AgentVault.swift, Agent/AgentProjection.swift, Agent/AgentArchivePanel.swift, {path: AgentExchangeCore.js, buildPhase: resources}, Sync/FolderSync.swift, Sync/MobileSyncPanel.swift, AccountLedger.swift, Accounts/AccountPanel.swift, Accounts/PlayerShelf.swift, Accounts/PlatformProfiles.swift, Accounts/GOGPublic.swift, Accounts/Accounts.swift, {path: AccountRead.js, buildPhase: resources}]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.playlog

@@ -48,6 +48,9 @@ enum ModuleCheck {
         let plan = try FilmRestorePlan(bytes: filmBytes, profile: profile)
         try await destination.restoreIntoEmptyArchive(plan, profile: profile)
         let portable = try await book.exportPortableBackup(directory: dir)
+        #if CHECK_HOST_BACKUP
+        try BackupTests.run(dir: dir, portable: portable, filmData: filmBytes, bookData: bookBytes)
+        #endif
         let unpacked = try PortableBackup.unpack(portable, directory: dir)
         let staged = try await book.stageRecovery(from: unpacked, directory: dir)
         let restored = try ReedenStore(path: staged.path)
