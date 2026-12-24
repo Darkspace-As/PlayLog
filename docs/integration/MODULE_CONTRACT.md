@@ -13,7 +13,7 @@
 | film | FilmLogRoot(presentSwitcher:)。片库、档案 → 设置 | Application Support/FilmLog/film.sqlite。偏好 FilmLog.*，独立海报内存缓存。TMDB 服务 app.darkspace.filmlog.tmdb，Simkl 本机 Keychain，其他令牌限当前连接页面 |
 | music | 仅预留枚举，不注册 | 无目录、凭据或任务 |
 
-所有应用共享一个系统沙盒。隔离依赖显式路径、连接身份、数据库归属检查与模块权限约定。同步只使用发起模块的数据库、账号与来源，后台任务不可根据当前显示 ID 选择写入位置。宿主既不接收访问令牌，也不创建同步器。不注册外部链接。第五轮仅增加 BookLog 的系统后台刷新标识，详见下文。小组件仍限开发原型。应用内的阅读摘要指令见下文。
+所有应用共享一个系统沙盒。隔离依赖显式路径、连接身份、数据库归属检查与模块权限约定。同步只使用发起模块的数据库、账号与来源，后台任务不可根据当前显示 ID 选择写入位置。宿主不接收来源访问令牌。第七轮新增的专用传输凭据与业务账号隔离。不注册外部链接。第五轮仅增加 BookLog 的系统后台刷新标识，详见下文。小组件仍限开发原型。应用内的阅读摘要指令见下文。
 
 ## 切换和恢复
 
@@ -46,7 +46,7 @@
 | BookLogLocked/1 | 书籍 BOOKLOGSYNC1 | 16 MiB |
 
 - 密码按 NFC 规范化后取 UTF-8。至少 12 个字符、至多 1,024 字节，禁止全空白与 NUL。每次导出独立随机盐，PBKDF2-HMAC-SHA256 600,000 次派生 32 字节密钥，使用 AES-256-GCM。算法、循环次数和大小上限由实现固定。参考 [Apple CommonCrypto](https://github.com/apple-oss-distributions/CommonCrypto/blob/main/include/CommonKeyDerivation.h)、[CryptoKit](https://developer.apple.com/documentation/cryptokit/aes/gcm) 和 [OWASP 参数建议](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
-- 宿主不持久化密码或派生密钥。分离用途的闭包随根注入。模块内确认、取消或切到后台时清理密码状态。密码派生在后台线程执行，运行中的系统派生调用返回后才能观察取消。不能保证 Swift 字符串的所有内存副本均已擦除。未提供找回密码功能。
+- 手工交换和组合备份不持久化密码或派生密钥。分离用途的闭包随根注入。模块内确认、取消或切到后台时清理密码状态。密码派生在后台线程执行，运行中的系统派生调用返回后才能观察取消。不能保证 Swift 字符串的所有内存副本均已擦除。未提供找回密码功能。
 - 受保护文件不能跨用途解密，改写头部也不能通过认证。认证失败不尝试明文恢复。加密未覆盖数据库本体、外部原件、旧版导出、模块私有的恢复副本或已拆出的文件。文件名、长度、用途仍可见。密码应经独立渠道传递。仍需向对端核实身份，避免不可信的首轮配对。
 - 游戏按会话、设备、轮次和父摘要确认，首包后才确定对端。先生成密文，再核对预览与本机状态并提交可重发的轮次。文件选择器取消时可重发。书籍按档案、配对、轮次、回传标识和逐行摘要比较，保存后再确认游标，待发记录未变时可以补存。接收时对删除及并行变更逐项决定，应用前另存副本。两种交换不回写 Reeden、不授予后台网络权限，也不替代原 v1 目录传输。
 
@@ -81,7 +81,7 @@ Trakt 位置文件包含敏感元数据，留在 FilmLog 档案目录，不能�
 
 ### 宿主和 BookLog
 
-[App 代理](../../ios/AppShell/BookWakeBridge.swift) 在应用启动结束前注册一次 `app.darkspace.playlog.books.refresh`。Info.plist 只声明 fetch 和该任务。宿主不得为不同模块复用此标识。书籍开发宿主默认隐藏后台选项。授权变更通知没有载荷，宿主只向模块查询当前授权状态。
+[App 代理](../../ios/AppShell/BookWakeBridge.swift) 在应用启动结束前注册一次 `app.darkspace.playlog.books.refresh`。Info.plist 只声明 fetch 和该任务。第七轮保留旧标识，系统唤醒由宿主统一分配，各模块不自行注册。书籍开发宿主默认隐藏后台选项。授权变更通知没有载荷，宿主只向模块查询当前授权状态。
 
 1. [调度器](../../ios/AppShell/BookWake.swift) 读取严格校验的切换设置并复核系统限制、全局与分应用暂停、书籍启用和设备保护状态。只有全部通过才询问 BookLog。无授权会取消排队，暂时无法读取时不视为授权或撤销。锁屏收到已安排的任务时不联网，允许延期。
 2. 仅在后台投递且授权有效时调用模块。前台抢占、锁定、撤权、暂停或到期时取消。完成回调按任务 ID 区分，迟到的回调不能结束新请求。模块 18 秒发起取消，宿主有 20 秒保护。最短间隔可选 30 分钟、2 小时、6 小时、24 小时。连续失败按 30、60、120、240 分钟退避，取两者较长时间。启动前在偏好中记下未结束状态，结束后写回结果。旧任务收到取消但还未退出时不会重入。锁屏提前投递不能清除已有退避。偏好写入不具有断电事务保证。系统可推迟或完全不唤醒。进程重启后复核最近一次任务结果和时间，拒绝过早投递。聚合状态不包含账号、标题、链接或错误正文。
@@ -100,3 +100,24 @@ Trakt 位置文件包含敏感元数据，留在 FilmLog 档案目录，不能�
 - Simkl [授权码登录](https://api.simkl.org/api-reference/oauth2-authorization-code) 与设备码都只申请 media:read。移动客户端登记 `app.darkspace.filmlog://auth/simkl`。使用 [ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession)，不在全局 URL 入口接收授权。S256、随机 state 与固定 issuer 逐次核对。系统浏览器临时失焦允许等待，启动和兑换需要活动场景。切到后台、停用、离页或暂停时取消。授权码和验证串不进入数据库。
 - 服务端限制或响应超限时按类型、状态拆分。每段最多 20,000 项、8 MB，成功段合计最多 80,000 项、32 MB。重复身份、账号变化、分段时活动发生变化或单段失败时丢弃批次。暂停同时约束手动读取。撤销失败会停读，可独立重试。
 - [Jellyfin 临时配对](https://jellyfin.org/docs/general/clients/quick-connect/) 要求 HTTPS。仅在用户确认批准后兑换。调用前后核对个人会话，禁止重定向。暂停后仍允许退出与注销。个人会话可能拥有写权限，本客户端只读取状态和请求注销。仅原手动令牌入口保留主动查询。异常退出或远端注销失败时在服务端复查设备。
+
+## 第七轮自动交换与后台检查
+
+### 授权和调度
+
+- [WakePool](../../ios/AppShell/BookWake.swift) 合并系统请求日期，复用历史注册 ID。每个任务独立保存下一次请求时间、最近结果、失败次数和最短间隔。仅分发已到期项目。正在访问同一书籍档案的后台任务串行执行。系统过期时只结束对应批次，旧完成回调不会再次提交结果。依据 [Apple 后台任务数量限制](https://developer.apple.com/documentation/backgroundtasks/bgtaskscheduler/submit%28_%3A%29)。
+- [BookWakeBridge](../../ios/AppShell/BookWakeBridge.swift) 分发 Reeden 只读检查、Simkl 只读检查、游戏与书籍各自的云交换。运行前复核启用状态、全局暂停、应用暂停、受保护数据和模块授权。用户回到对应前台也可触发到期的云任务。定时检查与系统调度均不保证实时到达。
+- [CloudManager](../../ios/AppShell/CloudManager.swift) 只处理用户额外配置的目录。每个应用各用一个 Keychain 服务，禁止同步，使用[本机解锁可读](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly)可访问性。记录包含授权 ID、档案绑定、目录、用户名、服务器密码和文件加密密码。普通偏好仅存授权标记、运行结果和限频信息。单独留存的钥匙串条目不能恢复授权。撤销先中止运行并清除许可，再清理钥匙串。已发出的请求无法收回。
+- 两个设备先手动配对，不能靠公开首包自动接纳新设备。新授权不能重发旧配置的未确认文件。手动推进轮次、设备或档案变化会使旧绑定失效。云端需要独立于服务器账号的加密密码，丢失后无法找回。密码保护范围与手工文件一致，服务器仍可见对象元数据。
+
+### 传输与故障恢复
+
+[CloudMailbox](../../ios/AppShell/CloudMailbox.swift) 从用户的专用 HTTPS WebDAV 目录读取固定文件 PlayLog.gamerelay 或 BookLog.booklogsync。临时会话不使用共享凭据、重定向、Cookie 或磁盘缓存。限制响应长度、编码及强 ETag。不存在时只允许有发送权的一端以 If-None-Match 星号创建，覆盖只使用本轮 GET 返回的 If-Match。无删除和无条件覆盖。要求服务端正确实现 [HTTP 条件请求](https://www.rfc-editor.org/rfc/rfc9110.html#section-13)。无法抵御故意忽略前置条件的服务端，建议保留目录历史。
+
+[CloudCycle](../../ios/AppShell/CloudCycle.swift) 每次最多一次 GET、一次 PUT。先核对授权和档案，再按所属应用验证密文、前驱、轮次和对端。业务模块先持久化可重发状态，完成加密后重查本机记录及授权。收到 412、临时网络错误或回执丢失后按退避策略重新读取。只在相同前驱下重发，自身文件已送达则等待对端，合法后继包才能继续接收。对端没有变化也回传一次空回执。不会在同一次唤醒持续轮询。
+
+[CloudConsent](../../ios/AppShell/CloudConsent.swift) 记录曾成功看到或提交云文件。之后远端缺失、认证失败、明文替换、冲突或恢复空间不足会冻结自动处理。用户可单独下载已通过认证的密文，手工核对并重新授权。网络失败可反复出现，游戏多文件接收仍须按原分步恢复协议处理。BookLog 仅自动合并自建记录，有实际业务变化才生成恢复副本。恢复副本不会自动清理。旧游戏手动回执不能还原首次同步前已经丢失的全部嵌套项。
+
+FilmLog 的 Simkl 后台授权与浏览器登录分开。后台仅暂存小批变化，超过数量或容量限制只记录提示。前台确认前复核账号、档案和两端版本。发生冲突时清除失效预览或重建选择，不自动写回远端，不根据片库状态生成观看记录。见[影视交接](../film/HANDOFF.md)。
+
+[宿主隐私清单](../../ios/AppShell/PrivacyInfo.xcprivacy) 覆盖本应用偏好、容器及用户指定文件的元数据。BookLogCore 增加写入前磁盘空间检查，BookLogUI 声明本应用偏好。核对依据为 [Apple API 原因清单](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)。发布前仍需合并检查 Xcode 生成的隐私报告与所有依赖。

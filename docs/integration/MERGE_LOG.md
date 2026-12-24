@@ -157,3 +157,25 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | 两种加密交换用途、授权会话、发现配置与联合测试 | b3ef8d4931e9d6c77408df8bf1410f0e4848e2c4 |
 | Games · bb0eef97c5db5cbf2be231586fdc8654cd5792fc | d326b4a4f67991ca40b4f8cb03e21a2a27579783 |
 | feat/book-prototype · 684b285b1d3d720ab6fb383090417a65572756bf | 118ac78c3746ea4504fcdf2314d8f9df377e02e2 |
+
+## 第七轮 · 2026-12-24
+
+起点为 2d12e589956e99d1df6583a7213f33c32415e2bd。三条输入分支从第六轮真实远端提交继续。每次合入前检查目标远端 SHA、祖先关系、增量归属、删除、工作流、合并树和暂存树。新增独立分支 feat/agent-windows-ready 使分支总数从 24 变为 25，首次数量断言因此停止。重新核对四条目标线、main 与新分支的专属工作流后继续。该分支自身的 Actions 不属于本次交付。未修改主线、历史版本、工作流或独立 Agent。复核与推送方法见本页开头。
+
+| 输入或总控提交内容 | 整合 SHA |
+|---|---|
+| 四项独立调度与系统单任务分配 | 88307c9df30d8c324009ed23d5e74e9ce01b1ae3 |
+| Games · c7d1e93d8f60a0b26df0ff29ebdaf41e3c23a4de | fd47e86437c696ec74198e5c55d2386369e033dd |
+| feat/film-prototype · 74ce95b1429991dbf485b76089c6548e758c9864 | b23c79b6683892e6411883f77ea65d5fa533a0d6 |
+| feat/book-prototype · cd73b2c501a23fc88f9f5443e0b7f56d05ed0325 | 4c53365099588d3b34d2cf729e6369d7e43cd75e |
+| feat/book-prototype · d9da5fc27c16a1819f6e5036fd001bebf66eec2a | a951099162acdd76efe913f6f1a04493b2634c27 |
+| feat/film-prototype · b5f74d39b7dbb4ee784e33cec31c920dabb52f85 | e4eeddb5e3afbc3e924d7efa6dc60a92218feb31 |
+| Games · 7d9147643c59efac4c4b79fe2dd3b2095d86aecc | 4f739af465bfded427900f026d7de10bc8136361 |
+| feat/film-prototype · 2d982f9a16ef9d3d704a41909a6ef2fd3329976d | 0f835778443f88943f96e3660fbdf88eeeb9d9bf |
+| feat/book-prototype · 766449666dda237872683c1125e6ecc902ad6307 | 6d373777e12588264df4aef80a8eb1d525d689fa |
+| 加密增量传输、授权与条件读写测试 | fe6ff7adeab4b1d3d3d20b417e3a88d61acd8bdb |
+| Games · 6daf03e5e9522f794c71ee973d1e6390f51171d9 | 92409a62ccc8c9e0296e511ba41dd9009aef412b |
+| Games · 121fb7d6caca124052c2c5ec35306eff85c3cca6 | 4b9c7529c88c4b69baed0c757449bf3737dfc428 |
+| feat/book-prototype · 7722b5e39ba27b7fb961eaf55dbf6562c8ab5db4 | 7507d1e2f7a2f40c644f25ed2e80d76b7a111c18 |
+| 宿主接入、云设置、冲突恢复、原生隐私验证 | 1370f7351b89ce9b147569626d356ee13c442f5c |
+| feat/book-prototype · 2299b7f57e1b1d21a0ed333cb082f45ae5c6d5fb | 553de0eb5f1979e16089df055e89f54485f0732f |
