@@ -281,6 +281,54 @@ enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new ga
                            published:{published+=1}) {try AccountReading($0,rows:[later],owner:$1,name:nil)}
     precondition(published==1)
     print("PASS: a cancelled second account publishes the first commit once; a replay sends no change event")
+
+    book.accounts=[authorized,gog,disabled]
+    let target=GamePublicRunner.Target(gog)
+    var requests=[String]()
+    let selective=try await runner.run(viewer:nil,manual:true,target:target,store:store,active:{true},
+                                       progress:{_,index,total in precondition(index==1 && total==1)}) {profile,owner in
+        requests.append(profile.alias)
+        return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+    }
+    precondition(selective?.checked==1 && requests==["GOG1"] && book.accounts[0].lastAttempt==now)
+    let skippedDisabled=try await runner.run(viewer:nil,manual:true,target:GamePublicRunner.Target(disabled),
+                                 store:store,active:{true},progress:{_,_,_ in}) {_,_ in fatalError("opt-in bypass")}
+    precondition(skippedDisabled?.checked==0)
+    book.accounts[1].publicPlayerID="999"
+    do {
+        _=try await runner.run(viewer:nil,manual:true,target:target,store:store,active:{true},
+                               progress:{_,_,_ in}) {_,_ in fatalError("stale target")}
+        fatalError("selected account identity changed")
+    } catch LedgerError.stale {}
+    print("PASS: a chosen account does not refresh others, bypass consent or follow an identity change")
+
+    let activeWindow=GamePublicRunner.Viewer(),otherWindow=GamePublicRunner.Viewer()
+    runner.register(activeWindow);runner.register(otherWindow)
+    book.accounts=[authorized,gog,disabled]
+    let beforeRevoke=saves
+    do {
+        _=try await runner.run(viewer:activeWindow,manual:true,store:store,active:{true},
+                               progress:{_,_,_ in}) {account,owner in
+            book.accounts[1].nickname="edited in another window"
+            book.revision+=1
+            let disabled=try runner.revokeAll(store:store)
+            precondition(Task.isCancelled && disabled.revision==book.revision)
+            return try AccountReading(account,rows:[later],owner:owner,name:nil)
+        }
+        fatalError("another window revoked the active request")
+    } catch is CancellationError {}
+    precondition(!book.accounts.contains(where:\.hasPublicOptIn) && saves==beforeRevoke)
+    precondition(book.accounts[1].nickname=="edited in another window" && book.accounts[0].library==[game])
+    let afterRevoke=writes
+    _=try runner.revokeAll(store:store)
+    precondition(writes==afterRevoke)
+    book.accounts=[authorized];failCommit=true
+    do {
+        _=try runner.revokeAll(store:store)
+        fatalError("failed revocation acknowledged")
+    } catch LedgerError.stale {}
+    precondition(book.accounts[0].publicRefreshEnabled && writes==afterRevoke)
+    print("PASS: revocation cancels another viewer, preserves newer edits, skips repeats and fails visibly on stale commit")
 }
 try await exercise()
 """,
