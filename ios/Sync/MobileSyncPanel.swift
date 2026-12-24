@@ -608,12 +608,18 @@ private struct GameRelayPanel:View {
                 if let status {
                     LabeledContent("交换编号",value:String(status.id.uuidString.prefix(8)))
                     LabeledContent("对方设备",value:status.partner.map{String($0.uuidString.prefix(8))} ?? "等待首次回包")
-                    Label("第 \(status.turn) 轮 · "+(status.waiting ? "等待对方回复":"轮到本机回复"),
+                    let waiting=status.hasCloudReceipt ? "等待投递或回包":"等待对方回复"
+                    Label("第 \(status.turn) 轮 · "+(status.waiting ? waiting:"轮到本机回复"),
                           systemImage:status.waiting ? "hourglass":"arrow.up.doc")
                 } else if !blocked {
                     Label("当前没有交换",systemImage:"iphone.gen3")
                 }
-            } header:{Text("双向增量交换")}
+            } header:{Text("双向增量交换")} footer:{
+                if protection != nil,let status,status.turn>=2,status.partner != nil {
+                    Text("完成一次手动往返后，可在应用切换器的“加密云同步”中管理授权。")
+                        .accessibilityIdentifier("games.relay.cloud")
+                }
+            }
             if sync.needsRecovery {
                 Section {
                     Label("上轮接收中断，请返回跨设备同步核对恢复。",systemImage:"exclamationmark.triangle")
@@ -633,7 +639,11 @@ private struct GameRelayPanel:View {
                     }
                     if activeRead != nil {ProgressView("正在核对文件")}
                 } footer:{
-                    Text("首包包含本机档案。之后只传新增与变更，没有变化也可回包。不传播删除。")
+                    if status?.hasCloudReceipt==true {
+                        Text("手动推进轮次后，需要重新授权云同步。重新导出同一包不改变轮次。")
+                    } else {
+                        Text("首包包含本机档案。之后只传新增与变更，没有变化也可回包。不传播删除。")
+                    }
                 }.disabled(sync.working || activeRead != nil)
                 if let status {
                     Button("结束本次交换",role:.destructive) {closing=status}
@@ -659,7 +669,7 @@ private struct GameRelayPanel:View {
                 refresh()
             }
             Button("取消",role:.cancel){}
-        } message:{_ in Text("清除暂存回包并拒收此编号的后续文件。已导出或被对方保存的文件无法撤回。")}
+        } message:{_ in Text("清除暂存回包并停用此编号的后续交换。已导出、上传或被对方保存的文件无法撤回。")}
         .sheet(item:$inspection,onDismiss:{
             guard let expected=pendingExport else {return}
             pendingExport=nil
