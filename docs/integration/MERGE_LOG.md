@@ -179,3 +179,18 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | feat/book-prototype · 7722b5e39ba27b7fb961eaf55dbf6562c8ab5db4 | 7507d1e2f7a2f40c644f25ed2e80d76b7a111c18 |
 | 宿主接入、云设置、冲突恢复、原生隐私验证 | 1370f7351b89ce9b147569626d356ee13c442f5c |
 | feat/book-prototype · 2299b7f57e1b1d21a0ed333cb082f45ae5c6d5fb | 553de0eb5f1979e16089df055e89f54485f0732f |
+
+## 第八轮 · 2026-12-24
+
+起点 47a6feac7d4c069b4de97eb03998484c32250eae。四个开发与整合工作树，另设 OAuth 临时工作树。每次合并先获取远端并核对四个目标引用、主线、共同祖先、路径归属、空白和冲突，合并前用 merge-tree 生成预期树，提交前复核索引。FilmLog 分两次合入代码和交接文档。所有合并均保留原历史。
+
+影视分支另含 OAuth 补丁 a3c5508bf25386d203a62dc7f1f4a1d81a88ca77，在 b07d4c7f3edb967ab6453cfb12c6350a0d41191e 经双亲合入。独立 Agent 分支在本轮有外部更新。未处理其草稿 PR #17，未合入 main、改动工作流、签名或发行。
+
+| 输入 | 整合提交 |
+|---|---|
+| feat/book-prototype · 1dd26f712b418725becd1e490a5032c35bdad3c7 | 3a49cd9e9b1ed9bda98373df8d1ff3a1496beb05 |
+| Games · 78bf70304c0f6692a2c0792e3bc679fbbed47798 | 5b20d05ebc738adf10cae5165a0932a11eb671d0 |
+| feat/film-prototype · 005a998c4a8b5a562333f9c3fa9667b6a9c77403 | bb5bf059d72757a58a29d33eadf95bc8d08a3db1 |
+| feat/film-prototype · 7c50937e5ccc7815b93dd35281c71c4ee79067b1 | 7654123172232bfa6f7883fdcab453f5f135767a |
+| 宿主接入、五任务调度、书籍独立加密备份与加密影视双库回归 | 36efab839f037aac8a12e96aa9ed50e2dc49a4c3 |
+| 影视 4,096 事件本地双端测试和回归入口 | 3941266b50ca39f7349271db6f7a47c7771de516 |

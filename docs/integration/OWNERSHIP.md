@@ -9,6 +9,8 @@
 
 总控拥有宿主 Info.plist、App Intent、组合备份、ShellBackupTests、StableBackupFile、game_backup_source、check_portable、双会话 Web 回归、verify_source.py 的静态测试服务器与跨应用原生证据检查。Games 拥有游戏互传验证规则、game_journal、game_recovery、game_accounts、game_pc_receipts 与游戏 Python 临时数据库测试夹具。BookLog 拥有摘要授权状态、日历、档案切换互斥和分享副本清理、只读快照验证与 WebDAV 取消。FilmLog 拥有播出日期、Trakt 分页、合并预览、冲突版本选择事务与开发宿主测试。模块分支不改宿主清单，宿主只通过公开接口校验模块快照。
 
+第八轮 FilmLog 维护配对库、冲突恢复、配对页面及公开 FilmLogCloud 接口。总控在隔离的 feat/shell-oauth-r8 工作树独占 SimklOAuth.swift、SimklWeb.swift 和 SimklPollingTests.swift，经影视端复核后合入 feat/film-prototype。宿主只负责按应用路由、五项任务调度、加密、备份预检与联合回归。Games 维护 GOG 身份、批量撤权及回执收尾。BookLog 维护备份信封、Reeden 授权检查和重读对齐。公共工程、工作流与独立 Agent 没有交由模块修改。
+
 第七轮总控维护 CloudMailbox、CloudCycle、CloudConsent、CloudManager、CloudSettings、WakePool、宿主隐私资源、控制器替身与 HTTPS 联测。仅云端专用目录的凭据由相应应用的传输适配器保存。Games 独占 GameRelayCloud、嵌套删除保护与 game_cloud。BookLog 独占 BookLogCloud、档案绑定、恢复空间预检、模块隐私资源与回执。FilmLog 独占 FilmLogBackgroundRefresh、Simkl 暂存、档案复查和前台冲突解决。独立 feat/agent-windows-ready 未参与整合。
 
 第六轮总控独占 [BackupLock](../../ios/AppShell/BackupLock.swift)、备份中心、HostFileProtection、浏览器场景许可、调度间隔、组合及交换联测、Simkl 发现文档与 Jellyfin 回环。游戏维护 GameRelay、接收与恢复副本、gameRelayProtection 及 game_relay。书籍维护 BookExchange、BookLogExchangeProtection、恢复副本及文件选择器。影视维护 SimklWeb、SimklBrowser、交互授权许可键、FilmHTTP、分段、临时配对和撤销。只有总控修改切换器、唯一宿主和 iOS 工程文件。各应用只持有本次操作需要的密码。
