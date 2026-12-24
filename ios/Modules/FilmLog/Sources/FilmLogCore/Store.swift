@@ -6,6 +6,7 @@ public enum ImportResult: Equatable { case inserted, repeated, conflict }
 public actor FilmStore {
     private let db: OpaquePointer
     private let connectionID = UUID()
+    private let archiveURL: URL
     private let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]; return e }()
     public init(url: URL) throws {
         var handle: OpaquePointer?
@@ -25,6 +26,7 @@ public actor FilmStore {
             throw error
         }
         db = h
+        archiveURL = url
     }
     deinit { sqlite3_close(db) }
     private static func exec(_ db: OpaquePointer, _ sql: String) throws { guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw FilmError.storage(String(cString: sqlite3_errmsg(db))) } }
@@ -41,10 +43,17 @@ public actor FilmStore {
     public func ingest(_ events: [WatchEvent]) throws -> [ImportResult] {
         try ingest(events, version: nil)
     }
-    private func ingest(_ events: [WatchEvent], version: StoreVersion?) throws -> [ImportResult] {
+    private func ingest(_ events: [WatchEvent], version: StoreVersion?,
+                        progress: TraktProgressUpdate? = nil) throws -> [ImportResult] {
         try Self.exec(db,"BEGIN IMMEDIATE;")
         do {
             if let version, try storeVersion() != version { throw FilmError.conflict }
+            if let progress {
+                try Task.checkCancellation()
+                guard try traktProgress(profile: progress.location.source.profile) == progress.expected else {
+                    throw FilmError.conflict
+                }
+            }
             var results: [ImportResult] = []
             for event in events {
                 // Codable synthesis bypasses initializer validation; revalidate at trust boundary.
@@ -300,6 +309,9 @@ extension FilmStore {
         try Self.exec(db, "BEGIN")
         do {
             let version = try storeVersion()
+            if let progress = batch.progress, try traktProgress(profile: profile) != progress.expected {
+                throw FilmError.conflict
+            }
             let targets = try providerTargets(profile: profile)
             let preview = try TraktHistorySync.preview(batch.rows, source: batch.source,
                                                        movies: targets.movies, episodes: targets.episodes)
@@ -313,7 +325,7 @@ extension FilmStore {
     }
 
     public func importTraktHistory(_ selection: TraktSelection, profile: UUID, confirmOverlap: Bool) throws -> [ImportResult] {
-        guard selection.batch.source.profile == profile, !selection.preview.events.isEmpty,
+        guard !selection.batch.tracksProgress, selection.batch.source.profile == profile, !selection.preview.events.isEmpty,
               selection.review.isEmpty || confirmOverlap else { throw FilmError.invalid }
         return try ingest(selection.preview.events, version: selection.version)
     }
@@ -433,6 +445,14 @@ extension FilmStore {
             try insertValidatedRows(profile: profile, works: plan.works, seasons: plan.seasons,
                                     events: plan.events, conflicts: plan.conflicts,
                                     snapshots: plan.snapshots, personal: plan.personal, merging: false)
+            // An empty scan or explicitly skipped page can have a bookmark
+            // even when all six archive tables are empty. Invalidate it under
+            // this same writer lock before making the restored rows visible.
+            var local = try traktProgress(profile: profile).file
+            if !local.entries.isEmpty {
+                local.entries = []
+                try writeProgress(local)
+            }
             try Self.exec(db, "COMMIT")
         } catch {
             try? Self.exec(db, "ROLLBACK")
@@ -597,5 +617,109 @@ extension FilmStore {
             try replace("UPDATE conflicts SET payload=? WHERE source=? AND external_id=? AND payload=?", chosen, previous)
             try Self.exec(db, "COMMIT")
         } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+}
+
+
+extension FilmStore {
+    private func progressURL(profile: UUID) -> URL {
+        archiveURL.appendingPathExtension("trakt-\(profile.uuidString).json")
+    }
+
+    /// This sidecar never enters a FilmLog database snapshot. A replacement
+    /// database at the same path must not silently inherit an old cursor.
+    public func traktProgress(profile: UUID) throws -> TraktProgressBook {
+        let files = FileManager.default
+        let attributes = try files.attributesOfItem(atPath: archiveURL.path)
+        guard let number = attributes[.systemFileNumber] as? NSNumber else { throw FilmError.invalid }
+        let archive = number.uint64Value
+        let url = progressURL(profile: profile)
+        let attrs: [FileAttributeKey:Any]
+        do { attrs = try files.attributesOfItem(atPath: url.path) }
+        catch CocoaError.fileReadNoSuchFile {
+            return TraktProgressBook(file: .init(profile: profile, archive: archive, entries: []))
+        }
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              let size = attrs[.size] as? NSNumber, size.intValue <= 2_000_000 else { throw FilmError.invalid }
+        let file = try JSONDecoder().decode(TraktProgressBook.File.self, from: Data(contentsOf: url))
+        guard file.format == "FilmLog.Trakt.1", file.profile == profile, file.revision != nil,
+              file.entries.count <= 64, Set(file.entries.map(\.id)).count == file.entries.count else {
+            throw FilmError.invalid
+        }
+        for row in file.entries {
+            guard row.source.profile == profile else { throw FilmError.invalid }
+            try row.validate()
+        }
+        if file.archive != archive {
+            // Return no previous locations. Keep the old generation as a
+            // guard until the user explicitly confirms another scan.
+            return TraktProgressBook(file: .init(profile: profile, archive: archive, revision: file.revision, entries: []))
+        }
+        return TraktProgressBook(file: file)
+    }
+
+    // Called only while the archive's BEGIN IMMEDIATE writer lock is held.
+    private func writeProgress(_ next: TraktProgressBook.File) throws {
+        var file = next
+        guard file.entries.count <= 64 else { throw FilmError.invalid }
+        file.revision = UUID()
+        let data = try encoder.encode(file)
+        guard data.count <= 2_000_000 else { throw FilmError.invalid }
+        let path = progressURL(profile: file.profile)
+        #if os(iOS)
+        var url = path
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try url.setResourceValues(flags)
+        #else
+        try data.write(to: path, options: [.atomic])
+        #endif
+    }
+
+    private func replaceProgress(_ expected: TraktProgressBook, source: Source, location: TraktProgress?,
+                                 version: StoreVersion? = nil) throws {
+        guard expected.file.profile == source.profile, source.provider == .trakt else { throw FilmError.invalid }
+        // Serialize sidecar writers across FilmStore instances on this archive.
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            if let version, try storeVersion().external != version.external { throw FilmError.conflict }
+            guard try traktProgress(profile: source.profile) == expected else { throw FilmError.conflict }
+            var file = expected.file
+            file.entries.removeAll { $0.source == source }
+            if let location {
+                guard location.source == source else { throw FilmError.invalid }
+                try location.validate()
+                file.entries.append(location)
+            }
+            try writeProgress(file)
+            try Self.exec(db, "COMMIT")
+        } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+
+    public func forgetTraktProgress(_ source: Source, expected: TraktProgressBook) throws {
+        guard expected.entries.contains(where: { $0.source == source }) else { throw FilmError.invalid }
+        try replaceProgress(expected, source: source, location: nil)
+    }
+
+    /// Main history commits first. Interruption before the second atomic
+    /// write is safe: a retry replays the same provider IDs idempotently.
+    public func commitTrackedTrakt(_ selection: TraktSelection, profile: UUID,
+                                  confirmOverlap: Bool, allowSkipping: Bool) throws -> TraktCommit {
+        guard let progress = selection.batch.progress, selection.batch.source.profile == profile,
+              progress.location.source == selection.batch.source, selection.review.isEmpty || confirmOverlap,
+              selection.preview.unmatched == 0 || allowSkipping else { throw FilmError.invalid }
+        let location = progress.location
+        let next = TraktProgress(source: location.source, checkedAt: location.checkedAt,
+                                 skipped: location.skipped + selection.preview.unmatched, page: location.page,
+                                 activity: location.activity, boundary: location.boundary, pagination: location.pagination)
+        try next.validate()
+        let results = try ingest(selection.preview.events, version: selection.version, progress: progress)
+        do {
+            try replaceProgress(progress.expected, source: next.source, location: next, version: selection.version)
+            return TraktCommit(results: results, savedProgress: next)
+        } catch {
+            return TraktCommit(results: results, savedProgress: nil)
+        }
     }
 }

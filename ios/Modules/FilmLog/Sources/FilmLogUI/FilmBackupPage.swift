@@ -101,7 +101,7 @@ private struct FilmBackupDocument: FileDocument {
                 if let merge {
                     Text("新增 \(merge.works.count) 部作品、\(merge.events.count) 条历史，另存 \(merge.conflicts.count) 条冲突。保留本机版本。未合并的项目仍在来源文件中。")
                 } else {
-                    Text("确认这是你本人的备份。现有档案不会被覆盖。")
+                    Text("确认这是你本人的备份。恢复会清除此档案的本机 Trakt 续读位置，保留备份中的观看历史。")
                 }
             }
             .fileExporter(isPresented: $exporting, document: document, contentType: .data,

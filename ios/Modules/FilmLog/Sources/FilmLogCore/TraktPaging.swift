@@ -12,7 +12,7 @@ public struct TraktSelection {
 }
 
 extension TraktHistorySync {
-    struct Pagination: Equatable {
+    struct Pagination: Codable, Equatable {
         let limit: Int
         let count: Int
         let pages: Int
@@ -42,9 +42,9 @@ extension TraktHistorySync {
 
     public struct Continuation {
         public let page: Int
-        fileprivate let source: Source
-        fileprivate let info: Pagination
-        fileprivate let previous: [TraktHistoryRow]
+        let source: Source
+        let info: Pagination
+        let previous: [TraktHistoryRow]
     }
 
     public struct Batch {
@@ -55,6 +55,8 @@ extension TraktHistorySync {
         public let more: Continuation?
         public let exceedsLimit: Bool
         let rows: [TraktHistoryRow]
+        var progress: TraktProgressUpdate?
+        public var tracksProgress: Bool { progress != nil }
     }
 
     public static func fetchBatch(source: Source, token: String, clientID: String, first: Int,
