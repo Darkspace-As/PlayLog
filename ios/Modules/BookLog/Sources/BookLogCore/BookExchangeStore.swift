@@ -212,6 +212,16 @@ extension ReedenStore {
     }
 
     public func previewExchange(_ data: Data, account: String) throws -> BookExchangePreview {
+        try previewExchange(data, account: account, manualReview: false)
+    }
+
+    /// Only the foreground comparison screen opts into identity resolution.
+    /// The cloud worker always uses the strict preview above.
+    public func reviewParallelExchange(_ data: Data, account: String) throws -> BookExchangePreview {
+        try previewExchange(data, account: account, manualReview: true)
+    }
+
+    private func previewExchange(_ data: Data, account: String, manualReview: Bool) throws -> BookExchangePreview {
         let packet = try BookExchangeFile.unpack(data)
         return try withExchange(account) {
             let origin = try exchangeCursor(account)
@@ -223,7 +233,7 @@ extension ReedenStore {
                 }
             } else if packet.turn != 1 { throw BookExchangeError.wrongPair }
             let checkpoint = try importCheckpoint(account: account)
-            let local = try localExchangeRows(account)
+            var local = try localExchangeRows(account)
             let base = origin?.stamps ?? [:]
             var next = base
             let incoming = Dictionary(uniqueKeysWithValues: packet.changes.map { ($0.key, $0) })
@@ -234,6 +244,18 @@ extension ReedenStore {
                 if let fields = item.fields, let edition = fields[0], let number = fields[1] {
                     roundIDs[edition + "/" + number] = item.id
                 }
+            }
+            let matches = try manualReview ? ParallelRoundReview.matches(
+                local: local, incoming: incoming, slots: roundIDs, base: base) : [:]
+            // Compare the local bookmark with the incoming bookmark under the
+            // prospective identity; unlike the round, neither side wins implicitly.
+            for (peer, match) in matches {
+                if let bookmark = local.removeValue(forKey: "position|" + match.localID) {
+                    local["position|" + peer] = ExchangeRecord(kind: .position, id: peer, fields: bookmark.fields)
+                }
+                guard let fields = incoming["round|" + peer]?.fields,
+                      let edition = fields[0], let number = fields[1] else { throw BookExchangeError.parallelRounds }
+                roundIDs[edition + "/" + number] = peer
             }
             var differences: [BookExchangeDifference] = []
             var inserted = 0, updated = 0, deleted = 0, unchanged = 0
@@ -255,9 +277,10 @@ extension ReedenStore {
                    previousFields[1] != fields[1] || previousFields[2] != fields[2] { throw BookExchangeError.invalidHistory }
                 next[key] = try record.stamp()
                 if current == record || (record.fields == nil && current == nil) { unchanged += 1; continue }
-                let needsChoice = try record.fields == nil || current?.stamp() != previous
+                let alignment = record.kind == .round ? matches[record.id] : nil
+                let needsChoice = try alignment != nil || record.fields == nil || current?.stamp() != previous
                 if record.fields == nil { deleted += 1 }
-                else if current == nil { inserted += 1 }
+                else if current == nil && alignment == nil { inserted += 1 }
                 else { updated += 1 }
                 var parent = record.parent ?? current?.parent
                 var title = ""
@@ -275,15 +298,18 @@ extension ReedenStore {
                     }
                     parent = item.parent
                 }
-                differences.append(.init(id: key, kind: record.kind, context: title, local: current?.display,
-                                         incoming: record.display, needsChoice: needsChoice))
+                differences.append(.init(id: key, kind: record.kind, context: title,
+                                         local: alignment?.localSummary ?? current?.display,
+                                         incoming: alignment?.peerSummary ?? record.display, needsChoice: needsChoice,
+                                         alignsRound: alignment != nil))
             }
             guard next.count <= BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
             let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: false,
                                         stamps: next, cloudCopies: origin?.cloudCopies, packetStamp: try BookExchangeFile.fingerprint(data))
             return BookExchangePreview(turn: packet.turn, inserted: inserted, updated: updated, deleted: deleted,
                 unchanged: unchanged, differences: differences, changes: packet.changes,
-                pendingLocalDeletion: base.keys.contains { local[$0] == nil }, cursor: cursor, checkpoint: checkpoint)
+                pendingLocalDeletion: base.keys.contains { local[$0] == nil },
+                roundAliases: matches.mapValues(\.localID), cursor: cursor, checkpoint: checkpoint)
         }
     }
 }
@@ -346,7 +372,9 @@ extension ReedenStore {
         try cloud?.check()
         try checkExchange(account)
         guard preview.turn > 1 || trustNewPair else { throw BookExchangeError.wrongPair }
-        guard Set(choices.keys) == Set(preview.conflicts.map(\.id)),
+        guard preview.roundAliases.isEmpty || cloud == nil,
+              preview.roundAliases.keys.allSatisfy({ choices["round|" + $0] == .acceptPeer }),
+              Set(choices.keys) == Set(preview.conflicts.map(\.id)),
               preview.conflicts.allSatisfy({ choices[$0.id] != .keepBothNotes || $0.canKeepBoth })
         else { throw BookExchangeError.unresolved }
         let file = URL(fileURLWithPath: archivePath).standardizedFileURL
@@ -372,6 +400,20 @@ extension ReedenStore {
         let result: BookExchangeResult = try withExchange(account, writing: true, cloud: cloud) {
             guard try importCheckpoint(account: account) == preview.checkpoint,
                   try location.activeURL().standardizedFileURL == file else { throw BookExchangeError.stale }
+            if !preview.roundAliases.isEmpty {
+                // Preserve both sets of child rows. Only unsent local UUIDs are
+                // replaced, and only after the user confirms each relationship.
+                try exec("PRAGMA defer_foreign_keys=ON")
+                for (peer, previous) in preview.roundAliases {
+                    try Task.checkCancellation()
+                    try exec("UPDATE runs_v5 SET id=? WHERE account=? AND id=?", [peer, account, previous])
+                    try exec("UPDATE manual_entries_v5 SET run_id=? WHERE account=? AND run_id=?", [peer, account, previous])
+                    try exec("UPDATE positions_v9 SET run_id=? WHERE account=? AND run_id=?", [peer, account, previous])
+                }
+                guard try rows("PRAGMA foreign_key_check", [], { _ in true }).isEmpty else {
+                    throw BookExchangeError.invalidHistory
+                }
+            }
             let local = try localExchangeRows(account)
             var copies = 0
             for kind in BookExchangeKind.allCases {

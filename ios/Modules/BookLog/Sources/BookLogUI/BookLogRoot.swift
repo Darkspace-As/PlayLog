@@ -642,7 +642,13 @@ private func importSummary(_ r: ReedenImportResult) -> String {
                 try await self.exchangeStore().confirmExchangeExport(draft, account: self.account)
                 await self.reload()
             },
-            preview: { data in try await self.exchangeStore().previewExchange(data, account: self.account) },
+            preview: { data in
+                do { return try await self.exchangeStore().previewExchange(data, account: self.account) }
+                catch BookExchangeError.parallelRounds {
+                    try Task.checkCancellation()
+                    return try await self.exchangeStore().reviewParallelExchange(data, account: self.account)
+                }
+            },
             commit: { preview, decisions, trust in
                 let store = try self.exchangeStore()
                 self.busy = true
