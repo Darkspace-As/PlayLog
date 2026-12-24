@@ -26,11 +26,12 @@ public enum FilmBackupInspector {
             return result
         }
         guard sqlite3_exec(db,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;",nil,nil,nil) == SQLITE_OK,
-              let version = Int(try scalar("PRAGMA user_version")), version == 4,
+              let version = Int(try scalar("PRAGMA user_version")), (4...5).contains(version),
               try scalar("PRAGMA integrity_check(1)") == "ok",
               try scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('events','conflicts','library','season_catalog','personal_archive')") == "5",
               let works = Int(try scalar("SELECT count(*) FROM library")),
               let events = Int(try scalar("SELECT count(*) FROM events")) else { throw FilmError.invalid }
+        if version == 5 { guard try scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='source_snapshots'") == "1" else { throw FilmError.invalid } }
         return BackupInspection(schemaVersion:version,libraryRows:works,eventRows:events)
     }
 }

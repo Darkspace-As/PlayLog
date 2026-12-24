@@ -14,11 +14,12 @@ public actor FilmStore {
             var s: OpaquePointer?
             guard sqlite3_prepare_v2(h, "PRAGMA user_version", -1, &s, nil) == SQLITE_OK else { throw FilmError.storage("version") }
             let rc = sqlite3_step(s); let v = sqlite3_column_int(s, 0); sqlite3_finalize(s)
-            guard rc == SQLITE_ROW, (0...4).contains(v) else { throw FilmError.storage("unsupported schema") }
+            guard rc == SQLITE_ROW, (0...5).contains(v) else { throw FilmError.storage("unsupported schema") }
             if v == 0 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE events (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id)); CREATE TABLE conflicts (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id,payload)); PRAGMA user_version=1; COMMIT;") }
             if v < 2 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE library (profile TEXT NOT NULL, identity TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,identity)); PRAGMA user_version=2; COMMIT;") }
             if v < 3 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE season_catalog (profile TEXT NOT NULL, work TEXT NOT NULL, number INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,work,number)); PRAGMA user_version=3; COMMIT;") }
             if v < 4 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE personal_archive (profile TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL); PRAGMA user_version=4; COMMIT;") }
+            if v < 5 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE source_snapshots (source TEXT NOT NULL, item TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,item)); PRAGMA user_version=5; COMMIT;") }
         } catch { sqlite3_close(h); throw error }
         db = h
     }
@@ -213,5 +214,61 @@ extension FilmStore {
     public func importTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> [ImportResult] {
         let preview = try previewTraktHistory(data,profile:profile,connection:connection)
         return try ingest(preview.events)
+    }
+}
+
+extension FilmStore {
+    public func saveServerSnapshots(_ data: Data, source: Source, capturedAt: Date) throws -> ServerSnapshotReader.Preview {
+        var movies: [Int64:Target] = [:], episodes: [Int64:Target] = [:], ambiguous = Set<Int64>()
+        for entry in try library(profile:source.profile) {
+            if entry.item.source == .tmdbMovie, let id = Int64(entry.item.externalID) { movies[id] = Target(work:entry.id) }
+            for season in try seasons(work:entry.id,profile:source.profile) {
+                for episode in season.episodes {
+                    let id = episode.remote.id, target = Target(work:entry.id,episode:episode.id)
+                    if let previous = episodes[id], previous != target { ambiguous.insert(id) }
+                    episodes[id] = target
+                }
+            }
+        }
+        for id in ambiguous { episodes.removeValue(forKey:id) }
+        let preview = try ServerSnapshotReader.decode(data,source:source,movies:movies,episodes:episodes,capturedAt:capturedAt)
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            let key = String(decoding:try encoder.encode(source),as:UTF8.self)
+            for snapshot in preview.snapshots {
+                var previous: StateSnapshot?
+                try statement("SELECT payload FROM source_snapshots WHERE source=? AND item=?") { stmt in
+                    try bind(stmt,1,key); try bind(stmt,2,snapshot.externalItemID)
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_ROW { previous = try JSONDecoder().decode(StateSnapshot.self,from:payload(stmt)) }
+                    else if rc != SQLITE_DONE { throw FilmError.storage("snapshot read") }
+                }
+                if let previous {
+                    guard previous.target == snapshot.target else { throw FilmError.conflict }
+                    if previous.capturedAt > snapshot.capturedAt { continue }
+                    if previous.capturedAt == snapshot.capturedAt && previous != snapshot { throw FilmError.conflict }
+                }
+                let bytes = try encoder.encode(snapshot)
+                try statement("INSERT INTO source_snapshots VALUES(?,?,?) ON CONFLICT(source,item) DO UPDATE SET payload=excluded.payload") { stmt in
+                    try bind(stmt,1,key); try bind(stmt,2,snapshot.externalItemID); try bind(stmt,3,bytes)
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("snapshot write") }
+                }
+            }
+            try Self.exec(db,"COMMIT;"); return preview
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
+    }
+    public func serverSnapshots(source: Source) throws -> [StateSnapshot] {
+        var rows: [StateSnapshot] = []
+        let key = String(decoding:try encoder.encode(source),as:UTF8.self)
+        try statement("SELECT payload FROM source_snapshots WHERE source=?") { stmt in
+            try bind(stmt,1,key)
+            while true {
+                let rc = sqlite3_step(stmt); if rc == SQLITE_DONE { break }
+                guard rc == SQLITE_ROW else { throw FilmError.storage("snapshot read") }
+                let row = try JSONDecoder().decode(StateSnapshot.self,from:payload(stmt))
+                guard row.source == source else { throw FilmError.invalid }; rows.append(row)
+            }
+        }
+        return rows
     }
 }

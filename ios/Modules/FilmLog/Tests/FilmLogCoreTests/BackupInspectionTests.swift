@@ -10,7 +10,7 @@ final class BackupInspectionTests: XCTestCase {
         let backup = dir.appendingPathComponent("backup.sqlite")
         try await store.backup(to:backup)
         let result = try FilmBackupInspector.inspect(url:backup)
-        XCTAssertEqual(result.schemaVersion,4)
+        XCTAssertEqual(result.schemaVersion,5)
         XCTAssertEqual(result.libraryRows,1)
         XCTAssertEqual(result.eventRows,0)
         let bad = dir.appendingPathComponent("bad.sqlite")
