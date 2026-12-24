@@ -48,8 +48,9 @@ struct SimklService {
         var suspended: Bool?
         var background: Bool?
         var review: Review?
+        var requiresFullScan: Bool?
         var permitsBackground: Bool {
-            background == true && suspended != true && cursor?.supportsDelta == true
+            background == true && suspended != true && requiresFullScan != true && cursor?.supportsDelta == true
         }
     }
 
@@ -72,6 +73,8 @@ struct SimklService {
     private var pendingCursor: SimklCursor?
     private var pendingReviewID: UUID?
     private var visibleReviewID: UUID?
+    private var backgroundPermission: (@MainActor () -> Bool)?
+    private var canRequest: Bool { available && !Task.isCancelled && (backgroundPermission?() ?? true) }
     private static var backgroundStops = [String: () -> Void]()
     private var lastCheck = Date.distantPast
     private let slot: String
@@ -114,7 +117,7 @@ struct SimklService {
         do {
             let active = try session()
             connected = active != nil
-            if visibleSession != active?.id { needsRestart = false }
+            needsRestart = active?.requiresFullScan == true
             visibleSession = active?.id
             suspended = active?.suspended == true
             automatic = active?.automatic == true && !suspended
@@ -227,10 +230,17 @@ struct SimklService {
     }
 
     func disconnect(remote: Bool) async {
-        if let stop = Self.backgroundStops[slot] {
-            stop()
-            message = "正在停止后台读取，请稍后重试断开。"
-            return
+        if Self.backgroundStops[slot] != nil {
+            setBackground(false)
+            // Disabling the persisted permission also asks the host to cancel
+            // the wake. Allow its in-flight token operation to drain first.
+            for _ in 0..<40 where Self.backgroundStops[slot] != nil {
+                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+            }
+            guard Self.backgroundStops[slot] == nil else {
+                message = "正在停止后台读取，尚未断开。请稍后重试。"
+                return
+            }
         }
         await run {
             guard var active = try session() else { load(); return }
@@ -281,7 +291,7 @@ struct SimklService {
         do {
             guard var active = try session() else { throw SimklFailure.disconnected }
             guard active.id == visibleSession else { throw FilmError.conflict }
-            guard active.suspended != true, !enabled || active.cursor != nil else { throw FilmError.invalid }
+            guard active.suspended != true, !enabled || (active.cursor != nil && active.requiresFullScan != true) else { throw FilmError.invalid }
             active.automatic = enabled
             try persist(active)
         } catch { message = "未能保存自动检查设置。" }
@@ -295,15 +305,15 @@ struct SimklService {
     }
 
     private func renew(_ current: Session) async throws -> Session {
-        guard available else { throw CancellationError() }
+        guard canRequest else { throw CancellationError() }
         var value = current
         value.grant = try await service.refresh(current.grant)
         try Task.checkCancellation()
-        guard available else { throw CancellationError() }
+        guard canRequest else { throw CancellationError() }
         // Simkl invalidates the previous access token immediately.
         guard try await service.identify(value.grant) == current.account else { throw SimklFailure.disconnected }
         try Task.checkCancellation()
-        guard available else { throw CancellationError() }
+        guard canRequest else { throw CancellationError() }
         try persist(value)
         return value
     }
@@ -312,7 +322,7 @@ struct SimklService {
         guard var active = try session() else { throw SimklFailure.disconnected }
         guard active.id == visibleSession else { throw FilmError.conflict }
         guard active.suspended != true else { throw SimklFailure.disconnected }
-        guard available else { throw CancellationError() }
+        guard canRequest else { throw CancellationError() }
         let expiring = active.grant.expires.timeIntervalSinceNow < 86400
         if expiring { active = try await renew(active) }
         do { return try await operation(active) }
@@ -346,15 +356,15 @@ struct SimklService {
             }
             lastCheck = Date()
             discard()
-            guard available else { throw CancellationError() }
+            guard canRequest else { throw CancellationError() }
             guard let previous = try session(), previous.id == visibleSession else { throw SimklFailure.disconnected }
             guard previous.suspended != true else { throw SimklFailure.disconnected }
-            guard !restart || needsRestart else { throw FilmError.invalid }
+            guard restart == (previous.requiresFullScan == true) else { throw FilmError.invalid }
             let cursor = restart ? nil : previous.cursor
             if let cursor {
                 do { try await model.checkSimkl(cursor, account: previous.account) }
                 catch FilmError.conflict {
-                    needsRestart = true
+                    try archiveChanged(previous)
                     message = "片库已更换，请从头重新核对。"
                     return
                 }
@@ -430,6 +440,7 @@ struct SimklService {
                 discard()
                 var updated = active
                 updated.cursor = cursor
+                updated.requiresFullScan = nil
                 updated.review = nil
                 do {
                     try persist(updated)
@@ -451,6 +462,7 @@ extension SimklConnection {
     private func showReview(_ value: Session?) {
         backgroundEnabled = value?.permitsBackground == true
         canEnableBackground = value?.cursor?.supportsDelta == true && value?.suspended != true
+            && value?.requiresFullScan != true
         let review = backgroundEnabled ? value?.review : nil
         visibleReviewID = review?.id
         reviewCount = review?.count
@@ -458,18 +470,18 @@ extension SimklConnection {
     }
 
     func setBackground(_ enabled: Bool) {
-        if !enabled { Self.backgroundStops[slot]?() }
         guard !Self.operations.contains(slot) || (!enabled && Self.backgroundStops[slot] != nil) else {
             message = "另一个窗口正在操作此连接，请稍后重试。"
             return
         }
         do {
             guard var active = try session(), active.id == visibleSession,
-                  !enabled || (active.suspended != true && active.cursor?.supportsDelta == true) else {
+                  !enabled || (active.suspended != true && active.requiresFullScan != true && active.cursor?.supportsDelta == true) else {
                 throw FilmError.conflict
             }
             active.background = enabled
             if !enabled {
+                Self.backgroundStops[slot]?()
                 active.review = nil
                 if pendingReviewID != nil { discard() }
             }
@@ -492,6 +504,17 @@ extension SimklConnection {
         } catch { message = "无法清除待核对内容，请重新打开连接。" }
     }
 
+    private func archiveChanged(_ active: Session) throws {
+        needsRestart = true
+        discard()
+        var updated = active
+        updated.requiresFullScan = true
+        updated.automatic = false
+        updated.background = false
+        updated.review = nil
+        try persist(updated)
+    }
+
     private func restoreReview(_ model: any SimklArchive) async {
         guard available, !busy, !model.busy, !Task.isCancelled else { return }
         await run {
@@ -500,7 +523,7 @@ extension SimklConnection {
                 throw FilmError.conflict
             }
             do { try await model.checkSimkl(cursor, account: active.account) }
-            catch FilmError.conflict { needsRestart = true; throw FilmError.conflict }
+            catch FilmError.conflict { try archiveChanged(active); throw FilmError.conflict }
             guard let data = review.data else {
                 message = "待核对内容较多，请重新读取完整变化。"
                 return
@@ -524,10 +547,12 @@ extension SimklConnection {
         guard permitted() else { return .unavailable }
         guard Self.operations.insert(slot).inserted else { return .skipped }
         let wasAvailable = available
+        backgroundPermission = permitted
         available = true
         Self.backgroundStops[slot] = { [weak self] in self?.available = false }
         defer {
             available = wasAvailable
+            backgroundPermission = nil
             Self.backgroundStops.removeValue(forKey: slot)
             Self.operations.remove(slot)
         }
@@ -536,7 +561,12 @@ extension SimklConnection {
                   let cursor = active.cursor,
                   Date().timeIntervalSince(active.automaticCheckedAt ?? .distantPast) >= 900 else { return .skipped }
             visibleSession = active.id
-            try await check(cursor, active.account)
+            do { try await check(cursor, active.account) }
+            catch FilmError.conflict {
+                guard canRequest else { return .cancelled }
+                try archiveChanged(active)
+                return .unavailable
+            }
             try Task.checkCancellation()
             guard available, permitted(), try session()?.id == active.id else { return .cancelled }
             active.automaticCheckedAt = Date()
@@ -550,7 +580,12 @@ extension SimklConnection {
                 }
                 try Task.checkCancellation()
                 guard available, permitted() else { return .cancelled }
-                try await check(cursor, latest.account)
+                do { try await check(cursor, latest.account) }
+                catch FilmError.conflict {
+                    guard canRequest else { return .cancelled }
+                    try archiveChanged(latest)
+                    return .unavailable
+                }
                 try Task.checkCancellation()
                 guard available, permitted(), var current = try session(), current.id == latest.id,
                       current.permitsBackground, current.cursor == cursor, current.review == nil else { return .cancelled }

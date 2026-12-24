@@ -26,7 +26,9 @@ public extension EnvironmentValues {
 
     #if os(iOS)
     public static func authorization() -> Bool {
-        guard UIApplication.shared.isProtectedDataAvailable else { return false }
+        guard UIApplication.shared.isProtectedDataAvailable,
+              FileManager.default.fileExists(atPath: URL.applicationSupportDirectory.appending(path: "FilmLog/film.sqlite").path)
+        else { return false }
         let session = SimklConnection(profile: LibraryModel.localProfile, directory: nil)
         return session.backgroundAuthorized
     }

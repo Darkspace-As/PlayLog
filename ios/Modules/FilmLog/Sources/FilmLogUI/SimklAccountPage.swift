@@ -56,6 +56,14 @@ import FilmLogCore
             }
             if let preview = connection.pending { review(preview) }
             if let message = connection.message { Section("结果") { Text(message) } }
+            Section {
+                NavigationLink {
+                    SimklHelpPage()
+                } label: {
+                    Label("登录与自动检查", systemImage: "questionmark.circle")
+                }.accessibilityIdentifier("film.simkl.help")
+                    .disabled(connection.busy)
+            }
             if connection.connected {
                 Section {
                     Button("断开连接", role: .destructive) { confirmDisconnect = true }
@@ -129,7 +137,10 @@ import FilmLogCore
             } else {
                 Label("已连接 · 只读", systemImage: "checkmark.shield")
             }
-            if !connection.suspended && connection.hasCursor {
+            if connection.needsRestart {
+                Label("档案已变化，请从头核对后再启用自动检查。", systemImage: "arrow.clockwise.circle")
+            }
+            if !connection.suspended && connection.hasCursor && !connection.needsRestart {
                 Toggle("回到影视时检查变化", isOn: Binding(
                     get: { connection.automatic }, set: { connection.setAutomatic($0) }))
             }
@@ -202,6 +213,29 @@ import FilmLogCore
             }.disabled(!connection.available || model.busy || !model.ready || (preview.batch.skipped > 0 && !skip))
             Button("放弃预览", role: .cancel) { connection.clearReview() }
         }.disabled(connection.busy)
+    }
+}
+
+struct SimklHelpPage: View {
+    var body: some View {
+        List {
+            Section("授权方式") {
+                Text("输入 Simkl AUTH V2 的公开 Client ID。使用系统浏览器时，请在移动应用注册页精确登记下方回调。也可单独申请设备码。")
+                Text(SimklOAuth.redirect).font(.callout.monospaced()).textSelection(.enabled)
+                    .accessibilityIdentifier("film.simkl.redirect")
+            }
+            Section("片库检查") {
+                Text("首次读取并确认后，可选择回到影视时检查变化。支持后台刷新的安装还需要有效的增量时间，开启后由系统决定何时检查。锁屏、暂停或权限失效时不采集。")
+                Text("两种自动检查共用 15 分钟最短间隔。小批变化暂存于本机钥匙串，较大批次仅保留数量和时间，需重新读取。放弃预览不会推进同步位置。")
+            }
+            Section("确认与冲突") {
+                Text("只按明确的 TMDB 标识添加作品。已有状态默认保留，不按状态补写观看记录，也不删除本机作品。")
+                Text("确认前若本机片库变化，请重新选择。远端发生变化时需重新读取。更换档案后，先从头核对，再按需开启自动检查。")
+            }
+            Section("隐私与断开") {
+                Text("授权仅请求读取权限，令牌只存于本机钥匙串。换账号前请先撤销授权。仅移除本机连接不会撤销远端权限。若无法连接，请在 Simkl 的应用管理页核对并撤销。")
+            }
+        }.navigationTitle("Simkl 帮助").toolbar(.hidden, for: .tabBar)
     }
 }
 #endif
