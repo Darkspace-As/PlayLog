@@ -212,6 +212,21 @@ final class NavigationUITests: XCTestCase {
         expectRoot(app, "今天")
     }
 
+    @MainActor func testBackgroundStatusDoesNotGrantPermission() {
+        let app = launch()
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.checks")
+        let status = app.descendants(matching: .any).matching(identifier: "shell.background.books").firstMatch
+        if !status.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.switches["shell.background.books"].exists)
+        evidence(app, "shell-background-status")
+        back(app)
+        tap(app, "shell.done")
+        expectRoot(app, "今天")
+    }
+
     @MainActor func testDiscardModuleManagementDraft() {
         let app = launch()
         expectRoot(app, "今天")

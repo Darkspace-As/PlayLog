@@ -15,7 +15,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     return "\(seconds / 3600) 小时 \(seconds % 3600 / 60) 分"
 }
 
-@main struct PlayLog: App {
+@main @MainActor struct PlayLog: App {
+    @UIApplicationDelegateAdaptor(PlayLogAppDelegate.self) private var delegate
     var body: some Scene { WindowGroup { PlayLogHost() } }
 }
 

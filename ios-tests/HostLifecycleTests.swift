@@ -3,6 +3,52 @@ import XCTest
 @testable import PlayLog
 
 final class HostLifecycleTests: XCTestCase {
+    @MainActor func testHiddenBookGrantIsNotQueriedWhenDisabledOrPaused() throws {
+        var selection = ShellPreferences()
+        selection.setEnabled(false, for: .books)
+        var checks = AutomaticChecks()
+        var queries = 0
+        func permission() throws -> BookWake.Gate {
+            let bytes = try JSONEncoder().encode(selection)
+            return BookWake.permission(registered: true, systemAllows: true, preferences: bytes,
+                                       checks: checks, protectedData: true) {
+                queries += 1
+                return true
+            }
+        }
+        XCTAssertEqual(try permission(), .disabled)
+        selection.setEnabled(true, for: .books)
+        checks = AutomaticChecks(stored: checks.updating(.pause(.books), seen: checks))
+        XCTAssertEqual(try permission(), .paused)
+        XCTAssertEqual(queries, 0)
+        checks = AutomaticChecks(stored: checks.updating(.resume(.books), seen: checks))
+        XCTAssertEqual(try permission(), .ready)
+        XCTAssertEqual(queries, 1)
+    }
+
+    @MainActor func testExpiryBeforeLaunchCannotFinishTheNextWake() throws {
+        let suite = "shell.wake.tests." + UUID().uuidString
+        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { storage.removePersistentDomain(forName: suite) }
+        var replies: [Bool] = []
+        var calls = 0
+        let driver = BookWakeDriver(defaults: storage, permission: { .ready },
+                                    background: { true }, submit: { _ in }, unschedule: {}) {
+            calls += 1
+            return .completed
+        }
+        let first = try XCTUnwrap(driver.deliver { replies.append($0) })
+        driver.expire(first)
+        let second = try XCTUnwrap(driver.deliver { replies.append($0) })
+        driver.expire(first)
+        XCTAssertEqual(replies, [false])
+        XCTAssertTrue(driver.status.running)
+        driver.expire(second)
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(replies, [false, false])
+        XCTAssertEqual(driver.status.last?.result, .expired)
+    }
+
     @MainActor func testShieldIsOpaqueAndScopedToItsWindow() throws {
         let windowA = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let windowB = UIWindow(frame: CGRect(x: 0, y: 0, width: 500, height: 600))

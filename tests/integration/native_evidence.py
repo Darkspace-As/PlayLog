@@ -54,6 +54,10 @@ def verify_manifest(manifest):
         raise ValueError("Expected support for iPhone and iPad")
     if manifest.get("UIApplicationSceneManifest", {}).get("UIApplicationSupportsMultipleScenes") is not True:
         raise ValueError("Missing iPad scene support")
+    if manifest.get("UIBackgroundModes") != ["fetch"]:
+        raise ValueError("Expected only short background fetch")
+    if manifest.get("BGTaskSchedulerPermittedIdentifiers") != ["app.darkspace.playlog.books.refresh"]:
+        raise ValueError("Missing or unexpected background job")
 
 
 def main():

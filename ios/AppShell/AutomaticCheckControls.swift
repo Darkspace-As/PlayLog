@@ -14,6 +14,7 @@ import SwiftUI
     func apply(_ change: AutomaticChecks.Change, seen: AutomaticChecks) -> Bool {
         let result = AutomaticChecks.persist(change, seen: seen, in: defaults)
         value = result.state
+        if self === AutomaticCheckStore.shared { BookWakeBridge.shared.refresh() }
         return result.saved
     }
 }
@@ -43,8 +44,8 @@ extension AutomaticChecks {
     private func detail(_ id: ModuleID) -> String {
         switch id {
         case .games: return "平台账号自动读取与资料匹配"
-        case .books: return "前台检查已授权的阅读备份"
-        case .film: return "自动加载海报、热门与季集信息"
+        case .books: return "检查已授权的阅读备份"
+        case .film: return "海报、热门、季集与已授权的 Simkl 检查"
         case .music: return ""
         }
     }
@@ -106,10 +107,12 @@ extension AutomaticChecks {
                 } header: {
                     Text(policy.pauseAll ? "已全部暂停 · 保留以下选择" : "允许应用按自身设置检查")
                 } footer: {
-                    Text("仅当前窗口显示的应用可自动检查。具体连接和权限在各应用内管理。")
+                    Text("前台自动检查仅限当前窗口显示的应用。连接和授权在各应用中管理。")
                 }
             }
+            BookWakeStatusSection(bridge: .shared)
         }
+        .onAppear { BookWakeBridge.shared.refresh() }
         .navigationTitle("自动检查").navigationBarTitleDisplayMode(.inline)
         .alert(item: $pending) { request in
             Alert(title: Text(request.title),

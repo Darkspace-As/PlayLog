@@ -16,6 +16,7 @@ SUITES = {
         "testBackupCenterAndIndependentRoots",
         "testDiscardModuleManagementDraft",
         "testPauseChecksAndPreserveIndividualChoices",
+        "testBackgroundStatusDoesNotGrantPermission",
     ),
     "navigation-appearance": ("testAppearanceThirdLevelAndLibraryFilters",),
     "navigation-resilience": (

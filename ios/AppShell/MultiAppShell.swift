@@ -45,6 +45,7 @@ import SwiftUI
                 }
             }
         }
+        .onChange(of: stored) { _, _ in BookWakeBridge.shared.refresh() }
         .onChange(of: current, initial: true) { _, next in
             mounted.insert(next)
             windowSelection = next.rawValue

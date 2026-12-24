@@ -65,6 +65,19 @@ class SourceLayoutTests(unittest.TestCase):
                     self.assertIn('public extension EnvironmentValues',code)
         self.assertEqual(host.count('AutomaticRefreshAllowed, permitted)'),3)
 
+    def test_book_wake_has_one_handler_and_no_host_credentials(self):
+        ios=ROOT/'ios'
+        bridge=(ios/'AppShell/BookWakeBridge.swift').read_text(encoding='utf8')
+        host=(ios/'AppShell/PlayLogHost.swift').read_text(encoding='utf8')
+        app=(ios/'App/PlayLog.swift').read_text(encoding='utf8')
+        self.assertIn('@UIApplicationDelegateAdaptor(PlayLogAppDelegate.self)',app)
+        self.assertIn('.environment(\\.bookLogBackgroundRefreshSupported, BookWakeBridge.shared.registered)',host)
+        self.assertEqual(bridge.count('BGTaskScheduler.shared.register('),1)
+        self.assertIn('BookLogBackgroundRefresh.perform(',bridge)
+        self.assertIn('BookLogBackgroundRefresh.authorizationDidChange',bridge)
+        self.assertIn('refresh.expirationHandler = {',bridge)
+        self.assertNotRegex(bridge, r'SecItem|URLSession|access_token|refresh_token|Authorization:')
+
     def test_compose_local_bind_mounts_exist(self):
         compose=(ROOT/'compose.yaml').read_text()
         mounts=re.findall(r'^\s*- \./([^:]+):/app/([^\s:]+):ro$',compose,re.M)

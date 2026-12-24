@@ -34,12 +34,12 @@ struct PlayLogHost: View {
                     .environment(\.gameAutomaticRefreshAllowed, permitted)
             case .books:
                 BookLogRoot(
-                    databaseURL: URL.applicationSupportDirectory
-                        .appending(path: "BookLog/Database/reeden-staging.sqlite"),
+                    databaseURL: BookWakeBridge.database,
                     readingDigestChannel: BookLogSummary.channel(in: .applicationSupportDirectory),
                     presentSwitcher: present
                 )
                 .environment(\.bookLogAutomaticRefreshAllowed, permitted)
+                .environment(\.bookLogBackgroundRefreshSupported, BookWakeBridge.shared.registered)
             case .film:
                 FilmLogRoot(presentSwitcher: present)
                     .environment(\.filmLogAutomaticRefreshAllowed, permitted)

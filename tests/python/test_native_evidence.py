@@ -20,6 +20,9 @@ class NativeEvidenceTests(unittest.TestCase):
         fixture = dict(scene, UIDeviceFamily=[1, 2], CFBundleIdentifier="app.darkspace.playlog")
         verify_manifest(fixture)
         for change in (dict(CFBundleIdentifier="wrong"), dict(UIDeviceFamily=[1]),
+                       dict(UIBackgroundModes=[]), dict(UIBackgroundModes=["fetch","processing"]),
+                       dict(BGTaskSchedulerPermittedIdentifiers=["unknown"]),
+                       dict(BGTaskSchedulerPermittedIdentifiers=[]),
                        dict(UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes": False})):
             with self.assertRaises(ValueError):
                 verify_manifest({**fixture, **change})
