@@ -5,6 +5,7 @@ public enum ImportResult: Equatable { case inserted, repeated, conflict }
 // Actor keeps a single SQLite connection and serializes transactions.
 public actor FilmStore {
     private let db: OpaquePointer
+    private let connectionID = UUID()
     private let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]; return e }()
     public init(url: URL) throws {
         var handle: OpaquePointer?
@@ -354,47 +355,129 @@ extension FilmStore {
 }
 
 extension FilmStore {
+    public func hasArchiveData() throws -> Bool {
+        for table in ["library", "events", "conflicts", "season_catalog", "personal_archive", "source_snapshots"] {
+            var found = false
+            try statement("SELECT 1 FROM \(table) LIMIT 1") { stmt in
+                let result = sqlite3_step(stmt)
+                guard result == SQLITE_DONE || result == SQLITE_ROW else { throw FilmError.storage("check archive") }
+                found = result == SQLITE_ROW
+            }
+            if found { return true }
+        }
+        return false
+    }
+
     /// Re-check every table under a writer lock. A concurrent insert, stale
     /// preview or failed row must leave every existing profile untouched.
     public func restoreIntoEmptyArchive(_ plan: FilmRestorePlan, profile: UUID) throws {
         guard plan.profile == profile else { throw FilmError.invalid }
         try Self.exec(db, "BEGIN IMMEDIATE")
         do {
-            for table in ["library", "events", "conflicts", "season_catalog", "personal_archive", "source_snapshots"] {
-                try statement("SELECT 1 FROM \(table) LIMIT 1") { stmt in
-                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.conflict }
-                }
+            guard try !hasArchiveData() else { throw FilmError.conflict }
+            try insertValidatedRows(profile: profile, works: plan.works, seasons: plan.seasons,
+                                    events: plan.events, conflicts: plan.conflicts,
+                                    snapshots: plan.snapshots, personal: plan.personal, merging: false)
+            try Self.exec(db, "COMMIT")
+        } catch {
+            try? Self.exec(db, "ROLLBACK")
+            throw error
+        }
+    }
+}
+
+extension FilmStore {
+    private func insertValidatedRows(profile: UUID, works: [LibraryEntry], seasons: [StoredSeason],
+                                     events: [WatchEvent], conflicts: [WatchEvent], snapshots: [StateSnapshot],
+                                     personal: PersonalArchive?, merging: Bool) throws {
+        func insert<T: Encodable>(_ sql: String, _ keys: [String], _ row: T) throws {
+            try statement(sql) { stmt in
+                for (index, key) in keys.enumerated() { try bind(stmt, Int32(index + 1), key) }
+                try bind(stmt, Int32(keys.count + 1), encoder.encode(row))
+                guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("restore") }
             }
-            func insert<T: Encodable>(_ sql: String, _ keys: [String], _ row: T) throws {
-                try statement(sql) { stmt in
-                    for (index, key) in keys.enumerated() { try bind(stmt, Int32(index + 1), key) }
-                    try bind(stmt, Int32(keys.count + 1), encoder.encode(row))
-                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("restore") }
-                }
+        }
+        func source(_ value: Source) throws -> String {
+            String(decoding: try encoder.encode(value), as: UTF8.self)
+        }
+        for work in works {
+            try insert("INSERT INTO library VALUES(?,?,?)", [profile.uuidString, work.item.id], work)
+        }
+        for season in seasons {
+            try insert("INSERT INTO season_catalog VALUES(?,?,?,?)",
+                       [profile.uuidString, season.work.uuidString, String(season.number)], season)
+        }
+        for event in events {
+            try insert("INSERT INTO events VALUES(?,?,?)", [source(event.source), event.externalID], event)
+        }
+        for event in conflicts {
+            try insert("INSERT INTO conflicts VALUES(?,?,?)", [source(event.source), event.externalID], event)
+        }
+        for snapshot in snapshots {
+            try insert("INSERT INTO source_snapshots VALUES(?,?,?)",
+                       [source(snapshot.source), snapshot.externalItemID], snapshot)
+        }
+        if let personal {
+            // A merge starts with the exact local aggregate, adds missing keys
+            // only and checks the database revision before this statement.
+            let suffix = merging ? " ON CONFLICT(profile) DO UPDATE SET payload=excluded.payload" : ""
+            try insert("INSERT INTO personal_archive VALUES(?,?)" + suffix, [profile.uuidString], personal)
+        }
+    }
+
+    public func historyConflicts(profile: UUID) throws -> [WatchEvent] {
+        var rows: [WatchEvent] = []
+        try statement("SELECT payload FROM conflicts") { s in
+            while true {
+                let result = sqlite3_step(s)
+                if result == SQLITE_DONE { break }
+                guard result == SQLITE_ROW else { throw FilmError.storage("read conflicts") }
+                let event = try JSONDecoder().decode(WatchEvent.self, from: payload(s))
+                if event.source.profile == profile { rows.append(event) }
             }
-            func source(_ value: Source) throws -> String {
-                String(decoding: try encoder.encode(value), as: UTF8.self)
+        }
+        return rows
+    }
+
+    // data_version is connection-relative and observes other writers.
+    // total_changes() covers commits through this actor's own connection.
+    private func storeVersion() throws -> StoreVersion {
+        func scalar(_ sql: String) throws -> Int64 {
+            var value: Int64 = 0
+            try statement(sql) { s in
+                guard sqlite3_step(s) == SQLITE_ROW else { throw FilmError.storage("read revision") }
+                value = sqlite3_column_int64(s, 0)
             }
-            for work in plan.works {
-                try insert("INSERT INTO library VALUES(?,?,?)", [profile.uuidString, work.item.id], work)
-            }
-            for season in plan.seasons {
-                try insert("INSERT INTO season_catalog VALUES(?,?,?,?)",
-                           [profile.uuidString, season.work.uuidString, String(season.number)], season)
-            }
-            for event in plan.events {
-                try insert("INSERT INTO events VALUES(?,?,?)", [source(event.source), event.externalID], event)
-            }
-            for event in plan.conflicts {
-                try insert("INSERT INTO conflicts VALUES(?,?,?)", [source(event.source), event.externalID], event)
-            }
-            for snapshot in plan.snapshots {
-                try insert("INSERT INTO source_snapshots VALUES(?,?,?)",
-                           [source(snapshot.source), snapshot.externalItemID], snapshot)
-            }
-            if let archive = plan.personal {
-                try insert("INSERT INTO personal_archive VALUES(?,?)", [profile.uuidString], archive)
-            }
+            return value
+        }
+        return try StoreVersion(connection: connectionID, local: scalar("SELECT total_changes()"),
+                                external: scalar("PRAGMA data_version"))
+    }
+
+    public func previewMerge(_ plan: FilmRestorePlan, profile: UUID) throws -> FilmMergePreview {
+        guard plan.profile == profile else { throw FilmError.invalid }
+        try Self.exec(db, "BEGIN")
+        do {
+            let preview = try FilmMergePreview(incoming: plan, version: storeVersion(),
+                                                library: library(profile: profile), catalog: allSeasons(profile: profile),
+                                                history: events(profile: profile), pending: historyConflicts(profile: profile),
+                                                states: serverSnapshots(profile: profile), archive: personalArchive(profile: profile))
+            try Self.exec(db, "COMMIT")
+            return preview
+        } catch {
+            try? Self.exec(db, "ROLLBACK")
+            throw error
+        }
+    }
+
+    public func commitMerge(_ preview: FilmMergePreview, profile: UUID) throws {
+        guard preview.profile == profile, preview.hasChanges else { throw FilmError.invalid }
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            guard try storeVersion() == preview.version else { throw FilmError.conflict }
+            try insertValidatedRows(profile: profile, works: preview.works, seasons: preview.seasons,
+                                    events: preview.events, conflicts: preview.conflicts,
+                                    snapshots: preview.snapshots, personal: preview.personal, merging: true)
             try Self.exec(db, "COMMIT")
         } catch {
             try? Self.exec(db, "ROLLBACK")
