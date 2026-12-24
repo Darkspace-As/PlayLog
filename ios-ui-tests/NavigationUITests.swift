@@ -135,6 +135,15 @@ final class NavigationUITests: XCTestCase {
             local.tap()
             wait(app.navigationBars["自建书籍"])
         }
+        func leaveBooks() {
+            back(app)
+            wait(app.navigationBars["书架"])
+            let home = app.tabBars.buttons["阅读"]
+            wait(home)
+            home.tap()
+            wait(app.navigationBars["阅读"])
+            tap(app, "shell.switch.books")
+        }
         func startGame() {
             expectRoot(app, "今天")
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"),
@@ -162,9 +171,7 @@ final class NavigationUITests: XCTestCase {
         app.buttons["保存"].tap()
         wait(app.buttons[book])
         evidence(app, "delivery-books-added")
-        back(app)
-        wait(app.tabBars.buttons["书架"])
-        tap(app, "shell.switch.books")
+        leaveBooks()
         tap(app, "shell.open.film")
         wait(app.tabBars.buttons["片库"])
         tap(app, "film.library.options")
@@ -194,15 +201,16 @@ final class NavigationUITests: XCTestCase {
         XCTAssertEqual(count.label, "1")
         evidence(app, "delivery-film-history")
         back(app)
+        wait(app.navigationBars["档案"])
         wait(app.tabBars.buttons["片库"])
+        app.tabBars.buttons["片库"].tap()
+        wait(app.navigationBars["FilmLog"])
         tap(app, "shell.switch.film")
         tap(app, "shell.open.books")
         openBooks()
         wait(app.buttons[book])
         evidence(app, "delivery-books-reopened")
-        back(app)
-        wait(app.tabBars.buttons["书架"])
-        tap(app, "shell.switch.books")
+        leaveBooks()
         tap(app, "shell.open.games")
         startGame()
         tap(app, "record.library")
