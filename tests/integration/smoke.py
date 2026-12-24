@@ -2,15 +2,18 @@
 
 Run python -m tests.integration.smoke with Playwright. CHROMIUM_PATH may
 point to a local Chromium-compatible browser instead of the bundled build.
+Add --parallel for 12 independent runs with up to three active at a time.
 """
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
+import subprocess
+import sys
 
 from playwright.sync_api import expect, sync_playwright
 
-from tests.python.test import server, url
 
-
-def save(page):
+def save(page, url):
     with page.expect_response(lambda response: response.url == url + "/events"
                               and response.request.method == "POST") as posted:
         page.locator("#editor button.primary").click()
@@ -19,6 +22,8 @@ def save(page):
 
 
 def run():
+    from tests.python.test import server, url
+
     errors = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"))
@@ -29,7 +34,13 @@ def run():
             for page in (first, second):
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.set_default_timeout(12000)
+                page.on("requestfailed", lambda request: errors.append(request.failure)
+                        if request.resource_type in ("script", "stylesheet") else None)
+                page.on("response", lambda response: errors.append(response.status)
+                        if response.request.resource_type in ("script", "stylesheet") and response.status >= 400 else None)
                 page.goto(url)
+                if errors:
+                    raise RuntimeError(f"LOAD: script or stylesheet delivery failed: {errors}")
                 page.locator('nav [data-tab="3"]').click()
                 page.locator('[data-profile-pane="sync"]').first.click()
                 page.locator("#key").fill(server.KEY)
@@ -41,7 +52,7 @@ def run():
 
             first.locator("#add").click()
             first.locator('#editor [name="title"]').fill("Synthetic Game")
-            save(first)
+            save(first, url)
             second.reload()
             record = second.locator(".sessionRow").filter(has_text="Synthetic Game")
             expect(record).to_have_count(1)
@@ -49,7 +60,7 @@ def run():
             assert second.evaluate("total([{start:10,end:30},{start:20,end:40}])") == 30
             record.click()
             second.locator('#editor textarea[name="note"]').fill("Synthetic note")
-            save(second)
+            save(second, url)
             first.reload()
             updated = first.locator(".sessionRow").filter(has_text="Synthetic Game")
             expect(updated).to_have_count(1)
@@ -60,5 +71,27 @@ def run():
             browser.close()
 
 
+def separate_archive(_):
+    # A separate interpreter gives each trial a private loopback server and database.
+    completed = subprocess.run(
+        [sys.executable, "-W", "always::ResourceWarning", "-m", "tests.integration.smoke"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+    )
+    output = completed.stdout
+    success = completed.returncode == 0 and b"PASS: two isolated" in output
+    if not success or any(warning in output for warning in
+                          (b"ResourceWarning", b"Traceback", b"WinError", b"Exception ignored")):
+        sys.stderr.buffer.write(output)
+        return False
+    return True
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--parallel", action="store_true")
+    if parser.parse_args().parallel:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            outcomes = list(pool.map(separate_archive, range(12)))
+        print(f"Two-session checks passed: {sum(outcomes)}/{len(outcomes)}")
+        sys.exit(0 if all(outcomes) else 1)
     run()
