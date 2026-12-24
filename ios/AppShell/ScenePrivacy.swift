@@ -23,11 +23,15 @@ import UIKit
             }
             center.addObserver(self, selector: #selector(reveal(_:)),
                                name: UIScene.didActivateNotification, object: scene)
-            if scene.activationState == .background { conceal(nil) }
+            // A SwiftUI remount can occur after willDeactivate has fired.
+            if scene.activationState != .foregroundActive { conceal(nil) }
         }
 
         func detach() {
-            NotificationCenter.default.removeObserver(self)
+            for name in [UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification,
+                         UIScene.didActivateNotification] {
+                NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            }
             shield.hide()
         }
 

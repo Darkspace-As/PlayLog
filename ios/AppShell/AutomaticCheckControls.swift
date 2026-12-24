@@ -12,19 +12,9 @@ import SwiftUI
     }
 
     func apply(_ change: AutomaticChecks.Change, seen: AutomaticChecks) -> Bool {
-        let latest = AutomaticChecks(stored: defaults.object(forKey: AutomaticChecks.key))
-        guard let bytes = latest.updating(change, seen: seen) else {
-            value = latest
-            return false
-        }
-        defaults.set(bytes, forKey: AutomaticChecks.key)
-        let actual = defaults.object(forKey: AutomaticChecks.key)
-        guard (actual as? Data) == bytes else {
-            value = AutomaticChecks(stored: Data())
-            return false
-        }
-        value = AutomaticChecks(stored: bytes)
-        return !value.needsRepair
+        let result = AutomaticChecks.persist(change, seen: seen, in: defaults)
+        value = result.state
+        return result.saved
     }
 }
 

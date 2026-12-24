@@ -54,6 +54,20 @@ struct AutomaticChecks: Equatable {
             && !needsRepair && !pauseAll && !paused.contains(id)
     }
 
+    /// Serialize read, comparison and publication on the same actor as the
+    /// UI. A failed write must not grant access even for the current scene.
+    @MainActor static func persist(_ change: Change, seen: Self, in defaults: UserDefaults)
+        -> (state: Self, saved: Bool) {
+        let latest = Self(stored: defaults.object(forKey: key))
+        guard let bytes = latest.updating(change, seen: seen) else { return (latest, false) }
+        defaults.set(bytes, forKey: key)
+        guard (defaults.object(forKey: key) as? Data) == bytes else {
+            return (Self(stored: Data()), false)
+        }
+        let next = Self(stored: bytes)
+        return (next, !next.needsRepair)
+    }
+
     enum Change {
         case pause(ModuleID?)
         case resume(ModuleID?)

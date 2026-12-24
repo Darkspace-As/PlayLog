@@ -1,7 +1,34 @@
 import Foundation
 
 @main struct CheckAutomaticChecks {
-    static func main() throws {
+    // A managed preference can refuse a write. Exercise the read-back check
+    // without changing any real defaults domain or requiring an Apple SDK.
+    final class RefusingDefaults: UserDefaults, @unchecked Sendable {
+        override func set(_ value: Any?, forKey defaultName: String) {}
+    }
+
+    @MainActor static func main() throws {
+        let suite = "shell.portable." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = AutomaticChecks.persist(.pause(.books), seen: .init(), in: defaults)
+        precondition(first.saved)
+        let reopened = UserDefaults(suiteName: suite)!
+        let old = AutomaticChecks(stored: reopened.object(forKey: AutomaticChecks.key))
+        precondition(old == first.state && old.paused == [.books])
+        let later = AutomaticChecks.persist(.pause(.film), seen: old, in: reopened)
+        precondition(later.saved)
+        let stale = AutomaticChecks.persist(.resume(.books), seen: old, in: defaults)
+        precondition(!stale.saved && stale.state.paused == [.books, .film])
+        let refusing = RefusingDefaults(suiteName: suite)!
+        let denied = AutomaticChecks.persist(.resume(.film), seen: later.state, in: refusing)
+        precondition(!denied.saved && denied.state.pauseAll && denied.state.needsRepair)
+        precondition(AutomaticChecks(stored: defaults.object(forKey: AutomaticChecks.key)) == later.state)
+        defaults.set("invalid", forKey: AutomaticChecks.key)
+        let invalid = AutomaticChecks(stored: defaults.object(forKey: AutomaticChecks.key))
+        let repaired = AutomaticChecks.persist(.repair, seen: invalid, in: defaults)
+        precondition(repaired.saved && repaired.state.pauseAll && repaired.state.paused.count == 3)
+        print("PASS: isolated defaults, reopen, stale confirmation, refused write and repair")
         let normal = AutomaticChecks()
         func change(_ state: AutomaticChecks, _ action: AutomaticChecks.Change) -> AutomaticChecks {
             guard let data = state.updating(action, seen: state) else { preconditionFailure("unexpected refusal") }
