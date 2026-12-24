@@ -1,0 +1,261 @@
+import Foundation
+import XCTest
+@testable import BookLogCore
+import BookLogUI
+
+private let local = "reeden.local-import"
+
+private final class Device: @unchecked Sendable {
+    let root: URL
+    let file: URL
+    let location: BookArchiveLocation
+    let store: ReedenStore
+    let digest: ReadingDigestChannel
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let directory = root.appendingPathComponent("Database", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        file = directory.appendingPathComponent("test.sqlite")
+        location = .init(original: file)
+        store = try ReedenStore(path: file.path)
+        digest = .init(directory: root.appendingPathComponent("Automation", isDirectory: true))
+    }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    func send() async throws -> Data {
+        let draft = try await store.prepareExchangeExport(account: local)
+        try await store.confirmExchangeExport(draft, account: local)
+        return draft.data
+    }
+
+    func receive(_ data: Data, choose: BookExchangeChoice = .acceptPeer) async throws {
+        let plan = try await store.previewExchange(data, account: local)
+        let choices = Dictionary(uniqueKeysWithValues: plan.conflicts.map { ($0.id, choose) })
+        _ = try await store.commitExchange(plan, account: local, location: location, choices: choices, trustNewPair: true)
+    }
+
+    func bind() async throws -> Data { try await BookLogCloud.binding(databaseURL: file) }
+    func step(_ binding: Data, _ input: Data? = nil,
+              check: @escaping @Sendable () throws -> Void = {}) async throws -> Data? {
+        try await BookLogCloud.step(databaseURL: file, binding: binding, incoming: input, authorize: check)
+    }
+    func packet(_ binding: Data, _ input: Data? = nil) async throws -> Data {
+        let result = try await step(binding, input)
+        return try XCTUnwrap(result)
+    }
+    func status() async throws -> BookExchangeStatus? { try await store.exchangeStatus(account: local) }
+    func work(_ title: String) async throws -> LibraryWork { try await store.createWork(account: local, title: title) }
+    func count() async throws -> Int { try await store.localWorkCount(account: local) }
+    func valid(_ binding: Data, outgoing: Data? = nil) async throws -> Bool {
+        if let outgoing {
+            return try await BookLogCloud.validateOutgoing(databaseURL: file, binding: binding, data: outgoing)
+        }
+        return try await BookLogCloud.validate(databaseURL: file, binding: binding)
+    }
+    func pair(with other: Device) async throws -> (Data, Data) {
+        try await other.receive(send())
+        try await receive(other.send())
+        return try await (bind(), other.bind())
+    }
+}
+
+private func rejected<T>(_ expected: BookExchangeError? = nil, _ operation: () async throws -> T,
+                         file: StaticString = #filePath, line: UInt = #line) async {
+    do {
+        _ = try await operation()
+        XCTFail("Unexpected acceptance", file: file, line: line)
+    } catch {
+        if let expected { XCTAssertEqual(error as? BookExchangeError, expected, file: file, line: line) }
+    }
+}
+
+final class BookCloudTests: XCTestCase {
+    func testUnpairedAndFirstTurnCannotBindAndNoMissingFileCreated() async throws {
+        let a = try Device(), b = try Device()
+        let missing = a.root.appendingPathComponent("missing.sqlite")
+        await rejected { try await BookLogCloud.binding(databaseURL: missing) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+        await rejected { try await a.bind() }
+        try await b.receive(a.send())
+        await rejected { try await a.bind() }
+        await rejected { try await b.bind() }
+        try await a.receive(b.send())
+        let binding = try await a.bind()
+        let eligible = try await a.valid(binding)
+        let cross = try await b.valid(binding)
+        let truncated = try await a.valid(Data(binding.dropLast()))
+        XCTAssertTrue(eligible)
+        XCTAssertFalse(cross)
+        XCTAssertFalse(truncated)
+    }
+
+    func testMailboxLostPUTReadBackAndBidirectionalChanges() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        let waiting = try await b.step(right)
+        XCTAssertNil(waiting)
+        _ = try await a.work("A")
+        _ = try await b.work("B")
+        let first = try await a.packet(left)
+        let retry = try await a.packet(left)
+        XCTAssertEqual(first, retry)
+        let allowed = try await a.valid(left, outgoing: first)
+        XCTAssertTrue(allowed)
+        let echo = try await a.step(left, first)
+        let echoAgain = try await a.step(left, first)
+        XCTAssertNil(echo)
+        XCTAssertNil(echoAgain)
+        let receipt = try await a.status()
+        XCTAssertEqual(receipt?.cloudReadBack, true)
+        await rejected(.stale) { try await a.step(left) }
+        let reply = try await b.packet(right, first)
+        let retriedReply = try await b.packet(right, first)
+        XCTAssertEqual(reply, retriedReply)
+        XCTAssertEqual(try BookExchangeFile.unpack(reply).changes.count, 1)
+        let empty = try await a.packet(left, reply)
+        XCTAssertEqual(try BookExchangeFile.unpack(empty).changes.count, 0)
+        let next = try await b.packet(right, empty)
+        XCTAssertEqual(try BookExchangeFile.unpack(next).turn, 6)
+        let countA = try await a.count(), countB = try await b.count()
+        XCTAssertEqual(countA, 2)
+        XCTAssertEqual(countB, 2)
+        XCTAssertEqual(try b.location.choices().count, 2)
+        XCTAssertEqual(try a.location.choices().count, 2)
+    }
+
+    func testRejectsReplacedEchoPredecessorAndAnotherPair() async throws {
+        let a = try Device(), b = try Device(), c = try Device(), d = try Device()
+        let (left, right) = try await a.pair(with: b)
+        let (foreign, _) = try await c.pair(with: d)
+        _ = try await a.work("A")
+        let first = try await a.packet(left)
+        let packet = try BookExchangeFile.unpack(first)
+        let changed = try BookExchangeFile.pack(.init(pair: packet.pair, turn: packet.turn, token: packet.token,
+                                                        replyTo: packet.replyTo, changes: []))
+        await rejected(.stale) { try await a.step(left, changed) }
+        await rejected(.wrongPair) { try await c.step(foreign, first) }
+        let response = try await b.packet(right, first)
+        await rejected(.stale) { try await b.step(right, changed) }
+        await rejected(.stale) { try await b.step(right) }
+        _ = try await b.step(right, response)
+        await rejected(.stale) { try await b.step(right, first) }
+    }
+
+    func testRemovedPrivateNoteCannotBeReconstructedForRetryOrPut() async throws {
+        let a = try Device(), b = try Device()
+        let (left, _) = try await a.pair(with: b)
+        let work = try await a.work("A")
+        let note = try await a.store.createPersonalNote(account: local, workID: work.id, kind: .review,
+                                                         title: "合成", body: "临时内容")
+        let packet = try await a.packet(left)
+        try await a.store.deletePersonalNote(account: local, expected: note)
+        let allowed = try await a.valid(left, outgoing: packet)
+        XCTAssertFalse(allowed)
+        await rejected(.cannotResend) { try await a.step(left) }
+        let echo = try await a.step(left, packet)
+        XCTAssertNil(echo)
+        let receipt = try await a.store.receipt(account: local, resource: ExchangeCursor.resource)
+        XCTAssertFalse(try XCTUnwrap(receipt).contains("临时内容"))
+    }
+
+    func testConcurrentNoteConflictStaysFrozenUntilUserChooses() async throws {
+        let a = try Device(), b = try Device()
+        let work = try await a.work("A")
+        let note = try await a.store.createPersonalNote(account: local, workID: work.id, kind: .review,
+                                                         title: "合成", body: "原稿")
+        let (left, right) = try await a.pair(with: b)
+        for (device, body) in [(a, "左"), (b, "右")] {
+            try await device.store.updatePersonalNote(account: local, expected: note, kind: .review, title: "合成", body: body)
+        }
+        let first = try await a.packet(left)
+        let previousCopies = try b.location.choices()
+        await rejected(.unresolved) { try await b.step(right, first) }
+        let before = try await b.status()
+        XCTAssertEqual(before?.turn, 2)
+        XCTAssertEqual(try b.location.choices(), previousCopies)
+        try await b.receive(first, choose: .keepBothNotes)
+        let reply = try await b.packet(right, first)
+        _ = try await a.packet(left, reply)
+        let notes = try await a.store.personalNotes(account: local)
+        XCTAssertEqual(Set(notes.map(\.body)), ["左", "右"])
+    }
+
+    func testLocalAndIncomingDeletionsRequireManualConfirmation() async throws {
+        let a = try Device(), b = try Device()
+        let work = try await a.work("A")
+        try await a.store.setFavorite(account: local, workID: work.id, enabled: true)
+        let (left, right) = try await a.pair(with: b)
+        try await a.store.setFavorite(account: local, workID: work.id, enabled: false)
+        await rejected(.unresolved) { try await a.step(left) }
+        let manual = try await a.send()
+        await rejected(.unresolved) { try await b.step(right, manual) }
+        let before = try await b.status()
+        XCTAssertEqual(before?.turn, 2)
+        try await b.receive(manual)
+        let reply = try await b.packet(right, manual)
+        XCTAssertEqual(try BookExchangeFile.unpack(reply).turn, 4)
+    }
+
+    func testPendingLocalDeletionBlocksIncomingUnrelatedRows() async throws {
+        let a = try Device(), b = try Device()
+        let work = try await a.work("A")
+        try await a.store.setFavorite(account: local, workID: work.id, enabled: true)
+        let (left, right) = try await a.pair(with: b)
+        try await b.store.setFavorite(account: local, workID: work.id, enabled: false)
+        _ = try await a.work("B")
+        let first = try await a.packet(left)
+        await rejected(.unresolved) { try await b.step(right, first) }
+        let count = try await b.count()
+        XCTAssertEqual(count, 1)
+    }
+
+    func testRevocationAtCommitRollsBackAndDiscardsRecoveryCopy() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        _ = try await a.work("A")
+        let packet = try await a.packet(left)
+        let recovered = b.location.recoveredDirectory
+        do {
+            _ = try await b.step(right, packet) {
+                if let children = try? FileManager.default.contentsOfDirectory(atPath: recovered.path), !children.isEmpty {
+                    throw CancellationError()
+                }
+            }
+            XCTFail("Revoked commit succeeded")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        let count = try await b.count(), status = try await b.status()
+        XCTAssertEqual(count, 0)
+        XCTAssertEqual(status?.turn, 2)
+        XCTAssertEqual(try b.location.choices().count, 1)
+    }
+
+    func testOldBindingDoesNotFollowDisconnectRePairOrReplacementFile() async throws {
+        let a = try Device(), b = try Device(), c = try Device()
+        let (old, _) = try await a.pair(with: b)
+        let cursor = try await a.status()
+        try await a.store.disconnectExchange(account: local, expected: XCTUnwrap(cursor).token)
+        let detached = try await a.valid(old)
+        XCTAssertFalse(detached)
+        let (new, _) = try await a.pair(with: c)
+        let reconnected = try await a.valid(old)
+        XCTAssertFalse(reconnected)
+        let coordinator = ArchiveRecoveryCoordinator(location: a.location, account: local)
+        _ = try await coordinator.createEmptyArchive()
+        let switched = try await a.valid(new)
+        XCTAssertFalse(switched)
+        await rejected { try await a.step(new) }
+    }
+
+    func testAppliedChangeSuspendsOnlyAuthorizedDigest() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        try b.digest.enable()
+        try await b.digest.publish(b.store.readingDigest(account: local))
+        _ = try await a.work("A")
+        let first = try await a.packet(left)
+        _ = try await b.packet(right, first)
+        XCTAssertEqual(b.digest.status(), .awaitingRefresh)
+        XCTAssertEqual(a.digest.status(), .disabled)
+    }
+}

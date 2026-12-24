@@ -58,13 +58,21 @@ extension ReedenStore {
         }
     }
 
-    private func withExchange<Value>(_ account: String, writing: Bool = false, _ action: () throws -> Value) throws -> Value {
+    func withExchange<Value>(_ account: String, writing: Bool = false, cloud: BookCloudLease? = nil,
+                             _ action: () throws -> Value) throws -> Value {
         try exec(writing ? "BEGIN IMMEDIATE" : "BEGIN")
         do {
             try checkExchange(account)
             let value = try action()
             try checkExchange(account)
-            try exec(writing ? "COMMIT" : "ROLLBACK")
+            if let cloud, writing {
+                try cloud.location.withSelectionLocked {
+                    try cloud.check()
+                    try exec("COMMIT")
+                }
+            } else {
+                try exec(writing ? "COMMIT" : "ROLLBACK")
+            }
             return value
         } catch {
             try? exec("ROLLBACK")
@@ -72,7 +80,7 @@ extension ReedenStore {
         }
     }
 
-    private func exchangeCursor(_ account: String) throws -> ExchangeCursor? {
+    func exchangeCursor(_ account: String) throws -> ExchangeCursor? {
         guard let data = try receipt(account: account, resource: ExchangeCursor.resource) else { return nil }
         guard data.utf8.count <= BookExchangeFile.maximumBytes,
               let value = try? JSONDecoder().decode(ExchangeCursor.self, from: Data(data.utf8)),
@@ -81,7 +89,7 @@ extension ReedenStore {
         return value
     }
 
-    private func saveExchange(_ cursor: ExchangeCursor, account: String) throws {
+    func saveExchange(_ cursor: ExchangeCursor, account: String) throws {
         let data = try BookExchangeFile.encode(cursor)
         guard data.count <= BookExchangeFile.maximumBytes else { throw BookExchangeError.tooLarge }
         try exec("""
@@ -90,7 +98,7 @@ extension ReedenStore {
             """, [account, ExchangeCursor.resource, String(decoding: data, as: UTF8.self)])
     }
 
-    private func exchangeEvent(_ code: String, account: String, inserted: Int = 0, updated: Int = 0,
+    func exchangeEvent(_ code: String, account: String, inserted: Int = 0, updated: Int = 0,
                                conflicts: Int = 0) throws {
         try exec("INSERT INTO diagnostics(account,code,inserted,updated,conflicts) VALUES(?,?,?,?,?)",
                  [account, code, String(inserted), String(updated), String(conflicts)])
@@ -180,7 +188,7 @@ extension ReedenStore {
         }
     }
 
-    private func requireCurrentDraft(_ draft: BookExchangeDraft, account: String) throws {
+    func requireCurrentDraft(_ draft: BookExchangeDraft, account: String) throws {
         guard try importCheckpoint(account: account) == draft.checkpoint,
               try exchangeCursor(account)?.token == draft.previous else { throw BookExchangeError.stale }
     }
@@ -268,9 +276,11 @@ extension ReedenStore {
                                          incoming: record.display, needsChoice: needsChoice))
             }
             guard next.count <= BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
-            let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: false, stamps: next)
+            let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: false,
+                                        stamps: next, packetStamp: try BookExchangeFile.fingerprint(data))
             return BookExchangePreview(turn: packet.turn, inserted: inserted, updated: updated, deleted: deleted,
-                unchanged: unchanged, differences: differences, changes: packet.changes, cursor: cursor, checkpoint: checkpoint)
+                unchanged: unchanged, differences: differences, changes: packet.changes,
+                pendingLocalDeletion: base.keys.contains { local[$0] == nil }, cursor: cursor, checkpoint: checkpoint)
         }
     }
 }
@@ -323,6 +333,14 @@ extension ReedenStore {
     /// standalone copy using the existing online SQLite snapshot mechanism.
     public func commitExchange(_ preview: BookExchangePreview, account: String, location: BookArchiveLocation,
                                choices: [String: BookExchangeChoice], trustNewPair: Bool = false) throws -> BookExchangeResult {
+        try commitExchange(preview, account: account, location: location, choices: choices,
+                           trustNewPair: trustNewPair, cloud: nil)
+    }
+
+    func commitExchange(_ preview: BookExchangePreview, account: String, location: BookArchiveLocation,
+                        choices: [String: BookExchangeChoice], trustNewPair: Bool,
+                        cloud: BookCloudLease?) throws -> BookExchangeResult {
+        try cloud?.check()
         try checkExchange(account)
         guard preview.turn > 1 || trustNewPair else { throw BookExchangeError.wrongPair }
         guard Set(choices.keys) == Set(preview.conflicts.map(\.id)),
@@ -348,7 +366,7 @@ extension ReedenStore {
             staging = folder
             _ = try exportSnapshot(directory: folder)
         }
-        let result: BookExchangeResult = try withExchange(account, writing: true) {
+        let result: BookExchangeResult = try withExchange(account, writing: true, cloud: cloud) {
             guard try importCheckpoint(account: account) == preview.checkpoint,
                   try location.activeURL().standardizedFileURL == file else { throw BookExchangeError.stale }
             let local = try localExchangeRows(account)

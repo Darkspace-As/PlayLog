@@ -142,6 +142,19 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
     }
 
+    func testStandaloneExchangeShowsNoCloudConfigurationOrReadBack() {
+        let app = readingFixture()
+        let tab = app.tabBars.buttons["我的"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("连接与导入", in: app)
+        enter("设备间同步", in: app)
+        XCTAssertTrue(app.buttons["book.exchange.prepare"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["book.exchange.cloud"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["book.exchange.cloud.state"].exists)
+        XCTAssertFalse(app.staticTexts["加密云同步"].exists)
+    }
+
     func testExchangeDraftRequiresSaveAndCancellationKeepsLocalLibraryUnpaired() {
         let app = readingFixture()
         let tab = app.tabBars.buttons["我的"]

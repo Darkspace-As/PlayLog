@@ -13,6 +13,7 @@ public final class BookArchiveSession {
     public private(set) var generation = UUID()
     public private(set) var changingArchive = false
     private var digestRevision = UUID()
+    private var mailboxBusy = false
     private var gate = ForegroundSyncGate()
     private var limitedUntil: [String: Date] = [:]
     private var download: (owner: UUID, automatic: Bool, background: Bool, task: Task<BackupSyncResult, Error>)?
@@ -38,6 +39,7 @@ public final class BookArchiveSession {
     public func change(window: UUID, archive: String, disable: () throws -> Void,
                        operation: () async throws -> Void) async throws {
         try check(window: window, archive: archive)
+        guard !mailboxBusy else { throw ArchiveRecoveryError.busy }
         try disable()
         download?.task.cancel()
         changingArchive = true
@@ -68,6 +70,15 @@ public final class BookArchiveSession {
         try check(window: window, archive: archive)
         guard digestRevision == revision else { throw ReadingDigestError.disabled }
     }
+
+    /// Only guards the local mailbox step, never the network round trip.
+    func claimMailbox(window: UUID, archive: String) throws {
+        try check(window: window, archive: archive)
+        guard !mailboxBusy else { throw ArchiveRecoveryError.busy }
+        mailboxBusy = true
+    }
+
+    func releaseMailbox() { mailboxBusy = false }
 
     /// A single read may be underway for this archive across all scenes.
     /// Only the scene that started a read can cancel it by becoming inactive.

@@ -60,6 +60,11 @@ public struct BookArchiveLocation:Sendable {
         }
         return [result[0]]+result.dropFirst().sorted{($0.created ?? .distantPast)>($1.created ?? .distantPast)}
     }
+    func withSelectionLocked<T>(_ action: () throws -> T) rethrows -> T {
+        Self.selectionLock.lock()
+        defer { Self.selectionLock.unlock() }
+        return try action()
+    }
     func select(_ id:String, expected: String)throws {
         Self.selectionLock.lock()
         defer { Self.selectionLock.unlock() }

@@ -1454,6 +1454,8 @@ private struct HomeLayoutPage: View {
 
 private func statusText(for code: String) -> String {
     switch code {
+    case "CLOUD_RESERVED": return "已预留云同步发送轮次"
+    case "CLOUD_VERIFIED": return "已核对云端同步文件"
     case "EXCHANGE_SENT": return "已保存设备同步文件"
     case "EXCHANGE_APPLIED": return "已合并设备同步文件"
     case "EXCHANGE_RESET": return "已断开设备配对"

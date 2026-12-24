@@ -41,6 +41,31 @@ enum DatabaseBoundary {
             integer(reader, "SELECT EXISTS(SELECT 1 FROM source_holds_v8)") == 0
     }
 
+    /// Read the existing local pairing without running migrations, changing the
+    /// journal mode, or creating a receipt for an unpaired archive.
+    static func cloudCursor(_ url: URL) throws -> ExchangeCursor {
+        let reader = try connect(url.path, flags: SQLITE_OPEN_READONLY)
+        defer { sqlite3_close(reader) }
+        let query = "SELECT etag FROM sync_receipts WHERE account=? AND resource=?"
+        var statement: OpaquePointer?
+        let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_exec(reader, "BEGIN", nil, nil, nil) == SQLITE_OK,
+              try validate(reader, as: .reeden) == 9,
+              try integer(reader, "SELECT EXISTS(SELECT 1 FROM source_holds_v8)") == 0,
+              sqlite3_prepare_v2(reader, query, -1, &statement, nil) == SQLITE_OK,
+              sqlite3_bind_text(statement, 1, BookCloudLease.account, -1, copy) == SQLITE_OK,
+              sqlite3_bind_text(statement, 2, ExchangeCursor.resource, -1, copy) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW, let bytes = sqlite3_column_text(statement, 0)
+        else { throw BookExchangeError.unavailable }
+        let count = Int(sqlite3_column_bytes(statement, 0))
+        guard count > 0, count <= BookExchangeFile.maximumBytes,
+              let cursor = try? JSONDecoder().decode(ExchangeCursor.self, from: Data(bytes: bytes, count: count)),
+              (2...1_000_000).contains(cursor.turn), cursor.stamps.count <= BookExchangeFile.maximumRows
+        else { throw BookExchangeError.wrongPair }
+        return cursor
+    }
+
     private static func connect(_ path: String, flags: Int32) throws -> OpaquePointer {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(path, &handle, flags | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
