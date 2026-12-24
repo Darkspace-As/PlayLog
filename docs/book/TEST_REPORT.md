@@ -75,3 +75,15 @@ git diff --check origin/feat/book-prototype..HEAD
 - 16 万行合成规模回归包含 1 万本书、10 万条日记录、5 万条笔记。最终一次导入 6.898 秒，查询和完整性检查 0.384 秒，重复导入 0.996 秒。这是 Linux 测量，不能推断手机性能。
 - 新增核心用例覆盖同号错库拒绝与文件字节保持、未知触发器、符号链接、活跃 WAL 重开、EPUB 解析及回滚、手工和来源月报隔离、闰日、重读位置、旧编辑冲突、收藏和旧快照恢复。
 - iOS 目标 Swift 解析及 Git 空白检查通过。无 Xcode、模拟器或真机，未运行 9 项 DevHost UI 测试、Apple SDK 类型检查、原生导航、玻璃效果、Keychain 或文件提供器。Mac 上继续使用 Tools/verify_native.sh。
+
+## V12.1 · 2026-12-24 · 在线书目检索
+
+功能提交 `8702e8c806b8ca5765238ac595a333929188a2d2` 在 ios/Modules/BookLog 运行下列命令。
+
+```sh
+swift test --filter OpenLibraryTests --scratch-path /tmp/booksagent -j 4
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/booksagent -j 4 --skip LiveDAVLoopbackTests
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogUI/*.swift Sources/BookLogCore/*.swift DevHost/*.swift DevHost/UITests/*.swift
+```
+
+定向 3/3，完整 98/98（含定向及 16 万行规模），零失败。合成测试覆盖 URL 编码、无凭据、ISBN 校验、未知字段、版本匹配、重复、超大与异常响应、取消写入前无副作用、HTTP 429 与重定向失败。公开 GET 两次仅有意验证服务响应结构。Swift 语法通过。独立 TLS 不计入上述数量。未进行 Xcode 编译或真实 iOS 交互。

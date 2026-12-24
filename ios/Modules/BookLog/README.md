@@ -1,6 +1,6 @@
 # BookLog · 阅读档案
 
-当前源码包含独立书架、EPUB 资料预览、阅读轮次、页码与章节、收藏、个人笔记、Reeden 备份导入、授权 WebDAV 读取、月报和年报。BookLogUI 提供宿主切换回调，独立开发宿主仍可使用。SQLite V9，便携备份 BOOKLOG1。运行入口及验证限制见[最新交接](../../../docs/book/HANDOFF.md)和[测试报告](../../../docs/book/TEST_REPORT.md)。
+当前源码包含独立书架、用户主动发起的 Open Library 标题与 ISBN 检索、EPUB 资料预览、阅读轮次、页码与章节、收藏、个人笔记、Reeden 备份导入、授权 WebDAV 读取、月报和年报。BookLogUI 提供宿主切换回调，独立开发宿主仍可使用。SQLite V9，便携备份 BOOKLOG1。运行入口及验证限制见[最新交接](../../../docs/book/HANDOFF.md)和[测试报告](../../../docs/book/TEST_REPORT.md)。
 
 以下为原始历史检查点。
 

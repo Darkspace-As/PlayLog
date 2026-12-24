@@ -68,3 +68,7 @@ V11: migrated schema V8; durable hold, receipt invalidation, UI gate, explicit o
 | `cfbae821b948b5d705f7f3cc6148bbc60d2452b0` | 隐藏根暂停预览、避免自动重复刷新，补充两个 DevHost UI 测试。复测 95 通过，原生测试待运行 |
 
 详见 [测试报告](TEST_REPORT.md)。总控分别核查真实推送及集成 SHA。未执行远端 CI、签名或发行。
+
+## V12.1 · 2026-12-24 · 在线书目检索
+
+在 `ebb66e1a9f0752fc8bdcd16de3ce9b227a3ff17a` 上提交 `8702e8c806b8ca5765238ac595a333929188a2d2`。书架增加独立在线入口，不复用本地搜索框。用户点击查询后才发送选定字段。搜索服务无档案依赖，只返回有稳定版本 ID 的候选。版本 ISBN 不从作品聚合字段推断。确认后在单事务写入自建作品与版本，已有版本不覆盖。沿用仅内存、拒绝重定向的有界传输，DAV 默认超时保持原值。
