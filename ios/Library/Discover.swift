@@ -1069,79 +1069,103 @@ struct SteamDetail: View {
         }
     }
 
-    var body: some View {
+    @ViewBuilder private var detailHeading: some View {
+        if catalogPlatform != "Steam" {
+            Label(catalogPlatform+" · Steam 公共资料",systemImage:"link").font(.caption).foregroundStyle(.secondary)
+        }
+        HStack(alignment:.firstTextBaseline) {
+            Text(game.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Spacer(minLength:PlayLogUI.tiny)
+            if !owned.isEmpty { Label("已入库",systemImage:"checkmark.circle.fill").font(.caption.bold()).foregroundStyle(accent) }
+        }
+    }
+
+    @ViewBuilder private var storeQuote: some View {
+        contentPanel {
+            HStack {
+                Text("Steam · "+(SteamStore.regions[region] ?? region)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Spacer()
+                if detailLoading {ProgressView().controlSize(.small).accessibilityLabel("更新商店资料")}
+                if failed && confirmedDetail != nil {Text("上次成功报价").font(.caption2).foregroundStyle(.secondary)}
+            }
+            ViewThatFits(in:.horizontal) {
+                HStack(alignment:.center,spacing:PlayLogUI.small) {
+                    PriceLine(game:game,prominent:true)
+                    Spacer(minLength:PlayLogUI.tight)
+                    Link(destination:game.link) {Label("查看商店",systemImage:"arrow.up.right.square")}
+                        .buttonStyle(.borderedProminent)
+                }
+                VStack(alignment:.leading,spacing:PlayLogUI.small) {
+                    PriceLine(game:game,prominent:true)
+                    Link(destination:game.link) {Label("查看商店",systemImage:"arrow.up.right.square")}
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var detailTags: some View {
+        let tags = Array(((game.genres.isEmpty ? game.searchTags:game.genres)+game.capabilities).prefix(6))
+        if !tags.isEmpty {
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack(spacing:6) {
+                    ForEach(Array(tags.enumerated()),id:\.offset) { _,tag in
+                        Text(tag).font(.caption.weight(.medium)).padding(.horizontal,9).padding(.vertical,5)
+                            .background(Color.secondary.opacity(0.08),in:.rect(cornerRadius:6))
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var detailSelection: some View {
+        if failed { Button("商店资料读取失败 · 重试") { Task { await loadDetail() } } }
+        Picker("游戏详情",selection:$tab) {
+            ForEach(["概览","数据","评测","我的数据"],id:\.self) { Text($0).tag($0) }
+        }.pickerStyle(.segmented)
+        if tab == "概览" || tab == "数据" {
+            PriceWatchPanel(game:game,region:region,base:base,key:key,confirmed:confirmedDetail != nil,compact:tab=="概览")
+        }
+        if tab == "概览" { overview }
+        if tab == "数据" { market }
+        if tab == "我的数据" { personal }
+        if tab == "评测" { summary }
+    }
+
+    @ViewBuilder private var reviewRows: some View {
+        if tab == "评测" {
+            ForEach(Array(visiblePage.entries.enumerated()),id:\.element.id) { index,row in
+                review(row).padding(.horizontal).overlay {
+                    if index == max(0,visiblePage.entries.count-3) { automaticReviews }
+                }
+            }
+            Group {
+                if reading { ProgressView() }
+                else if !issue.isEmpty { Button(issue+" · 重试") { Task { await loadReviews(append:retryReviews) } } }
+                else if visiblePage.entries.isEmpty { Text("当前条件下暂无评测").foregroundStyle(.secondary) }
+                else if reviewPages.next != nil { automaticReviews }
+            }.frame(maxWidth:.infinity)
+        }
+    }
+
+    private var detailScroll: some View {
         ScrollView {
             LazyVStack(alignment:.leading,spacing:visualStyle.gap) {
                 gallery.clipShape(.rect(cornerRadius:visualStyle.radius)).padding(.horizontal,PlayLogUI.pageMargin)
                 VStack(alignment:.leading,spacing:12) {
-                    if catalogPlatform != "Steam" {
-                        Label(catalogPlatform+" · Steam 公共资料",systemImage:"link").font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack(alignment:.firstTextBaseline) {
-                        Text(game.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Spacer(minLength:PlayLogUI.tiny)
-                        if !owned.isEmpty { Label("已入库",systemImage:"checkmark.circle.fill").font(.caption.bold()).foregroundStyle(accent) }
-                    }
-                    contentPanel {
-                        HStack {
-                            Text("Steam · "+(SteamStore.regions[region] ?? region)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                            Spacer()
-                            if detailLoading {ProgressView().controlSize(.small).accessibilityLabel("更新商店资料")}
-                            if failed && confirmedDetail != nil {Text("上次成功报价").font(.caption2).foregroundStyle(.secondary)}
-                        }
-                        ViewThatFits(in:.horizontal) {
-                            HStack(alignment:.center,spacing:PlayLogUI.small) {
-                                PriceLine(game:game,prominent:true)
-                                Spacer(minLength:PlayLogUI.tight)
-                                Link(destination:game.link) {Label("查看商店",systemImage:"arrow.up.right.square")}
-                                    .buttonStyle(.borderedProminent)
-                            }
-                            VStack(alignment:.leading,spacing:PlayLogUI.small) {
-                                PriceLine(game:game,prominent:true)
-                                Link(destination:game.link) {Label("查看商店",systemImage:"arrow.up.right.square")}
-                                    .buttonStyle(.borderedProminent)
-                            }
-                        }
-                    }
-                    let tags = Array(((game.genres.isEmpty ? game.searchTags:game.genres)+game.capabilities).prefix(6))
-                    if !tags.isEmpty {
-                        ScrollView(.horizontal,showsIndicators:false) {
-                            HStack(spacing:6) {
-                                ForEach(Array(tags.enumerated()),id:\.offset) { _,tag in
-                                    Text(tag).font(.caption.weight(.medium)).padding(.horizontal,9).padding(.vertical,5)
-                                        .background(Color.secondary.opacity(0.08),in:.rect(cornerRadius:6))
-                                }
-                            }
-                        }
-                    }
-                    if failed { Button("商店资料读取失败 · 重试") { Task { await loadDetail() } } }
-                    Picker("游戏详情",selection:$tab) {
-                        ForEach(["概览","数据","评测","我的数据"],id:\.self) { Text($0).tag($0) }
-                    }.pickerStyle(.segmented)
-                    if tab == "概览" || tab == "数据" {
-                        PriceWatchPanel(game:game,region:region,base:base,key:key,confirmed:confirmedDetail != nil,compact:tab=="概览")
-                    }
-                    if tab == "概览" { overview }
-                    if tab == "数据" { market }
-                    if tab == "我的数据" { personal }
-                    if tab == "评测" { summary }
+                    detailHeading
+                    storeQuote
+                    detailTags
+                    detailSelection
                 }.padding(.horizontal,PlayLogUI.pageMargin)
-                if tab == "评测" {
-                    ForEach(Array(visiblePage.entries.enumerated()),id:\.element.id) { index,row in
-                        review(row).padding(.horizontal).overlay {
-                            if index == max(0,visiblePage.entries.count-3) { automaticReviews }
-                        }
-                    }
-                    Group {
-                        if reading { ProgressView() }
-                        else if !issue.isEmpty { Button(issue+" · 重试") { Task { await loadReviews(append:retryReviews) } } }
-                        else if visiblePage.entries.isEmpty { Text("当前条件下暂无评测").foregroundStyle(.secondary) }
-                        else if reviewPages.next != nil { automaticReviews }
-                    }.frame(maxWidth:.infinity)
-                }
+                reviewRows
             }.padding(.top,PlayLogUI.tight).padding(.bottom,PlayLogUI.section)
         }.modifier(PlayLogPageSurface()).modifier(PlayLogPageChrome(title:"游戏详情"))
          .toolbar { ShareLink(item:game.link) }
+    }
+
+    var body: some View {
+        detailScroll
          .task(id:deckScope) { await loadDetail() }
          .task(id:deckScope) {await loadDeck()}
          .task(id:pollingScope) {
