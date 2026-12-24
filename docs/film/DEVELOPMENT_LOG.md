@@ -7,3 +7,5 @@
 - 2026-12-24 F0-09：独立目录续接 c5902ed，合同仍缺失。新增 SQLite v2 片库迁移、身份去重、电影历史、TMDB 搜索及分页、FilmLogRoot、Keychain、十配色、独立 DevHost 和分级设置/FAQ/会话日志。Linux 13项通过，iOS源码语法通过。未运行原生构建或真实联网。仅变更影视目录及文档。
 
 - 2026-12-24 F0-10：总控 HEAD 17c6eaa2786b09fcf62d55198266b401e663dd28，合同文件仍404；继续独立原型。SQLite v3、季集缓存、逐集历史、热门、统计、四布局和统一背景；17项测试通过，iOS语法通过。9个源码/测试blob与本地哈希一致。未改共享文件。
+
+- F0-11a：新增 PersonalArchive、PersonalNote、FilmCollection，SQLite v4 独立档案存储、版本冲突保护及作品归属校验。新增两项 XCTest，当前轮未运行。总控合同仍缺失，仅提交独立核心源码。

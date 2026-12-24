@@ -11,3 +11,6 @@ Linux x86_64 Swift 6.2.1 SQLite。2026-12-24 08:02 UTC，swift test --jobs 2：1
 
 ## F0-10
 Linux Swift 6.2.1，2026-12-24 08:10 UTC，swift test --jobs 2：17 XCTest，0失败；新增4项覆盖季集请求/解析、刷新及重开保留重看、冲突/特别篇、当地日历半开区间。swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/*.swift DevHost/App.swift 退出0，仅语法。9个源码及测试blob与本地git hash-object一致。未做Xcode类型检查、原生运行、真实网络、全仓回归或远端CI。
+
+## F0-11a
+新增 PersonalArchiveTests 两项，覆盖字段及归属验证、持久化、档案隔离和旧版本冲突。本轮未运行测试，上一轮17项通过不代表本轮通过。原生验收仍待办。

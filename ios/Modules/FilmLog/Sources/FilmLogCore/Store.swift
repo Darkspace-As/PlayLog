@@ -14,10 +14,11 @@ public actor FilmStore {
             var s: OpaquePointer?
             guard sqlite3_prepare_v2(h, "PRAGMA user_version", -1, &s, nil) == SQLITE_OK else { throw FilmError.storage("version") }
             let rc = sqlite3_step(s); let v = sqlite3_column_int(s, 0); sqlite3_finalize(s)
-            guard rc == SQLITE_ROW, (0...3).contains(v) else { throw FilmError.storage("unsupported schema") }
+            guard rc == SQLITE_ROW, (0...4).contains(v) else { throw FilmError.storage("unsupported schema") }
             if v == 0 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE events (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id)); CREATE TABLE conflicts (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id,payload)); PRAGMA user_version=1; COMMIT;") }
             if v < 2 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE library (profile TEXT NOT NULL, identity TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,identity)); PRAGMA user_version=2; COMMIT;") }
             if v < 3 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE season_catalog (profile TEXT NOT NULL, work TEXT NOT NULL, number INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,work,number)); PRAGMA user_version=3; COMMIT;") }
+            if v < 4 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE personal_archive (profile TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL); PRAGMA user_version=4; COMMIT;") }
         } catch { sqlite3_close(h); throw error }
         db = h
     }
@@ -148,5 +149,33 @@ extension FilmStore {
         let source = Source(.manual,connection:profile,profile:profile)
         let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:work,episode:episode),watchedAt:watchedAt,observedSeconds:nil)])
         guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
+    }
+}
+
+extension FilmStore {
+    public func personalArchive(profile: UUID) throws -> PersonalArchive {
+        var result = PersonalArchive()
+        try statement("SELECT payload FROM personal_archive WHERE profile=?") { s in
+            try bind(s,1,profile.uuidString)
+            let rc = sqlite3_step(s)
+            if rc == SQLITE_ROW { result = try JSONDecoder().decode(PersonalArchive.self,from:payload(s)) }
+            else if rc != SQLITE_DONE { throw FilmError.storage("archive read") }
+        }
+        return result
+    }
+    public func savePersonalArchive(_ archive: PersonalArchive, profile: UUID, expectedRevision: UUID) throws {
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            let previous = try personalArchive(profile:profile)
+            guard previous.revision == expectedRevision else { throw FilmError.conflict }
+            try archive.validate(works:Set(try library(profile:profile).map { $0.id }))
+            var next = archive; next.revision = UUID()
+            let data = try encoder.encode(next)
+            try statement("INSERT INTO personal_archive VALUES(?,?) ON CONFLICT(profile) DO UPDATE SET payload=excluded.payload") { s in
+                try bind(s,1,profile.uuidString); try bind(s,2,data)
+                guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("archive write") }
+            }
+            try Self.exec(db,"COMMIT;")
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
     }
 }
