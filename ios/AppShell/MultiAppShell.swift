@@ -1,4 +1,30 @@
 import SwiftUI
+import UIKit
+
+/// A SwiftUI opacity change alone leaves the underlying UITabBar in the
+/// accessibility tree. Keep the hosting controller alive for navigation state,
+/// but hide its entire UIKit subtree while another module owns the window.
+@MainActor private struct ModuleSurface<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+    let visible: Bool
+
+    func makeUIViewController(context: Context) -> UIHostingController<Content> {
+        let controller = UIHostingController(rootView: content)
+        updateVisibility(controller)
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIHostingController<Content>, context: Context) {
+        controller.rootView = content
+        updateVisibility(controller)
+    }
+
+    private func updateVisibility(_ controller: UIHostingController<Content>) {
+        controller.view.accessibilityElementsHidden = !visible
+        controller.view.isUserInteractionEnabled = visible
+        controller.view.isHidden = !visible
+    }
+}
 
 /// Keep a stable identity for each opened root, independent of the user's menu order.
 @MainActor struct MultiAppShell<Root: View>: View {
@@ -33,17 +59,18 @@ import SwiftUI
                     let permitted = automatic.value.permits(module.id, in: window, active: scenePhase == .active)
                     let interactive = automatic.value.permitsBrowserSession(
                         module.id, in: window, background: scenePhase == .background)
-                    root(module.id, permitted, interactive) {
+                    let content = root(module.id, permitted, interactive) {
                         guard preferences.current == module.id else { return }
                         editingBase = preferences
                         presenting = true
                     }
                     .environment(\.scenePhase, visible || scenePhase == .background ? scenePhase : .inactive)
-                    .opacity(visible ? 1 : 0)
-                    .allowsHitTesting(visible)
-                    .accessibilityHidden(!visible)
                     .disabled(!visible)
-                    .zIndex(visible ? 1 : 0)
+                    ModuleSurface(content: content, visible: visible)
+                        .ignoresSafeArea(.container)
+                        .allowsHitTesting(visible)
+                        .accessibilityHidden(!visible)
+                        .zIndex(visible ? 1 : 0)
                 }
             }
         }

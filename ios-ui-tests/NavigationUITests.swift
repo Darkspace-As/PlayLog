@@ -249,7 +249,7 @@ final class NavigationUITests: XCTestCase {
         tap(app, "shell.manage")
         let film = app.switches["shell.enable.film"].firstMatch
         XCTAssertTrue(film.waitForExistence(timeout: 10))
-        film.tap()
+        tapNativeSwitch(film)
         tap(app, "shell.apply")
         expectRoot(app, "今天")
         tap(app, "shell.switch.games")
@@ -257,7 +257,7 @@ final class NavigationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["shell.open.film"].exists)
         tap(app, "shell.manage")
         XCTAssertTrue(film.waitForExistence(timeout: 10))
-        film.tap()
+        tapNativeSwitch(film)
         tap(app, "shell.apply")
         expectRoot(app, "今天")
     }
@@ -368,7 +368,7 @@ final class NavigationUITests: XCTestCase {
             let network = app.switches["shell.cloud.cellular"].firstMatch
             XCTAssertTrue(network.waitForExistence(timeout: 8))
             XCTAssertEqual(network.value as? String, "1")
-            network.tap()
+            tapNativeSwitch(network)
             XCTAssertEqual(network.value as? String, "0")
             let authorize = app.buttons["shell.cloud.authorize"].firstMatch
             if !authorize.waitForExistence(timeout: 3) { app.swipeUp() }
@@ -395,7 +395,7 @@ final class NavigationUITests: XCTestCase {
         let original = books.value as? String
         let gameOriginal = games.value as? String
         XCTAssertEqual(original, "1")
-        books.tap()
+        tapNativeSwitch(books)
         XCTAssertEqual(books.value as? String, "0")
         tap(app, "shell.checks.all")
         XCTAssertFalse(books.isEnabled)
@@ -406,10 +406,10 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(books.isEnabled)
         XCTAssertEqual(books.value as? String, "0")
         XCTAssertEqual(games.value as? String, gameOriginal)
-        books.tap()
+        tapNativeSwitch(books)
         tap(app, "取消")
         XCTAssertEqual(books.value as? String, "0")
-        books.tap()
+        tapNativeSwitch(books)
         tap(app, "恢复")
         XCTAssertEqual(books.value as? String, original)
         back(app)
@@ -445,7 +445,9 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(startup.waitForExistence(timeout: 10))
         let film = app.switches["shell.enable.film"].firstMatch
         XCTAssertTrue(film.waitForExistence(timeout: 10))
-        film.tap()
+        XCTAssertEqual(film.value as? String, "1")
+        tapNativeSwitch(film)
+        XCTAssertEqual(film.value as? String, "0")
         evidence(app, "shell-management-unsaved")
         app.navigationBars["管理应用"].buttons.element(boundBy: 0).tap()
         tap(app, "shell.cancel")
