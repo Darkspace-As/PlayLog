@@ -17,6 +17,17 @@
 - 同步中的同一来源记录出现不同有效 ISBN 时，版本变更会留待核对。相互对应的 ISBN-10 与 978 开头的 ISBN-13 按同一版本处理。
 - 创建独立备份前需确认文件未加密。移除分享临时文件不会影响已另存的副本。恢复确认前若其他窗口已切换档案，请重新预览。
 
+## 离线检查导入流程
+
+从本模块目录运行，使用仓库内合成备份及程序临时创建的正反样例。检查器使用内存数据库，验证实际分类、作品、日记录、小时记录、年报、人物关系和摘要。无分类的合法备份也可通过。
+
+```sh
+swift build --product booklog-reeden-check
+python3 -B Tools/verify_reeden_check.py "$(swift build --show-bin-path)/booklog-reeden-check"
+```
+
+命令行会输出汇总数值。不要把私人备份、命令输出或本机路径提交到仓库。
+
 以下为原始历史检查点。
 
 # BookLog V11 — isolated handoff candidate
