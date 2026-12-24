@@ -205,6 +205,24 @@ enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new ga
     } catch is CancellationError {}
     precondition(writes==beforeHide)
     print("PASS: two windows, hidden retained editors, foreground Home handoff, reactivation and late fetch cancellation")
+
+    var published=0
+    rows[0]=known
+    book.accounts=[authorized,gog]
+    do {
+        _=try await runner.run(viewer:nil,manual:false,store:store,active:{true},progress:{_,_,_ in},
+                               published:{published+=1}) {profile,owner in
+            if profile.site == .gog {runner.stop(nil)}
+            return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+        }
+        fatalError("second account was cancelled")
+    } catch is CancellationError {}
+    precondition(published==1 && rows[0].minutes==100 && book.accounts[1].lastAttempt==now)
+    book.accounts=[authorized]
+    _=try await runner.run(viewer:nil,manual:false,store:store,active:{true},progress:{_,_,_ in},
+                           published:{published+=1}) {try AccountReading($0,rows:[later],owner:$1,name:nil)}
+    precondition(published==1)
+    print("PASS: a cancelled second account publishes the first commit once; a replay sends no change event")
 }
 try await exercise()
 """,

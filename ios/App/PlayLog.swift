@@ -851,6 +851,14 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             EntryEditor(entry:item.original,library:rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) },submit:{try await submit($0,draft:item)},canDelete:rows.contains(where:{ $0.id == item.id }),localMode:!connected)
         }
         .onChange(of:folderSync.changed) {_,_ in if !connected {loadLocal()} }
+        .onReceive(NotificationCenter.default.publisher(for:GamePublicRunner.libraryChanged)) { _ in
+            if !connected && mobilePhase == .active {pendingAccountReload=true}
+        }
+        .onChange(of:pendingAccountReload && !busy && editing==nil) {_,ready in
+            guard ready else {return}
+            pendingAccountReload=false
+            if !connected && mobilePhase == .active {playerReload+=1;loadLocal()}
+        }
         .task(id: mobilePhase) { await resumeSession() }
         .task(id: folderPolling) {
             guard folderPolling else { return }
@@ -874,6 +882,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var sessionReady = false
     @State private var nextArchivePoll: ContinuousClock.Instant?
     @State private var nextFolderPoll: ContinuousClock.Instant?
+    @State private var pendingAccountReload=false
     @State private var nextPublicAccountPoll: ContinuousClock.Instant?
     @Environment(\.gameAutomaticRefreshAllowed) private var automaticAccounts
     private var publicAccountPolling:Bool {
@@ -885,8 +894,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         do {
             let result=try await GamePublicRunner.shared.refresh(active:current)
             guard current(),let result,result.checked>0 else {return}
-            playerReload+=1
-            if result.updated>0 {loadLocal()}
+            if result.updated==0 {playerReload+=1}
         } catch is CancellationError {return}
         catch let error as NSError where error.domain==NSCocoaErrorDomain && error.code==NSFileReadNoSuchFileError {
             // A foreground check never creates or migrates a missing ledger.

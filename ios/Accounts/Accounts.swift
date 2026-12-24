@@ -24,6 +24,7 @@ struct GamePublicStore {
 /// while account management is open. Editors are held weakly by the runner.
 @MainActor final class GamePublicRunner {
     static let shared=GamePublicRunner()
+    static let libraryChanged=Notification.Name("PlayLog.GamePublicLibraryChanged")
     final class Viewer {}
     private struct Window {weak var viewer:Viewer?;let editing:Bool}
     private var windows=[Window]()
@@ -53,6 +54,7 @@ struct GamePublicStore {
 
     func run(viewer:Viewer?,manual:Bool,store:GamePublicStore,active:()->Bool,
              progress:(BrowserProfile,Int,Int)->Void,
+             published:()->Void={},
              fetch:@escaping @MainActor (BrowserProfile,String) async throws -> AccountReading) async throws -> Summary? {
         windows.removeAll{$0.viewer==nil}
         // A retained but inactive app or iPad scene must not block the other
@@ -69,6 +71,9 @@ struct GamePublicStore {
         let now=Date()
         let due=initial.accounts.filter{$0.publicRefreshDue(now:now,manual:manual)}
         var result=Summary(),revision=initial.revision
+        // A later cancellation or failed account acknowledgement cannot undo
+        // a successful journal write. Notify all active windows exactly once.
+        defer {if result.updated>0 {published()}}
         for (offset,profile) in due.enumerated() {
             try check()
             guard let scope=GamePublicRequest(profile,revision:revision,manual:manual,now:now) else {continue}
@@ -139,14 +144,16 @@ extension GamePublicRunner {
         let ledger=AccountLedger(scope:"local")
         let store=GamePublicStore(load:ledger.read,commit:{try ledger.commit($0,at:$1)},
                                   read:LocalJournal.read,save:{_=try LocalJournal.save($0)})
-        let result=try await run(viewer:viewer,manual:manual,store:store,active:active,progress:progress) {profile,owner in
+        let result=try await run(viewer:viewer,manual:manual,store:store,active:active,progress:progress,published:{
+            NotificationCenter.default.post(name:Self.libraryChanged,object:nil)
+            GameDiagnostics.shared.record(.publicLibraryUpdated)
+        }) {profile,owner in
             if profile.site == .gog {return try await profile.publicGOGPreview(owner:owner)}
             return try await profile.publicSteamPreview(owner:owner)
         }
         if let result {
             if result.failed>0 {GameDiagnostics.shared.record(.accountReadFailed)}
             if result.paused>0 {GameDiagnostics.shared.record(.publicAccessPaused)}
-            if result.updated>0 {GameDiagnostics.shared.record(.publicLibraryUpdated)}
         }
         return result
     }
@@ -824,7 +831,7 @@ struct Accounts: View {
             progress="账号或游戏库已变化，请重新核对。"
         }
         readProfiles()
-        await reload();await fetchImports()
+        await fetchImports()
     }
 
     @MainActor func fetchImports() async {

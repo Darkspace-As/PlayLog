@@ -74,6 +74,32 @@ struct AgentReceipt:Decodable {
         guard self.scope==scope,self.cursor==cursor,sha256 != nil || json_sha256 != nil else {return false}
         return (sha256.map(agentSHA) ?? true) && (json_sha256.map(agentSHA) ?? true)
     }
+    // A cursor alone is not proof that earlier packages were received.
+    // The same device may have several independent selection scopes.
+    static func validateHistory(_ raw:Data) throws {
+        struct Device:Decodable {}
+        struct History:Decodable {
+            let version:Int
+            let receipts:[String:AgentReceipt]
+            let cursors:[String:Int]
+            let devices:[String:Device]
+        }
+        let saved=try JSONDecoder().decode(History.self,from:raw)
+        try agentRequire(saved.version==1 && saved.receipts.count<=10_000,"本机 PC 档案版本或回执数量异常")
+        var devices=Set<String>(),latest=[String:Int]()
+        for (id,receipt) in saved.receipts {
+            let parts=id.components(separatedBy:":")
+            try agentRequire(parts.count==2 && parts.allSatisfy(agentUUID) && agentSHA(receipt.scope) &&
+                (0...9_007_199_254_740_991).contains(receipt.cursor) &&
+                receipt.matches(scope:receipt.scope,cursor:receipt.cursor),"本机 PC 档案回执异常，请保留原件并核对备份")
+            devices.insert(parts[0])
+            let key=parts[0]+":"+receipt.scope
+            latest[key]=max(receipt.cursor,latest[key] ?? 0)
+        }
+        try agentRequire(saved.cursors==latest && Set(saved.devices.keys)==devices,
+                         "PC 档案游标与已接收回执不一致，请保留原件并核对备份")
+    }
+
     // A ZIP may follow a metadata-only JSON for the same device/package.
     // The transport digests differ, but the scope and end cursor cannot change.
     static func checkReplay(_ raw:Data,manifest:AgentManifest) throws {
@@ -280,13 +306,14 @@ actor AgentVault {
     init(root:URL) {self.root=root}
 
     private func rawIndex() throws -> Data {
+        let data:Data
         do {
-            let v=try indexURL.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
-            guard let size=v.fileSize,size>0,size<=Self.indexLimit,v.isRegularFile==true,v.isSymbolicLink != true else {throw AgentImportError.invalid("本机 Agent 索引无效")}
-            let data=try Data(contentsOf:indexURL)
-            guard data.count==size,data.count<=Self.indexLimit else {throw AgentImportError.tooLarge}
-            return data
-        } catch let e as NSError where e.domain==NSCocoaErrorDomain && (e.code==NSFileReadNoSuchFileError || e.code==NSFileNoSuchFileError) {return Data()}
+            guard let bytes=try TransferDisk.readIfPresent(indexURL,limit:Self.indexLimit) else {return Data()}
+            data=bytes
+        } catch TransferFailure.large {throw AgentImportError.tooLarge}
+        catch is TransferFailure {throw AgentImportError.invalid("本机 PC 档案索引已变化或无效，请重新核对")}
+        try AgentReceipt.validateHistory(data)
+        return data
     }
     func read() throws -> AgentArchiveIndex {
         let raw=try rawIndex()
