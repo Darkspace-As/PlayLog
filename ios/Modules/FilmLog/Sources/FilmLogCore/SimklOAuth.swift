@@ -45,7 +45,7 @@ public enum SimklOAuth {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
     }
 
-    private static func post(_ endpoint: String, clientID: String, _ fields: [String:String]) throws -> URLRequest {
+    static func post(_ endpoint: String, clientID: String, _ fields: [String:String]) throws -> URLRequest {
         guard validClient(clientID), let url = URL(string: "https://api.simkl.com/oauth2/" + endpoint) else {
             throw SimklFailure.client
         }
@@ -117,7 +117,7 @@ public enum SimklOAuth {
         return value.grant
     }
 
-    private static func decodedGrant(_ data: Data, clientID: String, now: Date) throws -> (grant: SimklGrant, scope: String) {
+    static func decodedGrant(_ data: Data, clientID: String, now: Date) throws -> (grant: SimklGrant, scope: String) {
         guard data.count <= 65_536 else { throw SimklFailure.invalid }
         let result = try JSONDecoder().decode(TokenReply.self, from: data)
         guard result.token_type.lowercased() == "bearer", (1...31_536_000).contains(result.expires_in) else {
@@ -129,7 +129,7 @@ public enum SimklOAuth {
         return (value, result.scope)
     }
 
-    private static func check(_ response: (Data,Int)) throws {
+    static func check(_ response: (Data,Int)) throws {
         if response.1 == 200 { return }
         if response.1 == 429 { throw SimklFailure.rateLimited }
         if let error = try? JSONDecoder().decode(ErrorReply.self, from: response.0) {
@@ -217,7 +217,7 @@ public enum SimklOAuth {
         try check(await send(revokeRequest(grant)))
     }
 
-    private static func send(_ request: URLRequest) async throws -> (Data,Int) {
+    static func send(_ request: URLRequest) async throws -> (Data,Int) {
         guard let url = request.url, url.host == "api.simkl.com", url.scheme == "https",
               request.httpMethod == "POST", url.query == nil,
               ["/oauth2/device", "/oauth2/token", "/oauth2/revoke"].contains(url.path) else { throw SimklFailure.invalid }

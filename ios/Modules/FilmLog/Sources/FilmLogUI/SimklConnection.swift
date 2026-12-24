@@ -119,6 +119,7 @@ struct SimklService {
         }
         do { try await action() }
         catch is CancellationError { message = "操作已停止。" }
+        catch SimklFailure.invalid { message = "无法核对授权或服务响应，操作已停止。" }
         catch SimklFailure.client { message = "请核对 Simkl AUTH V2 的公开 Client ID。" }
         catch SimklFailure.denied { message = "已拒绝授权。未连接 Simkl。" }
         catch SimklFailure.expired { message = "授权码已过期。若已经批准，请在 Simkl 核对连接后再申请。" }
@@ -164,23 +165,37 @@ struct SimklService {
             device = code
             defer { device = nil }
             let grant = try await service.authorize(code) { await MainActor.run { self.available } }
-            do {
-                try Task.checkCancellation()
-                guard available else { throw CancellationError() }
-                guard code.expires > Date() else { throw SimklFailure.expired }
-                let account = try await service.identify(grant)
-                try Task.checkCancellation()
-                guard available else { throw CancellationError() }
-                guard code.expires > Date() else { throw SimklFailure.expired }
-                try persist(Session(id: UUID(), grant: grant, account: account), new: true)
-                message = "已连接，可读取片库预览。"
-            } catch {
-                // Do not leave an unbound, usable grant behind on local failure.
-                let cleanup = Task { try await self.service.revoke(grant) }
-                do { try await cleanup.value }
-                catch { message = "未保存授权，请在 Simkl 的连接应用中核对并撤销。"; return }
-                throw error
-            }
+            try await bind(grant, expires: code.expires)
+        }
+    }
+
+    func connectBrowser(_ authorize: () async throws -> SimklGrant) async {
+        await run {
+            guard available else { throw CancellationError() }
+            guard try session() == nil else { throw FilmError.conflict }
+            let expires = Date().addingTimeInterval(600)
+            let grant = try await authorize()
+            try await bind(grant, expires: expires)
+        }
+    }
+
+    private func bind(_ grant: SimklGrant, expires: Date) async throws {
+        do {
+            try Task.checkCancellation()
+            guard available else { throw CancellationError() }
+            guard expires > Date() else { throw SimklFailure.expired }
+            let account = try await service.identify(grant)
+            try Task.checkCancellation()
+            guard available else { throw CancellationError() }
+            guard expires > Date() else { throw SimklFailure.expired }
+            try persist(Session(id: UUID(), grant: grant, account: account), new: true)
+            message = "已连接，可读取片库预览。"
+        } catch {
+            // Do not leave an unbound, usable grant behind on local failure.
+            let cleanup = Task { try await self.service.revoke(grant) }
+            do { try await cleanup.value }
+            catch { message = "未保存授权，请在 Simkl 的连接应用中核对并撤销。"; return }
+            throw error
         }
     }
 

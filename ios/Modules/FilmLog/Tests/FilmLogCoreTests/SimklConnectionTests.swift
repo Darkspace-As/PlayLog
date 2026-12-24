@@ -208,6 +208,37 @@ final class SimklConnectionTests: XCTestCase {
         XCTAssertFalse(next.hasCursor)
     }
 
+    @MainActor func testBrowserGrantRollsBackOnPauseOrKeychainFailure() async throws {
+        let grant = try SimklOAuth.token(Data(#"{"access_token":"fixture-web","refresh_token":"fixture-refresh","scope":"media:read","token_type":"Bearer","expires_in":604800}"#.utf8), clientID: "fixture", now: Date())
+        let vault = MemoryVault()
+        var api = service()
+        var revoked = 0
+        api.begin = { _ in XCTFail("never downgrade to device login"); throw FilmError.invalid }
+        api.revoke = { _ in revoked += 1 }
+        let connection = SimklConnection(vault: vault, service: api)
+        await connection.connectBrowser { XCTFail("must not open when paused"); return grant }
+        connection.available = true
+        await connection.connectBrowser { connection.available = false; return grant }
+        XCTAssertNil(vault.data)
+        XCTAssertFalse(connection.connected)
+        XCTAssertEqual(revoked, 1)
+        connection.available = true
+        vault.rejectWrite = true
+        await connection.connectBrowser { grant }
+        XCTAssertNil(vault.data)
+        XCTAssertFalse(connection.connected)
+        XCTAssertEqual(revoked, 2)
+        vault.rejectWrite = false
+        await connection.connectBrowser { grant }
+        XCTAssertTrue(connection.connected)
+        XCTAssertFalse(connection.automatic)
+        XCTAssertFalse(connection.hasCursor)
+        await connection.connectBrowser { XCTFail("must not replace an active grant"); return grant }
+        await connection.disconnect(remote: true)
+        XCTAssertNil(vault.data)
+        XCTAssertEqual(revoked, 3)
+    }
+
     @MainActor func testRenewalCannotChangeAccountOrReenterFromAnotherWindow() async throws {
         let vault = MemoryVault(), model = try archive()
         let other = SimklConnection(vault: vault, service: service())
