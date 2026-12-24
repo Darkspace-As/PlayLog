@@ -159,21 +159,33 @@ struct DiagnosticEntry: Identifiable {
         do { try await refresh() } catch { log(.refreshFailed); errorMessage = "已保存，但刷新失败，请重新读取档案。" }
         return true
     }
+    func broadcasts() async throws -> [Broadcast] {
+        guard ready, let store else { throw FilmError.invalid }
+        let seasons = try await store.allSeasons(profile: profile)
+        let followed = Set(entries.filter { $0.status == .watching || $0.status == .planned }.map(\.id))
+        return Broadcast.schedule(seasons: seasons, profile: profile, followed: followed)
+    }
+    func addLocalEpisode(_ entry: LibraryEntry, season: Int, number: Int, title: String) async throws {
+        guard ready, !busy, let store, entry.profile == profile else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        try await store.addLocalEpisode(work: entry.id, profile: profile, season: season, number: number, title: title)
+    }
     func cachedSeasons(_ entry: LibraryEntry) async throws -> [StoredSeason] {
         guard let store, entry.profile == profile else { throw FilmError.invalid }; return try await store.seasons(work:entry.id,profile:profile)
     }
     func cacheSeason(_ remote: RemoteSeason, entry: LibraryEntry, seriesID: Int64, at date: Date) async throws -> StoredSeason {
         guard let store, entry.profile == profile else { throw FilmError.invalid }; return try await store.cacheSeason(remote,work:entry.id,profile:profile,seriesID:seriesID,at:date)
     }
-    func recordEpisode(_ entry: LibraryEntry, episode: UUID, date: Date, eventID: UUID) async -> Bool {
+    func recordEpisode(_ entry: LibraryEntry, episode: UUID, date: Date, eventID: UUID, details: ViewingDetails) async -> Bool {
         guard ready, !busy, let store, entry.profile == profile else { return false }; busy = true; defer { busy = false }
-        do { try await store.recordEpisodeWatch(work:entry.id,episode:episode,profile:profile,watchedAt:date,eventID:eventID) }
+        do { try await store.recordEpisodeWatch(work:entry.id,episode:episode,profile:profile,watchedAt:date,eventID:eventID,observedSeconds:details.seconds,diary:details.note) }
         catch { log(.recordFailed); errorMessage = "单集记录保存失败，请重试。"; return false }
         log(.recordSaved); do { try await refresh() } catch { log(.refreshFailed); errorMessage = "已保存，请重新读取档案。" }; return true
     }
-    func record(_ entry: LibraryEntry, date: Date, eventID: UUID) async -> Bool {
+    func record(_ entry: LibraryEntry, date: Date, eventID: UUID, details: ViewingDetails) async -> Bool {
         guard ready, !busy, let store else { return false }; busy = true; defer { busy = false }
-        do { try await store.recordMovieWatch(entryID: entry.id, profile: profile, watchedAt: date, eventID: eventID) }
+        do { try await store.recordMovieWatch(entryID: entry.id, profile: profile, watchedAt: date, eventID: eventID, observedSeconds: details.seconds, diary: details.note) }
         catch { log(.recordFailed); errorMessage = "记录保存失败，请重试。"; return false }
         log(.recordSaved)
         do { try await refresh() } catch { log(.refreshFailed); errorMessage = "已保存，但刷新失败，请重新读取档案。" }
@@ -281,6 +293,7 @@ extension MediaKind {
     }
     private var trackingPage: some View {
         List {
+            NavigationLink { BroadcastPage(model: model) } label: { Label("追剧与新番日历", systemImage: "calendar") }
             if model.entries.filter({ $0.status == .watching }).isEmpty { ContentUnavailableView("暂无在看作品", systemImage: "play.circle") }
             ForEach(model.entries.filter { $0.status == .watching }) { entry in NavigationLink { WorkPage(model: model, item: entry.item) } label: { FilmRow(item: entry.item, status: entry.status) } }
         }.filmSurface().navigationTitle("追踪")
@@ -288,6 +301,13 @@ extension MediaKind {
     private var collectionsPage: some View {
         ScrollView {
             VStack(spacing: 16) {
+                let favorites = model.entries.filter { model.personal.notes[$0.id]?.favorite == true }
+                NavigationLink {
+                    ScrollView { entryGrid(favorites).padding(18) }.navigationTitle("我的收藏").toolbar(.hidden, for: .tabBar)
+                } label: {
+                    HStack { Label("我的收藏",systemImage:"heart.fill"); Spacer(); Text("\(favorites.count) 部"); Image(systemName:"chevron.right") }
+                        .font(.headline).padding(16).background(.background,in:RoundedRectangle(cornerRadius:18))
+                }.buttonStyle(.plain)
                 ForEach([MediaKind.movie, .series, .anime], id: \.self) { kind in
                     let works = model.entries.filter { $0.item.kind == kind }
                     NavigationLink {
@@ -458,6 +478,18 @@ private struct FilmRow: View {
             }
             Section("个人档案") {
                 if let current {
+                    Button {
+                        Task {
+                            var draft = model.personal
+                            var note = draft.notes[current.id] ?? PersonalNote()
+                            note.favorite = !(note.favorite ?? false)
+                            draft.notes[current.id] = note
+                            _ = await model.savePersonal(draft)
+                        }
+                    } label: {
+                        let favorite = model.personal.notes[current.id]?.favorite == true
+                        Label(favorite ? "取消收藏" : "加入收藏", systemImage: favorite ? "heart.fill" : "heart")
+                    }.disabled(model.busy)
                     NavigationLink("评分、影评与标签") { PersonalNotePage(model:model,entry:current) }
                     let states = model.snapshots.filter { $0.target.work == current.id }
                     if !states.isEmpty {
@@ -465,7 +497,7 @@ private struct FilmRow: View {
                     }
                     NavigationLink("观看提醒") { FilmReminderPage(entry:current) }
                     if current.item.isFilm { Button("记录一次观影") { showRecord = true }.disabled(model.busy) }
-                    if current.item.source == .tmdbTV { NavigationLink("季集管理与追剧进度") { SeriesPage(model:model,entry:current) } }
+                    if !current.item.isFilm { NavigationLink("季集管理与追剧进度") { SeriesPage(model:model,entry:current) } }
                     NavigationLink("观看历史") { HistoryPage(events: model.events.filter { $0.target.work == current.id }, entries: model.entries) }
                 } else { Text("加入片库后可管理个人档案。 ").foregroundStyle(.secondary) }
             }
@@ -479,9 +511,37 @@ private struct FilmRow: View {
     let entry: LibraryEntry
     @State private var date = Date()
     @State private var eventID = UUID()
+    @State private var details = ViewingDetails()
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        Form { DatePicker("观看日期", selection: $date, in: ...Date()); Text("实际播放时长未知；不会使用片长作为观看时长。 ").font(.caption); Button("保存观影记录") { Task { if await model.record(entry, date: date, eventID: eventID) { dismiss() } } }.disabled(model.busy) }.navigationTitle("新增观影记录").onChange(of: date) { _, _ in eventID = UUID() }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        Form {
+            DatePicker("观看日期", selection: $date, in: ...Date())
+            ViewingFields(details: $details)
+            Button("保存观影记录") {
+                Task { if await model.record(entry, date: date, eventID: eventID, details: details) { dismiss() } }
+            }.disabled(model.busy || !details.valid)
+        }.navigationTitle("新增观影记录")
+            .onChange(of: date) { _, _ in eventID = UUID() }
+            .onChange(of: details) { _, _ in eventID = UUID() }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+    }
+}
+struct ViewingDetails: Equatable {
+    var minutes = ""
+    var diary = ""
+    var seconds: Int? {
+        guard let value = Int(minutes), (1...1440).contains(value) else { return nil }
+        return value * 60
+    }
+    var note: String? { diary.isEmpty ? nil : diary }
+    var valid: Bool { (minutes.isEmpty || seconds != nil) && diary.utf8.count <= 32_768 }
+}
+struct ViewingFields: View {
+    @Binding var details: ViewingDetails
+    var body: some View {
+        TextField("实看分钟数（选填）", text: $details.minutes).keyboardType(.numberPad)
+        TextField("观影日记（选填）", text: $details.diary, axis: .vertical).lineLimit(3...10)
+        if !details.valid { Text("请检查时长（1–1440 分钟）和日记长度（最多 32 KB）。").foregroundStyle(.secondary).font(.caption) }
     }
 }
 struct HistoryPage: View {
@@ -495,6 +555,7 @@ struct HistoryPage: View {
                     Text(entries.first { $0.id == event.target.work }?.item.title ?? "未匹配作品").font(.headline)
                     if event.target.episode != nil { Text("剧集记录").font(.caption).foregroundStyle(.secondary) }
                     if let date = event.watchedAt { Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary) } else { Text("观看日期未知").foregroundStyle(.secondary) }
+                    if let diary = event.diary { Text(diary).font(.body).textSelection(.enabled) }
                     Text(event.observedSeconds.map { "实际记录 \($0) 秒" } ?? "观看时长未知").font(.caption)
                 }
             }
@@ -528,7 +589,7 @@ private struct FilmHelpPage: View {
     var body: some View {
         List {
             Section("搜索与入库") { Text("在 TMDB 连接页面保存访问令牌后即可搜索影视。选择想看、在看或已看即可自动保存到本地片库。离线时可手动添加。") }
-            Section("观影记录") { Text("已看状态不会自动生成观看时间。电影的每次重看可在作品详情内单独记录。实际时长未知时不计入时长。") }
+            Section("观影记录") { Text("已看状态不会自动生成观看时间。电影的每次重看可在作品详情内单独记录。实看时长可选填，不填即为未知。离线添加的动漫按剧集管理。收藏可在片单中查看。") }
             Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 按页确认导入。Jellyfin 与 Emby 只保存匹配的播放状态。其余平台只读预览。当前档案保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }

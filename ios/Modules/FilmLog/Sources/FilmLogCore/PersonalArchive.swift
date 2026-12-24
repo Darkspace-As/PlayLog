@@ -4,7 +4,9 @@ public struct PersonalNote: Codable, Equatable {
     public var rating: Int?
     public var review: String
     public var tags: [String]
-    public init(rating: Int? = nil, review: String = "", tags: [String] = []) {
+    public var favorite: Bool?
+    public init(rating: Int? = nil, review: String = "", tags: [String] = [], favorite: Bool? = nil) {
+        self.favorite = favorite
         self.rating = rating; self.review = review; self.tags = tags
     }
 }

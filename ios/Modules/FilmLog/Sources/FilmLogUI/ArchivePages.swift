@@ -16,7 +16,8 @@ import FilmLogCore
         return range.compactMap { calendar.date(byAdding:.day,value:$0-1,to:interval.start) }
     }
     var body: some View {
-        ScrollView {
+        let stats = self.stats
+        return ScrollView {
             VStack(alignment:.leading,spacing:22) {
                 Picker("统计范围",selection:$period) { Text("月度").tag(ArchivePeriod.month); Text("年度").tag(ArchivePeriod.year); Text("全部").tag(ArchivePeriod.all) }.pickerStyle(.segmented)
                 if period != .all { HStack { Button { shift(-1) } label:{ Image(systemName:"chevron.left") }.accessibilityLabel("上一周期"); Spacer(); Text(title).font(.title3.bold()); Spacer(); Button { shift(1) } label:{ Image(systemName:"chevron.right") }.disabled(isCurrent).accessibilityLabel("下一周期") }.buttonStyle(.bordered) }
@@ -24,9 +25,11 @@ import FilmLogCore
                     Text("观看记录").font(.subheadline).foregroundStyle(.secondary)
                     Text("\(stats.events.count)").font(.system(.largeTitle,design:.rounded).weight(.bold).monospacedDigit())
                     HStack { metric("电影记录",stats.movieEvents); Divider(); metric("剧集记录",stats.episodeEvents); Divider(); metric("活跃天数",stats.days.count) }
-                    Text("已知时长 \(stats.knownDurationEvents)/\(stats.events.count) 条 · 未知日期 \(stats.undatedEvents) 条").font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("已知观看时长", value: stats.observedSeconds.map { "\($0 / 3600) 小时 \(($0 / 60) % 60) 分 \($0 % 60) 秒" } ?? "未知")
+                    LabeledContent("期内同片或同集重复记录", value: "\(stats.repeatedTargets) 次")
+                    Text("已知时长 \(stats.knownDurationEvents)/\(stats.events.count) 条 · 全档案未知日期 \(stats.undatedEvents) 条").font(.caption).foregroundStyle(.secondary)
                 }.padding(20).frame(maxWidth:.infinity,alignment:.leading).background(.background,in:RoundedRectangle(cornerRadius:22))
-                if period == .month { calendarGrid }
+                if period == .month { calendarGrid(stats: stats) }
                 NavigationLink { HistoryPage(events:stats.events,entries:model.entries) } label:{ HStack { Label("全部记录",systemImage:"clock"); Spacer(); Image(systemName:"chevron.right").font(.caption) }.padding(16).background(.background,in:RoundedRectangle(cornerRadius:16)) }.buttonStyle(.plain)
             }.padding(18)
         }.background(FilmSurface()).navigationTitle("观影统计").toolbar(.hidden,for:.tabBar)
@@ -34,7 +37,7 @@ import FilmLogCore
     private var isCurrent: Bool { calendar.isDate(anchor,equalTo:Date(),toGranularity:period == .year ? .year : .month) }
     private func shift(_ value: Int) { if let next = calendar.date(byAdding:period == .year ? .year : .month,value:value,to:anchor) { anchor = next } }
     private func metric(_ name: String,_ value: Int) -> some View { VStack(alignment:.leading,spacing:4) { Text("\(value)").font(.title2.bold().monospacedDigit()); Text(name).font(.caption).foregroundStyle(.secondary) }.frame(maxWidth:.infinity,alignment:.leading) }
-    private var calendarGrid: some View {
+    private func calendarGrid(stats: ArchiveStats) -> some View {
         let symbols = calendar.shortStandaloneWeekdaySymbols
         let offset = calendar.firstWeekday - 1
         let leading = monthDays.first.map { (calendar.component(.weekday,from:$0) - calendar.firstWeekday + 7) % 7 } ?? 0

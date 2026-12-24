@@ -37,7 +37,7 @@ import FilmLogCore
     private func save() async {
         var seen = Set<String>()
         let values = tags.replacingOccurrences(of:"，",with:",").split(separator:",").map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter { !$0.isEmpty && seen.insert($0).inserted }
-        draft.notes[entry.id] = PersonalNote(rating:rating == 0 ? nil : rating,review:review,tags:values)
+        draft.notes[entry.id] = PersonalNote(rating:rating == 0 ? nil : rating,review:review,tags:values,favorite:draft.notes[entry.id]?.favorite)
         if await model.savePersonal(draft) { dismiss() }
     }
 }

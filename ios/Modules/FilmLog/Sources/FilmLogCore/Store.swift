@@ -43,7 +43,7 @@ public actor FilmStore {
             var results: [ImportResult] = []
             for event in events {
                 // Codable synthesis bypasses initializer validation; revalidate at trust boundary.
-                _ = try WatchEvent(source:event.source,externalID:event.externalID,target:event.target,watchedAt:event.watchedAt,observedSeconds:event.observedSeconds)
+                _ = try WatchEvent(source:event.source,externalID:event.externalID,target:event.target,watchedAt:event.watchedAt,observedSeconds:event.observedSeconds,diary:event.diary)
                 let source = String(decoding:try encoder.encode(event.source),as:UTF8.self), data = try encoder.encode(event)
                 var existing: Data?
                 try statement("SELECT payload FROM events WHERE source=? AND external_id=?") { s in
@@ -94,10 +94,10 @@ public actor FilmStore {
             try Self.exec(db,"COMMIT;"); return entry
         } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
     }
-    public func recordMovieWatch(entryID: UUID, profile: UUID, watchedAt: Date, eventID: UUID = UUID()) throws {
+    public func recordMovieWatch(entryID: UUID, profile: UUID, watchedAt: Date, eventID: UUID = UUID(), observedSeconds: Int? = nil, diary: String? = nil) throws {
         guard watchedAt.timeIntervalSince1970.isFinite, watchedAt <= Date(), let entry = try library(profile:profile).first(where: { $0.id == entryID }), entry.item.isFilm else { throw FilmError.invalid }
         let source = Source(.manual,connection:profile,profile:profile)
-        let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:entry.id),watchedAt:watchedAt,observedSeconds:nil)])
+        let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:entry.id),watchedAt:watchedAt,observedSeconds:observedSeconds,diary:diary)])
         guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
     }
     public func backup(to url: URL) throws {
@@ -138,19 +138,67 @@ extension FilmStore {
             // Omitted episodes remain addressable for history; not counted as current catalog entries.
             episodes += (old?.episodes ?? []).filter { !ids.contains($0.remote.id) }.map { StoredEpisode(id:$0.id,remote:$0.remote,active:false) }
             let row = StoredSeason(id:old?.id ?? UUID(),profile:profile,work:work,remoteID:remote.id,number:remote.number,title:remote.title,updatedAt:date,episodes:episodes)
-            let data = try encoder.encode(row)
-            try statement("INSERT INTO season_catalog VALUES(?,?,?,?) ON CONFLICT(profile,work,number) DO UPDATE SET payload=excluded.payload") { s in
-                try bind(s,1,profile.uuidString); try bind(s,2,work.uuidString)
-                guard sqlite3_bind_int(s,3,Int32(remote.number)) == SQLITE_OK else { throw FilmError.storage("season bind") }
-                try bind(s,4,data); guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("season write") }
-            }
+            try writeSeason(row)
             try Self.exec(db,"COMMIT;"); return row
         } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
     }
-    public func recordEpisodeWatch(work: UUID, episode: UUID, profile: UUID, watchedAt: Date, eventID: UUID = UUID()) throws {
+    private func writeSeason(_ row: StoredSeason) throws {
+        let data = try encoder.encode(row)
+        try statement("INSERT INTO season_catalog VALUES(?,?,?,?) ON CONFLICT(profile,work,number) DO UPDATE SET payload=excluded.payload") { s in
+            try bind(s,1,row.profile.uuidString); try bind(s,2,row.work.uuidString)
+            guard sqlite3_bind_int(s,3,Int32(row.number)) == SQLITE_OK else { throw FilmError.storage("season bind") }
+            try bind(s,4,data); guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("season write") }
+        }
+    }
+
+    // A local work's season/episode keys are meaningful only inside that
+    // work. They are deliberately excluded from all provider ID lookups.
+    public func addLocalEpisode(work: UUID, profile: UUID, season: Int, number: Int, title: String) throws {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (0...10_000).contains(season), (1...100_000).contains(number),
+              name.utf8.count <= 2048, !name.contains("\0") else { throw FilmError.invalid }
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            guard let entry = try library(profile: profile).first(where: { $0.id == work }),
+                  entry.item.source == .manual, !entry.item.isFilm else { throw FilmError.invalid }
+            let old = try seasons(work: work, profile: profile).first { $0.number == season }
+            var episodes = old?.episodes ?? []
+            guard episodes.count < 10_000, !episodes.contains(where: { $0.remote.number == number }) else {
+                throw FilmError.conflict
+            }
+            let episode = RemoteEpisode(id: Int64(season * 100_001 + number), number: number,
+                                        title: name.isEmpty ? "第 \(number) 集" : name,
+                                        airDate: nil, runtimeMinutes: nil, special: season == 0)
+            episodes.append(StoredEpisode(id: UUID(), remote: episode, active: true))
+            let row = StoredSeason(id: old?.id ?? UUID(), profile: profile, work: work,
+                                   remoteID: Int64(season + 1), number: season,
+                                   title: season == 0 ? "特别篇" : "第 \(season) 季",
+                                   updatedAt: Date(), episodes: episodes)
+            try writeSeason(row)
+            try Self.exec(db, "COMMIT")
+        } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+
+    public func allSeasons(profile: UUID) throws -> [StoredSeason] {
+        var rows: [StoredSeason] = []
+        try statement("SELECT payload FROM season_catalog WHERE profile=?") { stmt in
+            try bind(stmt, 1, profile.uuidString)
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_DONE { break }
+                guard rc == SQLITE_ROW else { throw FilmError.storage("season read") }
+                let season = try JSONDecoder().decode(StoredSeason.self, from: payload(stmt))
+                guard season.profile == profile else { throw FilmError.invalid }
+                rows.append(season)
+            }
+        }
+        return rows
+    }
+
+    public func recordEpisodeWatch(work: UUID, episode: UUID, profile: UUID, watchedAt: Date, eventID: UUID = UUID(), observedSeconds: Int? = nil, diary: String? = nil) throws {
         guard watchedAt.timeIntervalSince1970.isFinite, watchedAt <= Date(), try seasons(work:work,profile:profile).contains(where:{ $0.activeEpisodes.contains(where:{ $0.id == episode }) }) else { throw FilmError.invalid }
         let source = Source(.manual,connection:profile,profile:profile)
-        let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:work,episode:episode),watchedAt:watchedAt,observedSeconds:nil)])
+        let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:work,episode:episode),watchedAt:watchedAt,observedSeconds:observedSeconds,diary:diary)])
         guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
     }
 }
@@ -202,6 +250,7 @@ extension FilmStore {
         var movies: [Int64:Target] = [:], episodes: [Int64:Target] = [:], ambiguous = Set<Int64>()
         for entry in try library(profile:profile) {
             if entry.item.source == .tmdbMovie, let id = Int64(entry.item.externalID) { movies[id] = Target(work:entry.id) }
+            guard entry.item.source == .tmdbTV else { continue }
             for season in try seasons(work:entry.id,profile:profile) {
                 for episode in season.episodes {
                     let id = episode.remote.id, target = Target(work:entry.id,episode:episode.id)

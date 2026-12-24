@@ -70,7 +70,7 @@ public struct FilmRestorePlan {
                   try text(s, 2) == row.item.id, try row.item.validated() == row.item,
                   workIDs.insert(row.id).inserted else { return false }
             if row.item.isFilm { targets.insert(Target(work: row.id)) }
-            if row.item.source == .tmdbTV { series.insert(row.id) }
+            if !row.item.isFilm { series.insert(row.id) }
             return true
         }
         var episodeIDs = Set<UUID>(), seasonIDs = Set<UUID>()
@@ -91,7 +91,7 @@ public struct FilmRestorePlan {
         }
         func validate(_ row: WatchEvent, _ s: OpaquePointer) throws -> Bool {
             _ = try WatchEvent(source: row.source, externalID: row.externalID, target: row.target,
-                               watchedAt: row.watchedAt, observedSeconds: row.observedSeconds)
+                               watchedAt: row.watchedAt, observedSeconds: row.observedSeconds, diary: row.diary)
             return try row.source.profile == profile && sourceKey(s) == row.source &&
                 text(s, 2) == row.externalID && targets.contains(row.target)
         }

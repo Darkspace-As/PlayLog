@@ -99,3 +99,32 @@ public enum TMDBSeries {
         let (data,status) = try await TMDBSearch.fetchData(request(seriesID:seriesID,season:summary.number,token:token)); return try decodeSeason(data,status:status,number:summary.number,expectedID:summary.id)
     }
 }
+
+
+/// Calendar dates from the cached catalogue, never inferred watch events.
+public struct Broadcast: Identifiable, Equatable {
+    public var id: UUID { episode.id }
+    public let work: UUID
+    public let day: String
+    public let season: Int
+    public let episode: StoredEpisode
+
+    public static func schedule(seasons: [StoredSeason], profile: UUID, followed: Set<UUID>) -> [Broadcast] {
+        let parser = DateFormatter()
+        parser.calendar = Calendar(identifier: .gregorian)
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = TimeZone(secondsFromGMT: 0)
+        parser.dateFormat = "yyyy-MM-dd"
+        parser.isLenient = false
+        var items: [Broadcast] = []
+        for season in seasons where season.profile == profile && followed.contains(season.work) {
+            for episode in season.activeEpisodes {
+                guard let day = episode.remote.airDate, day.utf8.count == 10,
+                      let date = parser.date(from: day), parser.string(from: date) == day else { continue }
+                items.append(Broadcast(work: season.work, day: day, season: season.number, episode: episode))
+            }
+        }
+        return items.sorted { ($0.day, $0.work.uuidString, $0.season, $0.episode.remote.number)
+                            < ($1.day, $1.work.uuidString, $1.season, $1.episode.remote.number) }
+    }
+}
