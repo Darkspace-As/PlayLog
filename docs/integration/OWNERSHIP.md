@@ -3,7 +3,7 @@
 | 分支 | 负责人 | 独占目录 |
 |---|---|---|
 | Games | A | 既有游戏 iOS 业务、对应测试、游戏开发文档 |
-| feat/book | B | ios/Modules/BookLog、docs/book |
+| feat/book-prototype | B | ios/Modules/BookLog、docs/book |
 | feat/film-prototype | C | ios/Modules/FilmLog、docs/film |
 | integration/multi-app | 总控 | ios/AppShell、ios/project.yml、唯一入口与切换适配、公共测试、README、docs/integration |
 

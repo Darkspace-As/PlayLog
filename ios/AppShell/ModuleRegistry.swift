@@ -12,7 +12,7 @@ struct ModuleDescriptor: Identifiable {
     let backupLocation: String
 
     static let installed = [
-        Self(id: .games, name: "PlayLog", icon: "gamecontroller.fill", backupLocation: "我的 · 数据管理与 PC 档案"),
+        Self(id: .games, name: "PlayLog", icon: "gamecontroller.fill", backupLocation: "我的 · 同步与备份 · PC 游戏档案"),
         Self(id: .books, name: "BookLog", icon: "books.vertical.fill", backupLocation: "阅读设置 · 备份与恢复"),
         Self(id: .film, name: "FilmLog", icon: "film.stack.fill", backupLocation: "影视设置 · 数据备份")
     ]
@@ -40,6 +40,12 @@ struct ShellPreferences: Codable, Equatable {
         if !order.contains(last) || disabled.contains(last) {
             last = order.first { !disabled.contains($0) } ?? ModuleID.games.rawValue
         }
+    }
+
+    static func restore(_ bytes: Data) -> Self {
+        guard var value = try? JSONDecoder().decode(Self.self, from: bytes) else { return Self() }
+        value.normalize()
+        return value
     }
 
     var current: ModuleID { ModuleID(rawValue: last) ?? .games }
