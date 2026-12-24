@@ -87,3 +87,17 @@ swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogUI/*.swift So
 ```
 
 定向 3/3，完整 98/98（含定向及 16 万行规模），零失败。合成测试覆盖 URL 编码、无凭据、ISBN 校验、未知字段、版本匹配、重复、超大与异常响应、取消写入前无副作用、HTTP 429 与重定向失败。公开 GET 两次仅有意验证服务响应结构。Swift 语法通过。独立 TLS 不计入上述数量。未进行 Xcode 编译或真实 iOS 交互。
+
+## V12.2 · 2026-12-24 · 授权同步、阅读历史与多窗口
+
+代码 `95d941c7df028aa7f7fe48e9b062ee12dbc12692`。Windows 上的临时 Linux x86_64 环境，Swift 6.1.2。仅使用合成数据。从 `ios/Modules/BookLog` 执行。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogUI/*.swift Sources/BookLogCore/*.swift DevHost/*.swift DevHost/UITests/*.swift
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/books2 -j 3 --skip LiveDAVLoopbackTests
+git diff --check 0580fc1..HEAD
+```
+
+- iOS 源码语法解析通过，Linux XCTest 114 项通过，0 失败。规模用例覆盖 10,000 本书、100,000 条日记录和 50,000 条笔记，导入、查询、完整性及重复导入合计 6.894 秒。此数据只反映本次环境。
+- 新增无活动库的快照检查及外库拒绝、脱敏诊断、条件请求重试、保护状态变更、过期及笔记冲突、手工历史与书签、同档案双窗口切换及撤权、取消和限流。
+- 此命令明确排除独立 HTTPS 回环，由总控在隔离环境单独执行并记录。没有访问私人书库、真实 DAV 账号或未经授权的来源。DevHost 10 个 UI 测试已写入源码，未在 Xcode 或模拟器执行。iOS SDK 类型检查、Keychain、锁屏与系统快捷指令、实际 iPad 多窗口联动、视觉验收仍待完成。

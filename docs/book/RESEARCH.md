@@ -89,3 +89,9 @@ V11 local TLS experiment confirms actual URLSession handling: untrusted test cer
 依据 [Open Library Search API](https://openlibrary.org/dev/docs/api/search)、[作品与版本](https://openlibrary.org/dev/docs/api/books)、[使用规则与限流](https://openlibrary.org/developers/api)。采用面向使用者的低频查询，固定 HTTPS /search.json，指定有限字段，最多十个结果。作品作者与版本的出版社、ISBN 分开读取。以标题 Pride and Prejudice 和公开 ISBN 9780141439518 各发起一次 GET，观察到作品下的 editions.docs 版本与 ISBN；未保存完整响应。
 
 不提供批量查询、自动补全或后台书架上传。内存中只保留当前页面结果，不持久化查询历史。请求间隔至少两秒，同一时间一个请求，HTTP 429 后暂停一分钟。未申请提高额度，未捏造联系信息。正式发行前应由维护者复核应用登记、联系信息、元数据使用与流量政策。
+
+## V12.2 · 2026-12-24 · 授权同步、阅读历史与多窗口
+
+- 模拟 DAV 故障复现了有条件 GET 的连接中断。只重试同一读取请求，不重试解析或数据库写入。超时、连接丢失和 HTTP 502/503/504 等待一秒后最多再试一次。HTTP 429 触发同档案 60 秒客户端冷却，不代表服务端允许频率。离线、证书错误、重定向、权限不足、格式异常均不自动重发。
+- 同一来源笔记只允许核对可展示的正文与想法。作品、定位信息或其它未知字段变化时仍保留冲突，无法确认身份不得覆盖。过旧版本不可覆盖更新版本。导入和解除保护在 SQLite 写事务内检查保护状态或令牌。
+- 同一 iPad 的两个场景各有独立视图状态。单独检查数据库名无法识别切换后又返回原档案的情形。新会话分别检查档案指针、窗口代次和摘要操作代次。在同一进程的主线程协调写入，Intent 等外部读取者仅消费已授权的有限期摘要。未建立跨进程写入协议。

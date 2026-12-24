@@ -2,11 +2,18 @@
 
 当前源码包含独立书架、用户主动发起的 Open Library 标题与 ISBN 检索、EPUB 资料预览、阅读轮次、页码与章节、收藏、个人笔记、Reeden 备份导入、授权 WebDAV 读取、月报和年报。BookLogUI 提供宿主切换回调，独立开发宿主仍可使用。SQLite V9，便携备份 BOOKLOG1。运行入口及验证限制见[最新交接](../../../docs/book/HANDOFF.md)和[测试报告](../../../docs/book/TEST_REPORT.md)。
 
+## 阅读与同步
+
+- 从阅读首页或书架进入“在读轮次”，按版本继续记录章节、页码或阅读时长。档案的“手工阅读历史”支持按书名、版本或日期查询，月度回顾可进入当月明细。
+- 在“我的 → 连接与导入 → WebDAV 备份同步”选择自己有权读取的 HTTPS 目录和 `.red` 文件。可单次读取，也可保存在本机并单独开启前台刷新。更换已保存的服务器或书库前先撤销原授权。不要将不同书库混入同一本机档案。
+- 同步情况可查看最近结果、冲突及脱敏日志。断网时仍可查阅本地记录。来源出现未支持的隐私或删除状态会暂停展示，用户可新建档案或确认撤销连接后查看保留副本。
+- 宿主提供快捷指令时，可显式开启本地阅读汇总。档案切换撤销摘要授权。系统交互和真实服务的验收范围见[测试报告](../../../docs/book/TEST_REPORT.md)。
+
 以下为原始历史检查点。
 
 # BookLog V11 — isolated handoff candidate
 
-Current authoritative status: [Final readiness / controller handoff](docs/book/FINAL_READINESS.md). This is source-only, not an installable release or approved merge. Schema V8; privacy hold and isolated new archive; 87 core tests plus 1 actual synthetic TLS test passed. Real Reeden file read in memory, previous statistics/identity features verified. Native iOS SDK compilation and real cloud sync are not verified. `Tools/verify_native.sh` prepares local simulator checks on Mac; widget/background integration needs the controller. See the current V11 sections in the six development documents. Earlier sections below are historical.
+Current authoritative status: [Final readiness / controller handoff](../../../docs/book/FINAL_READINESS.md). This is source-only, not an installable release or approved merge. Schema V8; privacy hold and isolated new archive; 87 core tests plus 1 actual synthetic TLS test passed. Real Reeden file read in memory, previous statistics/identity features verified. Native iOS SDK compilation and real cloud sync are not verified. `Tools/verify_native.sh` prepares local simulator checks on Mac; widget/background integration needs the controller. See the current V11 sections in the six development documents. Earlier sections below are historical.
 
 ---
 

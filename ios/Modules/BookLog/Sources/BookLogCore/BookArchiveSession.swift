@@ -47,6 +47,15 @@ public final class BookArchiveSession {
         generation = UUID()
     }
 
+    /// Once a privacy hold or its acknowledgement is committed, drop every
+    /// scene's old navigation and in-flight publication, even for the same ID.
+    public func visibilityChanged(window: UUID, archive: String) throws {
+        try check(window: window, archive: archive)
+        download?.task.cancel()
+        digestRevision = UUID()
+        generation = UUID()
+    }
+
     /// A publication ticket belongs to a particular consent cycle. It cannot
     /// survive a newer refresh, a suspension or a revoke/re-enable in any window.
     public func beginDigestChange(window: UUID, archive: String) throws -> UUID {

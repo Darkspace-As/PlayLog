@@ -139,4 +139,25 @@ final class BookArchiveSessionTests: XCTestCase {
                                                    automatic: true, saved: true) { .notModified }
         XCTAssertNotNil(rebound)
     }
+
+    @MainActor func testHoldAndAcknowledgementExpireEveryOpenWindowWithoutSwitchingArchives() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let location = BookArchiveLocation(original: root.appendingPathComponent("BookLog.sqlite"))
+        let session = BookArchiveSession.shared(for: location)
+        let other = BookArchiveSession.shared(for: location)
+        let store = try ReedenStore(path: ":memory:")
+        let old = other.generation
+        let pending = try other.beginDigestChange(window: old, archive: "original")
+        try await store.holdSource(account: "A")
+        try session.visibilityChanged(window: old, archive: "original")
+        XCTAssertThrowsError(try other.checkPublication(window: old, archive: "original", revision: pending))
+        XCTAssertThrowsError(try other.check(window: old, archive: "original"))
+        let activeHold = session.generation
+        let current = try await store.sourcePrivacyHold(account: "A")
+        let hold = try XCTUnwrap(current)
+        try await store.acknowledgeSourceHold(account: "A", expected: hold)
+        try session.visibilityChanged(window: activeHold, archive: "original")
+        XCTAssertThrowsError(try other.check(window: activeHold, archive: "original"))
+        try session.check(window: session.generation, archive: "original")
+    }
 }
