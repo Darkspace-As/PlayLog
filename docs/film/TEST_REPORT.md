@@ -3,3 +3,5 @@
 命令：cd ios/Modules/FilmLog && swift test --jobs 2
 结果：2026-12-24 07:43 UTC，7 项 XCTest，0 失败。CoreTests 5 项：字段验证、Jellyfin 快照缺失值、Trakt 64 位历史与未知时长、跨来源人工确认、SQLite 去重/冲突/档案隔离/一致性备份及拒绝覆盖。CatalogTests 2 项：特别篇/重复/跨季不计入当前季，下一集、非法编号和空季。
 本地原型测试通过；未做远端 CI、完整旧项目回归、原生构建、模拟器、真机、UI、真实账户、云同步、恢复替换、性能或跨模块集成。远端存档后应重新读取文件核对，再在适用环境重跑。不得称原型为正式应用。
+
+F0-08：swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/PreviewRoot.swift（退出 0；仅语法解析，非原生类型检查或构建）；swift test --jobs 2（2026-12-24 07:46 UTC，7 XCTest，0 失败；Linux 下 iOS SwiftUI 实现不参与类型检查或运行）。
