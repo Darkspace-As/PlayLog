@@ -1,0 +1,47 @@
+# Local development host only; never register this @main in production shell.
+name: BookLogDev
+packages:
+  BookLogPrototype:
+    path: ..
+targets:
+  BookLogDev:
+    type: application
+    platform: iOS
+    deploymentTarget: '17.0'
+    sources:
+      - BookLogDevApp.swift
+      - DevReadingShortcuts.swift
+      - {path: Fixtures/synthetic-ui.red, buildPhase: resources}
+    dependencies:
+      - package: BookLogPrototype
+        product: BookLogUI
+      - package: BookLogPrototype
+        product: BookLogCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.booklog.dev
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: '5.0'
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  BookLogDevUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: '17.0'
+    sources: [UITests]
+    dependencies:
+      - target: BookLogDev
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.booklog.dev.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: BookLogDev
+        SWIFT_VERSION: '5.0'
+schemes:
+  BookLogDev:
+    build:
+      targets:
+        BookLogDev: all
+        BookLogDevUITests: [test]
+    test:
+      targets:
+        - BookLogDevUITests

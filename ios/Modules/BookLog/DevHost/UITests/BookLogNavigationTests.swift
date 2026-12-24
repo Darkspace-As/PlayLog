@@ -1,0 +1,93 @@
+import XCTest
+
+final class BookLogNavigationTests:XCTestCase {
+    private func launch(seeded:Bool=false,automation:Bool=false)->XCUIApplication {
+        continueAfterFailure=false
+        let app=XCUIApplication();app.launchArguments=["--booklog-ui-test"]+(seeded ? ["--booklog-ui-seeded"]:[])+(automation ? ["--booklog-ui-automation"]:[]);app.launch();return app
+    }
+    private func enter(_ name:String,in app:XCUIApplication){
+        let element=app.staticTexts[name].firstMatch
+        XCTAssertTrue(element.waitForExistence(timeout:8),"Missing destination: \(name)")
+        element.tap()
+    }
+    private func back(from title:String,in app:XCUIApplication) {
+        let bar=app.navigationBars[title];XCTAssertTrue(bar.waitForExistence(timeout:8));bar.buttons.firstMatch.tap()
+    }
+    func testFourRootsAndNestedHelpNavigation() {
+        let app=launch();let tabs=app.tabBars.firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout:10))
+        for title in ["书架","档案","阅读","我的"] {
+            let tab=tabs.buttons[title];XCTAssertTrue(tab.exists);tab.tap();XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:8))
+        }
+        enter("帮助与诊断",in:app);XCTAssertTrue(app.navigationBars["帮助与诊断"].waitForExistence(timeout:8));XCTAssertFalse(tabs.isHittable)
+        enter("常见问题",in:app);XCTAssertTrue(app.navigationBars["常见问题"].waitForExistence(timeout:8));XCTAssertFalse(tabs.isHittable)
+        back(from:"常见问题",in:app);back(from:"帮助与诊断",in:app)
+        XCTAssertTrue(tabs.buttons["我的"].waitForExistence(timeout:8));XCTAssertTrue(tabs.isHittable)
+    }
+    func testCreateAndEditLocalWork() {
+        let app=launch();let tab=app.tabBars.buttons["书架"];XCTAssertTrue(tab.waitForExistence(timeout:10));tab.tap();enter("自建书籍与版本",in:app)
+        let add=app.buttons["新建书籍"];XCTAssertTrue(add.waitForExistence(timeout:8));add.tap()
+        let title=app.textFields["书名"];XCTAssertTrue(title.waitForExistence(timeout:8));title.tap();title.typeText("Synthetic UI work")
+        app.buttons["保存"].tap();enter("Synthetic UI work",in:app);enter("编辑作品",in:app)
+        let editor=app.textFields["书名"];XCTAssertTrue(editor.waitForExistence(timeout:8));editor.tap();editor.typeText(String(repeating:XCUIKeyboardKey.delete.rawValue,count:"Synthetic UI work".count)+"Edited UI work");app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["Edited UI work"].waitForExistence(timeout:8))
+    }
+    func testCreateSmartShelfAndNestedStatisticsFilters() {
+        let app=launch(),tabs=app.tabBars.firstMatch
+        XCTAssertTrue(tabs.buttons["书架"].waitForExistence(timeout:10));tabs.buttons["书架"].tap();enter("自定义智能书架",in:app)
+        let add=app.buttons["新建智能书架"];XCTAssertTrue(add.waitForExistence(timeout:8));add.tap()
+        let name=app.textFields["书架名称"];XCTAssertTrue(name.waitForExistence(timeout:8));name.tap();name.typeText("Synthetic shelf");app.buttons["保存"].tap()
+        enter("Synthetic shelf",in:app);XCTAssertTrue(app.navigationBars["Synthetic shelf"].waitForExistence(timeout:8));back(from:"Synthetic shelf",in:app);back(from:"自定义智能书架",in:app)
+        XCTAssertTrue(tabs.buttons["档案"].waitForExistence(timeout:8));tabs.buttons["档案"].tap();enter("完整统计",in:app);enter("筛选",in:app);enter("作者",in:app);XCTAssertTrue(app.navigationBars["作者"].waitForExistence(timeout:8));XCTAssertFalse(tabs.isHittable)
+    }
+
+    func testSeededCharacterGraphAndFocusSelection() {
+        let app=launch(seeded:true),tabs=app.tabBars.firstMatch
+        XCTAssertTrue(tabs.buttons["书架"].waitForExistence(timeout:12));tabs.buttons["书架"].tap()
+        enter("全部书籍",in:app);enter("Synthetic Novel",in:app);enter("人物档案",in:app);enter("人物关系图",in:app)
+        XCTAssertTrue(app.navigationBars["人物关系图"].waitForExistence(timeout:8));XCTAssertFalse(tabs.isHittable)
+        enter("中心人物",in:app);enter("Synthetic Ally",in:app)
+        XCTAssertTrue(app.navigationBars["人物关系图"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.staticTexts["Synthetic Lead"].firstMatch.waitForExistence(timeout:8))
+    }
+    func testAnnualPosterAndAppearanceLayout() {
+        let app=launch(seeded:true),tabs=app.tabBars.firstMatch
+        XCTAssertTrue(tabs.buttons["档案"].waitForExistence(timeout:12));tabs.buttons["档案"].tap();enter("年度回顾",in:app)
+        // On a small phone the report export section may be below the fold.
+        let poster=app.staticTexts["年度海报"].firstMatch
+        for _ in 0..<5 { if poster.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(poster.waitForExistence(timeout:8));poster.tap()
+        XCTAssertTrue(app.navigationBars["年度海报"].waitForExistence(timeout:8))
+        let share=app.buttons["分享年度海报"].firstMatch
+        for _ in 0..<3 { if share.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(share.waitForExistence(timeout:8))
+        back(from:"年度海报",in:app);back(from:"年度回顾",in:app)
+        XCTAssertTrue(tabs.buttons["我的"].waitForExistence(timeout:8));tabs.buttons["我的"].tap()
+        enter("主题与显示",in:app);enter("首页布局",in:app);enter("阅读优先",in:app)
+        back(from:"首页布局",in:app);back(from:"主题与显示",in:app)
+        tabs.buttons["阅读"].tap();XCTAssertTrue(app.navigationBars["阅读"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.staticTexts["继续阅读"].firstMatch.waitForExistence(timeout:8))
+    }
+    func testReadingDigestConsentAndRevokeInIsolatedHost() {
+        let app=launch(automation:true),tabs=app.tabBars.firstMatch
+        XCTAssertTrue(tabs.buttons["我的"].waitForExistence(timeout:10));tabs.buttons["我的"].tap()
+        enter("快捷指令与阅读摘要",in:app)
+        XCTAssertTrue(app.navigationBars["快捷指令与摘要"].waitForExistence(timeout:8));XCTAssertFalse(tabs.isHittable)
+        let enable=app.buttons["启用摘要"];XCTAssertTrue(enable.waitForExistence(timeout:8));enable.tap()
+        let confirm=app.buttons["启用"];XCTAssertTrue(confirm.waitForExistence(timeout:8));confirm.tap()
+        let revoke=app.buttons["关闭摘要"];XCTAssertTrue(revoke.waitForExistence(timeout:8));revoke.tap()
+        XCTAssertTrue(enable.waitForExistence(timeout:8));XCTAssertFalse(revoke.exists)
+    }
+
+}
+
+
+extension BookLogNavigationTests {
+    func testHeldArchiveDoesNotExposeBookShelf() {
+        let app=XCUIApplication();app.launchArguments=["--booklog-ui-test","--booklog-ui-seeded","--booklog-ui-held"];app.launch()
+        XCTAssertTrue(app.navigationBars["档案保护"].waitForExistence(timeout:10))
+        XCTAssertFalse(app.tabBars.firstMatch.exists);XCTAssertFalse(app.staticTexts["Synthetic Novel"].exists)
+        app.buttons["查看保留的旧档案"].tap();app.buttons["撤销连接并查看旧档案"].tap()
+        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout:10))
+    }
+}

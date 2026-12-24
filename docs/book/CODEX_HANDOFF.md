@@ -1,0 +1,17 @@
+# BookLog — Codex source transfer
+
+This branch is an independent, source-only checkpoint for Codex. The user's explicit request authorizes publication to `feat/book-prototype` without merging main, launching CI, signing, or release. The source baseline is `integration/multi-app` commit `17c6eaa2786b09fcf62d55198266b401e663dd28`. All 74 files from the latest recoverable complete `BookLog-V11-handoff.zip` (SHA-256 `5e84960b5b10c29264d60be2575283141bd518b46695871456f01aa0528006b0`) are transferred without source changes. Source, standalone development host, tools, synthetic fixtures, tests, evidence and module README are in `ios/Modules/BookLog/`; the seven original development and handoff documents are in `docs/book/`. A forwarding document preserves the original README link. Original documents describe historical checkpoints, including the earlier planned `feat/book` name; this actual transfer uses `feat/book-prototype`.
+
+## Start here
+
+- [Final readiness](FINAL_READINESS.md), [handoff](HANDOFF.md), [test report](TEST_REPORT.md), [development history](DEVELOPMENT_LOG.md), [task board](TASK_BOARD.md).
+- [Package](../../ios/Modules/BookLog/Package.swift), [module README](../../ios/Modules/BookLog/README.md), [native verification script](../../ios/Modules/BookLog/Tools/verify_native.sh).
+- The archived evidence covers 87 selected Linux XCTest cases and one separate synthetic HTTPS loopback test, not native iOS acceptance. Actual Reeden live-cloud synchronization and production host extension permissions remain unverified. No private user backup, real database, screenshots or credentials are included.
+
+## Last integration-review session: recoverable conclusions, not delivered code
+
+The session after V11 reported a potential SwiftPM system-module collision (`CSQLite` in both BookLog and FilmLog), a need for read-only database identity/structure preflight before any WAL or migrations, and an optional development-host switch preview. The session also reported synthetic co-linking and isolation tests. However, the only recoverable file from that session is a README byte-identical to the V11 README; no revised source tree, test source, or 90-test evidence was archived. Consequently those reported changes are NOT part of this commit and must not be considered verified or present. Inspect the actual code and address these findings before integration; retain the original V11 evidence and do not claim the later test count for this branch.
+
+## Integration constraints
+
+Do not add the standalone DevHost `@main` to the production target. Keep BookLog data, credentials, navigation and backup separate; do not modify game/film/Agent or shared project configuration without coordinator authorization. Confirm the shell contract, dependency names, native Xcode build and simulator/device acceptance, and actual authorized Reeden provider before production integration. Do not assume private/deleted record semantics. No main merge, CI dispatch, signing or release in this source-transfer operation.
