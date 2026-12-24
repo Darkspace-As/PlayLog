@@ -1,0 +1,25 @@
+[0/1] Planning build
+Building for debugging...
+[0/5] Write sources
+[1/5] Write swift-version--1BA0962812E73E12.txt
+[3/7] Emitting module BookLogCore
+[4/7] Compiling BookLogCore BackupSync.swift
+[5/11] Write Objects.LinkFileList
+[8/11] Linking booklog-reeden-check
+[9/11] Linking booklog-demo
+[10/11] Linking BookLogPrototypePackageTests.xctest
+Build complete! (2.45s)
+Test Suite 'Selected tests' started at 2026-12-24 09:08:09.731
+Test Suite 'LiveDAVLoopbackTests' started at 2026-12-24 09:08:09.733
+Test Case 'LiveDAVLoopbackTests.testActualHTTPSDirectoryConditionalImportAndTransportGuards' started at 2026-12-24 09:08:09.733
+Test Case 'LiveDAVLoopbackTests.testActualHTTPSDirectoryConditionalImportAndTransportGuards' passed (0.107 seconds)
+Test Suite 'LiveDAVLoopbackTests' passed at 2026-12-24 09:08:09.840
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.107 (0.107) seconds
+Test Suite 'Selected tests' passed at 2026-12-24 09:08:09.840
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.107 (0.107) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+Isolated container CA store restored byte-for-byte
+Actual TLS DAV request sequence: PASS (six read-only requests, no redirect followed)

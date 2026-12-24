@@ -1,0 +1,222 @@
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2026-12-24 09:09:40.560
+Test Suite 'BoundedLocalFileTests' started at 2026-12-24 09:09:40.561
+Test Case 'BoundedLocalFileTests.testChunkedExactReadAndLimit' started at 2026-12-24 09:09:40.561
+Test Case 'BoundedLocalFileTests.testChunkedExactReadAndLimit' passed (0.026 seconds)
+Test Case 'BoundedLocalFileTests.testRejectSymlinksDirectoriesAndNonFileURLs' started at 2026-12-24 09:09:40.587
+Test Case 'BoundedLocalFileTests.testRejectSymlinksDirectoriesAndNonFileURLs' passed (0.002 seconds)
+Test Suite 'BoundedLocalFileTests' passed at 2026-12-24 09:09:40.589
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.028 (0.028) seconds
+Test Suite 'CharacterNetworkTests' started at 2026-12-24 09:09:40.589
+Test Case 'CharacterNetworkTests.testBoundedNeighborhoodRetainsDirectionAndSelfEdges' started at 2026-12-24 09:09:40.589
+Test Case 'CharacterNetworkTests.testBoundedNeighborhoodRetainsDirectionAndSelfEdges' passed (0.012 seconds)
+Test Case 'CharacterNetworkTests.testIdentityAndBookAccountIsolation' started at 2026-12-24 09:09:40.602
+Test Case 'CharacterNetworkTests.testIdentityAndBookAccountIsolation' passed (0.015 seconds)
+Test Case 'CharacterNetworkTests.testLayoutPresetsPreserveEverySectionAndFallback' started at 2026-12-24 09:09:40.617
+Test Case 'CharacterNetworkTests.testLayoutPresetsPreserveEverySectionAndFallback' passed (0.001 seconds)
+Test Case 'CharacterNetworkTests.testPosterDataRetainsMissingMonthsAndSeparatesManual' started at 2026-12-24 09:09:40.617
+Test Case 'CharacterNetworkTests.testPosterDataRetainsMissingMonthsAndSeparatesManual' passed (0.012 seconds)
+Test Case 'CharacterNetworkTests.testStandaloneSeedFixture' started at 2026-12-24 09:09:40.630
+Test Case 'CharacterNetworkTests.testStandaloneSeedFixture' passed (0.007 seconds)
+Test Suite 'CharacterNetworkTests' passed at 2026-12-24 09:09:40.637
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.047 (0.047) seconds
+Test Suite 'DAVBackupDirectoryTests' started at 2026-12-24 09:09:40.637
+Test Case 'DAVBackupDirectoryTests.testAuthorizedListingOnlyOneReadRequest' started at 2026-12-24 09:09:40.637
+Test Case 'DAVBackupDirectoryTests.testAuthorizedListingOnlyOneReadRequest' passed (0.002 seconds)
+Test Case 'DAVBackupDirectoryTests.testDirectChildrenOnlyAndDecodeNames' started at 2026-12-24 09:09:40.639
+Test Case 'DAVBackupDirectoryTests.testDirectChildrenOnlyAndDecodeNames' passed (0.001 seconds)
+Test Case 'DAVBackupDirectoryTests.testDuplicateConflictingLengthRejected' started at 2026-12-24 09:09:40.640
+Test Case 'DAVBackupDirectoryTests.testDuplicateConflictingLengthRejected' passed (0.001 seconds)
+Test Case 'DAVBackupDirectoryTests.testRejectDTDWrongNamespaceMalformedAndOversize' started at 2026-12-24 09:09:40.641
+Test Case 'DAVBackupDirectoryTests.testRejectDTDWrongNamespaceMalformedAndOversize' passed (0.002 seconds)
+Test Case 'DAVBackupDirectoryTests.testRejectNonMultiStatusAndUnsafeRoots' started at 2026-12-24 09:09:40.643
+Test Case 'DAVBackupDirectoryTests.testRejectNonMultiStatusAndUnsafeRoots' passed (0.001 seconds)
+Test Suite 'DAVBackupDirectoryTests' passed at 2026-12-24 09:09:40.644
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'PersonalLibraryTests' started at 2026-12-24 09:09:40.644
+Test Case 'PersonalLibraryTests.testAnnualReportUsesPairedWordTimeAndDeduplicatesTagLinks' started at 2026-12-24 09:09:40.644
+Test Case 'PersonalLibraryTests.testAnnualReportUsesPairedWordTimeAndDeduplicatesTagLinks' passed (0.003 seconds)
+Test Case 'PersonalLibraryTests.testCoverBytesAreBoundedScopedAndIncludedInSnapshot' started at 2026-12-24 09:09:40.648
+Test Case 'PersonalLibraryTests.testCoverBytesAreBoundedScopedAndIncludedInSnapshot' passed (0.12 seconds)
+Test Case 'PersonalLibraryTests.testInvalidAndCrossAccountEntriesRejected' started at 2026-12-24 09:09:40.768
+Test Case 'PersonalLibraryTests.testInvalidAndCrossAccountEntriesRejected' passed (0.005 seconds)
+Test Case 'PersonalLibraryTests.testRecoveryAcceptsV4AndRejectsBrokenForeignKey' started at 2026-12-24 09:09:40.773
+Test Case 'PersonalLibraryTests.testRecoveryAcceptsV4AndRejectsBrokenForeignKey' passed (0.055 seconds)
+Test Case 'PersonalLibraryTests.testRecoveryActivationKeepsOriginalAndRejectsWrongPreview' started at 2026-12-24 09:09:40.828
+Test Case 'PersonalLibraryTests.testRecoveryActivationKeepsOriginalAndRejectsWrongPreview' passed (0.05 seconds)
+Test Case 'PersonalLibraryTests.testV5SnapshotPersistsManualAndVersions' started at 2026-12-24 09:09:40.878
+Test Case 'PersonalLibraryTests.testV5SnapshotPersistsManualAndVersions' passed (0.03 seconds)
+Test Case 'PersonalLibraryTests.testWorkEditionRoundHistoryAndIndependentTotals' started at 2026-12-24 09:09:40.908
+Test Case 'PersonalLibraryTests.testWorkEditionRoundHistoryAndIndependentTotals' passed (0.005 seconds)
+Test Suite 'PersonalLibraryTests' passed at 2026-12-24 09:09:40.912
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.268 (0.268) seconds
+Test Suite 'PortableBackupTests' started at 2026-12-24 09:09:40.912
+Test Case 'PortableBackupTests.testCorruptionTruncationTrailingDataAndFalseMagicRejected' started at 2026-12-24 09:09:40.912
+Test Case 'PortableBackupTests.testCorruptionTruncationTrailingDataAndFalseMagicRejected' passed (0.021 seconds)
+Test Case 'PortableBackupTests.testPortableBackupRoundTripAndReceiptsExcluded' started at 2026-12-24 09:09:40.933
+Test Case 'PortableBackupTests.testPortableBackupRoundTripAndReceiptsExcluded' passed (0.049 seconds)
+Test Suite 'PortableBackupTests' passed at 2026-12-24 09:09:40.982
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.07 (0.07) seconds
+Test Suite 'ReadingDigestTests' started at 2026-12-24 09:09:40.982
+Test Case 'ReadingDigestTests.testArchiveSwitchAndBackupDoNotTransferConsent' started at 2026-12-24 09:09:40.982
+Test Case 'ReadingDigestTests.testArchiveSwitchAndBackupDoNotTransferConsent' passed (0.051 seconds)
+Test Case 'ReadingDigestTests.testConsentRequiredDisableAndIsolation' started at 2026-12-24 09:09:41.033
+Test Case 'ReadingDigestTests.testConsentRequiredDisableAndIsolation' passed (0.005 seconds)
+Test Case 'ReadingDigestTests.testExpiryAtMidnightAndClockRollbackAndTravel' started at 2026-12-24 09:09:41.038
+Test Case 'ReadingDigestTests.testExpiryAtMidnightAndClockRollbackAndTravel' passed (0.005 seconds)
+Test Case 'ReadingDigestTests.testExplicitZeroDiffersFromMissing' started at 2026-12-24 09:09:41.043
+Test Case 'ReadingDigestTests.testExplicitZeroDiffersFromMissing' passed (0.001 seconds)
+Test Case 'ReadingDigestTests.testInvalidFileVersionSizeSymlinkAndTamperedSnapshot' started at 2026-12-24 09:09:41.044
+Test Case 'ReadingDigestTests.testInvalidFileVersionSizeSymlinkAndTamperedSnapshot' passed (0.008 seconds)
+Test Case 'ReadingDigestTests.testSourceDayAndManualZoneIsolationAndNoPrivateFields' started at 2026-12-24 09:09:41.051
+Test Case 'ReadingDigestTests.testSourceDayAndManualZoneIsolationAndNoPrivateFields' passed (0.008 seconds)
+Test Case 'ReadingDigestTests.testSuspendClearsDataWithoutGrantingConsent' started at 2026-12-24 09:09:41.059
+Test Case 'ReadingDigestTests.testSuspendClearsDataWithoutGrantingConsent' passed (0.004 seconds)
+Test Case 'ReadingDigestTests.testUnexpectedPrivateFieldsAreRejectedAndReenableClearsOldValues' started at 2026-12-24 09:09:41.063
+Test Case 'ReadingDigestTests.testUnexpectedPrivateFieldsAreRejectedAndReenableClearsOldValues' passed (0.006 seconds)
+Test Suite 'ReadingDigestTests' passed at 2026-12-24 09:09:41.070
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.087 (0.087) seconds
+Test Suite 'ReadingStoreTests' started at 2026-12-24 09:09:41.070
+Test Case 'ReadingStoreTests.testAccountZoneAndBookIsolation' started at 2026-12-24 09:09:41.070
+Test Case 'ReadingStoreTests.testAccountZoneAndBookIsolation' passed (0.003 seconds)
+Test Case 'ReadingStoreTests.testAtomicRollback' started at 2026-12-24 09:09:41.073
+Test Case 'ReadingStoreTests.testAtomicRollback' passed (0.001 seconds)
+Test Case 'ReadingStoreTests.testDuplicateTenTimes' started at 2026-12-24 09:09:41.074
+Test Case 'ReadingStoreTests.testDuplicateTenTimes' passed (0.006 seconds)
+Test Case 'ReadingStoreTests.testJSONRoundtrip' started at 2026-12-24 09:09:41.080
+Test Case 'ReadingStoreTests.testJSONRoundtrip' passed (0.002 seconds)
+Test Case 'ReadingStoreTests.testNewRevisionReplacesAndCanCorrectDownward' started at 2026-12-24 09:09:41.082
+Test Case 'ReadingStoreTests.testNewRevisionReplacesAndCanCorrectDownward' passed (0.002 seconds)
+Test Case 'ReadingStoreTests.testPersistence' started at 2026-12-24 09:09:41.084
+Test Case 'ReadingStoreTests.testPersistence' passed (0.008 seconds)
+Test Case 'ReadingStoreTests.testRejectInvalidDateAndForeignFormat' started at 2026-12-24 09:09:41.092
+Test Case 'ReadingStoreTests.testRejectInvalidDateAndForeignFormat' passed (0.001 seconds)
+Test Case 'ReadingStoreTests.testStaleAndConflictingRetained' started at 2026-12-24 09:09:41.093
+Test Case 'ReadingStoreTests.testStaleAndConflictingRetained' passed (0.002 seconds)
+Test Case 'ReadingStoreTests.testUnknownNotZero' started at 2026-12-24 09:09:41.095
+Test Case 'ReadingStoreTests.testUnknownNotZero' passed (0.001 seconds)
+Test Suite 'ReadingStoreTests' passed at 2026-12-24 09:09:41.096
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.026 (0.026) seconds
+Test Suite 'RecordEditingTests' started at 2026-12-24 09:09:41.096
+Test Case 'RecordEditingTests.testCancelledImportDoesNotCommit' started at 2026-12-24 09:09:41.096
+Test Case 'RecordEditingTests.testCancelledImportDoesNotCommit' passed (0.002 seconds)
+Test Case 'RecordEditingTests.testClosedRoundCorrectionStaleAndDeletion' started at 2026-12-24 09:09:41.098
+Test Case 'RecordEditingTests.testClosedRoundCorrectionStaleAndDeletion' passed (0.004 seconds)
+Test Case 'RecordEditingTests.testCorrectionDailyLimitExcludesOwnDuration' started at 2026-12-24 09:09:41.102
+Test Case 'RecordEditingTests.testCorrectionDailyLimitExcludesOwnDuration' passed (0.004 seconds)
+Test Case 'RecordEditingTests.testEditLocalWorkEditionAndRejectSourceOwned' started at 2026-12-24 09:09:41.106
+Test Case 'RecordEditingTests.testEditLocalWorkEditionAndRejectSourceOwned' passed (0.002 seconds)
+Test Case 'RecordEditingTests.testPersonalNotesSearchEditDeleteAndRecovery' started at 2026-12-24 09:09:41.108
+Test Case 'RecordEditingTests.testPersonalNotesSearchEditDeleteAndRecovery' passed (0.017 seconds)
+Test Case 'RecordEditingTests.testV5SnapshotUpgradePreservesHistory' started at 2026-12-24 09:09:41.125
+Test Case 'RecordEditingTests.testV5SnapshotUpgradePreservesHistory' passed (0.03 seconds)
+Test Suite 'RecordEditingTests' passed at 2026-12-24 09:09:41.155
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.059 (0.059) seconds
+Test Suite 'ReedenTests' started at 2026-12-24 09:09:41.155
+Test Case 'ReedenTests.testAdditiveEnrichmentAndConflict' started at 2026-12-24 09:09:41.155
+Test Case 'ReedenTests.testAdditiveEnrichmentAndConflict' passed (0.007 seconds)
+Test Case 'ReedenTests.testAllowlistAndUnknownWords' started at 2026-12-24 09:09:41.163
+Test Case 'ReedenTests.testAllowlistAndUnknownWords' passed (0.003 seconds)
+Test Case 'ReedenTests.testConditionalSyncAndFailureDoesNotAdvanceCursor' started at 2026-12-24 09:09:41.166
+Test Case 'ReedenTests.testConditionalSyncAndFailureDoesNotAdvanceCursor' passed (0.012 seconds)
+Test Case 'ReedenTests.testConflictAcceptAndOldReplayDoesNotUndo' started at 2026-12-24 09:09:41.178
+Test Case 'ReedenTests.testConflictAcceptAndOldReplayDoesNotUndo' passed (0.034 seconds)
+Test Case 'ReedenTests.testConflictDetailsAndSanitizedSyncCodes' started at 2026-12-24 09:09:41.213
+Test Case 'ReedenTests.testConflictDetailsAndSanitizedSyncCodes' passed (0.01 seconds)
+Test Case 'ReedenTests.testConflictDoesNotCacheETag' started at 2026-12-24 09:09:41.222
+Test Case 'ReedenTests.testConflictDoesNotCacheETag' passed (0.01 seconds)
+Test Case 'ReedenTests.testConflictKeepAndRepeatDecision' started at 2026-12-24 09:09:41.232
+Test Case 'ReedenTests.testConflictKeepAndRepeatDecision' passed (0.021 seconds)
+Test Case 'ReedenTests.testConflictStalePreviewAndLogicalCollisionBlocked' started at 2026-12-24 09:09:41.253
+Test Case 'ReedenTests.testConflictStalePreviewAndLogicalCollisionBlocked' passed (0.024 seconds)
+Test Case 'ReedenTests.testCorruptionAndTruncation' started at 2026-12-24 09:09:41.277
+Test Case 'ReedenTests.testCorruptionAndTruncation' passed (0.001 seconds)
+Test Case 'ReedenTests.testDAVReceiptScopesCannotCrossConnections' started at 2026-12-24 09:09:41.278
+Test Case 'ReedenTests.testDAVReceiptScopesCannotCrossConnections' passed (0.015 seconds)
+Test Case 'ReedenTests.testDuplicateAndOrphanRejected' started at 2026-12-24 09:09:41.293
+Test Case 'ReedenTests.testDuplicateAndOrphanRejected' passed (0.006 seconds)
+Test Case 'ReedenTests.testDuplicateZIPEntryRejected' started at 2026-12-24 09:09:41.299
+Test Case 'ReedenTests.testDuplicateZIPEntryRejected' passed (0.0 seconds)
+Test Case 'ReedenTests.testImportedWorkProjectionAndManualHistorySurviveRefresh' started at 2026-12-24 09:09:41.299
+Test Case 'ReedenTests.testImportedWorkProjectionAndManualHistorySurviveRefresh' passed (0.013 seconds)
+Test Case 'ReedenTests.testPeriodStatisticsShelfSearchAndIntegrity' started at 2026-12-24 09:09:41.312
+Test Case 'ReedenTests.testPeriodStatisticsShelfSearchAndIntegrity' passed (0.008 seconds)
+Test Case 'ReedenTests.testPersistenceAndSafeDiagnostics' started at 2026-12-24 09:09:41.320
+Test Case 'ReedenTests.testPersistenceAndSafeDiagnostics' passed (0.014 seconds)
+Test Case 'ReedenTests.testPrivateBookRejectedUntilVisibilityImplemented' started at 2026-12-24 09:09:41.334
+Test Case 'ReedenTests.testPrivateBookRejectedUntilVisibilityImplemented' passed (0.001 seconds)
+Test Case 'ReedenTests.testProfileCategoriesTagsAndNovelRelations' started at 2026-12-24 09:09:41.335
+Test Case 'ReedenTests.testProfileCategoriesTagsAndNovelRelations' passed (0.006 seconds)
+Test Case 'ReedenTests.testRepeatedImportSeparateGranularityAndNotes' started at 2026-12-24 09:09:41.341
+Test Case 'ReedenTests.testRepeatedImportSeparateGranularityAndNotes' passed (0.008 seconds)
+Test Case 'ReedenTests.testSnapshotReopensAndDoesNotCarryReceipt' started at 2026-12-24 09:09:41.349
+Test Case 'ReedenTests.testSnapshotReopensAndDoesNotCarryReceipt' passed (0.025 seconds)
+Test Case 'ReedenTests.testStagedRecoveryRejectsCorruptOrForeignDatabase' started at 2026-12-24 09:09:41.374
+Test Case 'ReedenTests.testStagedRecoveryRejectsCorruptOrForeignDatabase' passed (0.012 seconds)
+Test Case 'ReedenTests.testUnknownVersion' started at 2026-12-24 09:09:41.386
+Test Case 'ReedenTests.testUnknownVersion' passed (0.0 seconds)
+Test Case 'ReedenTests.testUnsolicited304AndWrongResource' started at 2026-12-24 09:09:41.386
+Test Case 'ReedenTests.testUnsolicited304AndWrongResource' passed (0.004 seconds)
+Test Case 'ReedenTests.testUnsupportedPrivacyOrDeletionSyncDoesNotMutateArchive' started at 2026-12-24 09:09:41.390
+Test Case 'ReedenTests.testUnsupportedPrivacyOrDeletionSyncDoesNotMutateArchive' passed (0.007 seconds)
+Test Case 'ReedenTests.testUpdatesConflictsStaleAndLogicalIdentity' started at 2026-12-24 09:09:41.398
+Test Case 'ReedenTests.testUpdatesConflictsStaleAndLogicalIdentity' passed (0.024 seconds)
+Test Case 'ReedenTests.testV3MigrationPreservesExistingRows' started at 2026-12-24 09:09:41.421
+Test Case 'ReedenTests.testV3MigrationPreservesExistingRows' passed (0.033 seconds)
+Test Case 'ReedenTests.testV4MigrationBackfillsSourceWithoutChangingTotals' started at 2026-12-24 09:09:41.454
+Test Case 'ReedenTests.testV4MigrationBackfillsSourceWithoutChangingTotals' passed (0.12 seconds)
+Test Suite 'ReedenTests' passed at 2026-12-24 09:09:41.574
+	 Executed 26 tests, with 0 failures (0 unexpected) in 0.418 (0.418) seconds
+Test Suite 'ScaleTests' started at 2026-12-24 09:09:41.574
+Test Case 'ScaleTests.testLargeLibraryStorage' started at 2026-12-24 09:09:41.574
+SYNTHETIC SCALE: 10000 books / 100000 daily / 50000 notes; import 8.547s, queries+integrity 0.487s, repeat 1.354s, total 10.666s
+Test Case 'ScaleTests.testLargeLibraryStorage' passed (10.685 seconds)
+Test Suite 'ScaleTests' passed at 2026-12-24 09:09:52.259
+	 Executed 1 test, with 0 failures (0 unexpected) in 10.685 (10.685) seconds
+Test Suite 'SmartShelvesTests' started at 2026-12-24 09:09:52.259
+Test Case 'SmartShelvesTests.testAggregateReportHasNoIdentityOrBookNames' started at 2026-12-24 09:09:52.259
+Test Case 'SmartShelvesTests.testAggregateReportHasNoIdentityOrBookNames' passed (0.011 seconds)
+Test Case 'SmartShelvesTests.testFacetOptionsSearchPaginationAndIsolation' started at 2026-12-24 09:09:52.270
+Test Case 'SmartShelvesTests.testFacetOptionsSearchPaginationAndIsolation' passed (0.008 seconds)
+Test Case 'SmartShelvesTests.testFiltersAcrossAllGranularitiesAndDuplicateTags' started at 2026-12-24 09:09:52.278
+Test Case 'SmartShelvesTests.testFiltersAcrossAllGranularitiesAndDuplicateTags' passed (0.024 seconds)
+Test Case 'SmartShelvesTests.testSmartShelfRecoveryAndV6Migration' started at 2026-12-24 09:09:52.302
+Test Case 'SmartShelvesTests.testSmartShelfRecoveryAndV6Migration' passed (0.04 seconds)
+Test Case 'SmartShelvesTests.testSmartShelfRuleUpdatesAndStaleEdits' started at 2026-12-24 09:09:52.342
+Test Case 'SmartShelvesTests.testSmartShelfRuleUpdatesAndStaleEdits' passed (0.011 seconds)
+Test Suite 'SmartShelvesTests' passed at 2026-12-24 09:09:52.353
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.093 (0.093) seconds
+Test Suite 'SourcePrivacyTests' started at 2026-12-24 09:09:52.353
+Test Case 'SourcePrivacyTests.testHeldRecoveryHidesPreviewAndNewArchivePreservesOriginal' started at 2026-12-24 09:09:52.353
+Test Case 'SourcePrivacyTests.testHeldRecoveryHidesPreviewAndNewArchivePreservesOriginal' passed (0.075 seconds)
+Test Case 'SourcePrivacyTests.testHeldSnapshotPreservesGateAndV7MigrationReinstatesHistoricalHold' started at 2026-12-24 09:09:52.427
+Test Case 'SourcePrivacyTests.testHeldSnapshotPreservesGateAndV7MigrationReinstatesHistoricalHold' passed (0.029 seconds)
+Test Case 'SourcePrivacyTests.testHoldSurvivesReopenAndLogRotationAndIsolatesAccounts' started at 2026-12-24 09:09:52.456
+Test Case 'SourcePrivacyTests.testHoldSurvivesReopenAndLogRotationAndIsolatesAccounts' passed (0.076 seconds)
+Test Case 'SourcePrivacyTests.testOldAcknowledgementCannotClearNewHold' started at 2026-12-24 09:09:52.532
+Test Case 'SourcePrivacyTests.testOldAcknowledgementCannotClearNewHold' passed (0.002 seconds)
+Test Suite 'SourcePrivacyTests' passed at 2026-12-24 09:09:52.534
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.182 (0.182) seconds
+Test Suite 'WebDAVTests' started at 2026-12-24 09:09:52.534
+Test Case 'WebDAVTests.testForegroundGateRequiresConsentAndScopesArchive' started at 2026-12-24 09:09:52.534
+Test Case 'WebDAVTests.testForegroundGateRequiresConsentAndScopesArchive' passed (0.0 seconds)
+Test Case 'WebDAVTests.testLegacyConnectionGetsFreshScopeAndNewScopePersists' started at 2026-12-24 09:09:52.535
+Test Case 'WebDAVTests.testLegacyConnectionGetsFreshScopeAndNewScopePersists' passed (0.001 seconds)
+Test Case 'WebDAVTests.testOnlyReadMethodsAndConditionalGet' started at 2026-12-24 09:09:52.536
+Test Case 'WebDAVTests.testOnlyReadMethodsAndConditionalGet' passed (0.0 seconds)
+Test Case 'WebDAVTests.testRejectUnsafeEndpoints' started at 2026-12-24 09:09:52.536
+Test Case 'WebDAVTests.testRejectUnsafeEndpoints' passed (0.0 seconds)
+Test Case 'WebDAVTests.testRejectUnsafePaths' started at 2026-12-24 09:09:52.537
+Test Case 'WebDAVTests.testRejectUnsafePaths' passed (0.0 seconds)
+Test Case 'WebDAVTests.testRetainScopeOnlyForUnchangedAuthorizationAndObject' started at 2026-12-24 09:09:52.537
+Test Case 'WebDAVTests.testRetainScopeOnlyForUnchangedAuthorizationAndObject' passed (0.0 seconds)
+Test Case 'WebDAVTests.testSavedConnectionOnlyAcceptsExplicitHTTPSBackup' started at 2026-12-24 09:09:52.537
+Test Case 'WebDAVTests.testSavedConnectionOnlyAcceptsExplicitHTTPSBackup' passed (0.0 seconds)
+Test Suite 'WebDAVTests' passed at 2026-12-24 09:09:52.538
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'Selected tests' passed at 2026-12-24 09:09:52.538
+	 Executed 87 tests, with 0 failures (0 unexpected) in 11.973 (11.973) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

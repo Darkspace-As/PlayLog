@@ -1,0 +1,129 @@
+# BookLog task board
+
+| ID | State | Evidence / blocker |
+|---|---|---|
+| B00-01 | done (snapshot) | integration HEAD 3529fbe899ba8052b5ba6f64b752bb1b5ea92e94; exact feat/book search empty; contract 404 |
+| B00-02 | partial | official Reeden docs reviewed; actual reader identity and real sample pending |
+| B00-03 | done (prototype) | ZIP metadata inventory synthetic smoke |
+| B01-01 | done (prototype) | Swift Package, SQLite version 1, daily snapshot import |
+| B01-02 | done (prototype) | 9 storage XCTest cases, 3 DAV request tests |
+| B01-03 | blocked | formal branch and iOS dev host need contract/Xcode |
+| B02-01 | partial | HTTPS PROPFIND/GET builder; no transport or server verification |
+| B02-02 | blocked | actual backup/schema/field mapping and authorized account test |
+| B03–B07 | planned | product, UI, stats, notes, backups, integration; see PLAN |
+
+## V2 updates (supersede earlier reader/sample status)
+| ID | State | Acceptance |
+|---|---|---|
+| R02-01 | done, local analysis | Reader identity, manifest, JSON table inventory, no raw rows exported |
+| R02-02 | done, local analysis | Main metrics agree with UI; word/speed discrepancy recorded; daily/hourly overlap proven |
+| R02-03 | partial | Progress scale confirmed for a matched book; round table empty, timestamp/deletion/ratings/cover mapping pending |
+| B01-03 | blocked | Controller contract still unavailable; no feat/book |
+| B02a | next | Allowlisted bounded .red decoder, synthetic fixtures, staging/dedup, no secrets |
+| B02b | blocked on live sample | Authorized read-only DAV layout/auth/version behavior, no upload |
+| B03 | planned | Source-preserving large library, chapters, details, reading rounds |
+| B04 | planned | Stats with coverage and clear denominators |
+| B05 | planned | Notes/reviews/characters, themes, shortcuts/widgets |
+| B06-B07 | planned | Independent backup, native test and controller integration |
+
+## V3 actual state
+
+| Task | State | Evidence / next |
+|---|---|---|
+| B01 core and independent host | Linux core built; host source pending native validation | Package.swift, DevHost/project.yml, BookLogRoot.swift |
+| B02-A Reeden .red adapter | Local vertical slice passed | ZIP reader, selected fields from 12 tables, in-memory real sample, repeated import, 21 total XCTest tests |
+| B02-A full normalization | Open | private visibility, source deletions, account selection, notes locator, serialized reviews, round history, covers, complete chapter data, transactional recovery and conflict UI |
+| B02-B live WebDAV | Blocked on real source verification | prior request builder only; no authentication, network transport or background schedule |
+| B03 native UI | Source/parse only | four roots, library search, real DB query, nested records and notes; Xcode compile/device visual validation pending |
+| B04 richer stats | Partial source | overall metrics and recent daily bars; periods, heatmap, rankings, goals, speed, annual report still pending |
+| B05 appearance/help | Source/parse only | system/light/dark and native glass action, help and sanitized diagnostics; advanced themes/widgets pending |
+| B06 backup and native acceptance | Open | no BookLog backup/restore yet, no full performance/real device acceptance |
+| B07 integration | Blocked | contract not available; no feat/book or remote changes |
+
+## V4 current state (supersedes V3)
+| Task | State | Evidence / next |
+|---|---|---|
+| B01 | core migration tested | v3->v4 preserves rows; Swift 6.2.1 Linux; iOS host source only |
+| B02-A | real sample vertical slice reverified | allowlist expansion, repeat import, profile/statistics/shelf integrity; privacy and round model open |
+| B02-B | selected backup GET source + mocked sync tests | bounded transport and ETag; actual cloud directory/auth, Keychain and background scheduling open |
+| B03 | source projection + SwiftUI source | category/filter/search, details, notes, character/outline and Reeden link; cover assets, normalized work/edition, manual add/edit open |
+| B04 | statistics core tested, UI parse | date range, rank, hour coverage, goals/heatmap UI; year review, speed and tag/author stats open |
+| B05 | partial | six palettes, diagnostics/conflict detail, review UI; widgets/shortcuts, editing and native visuals open |
+| B06 | snapshot/staged recovery and scale passed | safe isolated reopening; full manifest/checksum, live swap, iOS performance and native QA open |
+| B07 | blocked | no controller contract; integration 17c6eaa; feat/book exact query empty; no remote writes |
+
+## V5 current state (supersedes V4)
+| Task | State | Evidence / next |
+|---|---|---|
+| B01 | V5 migration and source work/edition tests passed | v3/v4 preservation; source-only isolated DevHost; Xcode pending |
+| B02-A | actual backup repeat and normalized projection PASS | 12-table allowlist retained; source historical rounds, private/deleted handling pending |
+| B02-B | config, throttle, mocked ETag tests passed | Keychain/foreground/revoke source; actual HTTPS server and Reeden live tree pending |
+| B03 | personal works/editions/rounds/manual entries + cover data tested | native nested forms, list/grid and local cover UI syntax only; editing/deletion and reviewed source matching pending |
+| B04 | annual report aggregation tests passed | months, authors, overlapping tags, paired speed; SwiftUI source only; report export/advanced filters open |
+| B05 | partial | diagnostic center and six palettes retained; native validation, annotations editing, graph, widgets/shortcuts remain |
+| B06 | snapshot and non-destructive recovery core tests passed | original/recovered switching, wrong preview and broken FK rejection, V4 migration, synthetic scale; real iOS file provider/Keychain/UI and manifest/checksum open |
+| B07 | blocked, NOT merge-ready | MODULE_CONTRACT.md 404; integration 17c6eaa; feat/book exact lookup empty; no remote writes; Xcode unavailable |
+
+## V6 current state (supersedes V5)
+| Task | State | Evidence / next |
+|---|---|---|
+| B01 | V6 core migration tested | V3/V4/V5 compatibility; independent DevHost and two UI test cases, Apple SDK unavailable |
+| B02-A | real sample repeat PASS | shared bounded row validator, identity-change protection, cancellation checks; private/deleted and historical-round semantics unresolved |
+| B02-B | scoped mock DAV PASS | opaque per-connection ETag namespace; unsaved GET uncached; real endpoint/cloud layout/Keychain runtime still pending |
+| B03 | local work, edition, record correction/delete core PASS | native source parse only; reviewed cross-source matches and real covers remain |
+| B04 | previous report/scale regression PASS | actual report sharing and richer period filters open |
+| B05 | local notes/quotes/reviews CRUD/search/restore PASS | source notes unchanged; native UI source only; themes/layout, graph, widget/shortcut pending |
+| B06 | 54/54 Linux XCTest, incl scale | V5->V6 migration, conflict decisions retained on restore, cancel before commit; structural snapshot, no checksum manifest; native test source only |
+| B07 | BLOCKED, not merge-ready | contract 404; integration 17c6eaa; feat/book absent; no remote writes |
+
+## V7 current state (supersedes V6)
+| Task | State | Evidence / next |
+|---|---|---|
+| B01 | V7 core migration passed | old V3–V6 and V7 recovery coverage; native host source only |
+| B02-A | actual sample repeat and filtered calculations PASS | source privacy/deletion still rejected, old archive remains visible; round sample pending |
+| B02-B | scoped mock DAV and privacy rejection PASS | live server/cloud layout and host scheduling pending |
+| B03 | smart shelf rules CRUD/query/recovery PASS | applies to source books; SwiftUI nested source; static local collections/cross-source match open |
+| B04 | filter facets/combined stats/share text PASS | author/format/category/tag exact predicates, no repeated tag sums; native share execution and image poster open |
+| B05 | existing notes/themes retained | advanced layouts, relationship graph, shortcuts/widget gates remain |
+| B06 | portable manifest/CRC32 recovery PASS; 62/62 Linux XCTest incl scale | corruption/truncation/extra data rejected; no encryption/authentication; native file provider/UI pending |
+| B07 | BLOCKED, not merge-ready | observed integration 17c6eaa; contract 404; feat/book absent; no remote writes |
+
+## V8 current state (supersedes V7)
+| Task | State | Evidence / next |
+|---|---|---|
+| B01 | V7 schema retained; native host source only | 67 Linux XCTest, Xcode pending |
+| B02-A | actual repeat sample PASS | source historical rounds/private/deletion semantics open |
+| B02-B | mock selected `.red` DAV PASS | actual server/cloud layout and host scheduling still pending |
+| B03 | continue-reading source preview and prior smart shelf/work CRUD retained | static collections and reviewed cross-source identity matching open |
+| B04 | annual poster aggregate model PASS; native PNG render/share source | Apple SDK render/share not executed |
+| B05 | character graph scope/direction/limit/search PASS; three home presets PASS | relation visual, accessibility, native theme QA; App Intents/WidgetKit host gate |
+| B06 | full 67/67 Linux regression incl scale; seeded UI fixture core PASS | 5 XCUITest source cases; actual Apple build/run, file provider, Keychain, real device pending |
+| B07 | BLOCKED, not merge-ready | integration 17c6eaa; MODULE_CONTRACT.md 404 at start/end; feat/book absent; no remote writes |
+
+## V9 current state (supersedes V8)
+| Task | State | Evidence / next |
+|---|---|---|
+| B01 | V7 schema retained, 74/74 Linux XCTest | Xcode native gate remains |
+| B02-A | actual sample repeat PASS | source history/private/deletion still unresolved |
+| B02-B | selected .red mocked DAV retained | real authorized endpoint/cloud tree and background scheduling open |
+| B03–B04 | V8 retained; opt-in daily digest cross-check PASS | actual native UI and static collections/cross-source matching open |
+| B05 | seven digest tests PASS; independent AppIntent source; widget source-only | 6 UI test source cases total; native intent discoverability/execution and production extension registration pending |
+| B06 | 74/74 incl scale; backup/restore consent isolation PASS | real device file protection, revocation and OS cached widget behavior pending |
+| B07 | BLOCKED, not merge-ready | integration 17c6eaa; contract 404; feat/book absent; no remote writes |
+
+
+## V9 final reviewed checkpoint
+V9 final review: 75/75 core XCTest, no schema change. Fixed missing standalone channel helper; strict JSON field whitelist and current-process publication block on revocation failure. Widget, App Intents runtime, actual WebDAV, Apple SDK and integration remain pending.
+
+## V10 current checkpoint
+| Task | State | Evidence / next |
+|---|---|---|
+| B02-A | real sample repeat PASS | BoundedLocalFile, prior schema/coverage; privacy, deletion and historical rounds unresolved |
+| B02-B | discovery + unchanged-authorization receipt tests PASS | selected .red object only; actual DAV TLS/auth/server and Reeden cloud layout pending |
+| B03–B05 | V9 retained; new native selection sheet source | native build/interaction still required |
+| B06 | 83/83 Linux tests incl scale; real sample PASS | no schema change; iOS file provider/Keychain not tested |
+| B07 | BLOCKED, not merge-ready | integration 17c6eaa; contract 404; feat/book absent; no remote writes |
+
+
+## V11 — current checkpoint
+V11: B01/B02-A/B03/B04/B05/B06 core regression passed (87 + 1 actual HTTPS). B02-B selected backup transport verified local TLS, real authorized provider pending. B06 V8 privacy hold, recovery preview and empty archive passed. B05 native intent/widget/background and all iOS UI remain unverified/host-dependent. B07 blocked by unpublished contract. See FINAL_READINESS.md.

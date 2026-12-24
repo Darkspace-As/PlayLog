@@ -1,0 +1,5 @@
+V5 source-work projection, annual month rollup and separate manual totals: PASS
+V7 filtered daily/hourly totals and dynamic smart shelf: PASS
+V8 identity-scoped character graph and aggregate poster model: PASS
+V9 aggregate digest daily source comparison and separate manual coverage: PASS
+In-memory repeat import, period statistics, shelves, book profiles and integrity: PASS; no database or private payload exported
