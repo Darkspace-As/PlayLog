@@ -146,6 +146,20 @@ final class TransferTests:XCTestCase {
         XCTAssertEqual(merge.conflicts.count,1)
     }
 
+    func testPreparedJournalUsesLocalOrderingAndRejectsDeletes() throws {
+        let row=Session(id:"b",title:"Synthetic",platform:"Steam",device:"local",start:100,end:110,rev:3)
+        let input=GameJournalUpdate.Source(rows:[row],bytes:try JSONEncoder().encode([row]))
+        var added=row;added.id="a";added.rev=0
+        var updated=row;updated.note="A"
+        let result=try GameJournalUpdate.prepare([updated,added],source:input)
+        XCTAssertEqual(result.rows.map(\.id),["a","b"])
+        XCTAssertEqual(result.rows.map(\.rev),[1,4])
+        XCTAssertEqual(try JSONDecoder().decode([Session].self,from:result.write.bytes),result.rows)
+        updated.deleted=true
+        XCTAssertThrowsError(try GameJournalUpdate.prepare([updated],source:input))
+        XCTAssertThrowsError(try GameJournalUpdate.prepare([added,added],source:input))
+    }
+
     func testPreparedReceiptRejectsLateChangesAndStaleProgress() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}

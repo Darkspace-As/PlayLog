@@ -375,7 +375,8 @@ final class ReadGate:@unchecked Sendable {
     let interruption=Stop()
     await rejects {_=try await b.step(third,check:{try interruption.after(7)})}
     check(try b.state().link?.turn==3)
-    check(b.rows[0].note=="A updated" && b.rows[0].rev==2)
+    let knownB=b.rows.firstIndex{$0.id=="synthetic"}!
+    check(b.rows[knownB].note=="A updated" && b.rows[knownB].rev==2)
     let mergedWrites=LocalJournal.writes
     let committed=try ReceptionStore().read()!
     let committedLink=try b.state().link!
@@ -394,7 +395,7 @@ final class ReadGate:@unchecked Sendable {
     let fourth=try await b.step(third)!
     check(try ReceptionStore().read()==nil && !FolderSync.shared.needsRecovery)
     print("PASS: only exact committed transaction, mailbox and live grant may clear interrupted cleanup")
-    check(b.rows[0].note=="A updated" && b.rows[0].rev==2 && mergedWrites==LocalJournal.writes)
+    check(b.rows[knownB].note=="A updated" && b.rows[knownB].rev==2 && mergedWrites==LocalJournal.writes)
     print("PASS: interruption after durable receive before reply does not reapply an accepted journal")
     check(try GameRelay.decode(fourth).changes.rows.map(\.id)==["B-new"])
     check(try await b.step(third)==fourth)
@@ -409,7 +410,7 @@ final class ReadGate:@unchecked Sendable {
     a.boot()
     a.key=try await GameRelayCloud.binding()
     let fifth=try await a.step(fourth)!
-    check(a.rows.count==2 && a.rows[1].id=="B-new")
+    check(a.rows.count==2 && a.rows.map(\.id)==["B-new","synthetic"])
     check(try GameRelay.decode(fifth).changes.rows.isEmpty)
     check(try await GameRelayCloud.validate(binding:a.key))
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
@@ -449,14 +450,16 @@ final class ReadGate:@unchecked Sendable {
     print("PASS: automatic reception cannot reassign a linked player or drop a nested platform game")
     print("PASS: local deletion, missing challenge and inbound nested removal freeze without a partial import")
 
-    b.rows[0].note="B edit";b.rows[0].rev+=1
+    let rowB=b.rows.firstIndex{$0.id=="synthetic"}!
+    b.rows[rowB].note="B edit";b.rows[rowB].rev+=1
     var sibling=added;sibling.id="B-more";b.rows.append(sibling)
     let sixth=try await b.step(fifth)!
     let original=a.rows
-    a.rows[0].note="A edit";a.rows[0].rev+=1
+    let rowA=a.rows.firstIndex{$0.id=="synthetic"}!
+    a.rows[rowA].note="A edit";a.rows[rowA].rev+=1
     let countBefore=LocalJournal.writes
     await rejects {_=try await a.step(sixth)}
-    check(a.rows.count==2 && a.rows[0].note=="A edit" && countBefore==LocalJournal.writes)
+    check(a.rows.count==2 && a.rows[rowA].note=="A edit" && countBefore==LocalJournal.writes)
     check(try a.state().link?.turn==5)
     a.rows=original
     let stop=Stop()
@@ -477,7 +480,7 @@ final class ReadGate:@unchecked Sendable {
     a.save()
     check(revocations.total==1)
     await rejects {_=try FolderSync.shared.relayRecoveryPlan(PlayerJournalModel())}
-    check(a.rows.count==3 && a.rows[0].note=="B edit")
+    check(a.rows.count==3 && a.rows.first(where:{$0.id=="synthetic"})?.note=="B edit")
     check(try await !GameRelayCloud.validate(binding:a.key))
     print("PASS: all-or-nothing conflict freeze, late revocation, failed write, explicit recovery invalidates old cloud binding")
 
