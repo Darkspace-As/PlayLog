@@ -30,6 +30,7 @@ public partial class Dashboard {
             "历史 "+SwitchState(prefs.History)+" · 归档 "+SwitchState(prefs.Media)+" · 商店 "+SwitchState(prefs.Online)+" · 成就 "+SwitchState(prefs.ReadProgress)+"\r\n"+
             "作品 "+data.Library.Count+" · 无可用程序 "+data.Library.Count(x=>!x.Installed)+" · 场次 "+data.Total+" · 待登记 "+catalog.Games.Count(x=>!x.Bound)+" · 来源提示 "+catalog.Issues.Count+"\r\n"+
             "存档规则 "+SaveSurvey.Revision+" · 已检查 "+catalog.Saves.Count+" · 有候选 "+catalog.Saves.Values.Count(a=>a.Files>0)+" · 冲突 "+catalog.Saves.Values.Count(a=>a.Hits.Any(h=>h.Issue.Contains("归属")))+"\r\n"+
+            (vault==null?"":"Ludusavi "+Ludusavi.Release+" · 清单 "+vault.Revision+" · 命中 "+vault.RawCount+" · 文件 "+vault.RawFiles+" · 注册表 "+vault.RawKeys+" · 关联 "+vault.Items.Count(r=>r.Decision!=""&&r.Game!="")+" · 可备份 "+vault.Items.Count(r=>r.Allowed)+" · 版本 "+vault.Items.Sum(r=>r.Versions.Count)+"\r\n")+
             "商店已补全 "+data.Library.Count(x=>Store(x).At>0)+" · 检测到个人进度 "+data.Library.Count(x=>Facts(x).HasFacts)+" · 存档版本 "+data.Library.Sum(x=>x.Saves);
     }
     void SaveDigest(Window w){

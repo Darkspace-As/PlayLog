@@ -279,6 +279,7 @@ public sealed class SaveSurvey {
                 if(h.Remote&&h.Source==""&&a.Hits.Any(x=>x!=h&&Libraries.Under(x.Root,h.Root)&&x.Issue==""))h.Issue="仅保护商品专属子目录，外层归属待确认";
                 if(only!=""&&only!=a.Id||h.Source!=""||h.Files==0||!h.Trusted||h.Issue!=""||!attach)continue;
                 if(a.Hits.Any(x=>x!=h&&(Libraries.Under(h.Root,x.Root)||Libraries.Under(x.Root,h.Root))&&x.Source!="")){h.Issue="已有重叠来源，请核对范围";continue;}
+                if(Ludusavi.ReservedByEngine(h.Root)){h.Issue="Ludusavi 已管理";continue;}
                 if(!library.Any(g=>g.Id==a.Id&&g.Enabled)){h.Issue="作品已停用";continue;}
                 try{
                     var key=await Agent.Track("save-group",h.Root,a.Id).ConfigureAwait(false);

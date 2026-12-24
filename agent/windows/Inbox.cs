@@ -138,13 +138,18 @@ public partial class Dashboard {
     int inboxPage;
     void Inbox(){
         StackPanel p;var w=Popup("素材收件箱",951,745,out p);
+        Action render=null;
+        render=()=>{
+        p.Children.Clear();Label(p,"素材收件箱",23,Ink,true);
         var rows=catalog.Inbox.Where(r=>inboxAll||r.Game=="").OrderByDescending(x=>x.Stamp).ToList();
         int pages=Math.Max(1,(rows.Count+11)/12);inboxPage=Math.Max(0,Math.Min(pages-1,inboxPage));
         Label(p,(!prefs.Inbox||!prefs.Media)?"先在读取范围开启自动归档和收件箱。":"共 "+rows.Count+" 个  ·  "+(inboxPage+1)+" / "+pages+" 页    按文件修改时间排序    "+(catalog.MoreMedia?"尚有素材待扫描":"不推断拍摄时间"));
-        Actions(p,Act(inboxAll?"待匹配":"所有来源",()=>{w.Close();inboxAll=!inboxAll;inboxPage=0;Inbox();}),
-            Act("上一页",()=>{if(inboxPage>0){w.Close();inboxPage--;Inbox();}}),Act("下一页",()=>{if(inboxPage+1<pages){w.Close();inboxPage++;Inbox();}}),
-            Act("继续扫描",()=>{w.Close();ScanNow();}),Act("读取范围",()=>{w.Close();Configure();}),
-            Act("添加媒体目录",()=>{w.Close();MediaDirectory();}));
+        var tabs=Pop(p,new WrapPanel());
+        Tab(tabs,"待匹配",!inboxAll,()=>{inboxAll=false;inboxPage=0;render();});
+        Tab(tabs,"所有来源",inboxAll,()=>{inboxAll=true;inboxPage=0;render();});
+        Tab(tabs,"继续扫描",false,()=>{w.Close();ScanNow();});
+        Tab(tabs,"读取范围",false,Configure);
+        Tab(tabs,"添加媒体目录",false,MediaDirectory);
         if(rows.Count==0)Label(p,inboxAll?"这里还没有已索引的素材。":"没有待匹配素材。已关联的截图、录像可在「所有来源」或对应作品中查看。");
         var grid=new WrapPanel();p.Children.Add(grid);
         foreach(var r in rows.Skip(12*inboxPage).Take(12)){
@@ -160,7 +165,9 @@ public partial class Dashboard {
             var note=Label(card,tag+"   "+(item.Offline?"离线":item.Game==""?"待匹配":"已关联"),12,item.Offline?Dim:Mint);
             note.ToolTip=IO.GetFileName(item.FilePath);
         }
-        w.ShowDialog();
+        if(pages>1)Pager(p,inboxPage,inboxPage+1<pages,n=>{inboxPage=n;render();((ScrollViewer)w.Content).ScrollToTop();},pages);
+        };
+        render();w.ShowDialog();
     }
     void MediaDirectory(){
         if(scanning||working)return;
@@ -172,34 +179,39 @@ public partial class Dashboard {
     }
     void PreviewInbox(InboxFile row,Window parent,List<InboxFile> rows){
         StackPanel p;var w=Popup("查看原素材",833,742,out p);w.Owner=parent;
-        Label(p,IO.GetFileName(row.FilePath)+"    ·    "+row.Format+"    ·    "+SizeText(row.Bytes),15,Ink,true);
-        Label(p,"修改于 "+new DateTime(row.Stamp,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz")+"    ·    "+(row.Offline?"原件离线":"尚未确认拍摄日期"));
-        int pos=rows.IndexOf(row);
-        Action<int> move=i=>{if(i>=0&&i<rows.Count){w.Close();Dispatcher.BeginInvoke(new Action(()=>{if(parent.IsLoaded)PreviewInbox(rows[i],parent,rows);}));}};
-        Actions(p,Act("上一个",()=>move(pos-1)),Act("下一个",()=>move(pos+1)));
-        bool valid=row.Valid();
+        Action<InboxFile> show=null;
+        show=entry=>{
+        var selected=entry;
+        p.Children.Clear();Label(p,"查看原素材",23,Ink,true);
+        Label(p,IO.GetFileName(selected.FilePath)+"    ·    "+selected.Format+"    ·    "+SizeText(selected.Bytes),15,Ink,true);
+        Label(p,"修改于 "+new DateTime(selected.Stamp,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz")+"    ·    "+(selected.Offline?"原件离线":"尚未确认拍摄日期"));
+        int pos=rows.IndexOf(selected);
+        Pager(p,pos,pos+1<rows.Count,n=>show(rows[n]),rows.Count);
+        bool valid=selected.Valid();
         if(!valid)Label(p,"原件离线、权限不足或正在写入。请稍后重新扫描。");
         else{
-            if(row.Video)Player(p,w,row.FilePath);
+            if(selected.Video)Player(p,w,selected.FilePath);
             else{
                 var image=new Image{Height=320,Stretch=Stretch.Uniform};p.Children.Add(image);
                 var state=Label(p,"正在载入…");
-                w.Loaded+=async(a,b)=>{try{image.Source=await Task.Run(()=>Covers.Read(row.FilePath,2400));state.Text="";}catch{state.Text="图片损坏或缺少对应解码器。";}};
+                image.Loaded+=async(a,b)=>{try{image.Source=await Task.Run(()=>Covers.Read(selected.FilePath,2400));state.Text="";}catch{state.Text="图片损坏或缺少对应解码器。";}};
                 Zoom(p,image);
             }
-            Actions(p,Act("打开所在目录",()=>OpenFile(IO.GetDirectoryName(row.FilePath))),Act("系统打开",()=>{if(row.Valid())OpenFile(row.FilePath);}));
-            if(row.Game==""&&data.Library.Count>0){
+            Actions(p,Act("打开所在目录",()=>OpenFile(IO.GetDirectoryName(selected.FilePath))),Act("系统打开",()=>{if(selected.Valid())OpenFile(selected.FilePath);}));
+            if(selected.Game==""&&data.Library.Count>0){
                 var games=data.Library.OrderBy(g=>g.Display).ToList();
                 var to=SelectBox(p,"确认归属后，记录器将复制这个文件。",new[]{"请选择作品"}.Concat(games.Select(g=>g.Display+"   ·   "+g.Source+"   "+ShortId(g.Id))).ToArray());
                 Actions(p,Act("确认归档",()=>{
-                    if(to.SelectedIndex<1||!row.Valid())return;
+                    if(to.SelectedIndex<1||!selected.Valid())return;
                     var game=games[to.SelectedIndex-1];
                     if(!Ask("只把这个文件归档到「"+game.Display+"」？"))return;
-                    w.Close();parent.Close();
-                    Job(async delegate{await Agent.Track(row.Video?"recording":"screenshot",IO.GetDirectoryName(row.FilePath),game.Id,"",IO.GetFileName(row.FilePath));row.Game=game.Id;Tell("已登记。等待记录器复制稳定文件。");});
+                    w.Close();
+                    Job(async delegate{await Agent.Track(selected.Video?"recording":"screenshot",IO.GetDirectoryName(selected.FilePath),game.Id,"",IO.GetFileName(selected.FilePath));selected.Game=game.Id;Tell("已登记。等待记录器复制稳定文件。");});
                 }));
             }
         }
+        };
+        show(row);
         w.ShowDialog();
     }
     void Zoom(Panel p,Image image){

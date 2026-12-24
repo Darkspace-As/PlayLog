@@ -119,7 +119,7 @@ public partial class Dashboard {
                 var cover=Cell(grid,new Canvas{Width=55,Height=54,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center},0);
                 host.Tile(cover,0,0,52,0,g);
                 var col=Cell(grid,new StackPanel{VerticalAlignment=VerticalAlignment.Center},1);
-                var title=Compact((host.book.Card(g.Id).Star?"★  ":"")+g.Display,15,Ink,true);
+                var title=Compact((host.book.Card(g.Id).Star?"★  ":"")+g.Display,15,host.book.Card(g.Id).Star?Mint:Ink,true);
                 Pop(col,title);
                 Pop(col,Compact(SourceName(g)+"   ·   "+(g.Installed?host.BuildLabel(g):"历史 / 离线"),12,Dim));
                 var state=Pop(col,Compact(host.Timing(g),13,g.Installed?Mint:Muted,true));
@@ -158,13 +158,13 @@ public partial class Dashboard {
         var head=new StackPanel();DockPanel.SetDock(head,Dock.Top);body.Children.Add(head);
         PageHeader(head,"共 "+data.Library.Count+" 款    ·    本次与累计分开显示",Act("整库存档检查",AuditList),Act("发现游戏",()=>Go(5)));
         var bar=Pop(head,new WrapPanel{Margin=new Thickness(0,0,0,8)});
-        var search=SearchBox(bar,draft,"名称、别名或编号",218);
+        var search=SearchBox(bar,draft,"名称、别名或编号",196);
         Action reload=()=>{shelfTop=0;shelfSelection="";libPage=0;Draw();};
         search.TextChanged+=delegate{draft=search.Text;if(draft==""&&libraryTerm!=""){libraryTerm="";reload();}};
         search.KeyDown+=(o,e)=>{if(e.Key==Key.Enter){libraryTerm=draft.Trim();e.Handled=true;reload();}};
         Tab(bar,"搜索",false,()=>{libraryTerm=draft.Trim();reload();});
         Choices(bar,new[]{"全部作品","已安装","仅历史 / 离线","仅历史","仅存档","位置离线"},availability,v=>{availability=v;reload();});
-        Choices(bar,new[]{"全部收藏状态","仅收藏"},favourites?1:0,v=>{favourites=v==1;reload();});
+        Choices(bar,new[]{"收藏","仅收藏"},favourites?1:0,v=>{favourites=v==1;reload();});
         var platforms=new[]{"所有平台"}.Concat(data.Library.Select(x=>x.Source).Distinct().OrderBy(x=>x)).ToArray();
         Choices(bar,platforms,Math.Max(0,Array.IndexOf(platforms,libraryPlatform)),v=>{libraryPlatform=v==0?"":platforms[v];reload();});
         for(int i=0;i<3;i++){

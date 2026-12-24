@@ -78,6 +78,9 @@ public partial class Dashboard {
     }
     static CheckBox Option(Panel p,string s,bool value){
         var c=new CheckBox{Content=new TextBlock{Text=s,TextWrapping=TextWrapping.Wrap,Foreground=B(Ink),MaxWidth=485,FontSize=14},IsChecked=value,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,7,0,12)};
+        c.Checked+=delegate{((TextBlock)c.Content).Foreground=B(Mint);};
+        c.Unchecked+=delegate{((TextBlock)c.Content).Foreground=B(Ink);};
+        if(value)((TextBlock)c.Content).Foreground=B(Mint);
         p.Children.Add(c);return c;
     }
     void Actions(Panel panel,params Tuple<string,Action>[] buttons){

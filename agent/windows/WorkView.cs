@@ -184,9 +184,14 @@ public partial class Dashboard {
         }),Act("恢复自动封面",()=>{picked=null;custom="";status.Text="自动使用本地封面";}));
         var studio=Input(p,"开发商 / 发行商",c.Studio);
         var genre=Input(p,"类型",c.Genres);
-        var date=Input(p,"发行日期",c.Released);
+        DateTime? initialDay;
+        bool parsedDay=LocalDay(c.Released??"",out initialDay);
+        var date=DateControl(p,"发行日期",initialDay);
+        if(!parsedDay)date.Box.Text=c.Released;
         var summary=Input(p,"简介",c.Summary,2000,true);
         Actions(p,Act("保存修改",()=>{
+            DateTime? normalized;
+            if((parsedDay||date.Box.Text!=c.Released)&&!date.Read(out normalized))return;
             int entered=0;
             if(minutes.Text.Trim()!=""&&(!int.TryParse(minutes.Text,out entered)||entered<0)){MessageBox.Show(w,"请填入非负整数分钟或留空。");return;}
             string title=name.Text.Trim();
@@ -194,7 +199,7 @@ public partial class Dashboard {
             w.Close();Job(async delegate{
                 if(picked!=null)custom=Covers.Save(picked);
                 if(g.Title!=title)await Agent.Cli("rename","--game-id",g.Id,"--title",title);
-                if(StoreEdits(()=>book.Cards[g.Id]=new WorkCard{TimeSource=time.SelectedIndex<=0?"":g.HistoryKeys[time.SelectedIndex-1],ManualMinutes=minutes.Text.Trim()==""?(long?)null:entered,ManualName=automatic.IsChecked!=true,Original=original.Text.Trim(),Aliases=aliases.Text.Trim(),Studio=studio.Text.Trim(),Genres=genre.Text.Trim(),Released=date.Text.Trim(),Summary=summary.Text.Trim(),Cover=custom,Star=fav.IsChecked==true}))
+                if(StoreEdits(()=>book.Cards[g.Id]=new WorkCard{TimeSource=time.SelectedIndex<=0?"":g.HistoryKeys[time.SelectedIndex-1],ManualMinutes=minutes.Text.Trim()==""?(long?)null:entered,ManualName=automatic.IsChecked!=true,Original=original.Text.Trim(),Aliases=aliases.Text.Trim(),Studio=studio.Text.Trim(),Genres=genre.Text.Trim(),Released=date.Box.Text.Trim(),Summary=summary.Text.Trim(),Cover=custom,Star=fav.IsChecked==true}))
                 Tell("已保存作品资料");
             });
         }),Act("取消",()=>w.Close()));w.ShowDialog();
@@ -202,7 +207,7 @@ public partial class Dashboard {
     Item ChooseWork(string except=""){
         Item selected=null;StackPanel p;var w=Popup("关联已有作品",630,590,out p);
         Label(p,"按名称或别名查找。只改变此后记录的归属，原始场次、平台所有权和账号资料保持不变。");
-        var box=Input(p,"","");var listBox=new ListBox{Height=285,FontSize=16,Background=B(Card),Foreground=B(Ink),BorderThickness=new Thickness(0),Margin=new Thickness(0,5,0,14)};
+        var box=SearchBox(p,"","名称或别名",355);var listBox=new ListBox{Height=285,FontSize=16,Background=B(Card),Foreground=B(Ink),BorderThickness=new Thickness(0),Margin=new Thickness(0,5,0,14)};
         p.Children.Add(listBox);
         Action filterList=()=>{listBox.Items.Clear();foreach(var g in data.Library.Where(x=>x.Id!=except&&book.Match(x,box.Text)))listBox.Items.Add(new ListBoxItem{Content=g.Display+"   ·   "+SourceName(g)+"   ·   "+g.Id.Substring(0,8),Tag=g,Padding=new Thickness(11,8,9,8)});};
         box.TextChanged+=(o,e)=>filterList();filterList();

@@ -33,6 +33,7 @@ public static partial class Organizer {
     }
     static async Task Attach(Catalog cat,Preferences prefs,List<Watch> watches,string kind,string dir,string game,string account="",string file=""){
         var root=Libraries.Folder(dir);if(root=="")return;
+        if(kind=="save"&&Ludusavi.ReservedByEngine(root)){cat.Warn("来源已由 Ludusavi 管理。");return;}
         string real=kind=="steam"?Path.Combine(root,"userdata",account,"760"):root;
         if(Libraries.Folder(real)=="")return;
         var previous=watches.FirstOrDefault(w=>w.Kind==kind&&IC.Equals(w.Root,real)&&(w.Selection=="[]"||w.Selection==Preferences.Serializer().Serialize(new[]{file})));

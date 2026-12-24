@@ -62,7 +62,32 @@ class Controls{
             win.WindowState=WindowState.Normal;await Task.Delay(400);
             Console.WriteLine("PASS native maximize and restore "+win.ActualWidth+" x "+win.ActualHeight);
             Press("平台");if((int)Field("page")!=9||Application.Current.Windows.Count!=1)throw new Exception("platform dialog");
-            Press("设置");Press("帮助与关于");Press("使用说明");Press("游戏库");Press("截图");Press("存档");Press("采集");Press("游玩记录");Press("导出到手机");Press("设置");Press("常规与记录");await Until(Idle);
+            Press("设置");Press("帮助与关于");Press("使用说明");Press("游戏库");Press("截图");Press("存档");Press("采集");
+            WhenDialog("扫描位置与提示",d=>{if(d.Owner!=win)throw new Exception("collection parent");d.Close();});
+            Press("位置与提示");
+            if((int)Field("page")!=10)throw new Exception("collection lost");
+            Console.WriteLine("PASS collection / locations / back");
+            Press("游戏库");
+            var combo=Find(win).OfType<Border>().Single(b=>AutomationProperties.GetName(b)=="全部作品");
+            Press("全部作品");
+            if(!combo.ContextMenu.IsOpen||(int)Field("availability")!=0)throw new Exception("opening selection mutated state");
+            combo.ContextMenu.IsOpen=false;
+            if((int)Field("availability")!=0)throw new Exception("cancel");
+            ((MenuItem)combo.ContextMenu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            win.UpdateLayout();
+            var fav=Find(win).OfType<Border>().Single(b=>AutomationProperties.GetName(b)=="收藏");
+            ((MenuItem)fav.ContextMenu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            if(!(bool)Field("favourites")||(int)Field("availability")!=1)throw new Exception("combined filter");
+            win.UpdateLayout();var input=Find(win).OfType<TextBox>().First();input.Focus();input.Text="测试游戏";
+            if(input.Text!="测试游戏")throw new Exception("search");
+            foreach(string label in new[]{"已安装","仅收藏"}){
+                win.UpdateLayout();
+                var target=Find(win).OfType<Border>().Single(b=>AutomationProperties.GetName(b)==label);
+                ((MenuItem)target.ContextMenu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            }
+            win.UpdateLayout();Find(win).OfType<TextBox>().First().Clear();
+            Console.WriteLine("PASS menu cancel, installed and favourite combined, Chinese textbox");
+            Press("游玩记录");Press("导出到手机");Press("设置");Press("常规与记录");await Until(Idle);
             Press("开始记录");await Until(()=>Agent.Recording&&Idle());
             await Until(()=>Agent.Read().Active.Any(g=>g.Ms>=1000));
             Press("游戏库");await Task.Delay(4300);
@@ -74,7 +99,9 @@ class Controls{
                     var second=Find(dlg).OfType<TextBlock>().First(x=>x.Text.StartsWith("正在记录  ")).Text;
                     if(first==second)throw new Exception("no refresh");
                     Console.WriteLine("PASS live WPF library to detail "+first+" -> "+second);
-                    foreach(var k in new[]{"游玩","成就","素材","存档","来源与诊断","概览"}){Select(dlg,k);dlg.UpdateLayout();}
+                    foreach(var k in new[]{"游玩","成就","素材","存档","来源与诊断","概览"}){Select(dlg,k);dlg.UpdateLayout();
+                        var tab=Find(dlg).OfType<Border>().Single(x=>AutomationProperties.GetName(x)==k);
+                        if(AutomationProperties.GetItemStatus(tab)!="已选中")throw new Exception("tab state "+k);}
                     ticked=true;dlg.Close();
                 }catch(Exception ex){Console.WriteLine(ex);Environment.Exit(9);}
             });
@@ -105,7 +132,7 @@ class Controls{
             if(!n.Excluded||n.Text!="这是一条回顾")throw new Exception("missing journal");
             Press("游戏库");
             WhenDialog("测试作品",w=>{
-                WhenDialog("素材",gal=>{gal.Close();w.Dispatcher.BeginInvoke(new Action(()=>w.Close()));});
+                WhenDialog("素材",gal=>{if(gal.Owner!=w||!w.IsVisible)throw new Exception("gallery owner");gal.Close();w.Dispatcher.BeginInvoke(new Action(()=>w.Close()));});
                 Select(w,"查看素材");
             });
             Press("查看档案");

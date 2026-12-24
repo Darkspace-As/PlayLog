@@ -120,6 +120,7 @@ public partial class Dashboard {
             var rows=options.Where(r=>new[]{r.Source.Title,r.Source.Product,Path.GetFileName(r.Source.Target),r.Work==null?"":r.Work.Display}.Any(s=>s.IndexOf(query.Trim(),StringComparison.OrdinalIgnoreCase)>=0)).ToList();
             box.ItemsSource=rows;empty.Visibility=rows.Count>0?Visibility.Hidden:Visibility.Visible;
             summary.Text=rows.Count+" 项   ·   "+rows.Count(x=>x.Source.Bound)+" 已登记   ·   "+rows.Count(x=>!x.Source.Bound)+" 待确认";
+            summary.ToolTip="已安装 "+data.Library.Count(g=>g.Installed)+"   仅历史 "+data.Library.Count(g=>!g.Installed&&g.History.Count>0&&g.Paths.Count==0)+"   仅存档 "+data.Library.Count(g=>!g.Installed&&g.History.Count==0&&(g.Protected>0||g.Saves>0))+"   位置离线 "+data.Library.Count(g=>!g.Installed&&g.Paths.Count>0)+"。分项查看请用游戏库筛选。";
             box.SelectedItem=rows.FirstOrDefault(x=>KeyFor(x.Source)==selectedSource)??rows.FirstOrDefault();show();
         };
         search.TextChanged+=(s,e)=>{query=search.Text;scanPosition=0;refresh();};

@@ -124,7 +124,7 @@ public partial class Dashboard : Window {
         }
     }
     void Chrome(){
-        string[] titles={"游戏概览","游戏库","游玩记录","导出到手机","设置","发现游戏","截图","使用说明","资料与进度"};
+        string[] titles={"游戏概览","游戏库","游玩记录","导出到手机","设置","发现本地游戏","截图","使用说明","资料与进度"};
         Txt(surface,titles[page],X,46,26,Ink,true);
         if(page==1)Txt(surface,"共 "+data.Library.Count+" 款",X+106,56,14,Dim);
         if(page==2)Txt(surface,"共 "+data.Total+" 场",X+127,56,14,Dim);
@@ -295,7 +295,7 @@ public partial class Dashboard : Window {
         }
         Closing+=(o,e)=>{if(working||scanning||taking){e.Cancel=true;HideToTray();return;}if(!quitting&&tray!=null&&ready&&(Agent.Recording||prefs.Approved||data.Library.Any(g=>g.Protected>0))){e.Cancel=true;HideToTray();}};
         Closed+=(o,e)=>{timer.Stop();layoutDelay.Stop();if(!preview)SaveBoundsSafe();quitting=true;RestartExtras();Unhook();};
-        timer.Tick+=(o,e)=>{RunProtection();if(ready&&prefs.Auto&&!scanning&&!working&&DateTime.UtcNow>nextScan)ScanNow(false);Pump();if(IsVisible&&WindowState!=WindowState.Minimized)Refresh();};
+        timer.Tick+=(o,e)=>{PollVault();RunProtection();if(ready&&prefs.Auto&&!scanning&&!working&&DateTime.UtcNow>nextScan)ScanNow(false);Pump();if(IsVisible&&WindowState!=WindowState.Minimized)Refresh();};
         StateChanged+=(o,e)=>{if(WindowState!=WindowState.Minimized)Refresh();};
         if(!preview)Loaded+=(o,e)=>{Init();timer.Start();};
     }

@@ -107,6 +107,7 @@ public partial class Dashboard {
         });
     }
     void ConfirmLocation(Item game,SaveHit h){
+        if(Ludusavi.ReservedByEngine(h.Root)){Tell("请先停用该作品的 Ludusavi 自动备份。");return;}
         if(!Ask("将这个目录中的受支持文件组归于「"+game.Display+"」并启用保护？\n"+h.Root+"\n请先核对文件夹只属于这一款游戏。混合目录应改用指定存档文件。"))return;
         Job(async delegate{
             await WaitProtection();

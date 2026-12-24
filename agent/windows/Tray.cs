@@ -41,6 +41,7 @@ public partial class Dashboard {
     void Hint(string s){if(tray!=null)tray.ShowBalloonTip(3000,"PlayLog",s,Forms.ToolTipIcon.Info);}
     async void ExitAll(){
         if(working||scanning||taking){Hint("请等待扫描或归档完成，再点完全退出。");return;}
+        if(!FinishVault())return;
         bool legacy=Agent.Held("tray.lock");
         if(legacy&&!Ask("另一版托盘记录器仍在运行。只退出当前窗口？请在旧版托盘中停止记录。"))return;
         working=true;

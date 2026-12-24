@@ -69,6 +69,7 @@ public partial class Dashboard {
                 MediaStrip(panel,Agent.Archive(g.Id,"media",0,12),g,w);
                 Actions(panel,Act("查看全部素材",()=>{Gallery(g,"media");}),Act("待整理",()=>{Gallery(g,"pending");}),Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
             }else if(tab==4){
+                Actions(panel,Act("Ludusavi 检查本作",()=>{w.Close();CheckGameVault(g);}),Act("Ludusavi 存档",()=>{w.Close();vaultSearch=g.Display;vaultTab=0;Go(11);}));
                 AuditRows(panel,w,g);AddWgs(panel,w,g);
                 Label(panel,"最近版本",16,Ink,true);
                 foreach(var version in Agent.Archive(g.Id,"save",0,8)){

@@ -49,10 +49,18 @@ public partial class Dashboard {
         search.TextChanged+=delegate{changed();};changed();glass.MouseDown+=delegate{search.Focus();};return search;
     }
     void Choices(Panel host,string[] items,int current,Action<int> set){
-        var menu=new ContextMenu{Placement=PlacementMode.Bottom};
+        var menu=new ContextMenu{Placement=PlacementMode.Bottom,Background=B(Card),Foreground=B(Ink),BorderBrush=B(Line),Padding=new Thickness(5)};
+        if(!SystemParameters.HighContrast)menu.Template=(ControlTemplate)XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='ContextMenu'><Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1' CornerRadius='10' Padding='5'><ItemsPresenter/></Border></ControlTemplate>");
         for(int i=0;i<items.Length;i++){
             int index=i;
-            var choice=new MenuItem{Header=items[i],IsCheckable=true,IsChecked=current==i,Padding=new Thickness(11,7,18,7)};
+            var choice=new MenuItem{Header=items[i],IsCheckable=true,IsChecked=current==i,Padding=new Thickness(11,7,18,7),Foreground=B(i==current?Mint:Ink)};
+            if(!SystemParameters.HighContrast){
+                choice.Template=(ControlTemplate)XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='MenuItem'>
+                <Border Name='key' Background='Transparent' CornerRadius='6' Padding='12,7,22,7'>
+                <DockPanel><TextBlock Name='check' Width='24'/><ContentPresenter ContentSource='Header'/></DockPanel></Border>
+                <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='check' Property='Text' Value='✓'/></Trigger>
+                <Trigger Property='IsHighlighted' Value='True'><Setter TargetName='key' Property='Background' Value='#5240A397'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
+            }
             choice.Click+=delegate{menu.IsOpen=false;if(index!=current)set(index);else choice.IsChecked=true;};
             menu.Items.Add(choice);
         }
@@ -96,9 +104,12 @@ public partial class Dashboard {
         cal.SelectedDatesChanged+=delegate{if(!setup&&cal.SelectedDate.HasValue){input.Text=cal.SelectedDate.Value.ToString("yyyy.MM.dd",CultureInfo.InvariantCulture);}};
         cal.PreviewKeyDown+=(o,e)=>{if(e.Key==Key.Escape||e.Key==Key.Enter){pop.IsOpen=false;e.Handled=true;input.Focus();}};
         cal.AddHandler(UIElement.MouseLeftButtonUpEvent,new MouseButtonEventHandler((o,e)=>{
-            if(cal.DisplayMode==CalendarMode.Month&&cal.SelectedDate.HasValue&&cal.IsMouseCaptureWithin)cal.Dispatcher.BeginInvoke(new Action(()=>{Mouse.Capture(null);pop.IsOpen=false;input.Focus();}));
+            var hit=e.OriginalSource as DependencyObject;
+            while(hit is Visual&&!(hit is CalendarDayButton))hit=VisualTreeHelper.GetParent(hit);
+            if(hit is CalendarDayButton&&cal.DisplayMode==CalendarMode.Month&&cal.SelectedDate.HasValue)cal.Dispatcher.BeginInvoke(new Action(()=>{Mouse.Capture(null);pop.IsOpen=false;input.Focus();}));
         }),true);
         Tab(row,"日历",false,()=>{DateTime? day;LocalDay(input.Text,out day);setup=true;cal.SelectedDate=day;cal.DisplayDate=day??DateTime.Today;setup=false;pop.IsOpen=true;cal.Focus();});
+        ((Canvas)row.Children[row.Children.Count-1]).Tag=pop;
         Tab(row,"不限",false,()=>{input.Clear();input.Focus();});
         var err=Label(group,"",13,"#E69769");err.Margin=new Thickness(0);input.TextChanged+=delegate{err.Text="";};
         return new DayField{Box=input,Error=err};

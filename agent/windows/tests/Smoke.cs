@@ -117,7 +117,7 @@ class Smoke {
                             new RenderTargetBitmap((int)(1240*dpi/96),(int)(796*dpi/96),dpi,dpi,PixelFormats.Pbgra32).Render(scanNode);
                     }
                     foreach(var size in new[]{new Size(930,640),new Size(1366,768),new Size(1920,1080),new Size(2560,1440),new Size(3440,1440)}){
-                        foreach(int viewId in new[]{0,1,4,5,9}){
+                        foreach(int viewId in new[]{0,1,4,5,6,9,10,11}){
                             var root=d.RenderAt(snapshot,viewId,size.Width,size.Height);
                             if(root.ActualWidth!=size.Width||root.ActualHeight!=size.Height||!root.LayoutTransform.Value.IsIdentity)
                                 throw new Exception("root scaled or clipped");

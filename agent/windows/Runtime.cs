@@ -44,7 +44,27 @@ public static partial class Agent {
     }
     public static void Verify(){
         foreach(var dir in new[]{Runtime,Bin})if((Directory.CreateDirectory(dir).Attributes&FileAttributes.ReparsePoint)!=0)throw new Exception("运行缓存目录不能重定向。");
-        Extract("agent","playlog-agent.exe");Extract("manifest-license","Manifest-LICENSE.txt");Extract("licenses","THIRD-PARTY.txt");Extract("usage","USAGE.txt");
+        Extract("lud-license","Ludusavi-LICENSE.txt");Extract("agent","playlog-agent.exe");Extract("manifest-license","Manifest-LICENSE.txt");Extract("licenses","THIRD-PARTY.txt");Extract("usage","USAGE.txt");
+    }
+    public static string UnpackLudusavi(bool manifest){
+        Verify();
+        string wanted=manifest?"105E1305A2DF2D1536D84AD7016D64187941C2F293DE6AA2B3974988D519FCED":"5192FD1EF31B5718CDB787D3F41ABDCCA8682BA4CBAD31812D44CA6630EC2C0C";
+        string file=Path.Combine(Bin,manifest?"ed36f195.yaml":"ludusavi-031.exe");
+        if(!File.Exists(file)){
+            string tmp=file+"."+Guid.NewGuid().ToString("N");
+            try{
+                using(var source=typeof(Agent).Assembly.GetManifestResourceStream(manifest?"lud-data":"lud-zip"))
+                using(var target=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    if(manifest)using(var gz=new System.IO.Compression.GZipStream(source,System.IO.Compression.CompressionMode.Decompress))gz.CopyTo(target);
+                    else using(var zip=new System.IO.Compression.ZipArchive(source))using(var stream=zip.GetEntry("ludusavi.exe").Open())stream.CopyTo(target);
+                }
+                using(var check=File.OpenRead(tmp))if(Digest(check)!=wanted)throw new InvalidDataException("引擎包校验失败。");
+                File.Move(tmp,file);
+            }finally{if(File.Exists(tmp))File.Delete(tmp);}
+        }
+        if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("引擎缓存被重定向。");
+        using(var check=File.OpenRead(file))if(Digest(check)!=wanted)throw new InvalidDataException("引擎或清单损坏，请退出并移走运行缓存。");
+        return file;
     }
     static void ReadOnly(string path,Action<IntPtr> action){
         IntPtr db=IntPtr.Zero;

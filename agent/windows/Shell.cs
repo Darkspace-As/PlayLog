@@ -23,7 +23,7 @@ public partial class Dashboard {
             if(s==Mint)return SystemColors.HighlightColor.ToString();
             if(s=="#0A302B")return SystemColors.HighlightTextColor.ToString();
         }
-        if(s==Mint)return light?new[]{"#006753","#045EA6","#46506C"}[palette]:new[]{Mint,"#79C7FF","#BFCAED"}[palette];
+        if(s==Mint)return light?"#006753":Mint;
         if(s=="#0A302B")return light?"#FFFFFF":s;
         if(s==Nav)return light?"#E7EDF4":new[]{Nav,"#0E1D31","#202227"}[palette];
         if(s==Bg)return light?"#F3F6FA":new[]{Bg,"#0B1626","#17181B"}[palette];
@@ -32,8 +32,8 @@ public partial class Dashboard {
         if(s==Ink)return "#142236";
         if(s==Dim||s==Muted)return "#50627C";
         if(s==Line||s=="#343E51"||s=="#455067")return "#CCD7E3";
-        if(s=="#203B3C"||s=="#203E3D"||s=="#213D42")return palette==0?"#C0EDE4":"#CCE1FA";
-        if(s=="#83F6DD")return "#185D72";
+        if(s=="#203B3C"||s=="#203E3D"||s=="#213D42")return "#C0EDE4";
+        if(s=="#83F6DD")return "#087661";
         if(s=="#F2C483"||s=="#FFC994"||s=="#EFBA74"||s=="#FFCC91")return "#944C11";
         if(s=="#FFB291"||s=="#6D2938")return "#B34D44";
         if(s.StartsWith("#")&&s.Length==7){
