@@ -8,7 +8,8 @@ struct MultiAppShell<Root: View>: View {
     @State private var mounted = Set<ModuleID>()
     @State private var presenting = false
     @State private var pending: ShellPreferences?
-    @State private var editingBase: Data?
+    @State private var opening: ModuleID?
+    @State private var editingBase: ShellPreferences?
     @State private var settingsChanged = false
     let root: (ModuleID, @escaping () -> Void) -> Root
 
@@ -26,7 +27,7 @@ struct MultiAppShell<Root: View>: View {
                 if visible || mounted.contains(module.id) {
                     root(module.id) {
                         guard preferences.current == module.id else { return }
-                        editingBase = stored
+                        editingBase = preferences
                         presenting = true
                     }
                     .environment(\.scenePhase, visible ? scenePhase : .inactive)
@@ -48,16 +49,20 @@ struct MultiAppShell<Root: View>: View {
             Text("本次更改未保存，请重新打开切换器。")
         }
         .sheet(isPresented: $presenting, onDismiss: {
-            defer { pending = nil; editingBase = nil }
-            guard let pending else { return }
-            guard editingBase == stored else { settingsChanged = true; return }
-            if let data = try? JSONEncoder().encode(pending) {
-                stored = data
-                windowSelection = pending.last
+            defer { pending = nil; editingBase = nil; opening = nil }
+            guard let pending, let editingBase else { return }
+            let latest = ShellPreferences.restore(stored)
+            guard let shared = latest.applying(pending, from: editingBase, opening: opening),
+                  let data = try? JSONEncoder().encode(shared) else {
+                settingsChanged = true
+                return
             }
+            stored = data
+            windowSelection = shared.forWindow(pending.last).last
         }) {
-            ModuleSwitcher(draft: preferences) { updated in
+            ModuleSwitcher(draft: editingBase ?? preferences) { updated, target in
                 pending = updated
+                opening = target
                 presenting = false
             }
             .presentationDetents([.medium, .large])
@@ -68,7 +73,7 @@ struct MultiAppShell<Root: View>: View {
 
 private struct ModuleSwitcher: View {
     @State var draft: ShellPreferences
-    let apply: (ShellPreferences) -> Void
+    let apply: (ShellPreferences, ModuleID?) -> Void
     @Environment(\.dismiss) private var dismiss
 
     private var ordered: [ModuleDescriptor] {
@@ -82,7 +87,7 @@ private struct ModuleSwitcher: View {
                     ForEach(ordered.filter { draft.enabled($0.id) }) { module in
                         Button {
                             draft.select(module.id)
-                            apply(draft)
+                            apply(draft, module.id)
                         } label: {
                             HStack(spacing: 16) {
                                 Image(systemName: module.icon)
@@ -105,18 +110,18 @@ private struct ModuleSwitcher: View {
                     NavigationLink {
                         BackupCenter(modules: ordered, preferences: draft) { id in
                             draft.select(id)
-                            apply(draft)
+                            apply(draft, id)
                         }
                     } label: {
                         Label("备份与恢复", systemImage: "externaldrive")
-                    }
+                    }.accessibilityIdentifier("shell.backup")
                 }
             }
             .navigationTitle("切换应用").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { apply(draft) }.accessibilityIdentifier("shell.done")
+                    Button("完成") { apply(draft, nil) }.accessibilityIdentifier("shell.done")
                 }
             }
         }
@@ -146,7 +151,7 @@ private struct ModuleSwitcher: View {
         .navigationTitle("管理应用").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("完成") { apply(draft) }.accessibilityIdentifier("shell.apply")
+                Button("完成") { apply(draft, nil) }.accessibilityIdentifier("shell.apply")
             }
         }
     }

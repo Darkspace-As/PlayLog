@@ -55,6 +55,25 @@ struct ShellPreferences: Codable, Equatable {
         return copy
     }
 
+    /// Apply only the edits from this window. Selecting an app in another scene is
+    /// independent of reordering and toggling. Never override a concurrent disable.
+    func applying(_ draft: Self, from base: Self, opening: ModuleID?) -> Self? {
+        var shared = self
+        if draft.order != base.order {
+            guard order == base.order || order == draft.order else { return nil }
+            shared.order = draft.order
+        }
+        shared.disabled.formUnion(draft.disabled.subtracting(base.disabled))
+        shared.disabled.subtract(base.disabled.subtracting(draft.disabled))
+        guard shared.order.contains(where: { !shared.disabled.contains($0) }) else { return nil }
+        shared.normalize()
+        if let opening {
+            guard shared.enabled(opening) else { return nil }
+            shared.select(opening)
+        }
+        return shared
+    }
+
     var current: ModuleID { ModuleID(rawValue: last) ?? .games }
     func enabled(_ id: ModuleID) -> Bool {
         order.contains(id.rawValue) && !disabled.contains(id.rawValue)
