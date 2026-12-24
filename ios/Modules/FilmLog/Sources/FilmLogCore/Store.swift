@@ -877,18 +877,100 @@ extension FilmStore {
         } catch { try? Self.exec(db, "DETACH DATABASE filmcloud"); throw error }
     }
 
+    private static let cloudPairing = "pairing(k INTEGER PRIMARY KEY CHECK(k=1),payload BLOB NOT NULL)"
+    private static let cloudLedger = "baseline(identity TEXT PRIMARY KEY NOT NULL,payload BLOB NOT NULL) WITHOUT ROWID"
+
+    private func cloudSchema() throws -> Int64 {
+        let version = try scalar("PRAGMA filmcloud.user_version")
+        guard version == 0 || version == 2, try scalar("PRAGMA filmcloud.application_id") == 0
+        else { throw FilmError.invalid }
+        var actual = Set<String>()
+        try statement("SELECT sql FROM filmcloud.sqlite_master") { stmt in
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_DONE { break }
+                guard rc == SQLITE_ROW, let sql = sqlite3_column_text(stmt, 0),
+                      actual.insert(String(cString: sql)).inserted else { throw FilmError.invalid }
+            }
+        }
+        if version == 0 && actual.isEmpty { return -1 }
+        var expected: Set<String> = ["CREATE TABLE " + Self.cloudPairing]
+        if version == 2 { expected.insert("CREATE TABLE " + Self.cloudLedger) }
+        guard actual == expected else { throw FilmError.invalid }
+        return version
+    }
+
     private func readCloud() throws -> FilmCloudState? {
-        // Interruption between exclusive file creation and schema commit
-        // can leave an empty sidecar. It has no pairing authority.
-        if try scalar("SELECT count(*) FROM filmcloud.sqlite_master") == 0 { return nil }
+        let version = try cloudSchema()
+        guard version != -1 else { return nil }
         var result: FilmCloudState?
         try statement("SELECT payload FROM filmcloud.pairing WHERE k=1") { stmt in
             let rc = sqlite3_step(stmt)
-            if rc == SQLITE_DONE { return }
-            guard rc == SQLITE_ROW, sqlite3_column_bytes(stmt, 0) <= 128_000_000 else { throw FilmError.invalid }
-            result = try JSONDecoder().decode(FilmCloudState.self, from: payload(stmt))
+            if rc == SQLITE_DONE && version == 0 { return }
+            guard rc == SQLITE_ROW, sqlite3_column_type(stmt, 0) == SQLITE_BLOB,
+                  sqlite3_column_bytes(stmt, 0) <= 128_000_000 else { throw FilmError.invalid }
+            let bytes = try payload(stmt)
+            if version == 2 {
+                let control = try JSONDecoder().decode(FilmCloudControl.self, from: bytes)
+                guard control.state.agreed.isEmpty else { throw FilmError.invalid }
+                result = control.state
+            } else {
+                var legacy = try JSONDecoder().decode(FilmCloudState.self, from: bytes)
+                legacy.checkpoint = nil
+                result = legacy
+            }
+        }
+        if let state = result {
+            guard (0..<Int.max).contains(state.sent), (0..<Int.max).contains(state.received),
+                  state.peer != state.local, state.head?.count ?? 0 <= FilmCloudFrame.limit,
+                  state.pending?.bytes.count ?? 0 <= FilmCloudFrame.limit,
+                  state.conflicts.allSatisfy({ $0.key == $0.value.key })
+            else { throw FilmError.invalid }
         }
         return result
+    }
+
+    // Use the SQLite VFS handle. Reopening the same inode through FileHandle
+    // and closing it could invalidate SQLite's POSIX locks.
+    private func cloudStamp() -> FilmCloudStamp? {
+        var file: UnsafeMutablePointer<sqlite3_file>?
+        guard sqlite3_file_control(db, "main", SQLITE_FCNTL_FILE_POINTER, &file) == SQLITE_OK,
+              let file, let read = file.pointee.pMethods?.pointee.xRead else { return nil }
+        var header = Data(count: 100)
+        let rc = header.withUnsafeMutableBytes { read(file, $0.baseAddress, 100, 0) }
+        guard rc == SQLITE_OK, header.starts(with: "SQLite format 3\0".utf8),
+              header[18] == 1, header[19] == 1, header[24..<28] == header[92..<96],
+              let attrs = try? FileManager.default.attributesOfItem(atPath: archiveURL.path),
+              let size = attrs[.size] as? NSNumber, let time = attrs[.modificationDate] as? Date
+        else { return nil }
+        return FilmCloudStamp(header: header, size: size.uint64Value, modified: time)
+    }
+
+    private func saveCloud(_ state: inout FilmCloudState, reset: Bool) throws {
+        if reset { try Self.exec(db, "DELETE FROM filmcloud.baseline") }
+        if !state.agreed.isEmpty {
+            try statement("INSERT INTO filmcloud.baseline VALUES(?,?) ON CONFLICT(identity) DO UPDATE SET payload=excluded.payload") { stmt in
+                for (key, row) in state.agreed {
+                    try Task.checkCancellation()
+                    guard key == row.key, sqlite3_reset(stmt) == SQLITE_OK else { throw FilmError.invalid }
+                    try bind(stmt, 1, key)
+                    try bind(stmt, 2, FilmCloudState.data(row))
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("cloud baseline") }
+                }
+            }
+            state.agreed.removeAll()
+        }
+        // A versioned envelope makes older clients fail closed rather than
+        // mistaking an indexed ledger for an empty acknowledgement map.
+        let data = try FilmCloudState.data(FilmCloudControl(state: state))
+        guard data.count <= 128_000_000 else { throw FilmError.invalid }
+        try statement("INSERT INTO filmcloud.pairing VALUES(1,?) ON CONFLICT(k) DO UPDATE SET payload=excluded.payload") { stmt in
+            try bind(stmt, 1, data)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("write pairing") }
+        }
+        let pages = try scalar("PRAGMA filmcloud.page_count")
+        let pageSize = try scalar("PRAGMA filmcloud.page_size")
+        guard pageSize > 0, pages <= 192_000_000 / pageSize else { throw FilmError.invalid }
     }
 
     private func cloudTransaction<T>(create: Bool = false, save: Bool = true,
@@ -901,23 +983,19 @@ extension FilmStore {
         try Self.exec(db, "BEGIN IMMEDIATE")
         do {
             let archive = try simklArchiveID()
-            if create {
-                guard try scalar("SELECT count(*) FROM filmcloud.sqlite_master WHERE name!='pairing'") == 0
-                else { throw FilmError.invalid }
-                try Self.exec(db, "CREATE TABLE IF NOT EXISTS filmcloud.pairing(k INTEGER PRIMARY KEY CHECK(k=1),payload BLOB NOT NULL)")
-            }
             let saved = try readCloud()
             guard create || saved != nil else { throw FilmError.conflict }
             var state = saved ?? FilmCloudState(archive: archive)
             guard state.archive == archive else { throw FilmError.conflict }
+            let upgrade = try save && scalar("PRAGMA filmcloud.user_version") == 0
+            if upgrade {
+                try Self.exec(db, "CREATE TABLE IF NOT EXISTS filmcloud." + Self.cloudPairing)
+                try Self.exec(db, "CREATE TABLE filmcloud." + Self.cloudLedger)
+                try Self.exec(db, "PRAGMA filmcloud.user_version=2")
+            }
             let result = try body(&state)
-            if save {
-                let data = try FilmCloudState.data(state)
-                guard data.count <= 128_000_000 else { throw FilmError.invalid }
-                try statement("INSERT INTO filmcloud.pairing VALUES(1,?) ON CONFLICT(k) DO UPDATE SET payload=excluded.payload WHERE payload!=excluded.payload") { stmt in
-                    try bind(stmt, 1, data)
-                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("write pairing") }
-                }
+            if save && (upgrade || state != saved) {
+                try saveCloud(&state, reset: saved?.local != state.local)
             }
             guard try simklArchiveID() == archive else { throw FilmError.conflict }
             try Task.checkCancellation()
@@ -929,8 +1007,25 @@ extension FilmStore {
 
     private func cloudShelf() throws -> FilmCloudShelf {
         let profile = FilmCloudShelf.profile
+        var manual = [WatchEvent]()
+        let source = String(decoding: try encoder.encode(FilmCloudShelf.source), as: UTF8.self)
+        try statement("SELECT payload,external_id FROM events WHERE source=?") { stmt in
+            try bind(stmt, 1, source)
+            let decoder = JSONDecoder()
+            while true {
+                try Task.checkCancellation()
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_DONE { break }
+                guard rc == SQLITE_ROW, let id = sqlite3_column_text(stmt, 1) else { throw FilmError.invalid }
+                let event = try decoder.decode(WatchEvent.self, from: payload(stmt))
+                guard event.source == FilmCloudShelf.source, event.externalID == String(cString: id) else {
+                    throw FilmError.invalid
+                }
+                manual.append(event)
+            }
+        }
         return try FilmCloudShelf(works: library(profile: profile), seasons: allSeasons(profile: profile),
-                                  personal: personalArchive(profile: profile), events: events(profile: profile))
+                                  personal: personalArchive(profile: profile), events: manual)
     }
 
     private func writeCloudShelf(_ shelf: FilmCloudShelf) throws {
@@ -1058,6 +1153,7 @@ extension FilmStore {
                 try shelf.apply(conflict.remote)
                 try writeCloudShelf(shelf)
             }
+            state.checkpoint = nil
             state.previous = acceptRemote ? conflict.local : conflict.remote
             state.conflicts[conflict.id] = nil
         }
@@ -1067,10 +1163,29 @@ extension FilmStore {
                            authorize: @Sendable () throws -> Void) throws -> (Data?, Bool) {
         try cloudTransaction(authorize: authorize) { state in
             guard try state.binding() == binding else { throw FilmError.conflict }
-            var shelf = try cloudShelf()
-            let result = try state.step(incoming: incoming, shelf: &shelf)
-            try writeCloudShelf(shelf)
-            return (result, shelf.changed)
+            var output: Data?
+            var changed = false
+            try statement("SELECT payload FROM filmcloud.baseline WHERE identity=?") { stmt in
+                let decoder = JSONDecoder()
+                let (packet, shelf) = try state.step(incoming: incoming, stamp: cloudStamp(), load: cloudShelf) { key in
+                    guard sqlite3_reset(stmt) == SQLITE_OK else { throw FilmError.invalid }
+                    try bind(stmt, 1, key)
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_DONE { return nil }
+                    guard rc == SQLITE_ROW, sqlite3_column_bytes(stmt, 0) <= FilmCloudFrame.limit else {
+                        throw FilmError.invalid
+                    }
+                    let row = try decoder.decode(FilmCloudRow.self, from: payload(stmt))
+                    guard row.key == key else { throw FilmError.invalid }
+                    return row
+                }
+                output = packet
+                if let shelf {
+                    try writeCloudShelf(shelf)
+                    changed = shelf.changed
+                }
+            }
+            return (output, changed)
         }
     }
 }
