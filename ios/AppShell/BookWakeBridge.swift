@@ -27,6 +27,7 @@ import FilmLogUI
     private(set) var registered = false
     private var installed = false
     private var locked = false
+    private var filmNotBefore: Date?
     private var foregroundTransition = false
     private lazy var driver = makeDriver()
 
@@ -74,7 +75,8 @@ import FilmLogUI
                 @unknown default: return .failed
                 }
             })
-        service.notBefore = { job, time in
+        service.notBefore = { [weak self] job, time in
+            if job == .film { return self?.filmNotBefore }
             guard let lane = CloudLane.allCases.first(where: { $0.job == job }),
                   let record = CloudManager.shared.records[lane] else { return nil }
             return record.earliest(.read(.standard, key: job.intervalKey), now: time)
@@ -91,6 +93,8 @@ import FilmLogUI
         let memory = AutomaticCheckStore.shared.value
         // A refused write must also stop the runner even if the old preference is still readable.
         let checks = saved == memory ? saved : AutomaticChecks(stored: Data())
+        var waitingForReview = false
+        if job == .film { filmNotBefore = nil }
         let gate = BookWake.permission(
             module: job.module, registered: registered, systemAllows: app.backgroundRefreshStatus == .available,
             preferences: defaults.data(forKey: ShellPreferences.storageKey),
@@ -98,12 +102,21 @@ import FilmLogUI
         ) {
             switch job {
             case .reading: return BookLogBackgroundRefresh.authorization(databaseURL: Self.database)
-            case .film: return FilmLogBackgroundRefresh.authorization()
+            case .film:
+                guard let schedule = FilmLogBackgroundRefresh.schedule() else { return nil }
+                switch schedule {
+                case .unauthorized: return false
+                case .waitingForReview: waitingForReview = true
+                case .ready(let date): self.filmNotBefore = date
+                @unknown default: return nil
+                }
+                return true
             case .gameCloud: return CloudManager.shared.authorized(.games)
             case .filmCloud: return CloudManager.shared.authorized(.film)
             case .bookCloud: return CloudManager.shared.authorized(.books)
             }
         }
+        if gate == .ready && waitingForReview { return .waitingForReview }
         if gate == .unauthorized, let lane = CloudLane.allCases.first(where: { $0.job == job }),
            CloudManager.shared.records[lane]?.automaticPaused == true { return .paused }
         return gate
@@ -129,6 +142,7 @@ import FilmLogUI
                      UIApplication.protectedDataWillBecomeUnavailableNotification,
                      UIApplication.protectedDataDidBecomeAvailableNotification,
                      FilmLogBackgroundRefresh.authorizationDidChange,
+                     FilmLogBackgroundRefresh.scheduleDidChange,
                      GameRelayCloud.pairingRevoked,
                      FilmLogCloud.pairingRevoked,
                      BookLogCloud.pairingRevoked,
@@ -232,6 +246,7 @@ import FilmLogUI
         case .disabled: return "已停用"
         case .paused: return "已暂停"
         case .unauthorized: return "未授权"
+        case .waitingForReview: return "请先在 FilmLog 核对 Simkl 变化"
         case .locked: return "等待设备或连接可用"
         case .ready: return status.queued == nil ? "等待提交" : "已请求系统安排"
         }

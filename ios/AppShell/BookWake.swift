@@ -19,7 +19,7 @@ enum BookWake {
     }
 
     enum Gate: Equatable {
-        case unsupported, restricted, invalid, disabled, paused, unauthorized, locked, ready
+        case unsupported, restricted, invalid, disabled, paused, unauthorized, locked, waitingForReview, ready
     }
 
     static func permission(module: ModuleID = .books, registered: Bool, systemAllows: Bool, preferences: Data?,
@@ -220,7 +220,11 @@ enum BookWake {
                 publish(status)
                 return
             }
-            finish(id, result: permission() == .ready && background() ? outcome : .cancelled)
+            // A successful review-only fetch consumes the last eligible wake.
+            // Keep its success receipt while withdrawing future requests.
+            let gate = permission()
+            let accepted = gate == .ready || (gate == .waitingForReview && outcome == .completed)
+            finish(id, result: accepted && background() ? outcome : .cancelled)
         }
         return id
     }

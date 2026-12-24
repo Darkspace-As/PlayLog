@@ -62,6 +62,7 @@ import Foundation
         try await pairedJobs()
         try await deferredSibling()
         try await serverDeadline()
+        try await stagedReview()
         var combinations = 0
         for bits in 0..<128 {
             func set(_ bit: Int) -> Bool { (bits & (1 << bit)) != 0 }
@@ -323,6 +324,54 @@ import Foundation
         try await until { h.replies.count == 3 }
         precondition(starts == [.gameCloud, .filmCloud])
         print("PASS: per-job server delay, cold restart, independent sibling wake and late submission")
+    }
+
+    static func stagedReview() async throws {
+        let h = Harness()
+        defer { h.clear() }
+        var jobs = [WakeJob]()
+        var states = [WakeJob: BookWake.Status]()
+        var awaiting = false
+        var limit = h.time.addingTimeInterval(3600)
+        func create() -> WakePool {
+            let pool = WakePool(defaults: h.settings, now: { h.time }, gate: { job in
+                if job == .film { return awaiting ? .waitingForReview : .ready }
+                return job == .filmCloud ? .ready : .disabled
+            }, background: { true }, submit: { h.requests.append($0) }, cancel: {},
+            operation: { job in
+                if job == .film { awaiting = true }
+                jobs.append(job)
+                return .completed
+            })
+            pool.notBefore = { job, _ in job == .film ? limit : nil }
+            pool.publish = { states[$0] = $1 }
+            return pool
+        }
+        let first = create()
+        first.reconcile()
+        precondition(states[.film]?.queued == limit)
+        h.time = h.requests.last!
+        first.deliver { h.replies.append($0) }
+        try await until { h.replies.count == 1 }
+        precondition(jobs == [.filmCloud] && h.time < limit)
+        h.time = limit
+        first.deliver { h.replies.append($0) }
+        try await until { h.replies.count == 2 }
+        precondition(h.replies == [true,true] && jobs.filter { $0 == .film }.count == 1)
+        precondition(states[.film]?.last?.result == .completed && states[.film]?.gate == .waitingForReview)
+        precondition(states[.film]?.queued == nil && h.settings.object(forKey: WakeJob.film.dueKey) == nil)
+        let next = create()
+        next.reconcile()
+        precondition(states[.film]?.queued == nil && states[.film]?.last?.result == .completed)
+        h.time = h.requests.last!
+        next.deliver { h.replies.append($0) }
+        try await until { h.replies.count == 3 }
+        precondition(jobs.last == .filmCloud && jobs.filter { $0 == .film }.count == 1)
+        awaiting = false
+        limit = h.time.addingTimeInterval(14_400)
+        next.reconcile()
+        precondition(states[.film]?.queued == limit && states[.filmCloud]?.queued != nil)
+        print("PASS: staged Simkl review parks only its reader, retains receipt and resumes after confirmation")
     }
 
     static func deferredSibling() async throws {
