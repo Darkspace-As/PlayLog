@@ -21,6 +21,15 @@ def main():
     parts = [
         (ROOT / "Session.swift").read_text(encoding="utf-8"),
         declaration("Library/Editor.swift", "enum SyncProblem:"),
+        *(declaration("Sync/Archive.swift", start) for start in (
+            "struct GameConnection:", "struct GameConnectionIntent ",
+            "struct GameSyncLocks ", "struct SessionDraft:",
+        )),
+        *(declaration("Journal/PlayerJournal.swift", start) for start in (
+            "struct PersonalIdentity:", "struct PersonalChallenge:", "struct PersonalProfile:",
+            "struct SmartShelf:", "struct SmartShelfSnapshot:", "extension SmartShelfSnapshot ",
+            "struct PersonalCache:", "struct PersonalCacheStore ",
+        )),
         declaration("Library/GameGroups.swift", "struct GroupMember:"),
         declaration("Library/GameGroups.swift", "struct GameGroup:"),
         declaration("Library/GameGroups.swift", "struct GroupSnapshot:"),
@@ -83,6 +92,47 @@ check(try ProjectionReceiptBackup.decode(ProjectionReceiptBackup.make(ids).encod
 rejects { _ = try ProjectionReceiptBackup.combined(ids, [id]) }
 print("PASS: projection deletion, replay, stale preview and 100000-ID portable round trip")
 
+var locks = GameSyncLocks()
+check(locks.acquire("a"))
+check(!locks.acquire("a"))
+check(locks.acquire("b"))
+locks.release("a")
+check(locks.acquire("a"))
+let earlier = GameConnection(host:"https://example.invalid",key:"fixture",identity:"a")
+let later = GameConnection(host:earlier.host,key:"second-fixture",identity:"b")
+let intent = GameConnectionIntent(previous:earlier)
+check(intent.canPersist(over:earlier))
+check(!intent.canPersist(over:nil) && !intent.canPersist(over:later))
+check(!earlier.matches(host:"https://example.org",key:earlier.key,identity:"a"))
+check(!earlier.matches(host:earlier.host,key:later.key,identity:"a"))
+check(!earlier.matches(host:earlier.host,key:earlier.key,identity:"b"))
+print("PASS: overlapping archive refreshes and cross-window saved connection replacement")
+
+var queue = [Session]()
+let editor = SessionDraft(original:row,scope:"a",pending:nil)
+var first = row
+first.note="first"
+try editor.enqueue(first,in:&queue,confirmed:[row])
+rejects {try editor.enqueue(row,in:&queue,confirmed:[row])}
+let waiting = SessionDraft(original:first,scope:"a",pending:first)
+var second = first
+second.note="second"
+try waiting.enqueue(second,in:&queue,confirmed:[row])
+rejects {try waiting.enqueue(first,in:&queue,confirmed:[row])}
+check(queue==[second])
+queue.removeAll()
+rejects {try waiting.enqueue(first,in:&queue,confirmed:[row])}
+var changedRow = row
+changedRow.rev += 1
+rejects {try editor.enqueue(first,in:&queue,confirmed:[changedRow])}
+var copy = first
+copy.id="copy"
+copy.rev=0
+try editor.enqueue(copy,in:&queue,confirmed:[changedRow])
+check(queue==[copy])
+rejects {try editor.enqueue(copy,in:&queue,confirmed:[changedRow])}
+print("PASS: outbox conflict on insert/update/delete, newer revision, save-as-copy and duplicate copy")
+
 var log = GameDiagnosticLog()
 for i in 0...50 { log.record(.folderSynced, at: Date(timeIntervalSince1970: Double(i))) }
 check(log.entries.count == 50 && log.entries.last?.date.timeIntervalSince1970 == 1)
@@ -120,6 +170,41 @@ rejects { _ = try cache.read() }
 rejects { try cache.save(GroupSnapshot(revision: 2), replacing: fresh) }
 check(defaults.data(forKey: cache.key) == corrupt)
 print("PASS: version group stale edits, duplicate products, rollback, corrupt data preservation")
+
+let journal = PersonalCacheStore(defaults: defaults, scope: "synthetic")
+var profile = PersonalProfile(identity: PersonalIdentity(row))
+profile.note = "v1"
+let legacy = try JSONEncoder().encode([profile])
+defaults.set(legacy, forKey: "playlog.personal.synthetic")
+let firstWindow = try journal.read()
+let secondWindow = try journal.read()
+check(firstWindow.profiles == [profile] && firstWindow.shelves.revision == 0)
+profile.note = "v2"
+let changed = PersonalCache(profiles: [profile], shelves: firstWindow.shelves)
+try journal.save(changed, replacing: firstWindow)
+let shelf = SmartShelf(name:"Weekend", platform:"Steam", progress:"", collection:"", search:"")
+let list = SmartShelfSnapshot(revision:1, items:[shelf])
+rejects { try journal.save(PersonalCache(profiles:secondWindow.profiles,shelves:list), replacing:secondWindow) }
+check(try journal.read() == changed)
+let combined = PersonalCache(profiles:[profile], shelves:list)
+try journal.save(combined, replacing:changed)
+rejects { try journal.save(firstWindow, replacing:combined) }
+rejects { try journal.save(PersonalCache(profiles:[],shelves:SmartShelfSnapshot(revision:1)), replacing:combined) }
+check(try journal.read() == combined)
+check(defaults.data(forKey:"playlog.personal.synthetic") == legacy)
+var spaced = shelf
+spaced.name += " "
+check(list.acknowledges([spaced], prior:firstWindow.shelves, status:200))
+check(list.acknowledges([spaced], prior:list, status:200))
+check(!list.acknowledges([], prior:list, status:200))
+check(!list.acknowledges([], prior:list, status:409))
+check(list.acknowledges([], prior:firstWindow.shelves, status:409))
+check(!SmartShelfSnapshot(revision:2,items:[shelf]).acknowledges([shelf],prior:firstWindow.shelves,status:200))
+defaults.set(corrupt, forKey:"playlog.personal.v2.synthetic")
+rejects { _ = try journal.read() }
+rejects { try journal.save(combined, replacing:firstWindow) }
+check(defaults.data(forKey:"playlog.personal.v2.synthetic") == corrupt)
+print("PASS: personal v1 retention, stale window, shelf revision/receipt, rollback, corrupt v2")
 """,
     ]
     subprocess.run(["swift", "-"], input="\n".join(parts), text=True,

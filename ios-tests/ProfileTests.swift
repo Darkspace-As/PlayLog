@@ -42,6 +42,22 @@ final class ProfileTests:XCTestCase {
         XCTAssertEqual(PendingDifference.between(row,remote).map(\.id),["笔记","删除"])
     }
 
+    func testStaleEditorPreservesAnotherWindowsPendingRow() throws {
+        let row=Session(id:"synthetic",title:"Game",platform:"Steam",device:"PC",start:1,end:20,rev:1)
+        let draft=SessionDraft(original:row,scope:"synthetic",pending:row)
+        var queue=[row]
+        var changed=row
+        changed.note="another window"
+        try draft.enqueue(changed,in:&queue,confirmed:[])
+        XCTAssertThrowsError(try draft.enqueue(row,in:&queue,confirmed:[]))
+        XCTAssertEqual(queue,[changed])
+        var copy=row
+        copy.id="copy"
+        copy.rev=0
+        try draft.enqueue(copy,in:&queue,confirmed:[])
+        XCTAssertEqual(queue,[changed,copy])
+    }
+
     func testRejectedPendingMutationDoesNotSavePartialChanges() throws {
         let scope = "fixture-" + UUID().uuidString
         let row = Session(id:"fixture",title:"Game",platform:"Steam",device:"PC",start:1,end:20,rev:1)
@@ -54,6 +70,39 @@ final class ProfileTests:XCTestCase {
         })
         XCTAssertEqual(try PendingJournal.read(scope),[row])
         XCTAssertEqual(try Data(contentsOf:PendingJournal.url),before)
+    }
+
+    @MainActor func testConcurrentLocalJournalEditsKeepNewestProfileAndLists() async throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let first=PlayerJournalModel(defaults:defaults)
+        let second=PlayerJournalModel(defaults:defaults)
+        first.configure(nil,key:"")
+        second.configure(nil,key:"")
+        let row=Session(id:"fixture",title:"Synthetic",platform:"Steam",device:"test",start:1,end:2,rev:1)
+        var draft=first.profile(PersonalIdentity(row))
+        draft.note="First"
+        let saved=await first.save(draft)
+        XCTAssertTrue(saved)
+        let shelf=SmartShelf(name:"Next",platform:"",progress:"",collection:"",search:"")
+        let stale=await second.saveShelves([shelf],revision:0)
+        XCTAssertFalse(stale)
+        XCTAssertEqual(second.profiles,first.profiles)
+        let retry=await second.saveShelves([shelf],revision:0)
+        XCTAssertTrue(retry)
+        XCTAssertThrowsError(try first.applyTransfer(PersonalBundle(profiles:[],shelves:[])))
+        let exported=try await first.exportBundle()
+        XCTAssertEqual(exported.shelves,[shelf])
+        XCTAssertEqual(exported.profiles.first?.note,"First")
+        let original=try XCTUnwrap(exported.profiles.first)
+        var replacement=original
+        replacement.note="Another device reused a revision"
+        try second.applyTransfer(PersonalBundle(profiles:[replacement],shelves:[shelf]))
+        first.configure(nil,key:"")
+        let replaced=await first.save(original,original:original)
+        XCTAssertFalse(replaced)
+        XCTAssertEqual(first.profiles,[replacement])
     }
 
     @MainActor func testCorruptPersonalCacheIsNotReplaced() async throws {

@@ -1,7 +1,55 @@
 import Foundation
 import Security
 
+// Only the window that opened a connection may change the remembered target.
+// A later background refresh must never rewrite another window's Keychain item.
+struct GameConnection: Equatable {
+    let host:String
+    let key:String
+    let identity:String?
+
+    func matches(host:String,key:String,identity:String?) -> Bool {
+        self.host==host && self.key==key && self.identity==identity
+    }
+}
+
+struct GameConnectionIntent {
+    let previous:GameConnection?
+    func canPersist(over current:GameConnection?) -> Bool { current==previous }
+}
+
+// The proof/cache files use identity (not host) for historical compatibility.
+// A second window may read the account, but cannot replay the outbox in parallel.
+struct GameSyncLocks {
+    private var identities=Set<String>()
+    mutating func acquire(_ identity:String) -> Bool { identities.insert(identity).inserted }
+    mutating func release(_ identity:String) { identities.remove(identity) }
+}
+
+struct SessionDraft:Identifiable {
+    let original:Session
+    let scope:String?
+    let pending:Session?
+    var id:String {original.id}
+
+    func enqueue(_ row:Session, in queue:inout [Session], confirmed:[Session]) throws {
+        let index=queue.firstIndex(where:{$0.id==row.id})
+        if id != row.id {
+            guard row.rev==0,index==nil,!confirmed.contains(where:{$0.id==row.id}) else {throw SyncProblem.conflict}
+        } else {
+            guard index.map({queue[$0]})==pending, row.rev==original.rev else {throw SyncProblem.conflict}
+            if let pending {
+                guard pending==original else {throw SyncProblem.conflict}
+            } else if row.rev>0 {
+                guard confirmed.first(where:{$0.id==id})==original else {throw SyncProblem.conflict}
+            }
+        }
+        if let index {queue[index]=row} else {queue.append(row)}
+    }
+}
+
 enum Archive {
+    @MainActor static var syncLocks=GameSyncLocks()
     static func valid(_ identity: String) -> Bool {
         identity.range(of:"^[0-9a-f]{32}$",options:.regularExpression) != nil && identity.count == 32
     }
@@ -94,18 +142,24 @@ enum Archive {
             guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw CocoaError(.fileWriteUnknown) }
         } else if result != errSecSuccess { throw CocoaError(.fileWriteUnknown) }
     }
-    static func credentials(_ host: String) -> (key:String,identity:String?)? {
+    static func savedConnection() throws -> GameConnection? {
         var q = query
         q[kSecReturnData as String] = true
         var item: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary,&item) == errSecSuccess,
-              let data = item as? Data,
+        let result=SecItemCopyMatching(q as CFDictionary,&item)
+        if result==errSecItemNotFound {return nil}
+        guard result==errSecSuccess, let data = item as? Data,
               let values = try? JSONDecoder().decode([String].self,from:data),
-              (values.count == 2 || values.count == 3), values[0] == host else { return nil }
-        return (values[1],values.count == 3 && valid(values[2]) ? values[2] : nil)
+              values.count==2 || (values.count==3 && valid(values[2])) else {throw SyncProblem.rejected}
+        return GameConnection(host:values[0],key:values[1],identity:values.count==3 ? values[2] : nil)
     }
-    static func clear() {
-        SecItemDelete(query as CFDictionary)
+    static func credentials(_ host: String) -> GameConnection? {
+        guard let saved=try? savedConnection(),saved.host==host else {return nil}
+        return saved
+    }
+    static func clear(host:String,key:String,identity:String?) throws {
+        guard let saved=try savedConnection(),saved.matches(host:host,key:key,identity:identity) else {return}
+        guard SecItemDelete(query as CFDictionary)==errSecSuccess else {throw SyncProblem.rejected}
         // Scoped cache and pending queues remain available to their original archive.
     }
 }

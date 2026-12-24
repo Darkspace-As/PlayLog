@@ -172,6 +172,9 @@ struct ReceptionStore {
 }
 
 @MainActor final class FolderSync:ObservableObject {
+    // Bookmarks, outgoing receipts and interrupted transfers are device-wide.
+    static let shared=FolderSync()
+    private var nextAutomatic:ContinuousClock.Instant?
     @Published var peers:[MobileTransfer]=[]
     @Published var status=""
     @Published var working=false
@@ -195,6 +198,7 @@ struct ReceptionStore {
         item.paired && enabled && folderID != nil && folderID==item.folderID
     }
     func finishRecovery() throws {
+        guard !working else {throw TransferFailure.busy}
         try reception.complete()
         needsRecovery=false
         status="已保留当前本机内容。目录和原始备份未更改。"
@@ -214,6 +218,7 @@ struct ReceptionStore {
     func paired(_ id:UUID)->Bool {UserDefaults.standard.bool(forKey:prefix+id.uuidString)}
     private func baseline(_ id:UUID)->URL {URL.applicationSupportDirectory.appendingPathComponent(prefix+id.uuidString+".json")}
     func unpair(_ id:UUID){
+        guard !working else {return}
         UserDefaults.standard.removeObject(forKey:prefix+id.uuidString)
         try? FileManager.default.removeItem(at:baseline(id))
         objectWillChange.send()
@@ -223,6 +228,8 @@ struct ReceptionStore {
         return URL.applicationSupportDirectory.appendingPathComponent("playlog-outgoing-"+id.uuidString+".json")
     }
     func stop(){
+        guard !working else {return}
+        nextAutomatic=nil
         if let outgoingURL {try? FileManager.default.removeItem(at:outgoingURL)}
         generation=UUID()
         UserDefaults.standard.removeObject(forKey:prefix+"outgoing")
@@ -234,6 +241,7 @@ struct ReceptionStore {
         enabled=false;peers=[];clearHistory();last=nil;status="已停止，原目录中的文件仍保留。"
     }
     func choose(_ url:URL) throws {
+        guard !working else {throw TransferFailure.busy}
         guard url.startAccessingSecurityScopedResource() else {throw TransferFailure.permission}
         defer {url.stopAccessingSecurityScopedResource()}
         let bookmark=try url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)
@@ -250,7 +258,7 @@ struct ReceptionStore {
         let baseline:Data?
     }
     func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Review) {
-        guard personal.canMergeLocal else { throw TransferFailure.busy }
+        guard personal.canMergeLocal,personal.reloadCache() else { throw TransferFailure.busy }
         guard !useBaseline || peer.device != MobileTransfer.deviceID else { throw TransferFailure.invalid }
         if let pending=try recovery() {
             guard try pending.packet.encode()==peer.encode() else {throw TransferFailure.unfinished}
@@ -275,6 +283,7 @@ struct ReceptionStore {
     }
 
     func receive(_ peer:MobileTransfer,personal:PlayerJournalModel,pair:Bool,review:Review?=nil) throws -> String {
+        guard review==nil || !working else {throw TransferFailure.busy}
         let (merge,current)=try plan(peer,personal:personal,useBaseline:pair)
         if let review {
             guard review==current else {throw TransferFailure.stalePreview}
@@ -301,9 +310,16 @@ struct ReceptionStore {
         return merge.summary
     }
 
-    func run(_ personal:PlayerJournalModel) async {
+    func run(_ personal:PlayerJournalModel,automatic:Bool=false) async {
+        let clock=ContinuousClock()
+        guard !Task.isCancelled else {return}
+        if automatic,let nextAutomatic,clock.now<nextAutomatic {return}
         guard !working,enabled,personal.canMergeLocal,let bookmark=UserDefaults.standard.data(forKey:"playlog.folder") else {return}
-        working=true;defer {working=false}
+        working=true
+        defer {
+            nextAutomatic=clock.now.advanced(by:.seconds(60))
+            working=false
+        }
         let token=generation
         do {
             guard try recovery()==nil else {

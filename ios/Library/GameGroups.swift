@@ -79,9 +79,14 @@ struct GroupSnapshotCache {
     }
 
     func configure(_ base: URL?,key: String,archive: String? = nil,proof: Archive.Proof? = nil) {
+        let paused = self.proof != nil && proof == nil
         self.proof = proof
         let scope = base.map { Archive.scope($0.absoluteString,archive ?? "") } ?? "local"
-        if configured, self.scope == scope,credential == key { return }
+        if configured, self.scope == scope,credential == key {
+            if paused { generation=UUID();busy=false }
+            if !busy {reload()}
+            return
+        }
         generation = UUID()
         configured = true
         self.scope = scope
