@@ -755,10 +755,12 @@ extension FilmStore {
             }
             let now = Date()
             var additions = [LibraryEntry](), changes = [LibraryEntry]()
+            var originals = [UUID:LibraryStatus]()
             for row in batch.items {
                 let item = try row.title.validated()
                 if let existing = byID[item.id] {
                     if existing.status != row.status {
+                        originals[existing.id] = existing.status
                         changes.append(LibraryEntry(id: existing.id, profile: profile, item: existing.item, status: row.status,
                                                     addedAt: existing.addedAt, updatedAt: now))
                     }
@@ -768,7 +770,7 @@ extension FilmStore {
                 }
             }
             try Self.exec(db, "COMMIT")
-            return SimklPreview(batch: batch, additions: additions, changes: changes,
+            return SimklPreview(originalStatuses: originals, batch: batch, additions: additions, changes: changes,
                                 existing: batch.items.count - additions.count, version: version, profile: profile)
         } catch { try? Self.exec(db, "ROLLBACK"); throw error }
     }

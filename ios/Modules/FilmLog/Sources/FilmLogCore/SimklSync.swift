@@ -51,7 +51,9 @@ public struct SimklBatch {
     }
 }
 
-public struct SimklPreview {
+public struct SimklPreview: Identifiable {
+    public let id = UUID()
+    public let originalStatuses: [UUID: LibraryStatus]
     public let batch: SimklBatch
     public let additions: [LibraryEntry]
     public let changes: [LibraryEntry]

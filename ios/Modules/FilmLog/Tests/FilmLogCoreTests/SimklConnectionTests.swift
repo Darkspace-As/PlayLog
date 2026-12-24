@@ -447,4 +447,53 @@ extension SimklConnectionTests {
         }
     }
 }
+
+extension SimklConnectionTests {
+    @MainActor func testRebaseUsesCurrentLocalRowsAndRequiresNewConsent() async throws {
+        let (vault, model, foreground) = try await authorized()
+        let worker = SimklConnection(vault: vault, service: deltaService())
+        let result = await background(worker, model)
+        XCTAssertEqual(result, .updated)
+        await foreground.foreground(model)
+        let stale = try XCTUnwrap(foreground.pending)
+        let addition = try XCTUnwrap(stale.additions.first)
+        let local = try await model.store.save(item: addition.item, status: .planned, profile: model.profile)
+        await foreground.apply(model, changes: [], skip: false, expected: stale.id)
+        let revised = try XCTUnwrap(foreground.pending)
+        XCTAssertNotEqual(stale.id, revised.id)
+        XCTAssertTrue(revised.additions.isEmpty)
+        XCTAssertEqual(revised.originalStatuses[local.id], .planned)
+        XCTAssertEqual(revised.changes.first?.status, .completed)
+        await foreground.apply(model, changes: [local.id], skip: false, expected: stale.id)
+        let before = try await model.store.library(profile: model.profile)
+        XCTAssertEqual(before.first(where: { $0.id == local.id })?.status, .planned)
+        await foreground.apply(model, changes: [local.id], skip: false, expected: revised.id)
+        let updated = try await model.store.library(profile: model.profile)
+        XCTAssertEqual(updated.first(where: { $0.id == local.id })?.status, .completed)
+        XCTAssertNil(foreground.reviewCount)
+    }
+
+    @MainActor func testStaleRemoteReviewIsClearedWithoutAdvancingPosition() async throws {
+        let (vault, model, _) = try await authorized()
+        var api = deltaService()
+        api.verify = { _,_,_ in throw FilmError.conflict }
+        let worker = SimklConnection(vault: vault, service: api)
+        let result = await background(worker, model)
+        XCTAssertEqual(result, .updated)
+        worker.available = true
+        await worker.foreground(model)
+        await worker.apply(model, changes: [], skip: false)
+        XCTAssertNil(worker.pending)
+        let next = SimklConnection(vault: vault, service: api)
+        next.available = true
+        await next.foreground(model)
+        XCTAssertNil(next.reviewCount)
+        XCTAssertNil(next.pending)
+        // The synthetic service verifies date_from remained at the first confirmation.
+        await next.read(model, restart: false)
+        XCTAssertEqual(next.pending?.additions.count, 1)
+        let library = try await model.store.library(profile: model.profile)
+        XCTAssertEqual(library.count, 1)
+    }
+}
 #endif

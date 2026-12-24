@@ -78,7 +78,7 @@ import FilmLogCore
             .onChange(of: connection.available) { _, allowed in
                 if !webActive && !allowed && connection.device == nil && !connection.suspended { task?.cancel() }
             }
-            .onChange(of: connection.pending == nil) { _, _ in changes = []; skip = false }
+            .onChange(of: connection.pending?.id) { _, _ in changes = []; skip = false }
     }
 
     @ViewBuilder private var setup: some View {
@@ -184,7 +184,7 @@ import FilmLogCore
                         })) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(row.item.title).font(.headline)
-                                let local = model.entries.first { $0.id == row.id }?.status.name ?? "未知"
+                                let local = preview.originalStatuses[row.id]?.name ?? "未知"
                                 Text("\(local) → \(row.status.name)").foregroundStyle(.secondary)
                             }
                         }
@@ -195,7 +195,10 @@ import FilmLogCore
                 Toggle("跳过 \(preview.batch.skipped) 个无法确定的项目", isOn: $skip)
             }
             Button("确认并更新同步位置") {
-                task = Task { await connection.apply(model, changes: changes, skip: skip) }
+                let selection = changes, allowSkipping = skip
+                task = Task {
+                    await connection.apply(model, changes: selection, skip: allowSkipping, expected: preview.id)
+                }
             }.disabled(!connection.available || model.busy || !model.ready || (preview.batch.skipped > 0 && !skip))
             Button("放弃预览", role: .cancel) { connection.clearReview() }
         }.disabled(connection.busy)
