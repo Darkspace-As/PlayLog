@@ -1,6 +1,208 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The host supplies purpose-specific protection. The standalone target keeps
+/// the legacy JSON path and contains no alternate implementation of encryption.
+struct GameRelayProtection: Sendable {
+    let seal: @Sendable (Data,String) throws -> Data
+    let open: @Sendable (Data,String) throws -> Data
+    let recognizes: @Sendable (Data) -> Bool
+    let validPassword: @Sendable (String) -> Bool
+
+    static let limit=MobileTransfer.limit+80
+    func password(_ raw:String,repeatValue:String?=nil) throws -> String {
+        let value=raw.precomposedStringWithCanonicalMapping
+        guard value.utf8.count<=1024,value.count>=12,!value.contains("\u{0}"),
+              !value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              validPassword(value) else {throw TransferFailure.invalid}
+        if let repeatValue {
+            guard value.utf8.elementsEqual(repeatValue.precomposedStringWithCanonicalMapping.utf8)
+            else {throw TransferFailure.conflict}
+        }
+        return value
+    }
+    func protect(_ data:Data,with password:String) throws -> Data {
+        try Task.checkCancellation()
+        guard !data.isEmpty,data.count<=MobileTransfer.limit else {throw TransferFailure.large}
+        let result=try seal(data,self.password(password))
+        try Task.checkCancellation()
+        guard !result.isEmpty,result.count<=data.count+80,result != data,recognizes(result) else {throw TransferFailure.invalid}
+        return result
+    }
+    func unlock(_ data:Data,with password:String) throws -> GameRelay {
+        try Task.checkCancellation()
+        guard !data.isEmpty,data.count<=Self.limit,recognizes(data) else {throw TransferFailure.invalid}
+        let raw=try open(data,self.password(password))
+        try Task.checkCancellation()
+        return try GameRelay.decode(raw)
+    }
+}
+
+private struct GameRelayProtectionKey:EnvironmentKey {
+    static let defaultValue:GameRelayProtection?=nil
+}
+extension EnvironmentValues {
+    var gameRelayProtection:GameRelayProtection? {
+        get {self[GameRelayProtectionKey.self]}
+        set {self[GameRelayProtectionKey.self]=newValue}
+    }
+}
+
+private struct GameRelayDocument:FileDocument {
+    static var readableContentTypes:[UTType] {[.json,.data]}
+    let data:Data
+    let encrypted:Bool
+    init(_ data:Data=Data(),encrypted:Bool=false) {self.data=data;self.encrypted=encrypted}
+    init(configuration:ReadConfiguration) throws {
+        guard let data=configuration.file.regularFileContents,data.count<=GameRelayProtection.limit else {
+            throw TransferFailure.large
+        }
+        self.init(data,encrypted:configuration.contentType != .json)
+    }
+    func fileWrapper(configuration:WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents:data)
+    }
+}
+
+private struct GameRelayExportControl:View {
+    let packet:GameRelay
+    let complete:(Data?)->Void
+    @Environment(\.gameRelayProtection) private var protection
+    @Environment(\.scenePhase) private var phase
+    @State private var encrypted=true
+    @State private var password=""
+    @State private var repeated=""
+    @State private var warning=false
+    @State private var failure=""
+    @State private var id:UUID?
+    @State private var worker:Task<Data,Error>?
+
+    private func clear() {
+        worker?.cancel();worker=nil;id=nil
+        password="";repeated="";warning=false
+    }
+    private func start(_ service:GameRelayProtection) {
+        guard phase == .active,id==nil else {return}
+        let secret:String
+        do {secret=try service.password(password,repeatValue:repeated)}
+        catch TransferFailure.conflict {failure="两次输入的密码不同。";repeated="";return}
+        catch {failure="密码至少 12 个字符，最多 1024 个 UTF-8 字节，不可全为空白或包含空字符。";return}
+        clear();failure=""
+        let ticket=UUID(),item=packet
+        id=ticket
+        let job=Task.detached(priority:.userInitiated) {
+            try service.protect(item.encode(),with:secret)
+        }
+        worker=job
+        Task { @MainActor in
+            let result=await job.result
+            guard ticket==id else {return}
+            worker=nil;id=nil
+            guard phase == .active,!Task.isCancelled,!job.isCancelled else {return}
+            switch result {
+            case .success(let data):complete(data)
+            case .failure:failure="加密未完成，请重新输入密码。交换轮次未推进。"
+            }
+        }
+    }
+
+    var body:some View {
+        Section {
+            if let protection {
+                Toggle("加密交换文件",isOn:$encrypted)
+                    .disabled(id != nil).accessibilityIdentifier("games.relay.encrypted")
+                if encrypted {
+                    if id==nil {
+                        SecureField("密码，至少 12 个字符",text:$password)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("games.relay.password")
+                        SecureField("再次输入密码",text:$repeated)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("games.relay.repeat")
+                        Button("加密并选择保存位置") {start(protection)}
+                            .disabled(password.isEmpty || repeated.isEmpty)
+                            .accessibilityIdentifier("games.relay.confirm")
+                    } else {
+                        ProgressView("正在加密")
+                        Button("取消加密",role:.cancel){clear()}
+                    }
+                } else {
+                    Button("导出未加密的 JSON") {warning=true}
+                        .accessibilityIdentifier("games.relay.confirm")
+                }
+            } else {
+                Button("选择保存位置") {complete(nil)}.accessibilityIdentifier("games.relay.confirm")
+            }
+            if !failure.isEmpty {Text(failure).font(.callout)}
+        } footer:{
+            if protection != nil && encrypted {
+                Text("只加密本次导出的文件。密码不会随文件保存，请通过其他方式告知对方。")
+            } else {
+                Text("JSON 未加密，可能包含头像、账号资料和笔记。请只交给可信设备。")
+            }
+        }
+        .alert("确认导出未加密文件？",isPresented:$warning) {
+            Button("仍然导出明文",role:.destructive) {
+                if phase == .active && !encrypted {complete(nil)}
+            }
+            Button("取消",role:.cancel){}
+        } message:{Text("能取得这份文件的人可以读取其中的账号资料、游戏和笔记。")}
+        .onChange(of:encrypted) {_,_ in clear();failure=""}
+        .onChange(of:phase) {_,value in if value != .active {clear()}}
+        .onDisappear {clear()}
+    }
+}
+
+private struct GameRelayUnlock:View {
+    let service:GameRelayProtection
+    let data:Data
+    let finish:(GameRelay?)->Void
+    @Environment(\.scenePhase) private var phase
+    @State private var password=""
+    @State private var failure=false
+    @State private var id:UUID?
+    @State private var worker:Task<GameRelay,Error>?
+    private func clear() {
+        password="";worker?.cancel();worker=nil;id=nil
+    }
+    private func start() {
+        guard phase == .active,id==nil else {return}
+        let secret:String
+        do {secret=try service.password(password)}
+        catch {failure=true;password="";return}
+        clear();failure=false
+        let ticket=UUID(),service=self.service,bytes=data
+        id=ticket
+        let job=Task.detached(priority:.userInitiated) {
+            try service.unlock(bytes,with:secret)
+        }
+        worker=job
+        Task { @MainActor in
+            let result=await job.result
+            guard id==ticket else {return}
+            worker=nil;id=nil
+            guard phase == .active,!Task.isCancelled,!job.isCancelled else {return}
+            switch result {
+            case .success(let packet):finish(packet)
+            case .failure:failure=true
+            }
+        }
+    }
+    var body:some View {
+        Section("加密交换文件") {
+            if id==nil {
+                SecureField("输入文件密码",text:$password)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("games.relay.unlock.password")
+                Button("解锁并核对"){start()}.disabled(password.isEmpty)
+                    .accessibilityIdentifier("games.relay.unlock")
+            } else {ProgressView("正在解锁")}
+            if failure {Text("密码不正确或文件无法核对。请重试或向对方索取原包。").font(.callout)}
+            Button("取消",role:.cancel) {clear();finish(nil)}
+        }
+        .onChange(of:phase) {_,value in if value != .active {clear()}}
+        .onDisappear {clear()}
+    }
+}
+
 struct MobileSyncPanel:View {
     @ObservedObject var sync:FolderSync
     @EnvironmentObject private var personal:PlayerJournalModel
@@ -15,7 +217,7 @@ struct MobileSyncPanel:View {
     @State private var exportName=""
     @State private var peerToRevoke:UUID?
     @State private var importTicket=UUID()
-    @State private var document=TransferFile()
+    @State private var document=GameRelayDocument()
     @State private var pending:MobileTransfer?
     @State private var review:FolderSync.Review?
     @State private var fromFolder=false
@@ -24,6 +226,29 @@ struct MobileSyncPanel:View {
     @State private var restoringReception=false
     @State private var discardReception=false
     @State private var recoveryPreview:PendingReception?
+    @State private var recoveryCopy:PendingReception?
+    @State private var stagedCopy:PendingReception?
+
+    private func stageCopy(_ item:PendingReception,packet:GameRelay,protected:Data?) {
+        defer {recoveryCopy=nil}
+        do {
+            guard recoveryCopy?.transaction==item.transaction,!sync.working,
+                  let current=try sync.recovery(),try current.matches(item) else {throw TransferFailure.stalePreview}
+            document=try GameRelayDocument(protected ?? packet.encode(),encrypted:protected != nil)
+            exportName=packet.name+"-恢复副本"+(protected==nil ? "":".gamerelay")
+            stagedCopy=current
+        } catch {notice=error.localizedDescription}
+    }
+    private func presentCopy() {
+        guard let stagedCopy else {return}
+        self.stagedCopy=nil
+        do {
+            guard !sync.working,let current=try sync.recovery(),try current.matches(stagedCopy) else {
+                throw TransferFailure.stalePreview
+            }
+            exporting=true
+        } catch {document=GameRelayDocument();notice=error.localizedDescription}
+    }
 
     private func preview(_ packet:MobileTransfer,fromFolder:Bool,recovery:Bool=false,relay:GameRelayHeader?=nil) {
         do {
@@ -106,12 +331,11 @@ struct MobileSyncPanel:View {
                     Button("另存原接收文件") {
                         do {
                             guard let item=try sync.recovery() else {return}
-                            if let header=item.relay {
-                                let original=GameRelay(header:header,changes:item.packet)
-                                document=try TransferFile(original.encode())
-                                exportName=original.name+"-恢复副本"
+                            if item.relay != nil {
+                                recoveryCopy=item
+                                return
                             } else {
-                                document=try TransferFile(item.packet.encode())
+                                document=try GameRelayDocument(item.packet.encode())
                                 exportName="PlayLog-恢复副本-"+item.packet.label
                             }
                             exporting=true
@@ -152,7 +376,7 @@ struct MobileSyncPanel:View {
                 Button("导出跨设备文件") {
                     do {
                         guard try sync.recovery()==nil else {throw TransferFailure.unfinished}
-                        document=try TransferFile(MobileTransfer.current().encode())
+                        document=try GameRelayDocument(MobileTransfer.current().encode())
                         exportName="PlayLog-"+MobileTransfer.deviceID.uuidString
                         exporting=true
                     }
@@ -205,6 +429,21 @@ struct MobileSyncPanel:View {
         .task {
             do {_=try sync.recovery()} catch {notice="恢复记录无法读取。"+error.localizedDescription}
         }
+        .sheet(isPresented:Binding(get:{recoveryCopy != nil},set:{if !$0 {recoveryCopy=nil}}),onDismiss:presentCopy) {
+            if let item=recoveryCopy,let header=item.relay {
+                let packet=GameRelay(header:header,changes:item.packet)
+                NavigationStack {
+                    Form {
+                        Text(packet.changes.summary)
+                        GameRelayExportControl(packet:packet) {data in
+                            stageCopy(item,packet:packet,protected:data)
+                        }
+                    }
+                    .navigationTitle("另存恢复副本").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {ToolbarItem(placement:.cancellationAction){Button("取消"){recoveryCopy=nil}}}
+                }
+            }
+        }
         .fileImporter(isPresented:$folder,allowedContentTypes:[.folder]) { result in
             guard directoryGeneration==sync.generation,!sync.enabled else {notice="目录已变化，请重新核对。";return}
             do {try sync.choose(result.get());Task {await sync.run(personal)}} catch {notice=error.localizedDescription}
@@ -228,8 +467,8 @@ struct MobileSyncPanel:View {
             } catch {notice=error.localizedDescription}
         }
         .onDisappear {importTicket=UUID()}
-        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:exportName) {result in
-            defer {document=TransferFile()}
+        .fileExporter(isPresented:$exporting,document:document,contentType:document.encrypted ? .data:.json,defaultFilename:exportName) {result in
+            defer {document=GameRelayDocument()}
             switch result {
             case .success: notice="已导出跨设备文件。"
             case .failure(let error): notice=error.localizedDescription
@@ -258,6 +497,10 @@ private struct GameRelayPanel:View {
 
     @ObservedObject var sync:FolderSync
     @EnvironmentObject private var personal:PlayerJournalModel
+    @Environment(\.gameRelayProtection) private var protection
+    @Environment(\.scenePhase) private var phase
+    @State private var locked:Data?
+    @State private var readGeneration:UUID?
     @State private var status:FolderSync.RelayStatus?
     @State private var closing:FolderSync.RelayStatus?
     @State private var inspection:Preview?
@@ -266,7 +509,7 @@ private struct GameRelayPanel:View {
     @State private var activeRead:UUID?
     @State private var importing=false
     @State private var exporting=false
-    @State private var document=TransferFile()
+    @State private var document=GameRelayDocument()
     @State private var name=""
     @State private var message=""
     @State private var blocked=false
@@ -275,7 +518,7 @@ private struct GameRelayPanel:View {
         do {status=try sync.relayStatus();blocked=false}
         catch {blocked=true;message="暂存的交换记录无法核对。已停止写入，请保留原件。"}
         if let ticket=activeExport,blocked || ticket != status {
-            exporting=false;activeExport=nil;document=TransferFile()
+            exporting=false;activeExport=nil;document=GameRelayDocument()
             message="交换已变化，已停止后续导出。系统已保存的文件可能仍在。"
         }
     }
@@ -300,33 +543,57 @@ private struct GameRelayPanel:View {
             inspection=Preview(packet:draft.packet,outgoing:draft,incoming:nil,additions:nil)
         } catch {explain(error)}
     }
+    private func review(_ packet:GameRelay,generation:UUID) throws {
+        guard generation==sync.generation,!sync.needsRecovery,!sync.working else {throw TransferFailure.stalePreview}
+        let incoming=Decision(try sync.plan(packet.changes,personal:personal,useBaseline:false,relay:packet.header))
+        let additions=Decision(try sync.plan(packet.changes,personal:personal,useBaseline:false,
+                                              relay:packet.header,keepExisting:true))
+        inspection=Preview(packet:packet,outgoing:nil,incoming:incoming,additions:additions)
+    }
     private func open(_ url:URL) {
-        let ticket=UUID(),generation=sync.generation
+        let ticket=UUID(),generation=sync.generation,service=protection
         activeRead=ticket;message=""
         Task { @MainActor in
             defer {if activeRead==ticket {activeRead=nil}}
             do {
-                let packet=try await Task.detached(priority:.userInitiated) {
+                let bytes=try await Task.detached(priority:.userInitiated) {
                     let scoped=url.startAccessingSecurityScopedResource()
                     defer {if scoped {url.stopAccessingSecurityScopedResource()}}
-                    return try GameRelay.decode(TransferFolder.read(url))
+                    return try TransferFolder.read(url,limit:GameRelayProtection.limit)
                 }.value
                 guard activeRead==ticket,!Task.isCancelled else {return}
                 guard generation==sync.generation,!sync.needsRecovery else {throw TransferFailure.stalePreview}
-                let incoming=Decision(try sync.plan(packet.changes,personal:personal,useBaseline:false,relay:packet.header))
-                let additions=Decision(try sync.plan(packet.changes,personal:personal,useBaseline:false,
-                                                      relay:packet.header,keepExisting:true))
-                inspection=Preview(packet:packet,outgoing:nil,incoming:incoming,additions:additions)
+                if service?.recognizes(bytes)==true {
+                    locked=bytes;readGeneration=generation
+                    return
+                }
+                guard url.pathExtension.lowercased() != "gamerelay" else {
+                    message=service==nil ? "请在支持加密交换的宿主中打开此文件。":"无法识别加密交换文件。"
+                    return
+                }
+                let packet=try await Task.detached(priority:.userInitiated) {try GameRelay.decode(bytes)}.value
+                guard activeRead==ticket,!Task.isCancelled else {return}
+                try review(packet,generation:generation)
             } catch {if activeRead==ticket {explain(error)}}
         }
     }
-    private func confirm(_ item:Preview,keepExisting:Bool) {
+    private func unlock(_ packet:GameRelay?) {
+        defer {locked=nil;readGeneration=nil}
+        guard let packet,let readGeneration,locked != nil,phase == .active else {return}
+        do {try review(packet,generation:readGeneration)}
+        catch {explain(error)}
+    }
+    private func confirm(_ item:Preview,keepExisting:Bool,protected:Data?) {
+        guard phase == .active,inspection?.id==item.id else {return}
         inspection=nil
         defer {refresh()}
         do {
             if let outgoing=item.outgoing {
-                document=try TransferFile(sync.issueRelay(outgoing,personal:personal))
-                name=item.packet.name
+                // The worker must finish before advancing. issueRelay now checks
+                // the live session, local records and the exact reviewed bytes.
+                let raw=try sync.issueRelay(outgoing,personal:personal)
+                document=GameRelayDocument(protected ?? raw,encrypted:protected != nil)
+                name=item.packet.name+(protected==nil ? "":".gamerelay")
                 pendingExport=try sync.relayStatus()
             } else if let approval=keepExisting ? item.additions:item.incoming {
                 let result=try sync.receive(item.packet.changes,personal:personal,pair:false,review:approval.review)
@@ -351,6 +618,8 @@ private struct GameRelayPanel:View {
                 Section {
                     Label("上轮接收中断，请返回跨设备同步核对恢复。",systemImage:"exclamationmark.triangle")
                 }
+            } else if let locked,let protection {
+                GameRelayUnlock(service:protection,data:locked,finish:unlock)
             } else if !blocked {
                 Section {
                     Button(action:previewExport) {
@@ -376,8 +645,13 @@ private struct GameRelayPanel:View {
             }
         }
         .navigationTitle("双向交换").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-        .task(id:sync.generation) {refresh()}
-        .onDisappear {activeRead=nil}
+        .task(id:sync.generation) {
+            if let readGeneration,readGeneration != sync.generation {
+                locked=nil;self.readGeneration=nil;message="交换状态已变化，请重新选择文件。"
+            }
+            refresh()
+        }
+        .onDisappear {activeRead=nil;locked=nil;readGeneration=nil}
         .alert("结束本次交换？",isPresented:Binding(get:{closing != nil},set:{if !$0 {closing=nil}}),presenting:closing) {ticket in
             Button("结束交换",role:.destructive) {
                 do {try sync.closeRelay(ticket);message="已结束交换，游戏记录已保留。"}
@@ -390,17 +664,19 @@ private struct GameRelayPanel:View {
             guard let expected=pendingExport else {return}
             pendingExport=nil
             guard (try? sync.relayStatus())==expected else {
-                document=TransferFile();message="交换状态已变化，请重新核对。";return
+                document=GameRelayDocument();message="交换状态已变化，请重新核对。";return
             }
             activeExport=expected;exporting=true
         }) {item in
-            GameRelayInspector(item:item,folderEnabled:sync.enabled) {keep in confirm(item,keepExisting:keep)}
+            GameRelayInspector(item:item,folderEnabled:sync.enabled) {keep,data in
+                confirm(item,keepExisting:keep,protected:data)
+            }
         }
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) {result in
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.json,.data]) {result in
             do {open(try result.get())} catch {explain(error)}
         }
-        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:name) {result in
-            defer {document=TransferFile();activeExport=nil}
+        .fileExporter(isPresented:$exporting,document:document,contentType:document.encrypted ? .data:.json,defaultFilename:name) {result in
+            defer {document=GameRelayDocument();activeExport=nil}
             guard let expected=activeExport,(try? sync.relayStatus())==expected else {
                 message="交换状态已变化。请在“文件”中核对已保存的副本。";return
             }
@@ -415,7 +691,7 @@ private struct GameRelayPanel:View {
 private struct GameRelayInspector:View {
     let item:GameRelayPanel.Preview
     let folderEnabled:Bool
-    let confirm:(Bool)->Void
+    let confirm:(Bool,Data?)->Void
     @Environment(\.dismiss) private var dismiss
     @State private var keepExisting=false
     private var decision:GameRelayPanel.Decision? {keepExisting ? item.additions:item.incoming}
@@ -451,13 +727,13 @@ private struct GameRelayInspector:View {
                         Section {Label("本机已启用文件夹自动同步，合并的资料也会按原授权同步。",systemImage:"folder")}
                     }
                 }
-                Section {
-                    Button(item.outgoing==nil ? "确认接收":"选择保存位置") {confirm(keepExisting)}
-                        .accessibilityIdentifier("games.relay.confirm")
-                } footer:{
-                    if item.outgoing != nil {
-                        Text("JSON 未加密，可能包含头像、账号资料和笔记。请只交给可信设备。取消保存后可重新导出同一包。")
-                    } else {
+                if item.outgoing != nil {
+                    GameRelayExportControl(packet:item.packet) {data in confirm(false,data)}
+                } else {
+                    Section {
+                        Button("确认接收") {confirm(keepExisting,nil)}
+                            .accessibilityIdentifier("games.relay.confirm")
+                    } footer:{
                         Text("请向对方核对来源设备和交换编号。文件校验无法证明发送者身份。")
                     }
                 }

@@ -12,6 +12,7 @@ from tests.integration.game_recovery import declaration
 def main():
     parts = model_sources() + [
         declaration("Sync/FolderSync.swift", "struct GameRelay:"),
+        declaration("Sync/MobileSyncPanel.swift", "struct GameRelayProtection:"),
         r"""
 enum TransferFolder {
     static var tokens=[Data:Data]()
@@ -57,6 +58,46 @@ let offer=try none.draft(alice)
 let start=try none.advancing(offer,owner:a,sending:true)
 try firstStore.commit(start,replacing:none,owner:a)
 let offerBytes=try offer.encode()
+// The host performs real encryption. A fixed opaque test token lets the
+// Games contract check call order, encoding and failures without a cipher.
+let passphrase=String(repeating:"é",count:12)
+let composed=String(repeating:"e\u{301}",count:12)
+let opaque=Data(repeating:0x42,count:offerBytes.count+80)
+let bridge=GameRelayProtection(
+    seal:{bytes,secret in
+        guard bytes==offerBytes,secret==passphrase else {throw TransferFailure.invalid}
+        return opaque
+    },
+    open:{bytes,secret in
+        guard bytes==opaque,secret==passphrase else {throw TransferFailure.invalid}
+        return offerBytes
+    },
+    recognizes:{$0==opaque},validPassword:{$0 != "denied by host"})
+check(try bridge.password(composed,repeatValue:passphrase).utf8.elementsEqual(passphrase.utf8))
+for invalid in ["short",String(repeating:" ",count:20),"abcde\u{0}123456789",
+                String(repeating:"é",count:513),"denied by host"] {
+    rejects {_=try bridge.password(invalid)}
+}
+rejects {_=try bridge.password(composed,repeatValue:"wrong repeat")}
+check(try bridge.password(String(repeating:"é",count:512)).utf8.count==1024)
+let sealed=try await Task.detached {try bridge.protect(offerBytes,with:composed)}.value
+check(sealed==opaque)
+let unlocked=try await Task.detached {try bridge.unlock(opaque,with:composed)}.value
+check(try unlocked.encode()==offerBytes)
+rejects {_=try bridge.unlock(opaque,with:"incorrect fixture")}
+rejects {_=try bridge.unlock(offerBytes,with:passphrase)}
+let invalidService=GameRelayProtection(seal:{raw,_ in raw},open:{_,_ in Data("{}".utf8)},
+    recognizes:{_ in true},validPassword:{_ in true})
+rejects {_=try invalidService.protect(offerBytes,with:passphrase)}
+rejects {_=try invalidService.unlock(opaque,with:passphrase)}
+let cancelled=Task.detached {
+    while !Task.isCancelled {await Task.yield()}
+    return try bridge.protect(offerBytes,with:passphrase)
+}
+cancelled.cancel()
+do {_=try await cancelled.value;fatalError("cancelled protection continued")} catch is CancellationError {}
+print("PASS: NFC, password limits, host rejection, cancellation, opaque output and post-unlock validation")
+
 let loaded=try firstStore.read(owner:a)
 alice.rows[0].note="newer-edit"
 check(try loaded.draft(alice).encode()==offerBytes)
