@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import Security
+import LocalAuthentication
 import BookLogCore
 
 // Separate service and archive account. Never store credentials in UserDefaults or SQLite.
@@ -11,8 +12,13 @@ enum ConnectionKeychain {
         guard archive=="original" || UUID(uuidString:archive)?.uuidString==archive else{throw Failure.invalidArchive}
         return [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:"reeden.local-import/"+archive,kSecAttrSynchronizable as String:false]
     }
-    static func load(archive:String)throws->DAVConnectionSettings? {
+    static func load(archive:String, noninteractive:Bool=false)throws->DAVConnectionSettings? {
         var q=try query(archive:archive);q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne
+        if noninteractive {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            q[kSecUseAuthenticationContext as String] = context
+        }
         var item:CFTypeRef?;let status=SecItemCopyMatching(q as CFDictionary,&item)
         if status==errSecItemNotFound{return nil};guard status==errSecSuccess,let data=item as? Data else{throw Failure.unavailable}
         return try JSONDecoder().decode(DAVConnectionSettings.self,from:data).validated()

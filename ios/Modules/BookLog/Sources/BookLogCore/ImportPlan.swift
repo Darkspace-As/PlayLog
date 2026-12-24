@@ -29,14 +29,16 @@ public enum BackupSyncProgress: Sendable, Equatable {
 }
 
 extension ReedenStore {
-    func acceptNotModified(account: String, key: String, etag: String, expected: ImportCheckpoint) throws {
+    func acceptNotModified(account: String, key: String, etag: String, expected: ImportCheckpoint,
+                           background: Bool = false, commitCheck: (@Sendable () throws -> Void)? = nil) throws {
         try exec("BEGIN IMMEDIATE")
         do {
             try Task.checkCancellation()
             guard try importCheckpoint(account: account) == expected,
                   try receipt(account: account, resource: key) == etag
             else { throw ReedenError.stalePlan }
-            try recordFailure(account: account, code: "SYNC_NOT_MODIFIED")
+            try recordFailure(account: account, code: background ? "SYNC_BACKGROUND_NOT_MODIFIED" : "SYNC_NOT_MODIFIED")
+            try commitCheck?()
             try Task.checkCancellation()
             try exec("COMMIT")
         } catch {

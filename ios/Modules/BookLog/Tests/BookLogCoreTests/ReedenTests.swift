@@ -616,3 +616,343 @@ extension ReedenTests {
         XCTAssertNotEqual(BackupSynchronizer.receiptKey(resource: resource + "2", scope: scope), key)
     }
 }
+
+@MainActor private final class BackgroundFixture {
+    let root: URL
+    let location: BookArchiveLocation
+    let store: ReedenStore
+    let session: BookArchiveSession
+    let channel: ReadingDigestChannel
+    let account = "reeden.local-import"
+    var connection: DAVConnectionSettings?
+    var locked = false
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        location = .init(original: root.appendingPathComponent("test.sqlite"))
+        store = try ReedenStore(path: location.original.path)
+        session = BookArchiveSession.shared(for: location)
+        channel = ReadingDigestChannel(directory: root.appendingPathComponent("Automation"))
+        connection = try DAVConnectionSettings(root: "https://example.invalid/dav/", path: "example.red",
+                                               user: "", password: "", autoRefresh: false)
+    }
+    func cleanup() { try? FileManager.default.removeItem(at: root) }
+    func allow(_ enabled: Bool = true) throws {
+        connection = try connection?.settingBackgroundRefresh(enabled, location: location)
+    }
+    var load: BookBackgroundWorker.Load {
+        { [self] archive in
+            if locked { throw ArchiveRecoveryError.busy }
+            return archive == "original" ? connection : nil
+        }
+    }
+    var allowed: Bool? { BookBackgroundWorker.authorization(location: location, load: load) }
+    func run(_ transport: any DAVTransport, deadline: Duration = .seconds(3)) async -> BookBackgroundWorker.Outcome {
+        await BookBackgroundWorker.run(location: location, digest: channel, load: load, transport: transport,
+                                       deadline: deadline)
+    }
+}
+
+extension ReedenTests {
+    @MainActor func testBackgroundOptInIsPerConnectionFileAndConsentCycle() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        let initial = try XCTUnwrap(env.connection)
+        XCTAssertEqual(env.allowed, false)
+        try env.allow()
+        let allowed = try XCTUnwrap(env.connection)
+        XCTAssertEqual(env.allowed, true)
+        XCTAssertFalse(allowed.autoRefresh)
+        let data = try JSONEncoder().encode(allowed)
+        let decoded = try JSONDecoder().decode(DAVConnectionSettings.self, from: data).validated()
+        XCTAssertEqual(decoded, allowed)
+        XCTAssertTrue(try decoded.allowsBackgroundRefresh(at: env.location))
+        let alternate = try DAVConnectionSettings(root: allowed.root, path: "other.red", user: "", password: "",
+                                                  autoRefresh: true).retainingScope(from: allowed)
+        XCTAssertFalse(try alternate.allowsBackgroundRefresh(at: env.location))
+        let changed = try DAVConnectionSettings(root: allowed.root, path: allowed.path, user: "", password: "",
+                                                autoRefresh: true).retainingScope(from: allowed)
+        XCTAssertTrue(try changed.allowsBackgroundRefresh(at: env.location))
+        let other = try BackgroundFixture()
+        defer { other.cleanup() }
+        XCTAssertFalse(try changed.allowsBackgroundRefresh(at: other.location))
+        try env.allow(false)
+        XCTAssertEqual(env.connection, initial)
+        try env.allow()
+        XCTAssertNotEqual(env.connection?.backgroundGrant, allowed.backgroundGrant)
+        let coordinator = ArchiveRecoveryCoordinator(location: env.location, account: env.account)
+        _ = try await coordinator.createEmptyArchive()
+        XCTAssertFalse(try allowed.allowsBackgroundRefresh(at: env.location))
+        XCTAssertEqual(env.allowed, false)
+    }
+
+    @MainActor func testBackgroundMissingLockedAndHeldSourcesDoNotDownload() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        let fake = MockDAV([])
+        let first = await env.run(fake)
+        XCTAssertEqual(first, .skipped)
+        try env.allow()
+        env.locked = true
+        XCTAssertNil(env.allowed)
+        let locked = await env.run(fake)
+        XCTAssertEqual(locked, .unavailable)
+        env.locked = false
+        try env.channel.enable()
+        try await env.store.holdSource(account: env.account)
+        XCTAssertEqual(env.allowed, false)
+        let held = await env.run(fake)
+        XCTAssertEqual(held, .skipped)
+        XCTAssertEqual(env.channel.status(), .disabled)
+        let captured = await fake.captured()
+        XCTAssertTrue(captured.isEmpty)
+        let missing = env.root.appendingPathComponent("missing.sqlite")
+        XCTAssertThrowsError(try ReedenStore(path: missing.path, existingOnly: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    @MainActor func testBackgroundAndForegroundShareReceiptsGateAndDigest() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        try env.channel.enable()
+        let fake = MockDAV([.init(status: 200, etag: "\"version\"", data: backup()),
+                            .init(status: 304, etag: "\"version\"", data: Data()),
+                            .init(status: 304, etag: "\"version\"", data: Data())])
+        let first = await env.run(fake)
+        XCTAssertEqual(first, .updated)
+        guard case .available = env.channel.status() else { XCTFail("Digest missing"); return }
+        let repeated = await env.run(fake)
+        XCTAssertEqual(repeated, .skipped)
+        let settings = try XCTUnwrap(env.connection)
+        let normal = BackupSynchronizer(store: env.store, transport: fake)
+        let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: settings.root)))
+        _ = try await normal.synchronize(dav: dav, segments: [settings.path], account: env.account,
+                                         receiptScope: settings.receiptScope)
+        try env.session.connectionChanged(window: env.session.generation, archive: "original")
+        let next = await env.run(fake)
+        XCTAssertEqual(next, .unchanged)
+        let requests = await fake.captured()
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "If-None-Match") }, [nil, "\"version\"", "\"version\""])
+        let summary = try await env.store.summary(account: env.account)
+        XCTAssertEqual(summary.seconds, 3600)
+        let logs = try await env.store.diagnostics(account: env.account)
+        XCTAssertEqual(logs.prefix(3).map(\.code), ["SYNC_BACKGROUND_NOT_MODIFIED","SYNC_NOT_MODIFIED","SYNC_BACKGROUND_OK"])
+    }
+
+    @MainActor func testBackgroundRevokedThenReauthorizedCannotCommitLateResponse() async throws {
+        for status in [200, 304] {
+            let env = try BackgroundFixture()
+            defer { env.cleanup() }
+            try env.allow()
+            let first = await env.run(MockDAV([.init(status: 200, etag: "\"one\"", data: backup())]))
+            XCTAssertEqual(first, .updated)
+            try env.session.connectionChanged(window: env.session.generation, archive: "original")
+            let response = DAVResponse(status: status, etag: status == 304 ? "\"one\"" : "\"two\"",
+                data: status == 304 ? Data() : backup(seconds: 900, revision: "2026-02-01 11:00:00"))
+            let fake = InterleavingTransport(response: response) {
+                try await MainActor.run {
+                    try env.allow(false)
+                    try env.allow()
+                }
+            }
+            let outcome = await env.run(fake)
+            XCTAssertEqual(outcome, .cancelled)
+            let summary = try await env.store.summary(account: env.account)
+            XCTAssertEqual(summary.seconds, 3600)
+            let logs = try await env.store.diagnostics(account: env.account)
+            XCTAssertEqual(logs.first?.code, "SYNC_CANCELLED")
+        }
+    }
+
+    @MainActor func testBackgroundCannotRaceOrCancelActiveManualTransfer() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let fake = MockDAV([])
+        let started = expectation(description: "manual in progress")
+        let manual = Task {
+            try await env.session.synchronize(window: env.session.generation, archive: "original", owner: UUID(),
+                                              automatic: false, saved: true) {
+                started.fulfill()
+                try await Task.sleep(for: .milliseconds(250))
+                return .notModified
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        let skipped = await env.run(fake)
+        XCTAssertEqual(skipped, .skipped)
+        env.session.stopBackgroundRefresh()
+        let outcome = try await manual.value
+        XCTAssertNotNil(outcome)
+        let requests = await fake.captured()
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    @MainActor func testBackgroundTimeoutHostAndConsentCancellationProtectImport() async throws {
+        for mode in 0...2 {
+            let env = try BackgroundFixture()
+            defer { env.cleanup() }
+            try env.allow()
+            try env.channel.enable()
+            let digest = try ReadingDigest(now: Date(), zone: .current, sourceSeconds: nil,
+                                           sourceWords: nil, sourceBooks: nil, manualSeconds: nil)
+            try env.channel.publish(digest)
+            let started = expectation(description: "background \(mode)")
+            let fake = InterleavingTransport(response: .init(status: 200, etag: "\"one\"", data: backup())) {
+                started.fulfill()
+                // Even a transport ignoring cancellation cannot commit a late response.
+                try? await Task.sleep(for: .seconds(2))
+            }
+            let run = Task { await env.run(fake, deadline: mode == 0 ? .milliseconds(150) : .seconds(3)) }
+            await fulfillment(of: [started], timeout: 2)
+            if mode == 1 { run.cancel() }
+            if mode == 2 { env.session.stopBackgroundRefresh() }
+            let result = await run.value
+            XCTAssertEqual(result, .cancelled)
+            XCTAssertEqual(env.channel.status(now: digest.generatedAt), .available(digest))
+            let summary = try await env.store.summary(account: env.account)
+            XCTAssertEqual(summary.books, 0)
+        }
+    }
+
+    @MainActor func testBackgroundRejectsPrivateBackupStopsDigestAndInvalidatesWindows() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        try env.channel.enable()
+        let before = env.session.generation
+        let fake = MockDAV([.init(status: 200, etag: "\"first\"", data: backup(privateFlag: 1))])
+        let outcome = await env.run(fake)
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(env.channel.status(), .disabled)
+        XCTAssertNotEqual(env.session.generation, before)
+        XCTAssertEqual(env.allowed, false)
+        let hold = try await env.store.sourcePrivacyHold(account: env.account)
+        XCTAssertNotNil(hold)
+    }
+
+    @MainActor func testBackgroundBudgetLimitsAndNoRetryForServerFailure() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let oversized = zip([("manifest.json", Data(repeating: 65, count: 65_537))])
+        let fake = MockDAV([.init(status: 503, etag: nil, data: Data()),
+                            .init(status: 200, etag: "\"one\"", data: oversized)])
+        let failure = await env.run(fake)
+        XCTAssertEqual(failure, .failed)
+        let requests = await fake.captured()
+        XCTAssertEqual(requests.count, 1)
+        try env.session.connectionChanged(window: env.session.generation, archive: "original")
+        let limited = await env.run(fake)
+        XCTAssertEqual(limited, .failed)
+        let logs = try await env.store.diagnostics(account: env.account)
+        XCTAssertEqual(logs.prefix(2).map(\.code), ["SYNC_BACKGROUND_LIMIT", "SYNC_SERVER_ERROR"])
+    }
+}
+
+extension ReedenTests {
+    @MainActor func testBackgroundLockDuringDownloadPreventsWrites() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let blocked = InterleavingTransport(response: .init(status: 200, etag: "\"one\"", data: backup())) {
+            await MainActor.run { env.locked = true }
+        }
+        let result = await env.run(blocked)
+        XCTAssertEqual(result, .unavailable)
+        let summary = try await env.store.summary(account: env.account)
+        XCTAssertEqual(summary.books, 0)
+        env.locked = false
+        XCTAssertEqual(env.allowed, true)
+    }
+
+    @MainActor func testBackgroundRollbackAtCommitForImportAnd304() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let settings = try XCTUnwrap(env.connection)
+        let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: settings.root)))
+        let first = await env.run(MockDAV([.init(status: 200, etag: "\"one\"", data: backup())]))
+        XCTAssertEqual(first, .updated)
+        let fake = MockDAV([.init(status: 200, etag: "\"two\"",
+                                  data: backup(seconds: 5000, revision: "2026-02-01 10:00:00")),
+                            .init(status: 304, etag: "\"one\"", data: Data())])
+        let sync = BackupSynchronizer(store: env.store, transport: fake)
+        for _ in 0...1 {
+            do {
+                _ = try await sync.synchronizeChecked(dav: dav, segments: [settings.path], account: env.account,
+                    credentials: nil, receiptScope: settings.receiptScope, forceDownload: false, progress: nil,
+                    backgroundCheck: {}, commitCheck: { throw CancellationError() })
+                XCTFail("Stale file accepted")
+            } catch is CancellationError {}
+        }
+        let requests = await fake.captured()
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "If-None-Match") }, ["\"one\"", "\"one\""])
+        let logs = try await env.store.diagnostics(account: env.account)
+        XCTAssertEqual(logs.map(\.code), ["SYNC_CANCELLED", "SYNC_CANCELLED", "SYNC_BACKGROUND_OK"])
+        let summary = try await env.store.summary(account: env.account)
+        XCTAssertEqual(summary.seconds, 3600)
+    }
+
+    @MainActor func testBackgroundSelectionChangeAtRemoteBoundaryDoesNotTouchEitherArchive() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let location = env.location, account = env.account
+        let coordinator = ArchiveRecoveryCoordinator(location: location, account: account)
+        let fake = InterleavingTransport(response: .init(status: 200, etag: "\"one\"", data: backup())) {
+            _ = try await coordinator.createEmptyArchive()
+        }
+        let result = await env.run(fake)
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertEqual(env.allowed, false)
+        let before = try await env.store.summary(account: account)
+        let restored = try ReedenStore(path: location.activeURL().path, existingOnly: true)
+        let after = try await restored.summary(account: account)
+        XCTAssertEqual(before.books, 0)
+        XCTAssertEqual(after.books, 0)
+    }
+
+    @MainActor func testBackgroundIncrementConflictCorrectionAndOlderRevision() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let updated = backup(seconds: 2200, revision: "2026-02-01 12:00:00")
+        let conflict = backup(seconds: 2300, revision: "2026-02-01 12:00:00")
+        let older = backup(seconds: 900, revision: "2026-01-02 12:00:00")
+        let mock = MockDAV([backup(), updated, conflict, older].enumerated().map {
+            .init(status: 200, etag: "\"v\($0.offset)\"", data: $0.element)
+        })
+        for (index, expected) in [3600, 2200, 2200, 2200].enumerated() {
+            try env.session.connectionChanged(window: env.session.generation, archive: "original")
+            let result = await env.run(mock)
+            XCTAssertEqual(result, index == 3 ? .unchanged : .updated)
+            let summary = try await env.store.summary(account: env.account)
+            XCTAssertEqual(summary.seconds, expected)
+            XCTAssertEqual(summary.books, 1)
+        }
+        let logs = try await env.store.diagnostics(account: env.account)
+        XCTAssertEqual(logs.map(\.updated), [0, 0, 1, 0])
+        let pending = try await env.store.pendingConflicts(account: env.account)
+        XCTAssertEqual(pending, 1)
+        let requests = await mock.captured()
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "If-None-Match") }, [nil, "\"v0\"", "\"v1\"", nil])
+    }
+}
+
+extension ReedenTests {
+    func testBackgroundRowBudgetEnforcedBeforeRowProjection() throws {
+        let rows = (0...50_000).map {
+            #"{"id":"\#($0)","title":"B","update_at":"2026-01-01 10:00:00"}"#
+        }
+        let books = Data(("[" + rows.joined(separator: ",") + "]").utf8)
+        let tables = zip([("book.json", books), ("read_record.json", Data("[]".utf8))])
+        let package = zip([("manifest.json", Data(#"{"format":"reeden_full_backup","version":1}"#.utf8)),
+                           ("metadata.zip", tables)])
+        XCTAssertLessThan(package.count, BookBackgroundWorker.maxBytes)
+        XCTAssertThrowsError(try ReedenBackup.read(package, background: true)) { error in
+            XCTAssertEqual(error as? ReedenError, .sizeLimit)
+        }
+    }
+}

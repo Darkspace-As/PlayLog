@@ -114,11 +114,32 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertTrue(app.staticTexts["当前环境未启用外部连接"].exists)
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         XCTAssertFalse(app.buttons["立即同步"].exists)
+        XCTAssertFalse(app.switches["book.sync.background"].exists)
         enter("同步日志", in: app)
         back(from: "运行日志", in: app)
         back(from: "WebDAV 同步", in: app)
         XCTAssertTrue(local.waitForExistence(timeout: 8))
         XCTAssertTrue(local.isEnabled)
+    }
+
+    func testBackgroundConsentHelpAndNoAutomaticAccessWithoutHost() {
+        let app = launch()
+        let tab = app.tabBars.buttons["我的"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("帮助与诊断", in: app)
+        enter("常见问题", in: app)
+        let help = app.staticTexts["book.help.background"].firstMatch
+        for _ in 0..<4 where !help.isHittable { app.swipeUp() }
+        XCTAssertTrue(help.waitForExistence(timeout: 8))
+        XCTAssertTrue(help.label.contains("单独授权"))
+        back(from: "常见问题", in: app)
+        back(from: "帮助与诊断", in: app)
+        enter("连接与导入", in: app)
+        enter("WebDAV 备份同步", in: app)
+        XCTAssertTrue(app.staticTexts["当前环境未启用外部连接"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.switches["book.sync.background"].exists)
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
     }
 
     func testLocalExportIsExplicitAndCanBeDiscardedWithoutSharing() {

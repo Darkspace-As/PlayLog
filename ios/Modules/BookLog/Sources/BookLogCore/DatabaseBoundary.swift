@@ -12,7 +12,7 @@ enum DatabaseBoundary {
         let sql: String?
     }
 
-    static func open(_ path: String, as kind: Kind) throws -> OpaquePointer {
+    static func open(_ path: String, as kind: Kind, existingOnly: Bool = false) throws -> OpaquePointer {
         guard !path.isEmpty, !path.contains("\0") else { throw ReedenError.database }
         if path != ":memory:" {
             let url = URL(fileURLWithPath: path)
@@ -25,10 +25,20 @@ enum DatabaseBoundary {
                 }
                 let reader = try connect(path, flags: SQLITE_OPEN_READONLY)
                 defer { sqlite3_close(reader) }
-                _ = try validate(reader, as: kind)
-            }
+                let version = try validate(reader, as: kind)
+                if existingOnly && version != 9 { throw ReedenError.database }
+            } else if existingOnly { throw ReedenError.database }
         }
-        return try connect(path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        return try connect(path, flags: existingOnly ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+    }
+
+    /// A scheduler must never initialize or migrate an archive. The foreground
+    /// must have created and verified it and resolved every source privacy hold.
+    static func backgroundEligible(_ url: URL) throws -> Bool {
+        let reader = try connect(url.path, flags: SQLITE_OPEN_READONLY)
+        defer { sqlite3_close(reader) }
+        return try validate(reader, as: .reeden) == 9 &&
+            integer(reader, "SELECT EXISTS(SELECT 1 FROM source_holds_v8)") == 0
     }
 
     private static func connect(_ path: String, flags: Int32) throws -> OpaquePointer {

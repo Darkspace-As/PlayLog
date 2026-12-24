@@ -6,6 +6,7 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
     public let root:String,path:String,user:String,password:String,autoRefresh:Bool
     public let receiptScope:UUID
     public let refreshWhileOpen: Bool
+    private(set) var backgroundGrant: BookBackgroundGrant?
     public init(root:String,path:String,user:String,password:String,autoRefresh:Bool,receiptScope:UUID=UUID(),refreshWhileOpen:Bool=false)throws {
         guard root.utf8.count<=4096,path.utf8.count<=4096,let url=URL(string:root),path.lowercased().hasSuffix(".red") else{throw BackupSyncError.unsupportedResource}
         let dav=try WebDAVReadOnly(root:url);_ = try dav.download(segments:path.components(separatedBy:"/"))
@@ -19,14 +20,36 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
     }
     public func retainingScope(from old:Self?)throws->Self {
         guard let old, sameResourceAndAuthorization(as:old) else{return try .init(root:root,path:path,user:user,password:password,autoRefresh:autoRefresh,refreshWhileOpen:refreshWhileOpen)}
-        return try .init(root:root,path:path,user:user,password:password,autoRefresh:autoRefresh,receiptScope:old.receiptScope,refreshWhileOpen:refreshWhileOpen)
+        var value = try Self(root:root,path:path,user:user,password:password,autoRefresh:autoRefresh,receiptScope:old.receiptScope,refreshWhileOpen:refreshWhileOpen)
+        value.backgroundGrant = old.backgroundGrant
+        return value
     }
-    public func validated()throws->Self {try .init(root:root,path:path,user:user,password:password,autoRefresh:autoRefresh,receiptScope:receiptScope,refreshWhileOpen:refreshWhileOpen)}
+    public func validated() throws -> Self {
+        var value = try Self(root: root, path: path, user: user, password: password, autoRefresh: autoRefresh,
+                             receiptScope: receiptScope, refreshWhileOpen: refreshWhileOpen)
+        if backgroundGrant?.scope == receiptScope { value.backgroundGrant = backgroundGrant }
+        return value
+    }
+    /// The grant lives only with the existing device-only Keychain item.
+    /// A restored database, new account or replacement of the selected file
+    /// requires fresh consent even when the archive selector reads "original".
+    public func settingBackgroundRefresh(_ enabled: Bool, location: BookArchiveLocation) throws -> Self {
+        var copy = self
+        copy.backgroundGrant = enabled ? try BookBackgroundGrant(location: location, scope: receiptScope) : nil
+        return copy
+    }
+    public func allowsBackgroundRefresh(at location: BookArchiveLocation) throws -> Bool {
+        guard let backgroundGrant, backgroundGrant.scope == receiptScope else { return false }
+        return try backgroundGrant.matches(location: location)
+    }
     // Old Keychain blobs without a scope are deliberately given a fresh cache namespace.
-    private enum CodingKeys:String,CodingKey {case root,path,user,password,autoRefresh,receiptScope,refreshWhileOpen}
+    private enum CodingKeys:String,CodingKey {case root,path,user,password,autoRefresh,receiptScope,refreshWhileOpen,backgroundGrant}
     public init(from decoder:Decoder)throws {
         let c=try decoder.container(keyedBy:CodingKeys.self)
         try self.init(root:c.decode(String.self,forKey:.root),path:c.decode(String.self,forKey:.path),user:c.decode(String.self,forKey:.user),password:c.decode(String.self,forKey:.password),autoRefresh:c.decode(Bool.self,forKey:.autoRefresh),receiptScope:c.decodeIfPresent(UUID.self,forKey:.receiptScope) ?? UUID(),refreshWhileOpen:c.decodeIfPresent(Bool.self,forKey:.refreshWhileOpen) ?? false)
+        if let grant = try? c.decode(BookBackgroundGrant.self, forKey: .backgroundGrant), grant.scope == receiptScope {
+            backgroundGrant = grant
+        }
     }
 }
 public extension DAVConnectionSettings {

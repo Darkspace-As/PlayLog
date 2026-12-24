@@ -15,7 +15,7 @@ public final class BookArchiveSession {
     private var digestRevision = UUID()
     private var gate = ForegroundSyncGate()
     private var limitedUntil: [String: Date] = [:]
-    private var download: (owner: UUID, automatic: Bool, task: Task<BackupSyncResult, Error>)?
+    private var download: (owner: UUID, automatic: Bool, background: Bool, task: Task<BackupSyncResult, Error>)?
 
     private init(location: BookArchiveLocation) { self.location = location }
 
@@ -72,11 +72,12 @@ public final class BookArchiveSession {
     /// A single read may be underway for this archive across all scenes.
     /// Only the scene that started a read can cancel it by becoming inactive.
     public func synchronize(window: UUID, archive: String, owner: UUID, automatic: Bool,
-                            saved: Bool, now: Date = Date(),
+                            saved: Bool, now: Date = Date(), background: Bool = false,
                             operation: @escaping @Sendable () async throws -> BackupSyncResult)
     async throws -> BackupSyncResult? {
         try check(window: window, archive: archive)
         try Task.checkCancellation()
+        if background && !(saved && automatic) { throw BackupSyncError.unsupportedResource }
         guard download == nil else {
             if automatic { return nil }
             throw BackupSyncError.busy
@@ -91,7 +92,7 @@ public final class BookArchiveSession {
             try Task.checkCancellation()
             return try await operation()
         }
-        download = (owner, automatic, task)
+        download = (owner, automatic, background, task)
         defer { download = nil }
         do {
             let result = try await withTaskCancellationHandler(operation: { try await task.value },
@@ -112,8 +113,12 @@ public final class BookArchiveSession {
     }
 
     public func stopAutomaticRefresh(owner: UUID? = nil) {
-        guard let download, download.automatic, owner == nil || owner == download.owner else { return }
+        guard let download, download.automatic, !download.background, owner == nil || owner == download.owner else { return }
         download.task.cancel()
+    }
+
+    public func stopBackgroundRefresh() {
+        if let download, download.background { download.task.cancel() }
     }
 
     public func connectionChanged(window: UUID, archive: String) throws {

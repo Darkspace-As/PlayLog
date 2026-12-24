@@ -73,7 +73,18 @@ public actor BackupSynchronizer {
     public func synchronize(dav:WebDAVReadOnly,segments:[String],account:String,credentials:DAVCredentials?=nil,receiptScope:UUID?=nil,
                             forceDownload: Bool = false,
                             progress: (@Sendable (BackupSyncProgress) -> Void)? = nil) async throws -> BackupSyncResult {
+        try await synchronizeChecked(dav: dav, segments: segments, account: account, credentials: credentials,
+                                     receiptScope: receiptScope, forceDownload: forceDownload, progress: progress,
+                                     backgroundCheck: nil, commitCheck: nil)
+    }
+
+    func synchronizeChecked(dav: WebDAVReadOnly, segments: [String], account: String,
+                            credentials: DAVCredentials?, receiptScope: UUID?, forceDownload: Bool,
+                            progress: (@Sendable (BackupSyncProgress) -> Void)?,
+                            backgroundCheck: (@Sendable () async throws -> Void)?,
+                            commitCheck: (@Sendable () throws -> Void)?) async throws -> BackupSyncResult {
         guard !active else{throw BackupSyncError.busy};active=true;defer{active=false}
+        let background = backgroundCheck != nil
         do {
             try Task.checkCancellation()
             progress?(.checking)
@@ -85,32 +96,43 @@ public actor BackupSynchronizer {
             let key=Self.receiptKey(resource:resource,scope:receiptScope)
             let previous=receiptScope == nil || forceDownload ? nil : try await store.receipt(account:account,resource:key)
             var request=try dav.download(segments:segments,etag:previous);credentials?.authorize(&request)
-            let response=try await fetch(request, account:account, progress:progress);try Task.checkCancellation()
+            let response = try await fetch(request, account: account, progress: progress, backgroundCheck: backgroundCheck)
+            try Task.checkCancellation()
+            try await backgroundCheck?()
             if response.status == 304 {
                 guard let previous, response.data.isEmpty, response.etag.map({ $0 == previous }) ?? true
                 else { throw BackupSyncError.unexpectedNotModified }
-                try await store.acceptNotModified(account: account, key: key, etag: previous, expected: checkpoint)
+                try await store.acceptNotModified(account: account, key: key, etag: previous, expected: checkpoint, background: background, commitCheck: commitCheck)
                 return .notModified
             }
             guard response.status==200 else{throw BackupSyncError.httpStatus(response.status)}
-            guard response.data.count<=BackupZIP.maxArchive else{throw BackupSyncError.limit}
+            guard response.data.count <= (background ? BookBackgroundWorker.maxBytes : BackupZIP.maxArchive) else{throw BackupSyncError.limit}
             progress?(.decoding)
             try Task.checkCancellation()
-            let preview=try ReedenBackup.read(response.data);try Task.checkCancellation()
+            let preview = try ReedenBackup.read(response.data, background: background)
+            try Task.checkCancellation()
+            try await backgroundCheck?()
             let tag=response.etag.flatMap{v -> String? in (try? dav.download(segments:segments,etag:v))==nil ? nil:v}
             let receipt=SyncReceipt(resource:key,etag:receiptScope == nil ? "" : (tag ?? ""))
             let result = try await store.applyChecked(preview, account: account, receipt: receipt,
-                                                      expected: checkpoint, progress: progress)
+                                                      expected: checkpoint, background: background, commitCheck: commitCheck, progress: progress)
             return .imported(result)
-        }catch{try? await store.recordFailure(account:account,code:Self.diagnosticCode(error));throw error}
+        } catch {
+            let tooLarge = (error as? BackupSyncError) == .limit || (error as? ReedenError) == .sizeLimit
+            let code = background && tooLarge ? "SYNC_BACKGROUND_LIMIT" : Self.diagnosticCode(error)
+            try? await store.recordFailure(account: account, code: code)
+            throw error
+        }
     }
     // One restart of the same read-only object, before any decoding or writes.
     // Do not retry offline, 429, auth, validation, certificate or redirect failures.
     private func fetch(_ request: URLRequest, account: String,
-                       progress: (@Sendable (BackupSyncProgress) -> Void)?) async throws -> DAVResponse {
+                       progress: (@Sendable (BackupSyncProgress) -> Void)?,
+                       backgroundCheck: (@Sendable () async throws -> Void)?) async throws -> DAVResponse {
         for attempt in 0...1 {
             try Task.checkCancellation()
             try await store.requireSourceAvailable(account: account)
+            try await backgroundCheck?()
             try Task.checkCancellation()
             do {
                 progress?(.downloading(attempt: attempt + 1, bytes: 0, expected: nil))
@@ -130,7 +152,7 @@ public actor BackupSynchronizer {
                 return response
             } catch {
                 try Task.checkCancellation()
-                guard attempt == 0, Self.canRetry(error) else { throw error }
+                guard backgroundCheck == nil, attempt == 0, Self.canRetry(error) else { throw error }
                 progress?(.retrying)
                 try await Task.sleep(for: .seconds(1))
             }
