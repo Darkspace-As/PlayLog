@@ -1,5 +1,27 @@
 # 测试报告
 
+## 2026-12-24 · F7/F8-35 分批续传与备份核对
+
+影视模块目录下使用 Swift 6.1.2、Linux SQLite 和临时合成档案。
+
+- swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift Tests/FilmLogCoreTests/*.swift DevHost/App.swift DevHost/UITests/*.swift 通过。
+- swift test --scratch-path /tmp/r10film -j 3 -Xswiftc -warnings-as-errors --filter FilmCloudTests 通过 27 项。覆盖重启续读、授权更换、断网回执重放、五类顺序、双向 1,040 条记录、跨目标冲突、前页修改和共享季标题变化。
+- 总控独立执行 swift test -j 3 -Xswiftc -warnings-as-errors --filter Simkl 通过 64 项，新增五项覆盖最短间隔、退避重置、时钟变化和断开连接等情况。
+- 最终代码 27e06cccf5dd7262aeffd592a41e1e8adbc8120f 执行 swift test --scratch-path /tmp/r10film -j 3 -Xswiftc -warnings-as-errors 通过 189 项，零失败。覆盖限定所选重看与副本、预览过期、逻辑重复键拒收、只读清单及主库页增长超限。容量回滚测试降低内部限额并实际写入到越限，真实 64 MB 压测待做。
+
+以 FilmLogCoreTests.FilmCloudTests/testLargeArchiveIdleAndRetry 比较 dc74d5c 和 cf78b0a 两份调试可执行文件。采用两份本地 SQLite、一部电影、2,048 条合成历史和每条 700 个 ASCII 字符的日记。按旧新、新旧、旧新交替运行，比较三次中位数。
+
+| 阶段 | dc74d5c | cf78b0a |
+|---|---:|---:|
+| 首包 | 57.32 ms | 26.15 ms |
+| 两次待发检查 | 26.62 ms | 30.52 ms |
+| 主体传输 | 1.331 s | 0.754 s |
+| 三次空闲检查 | 20.43 ms | 24.15 ms |
+
+这组样本中首包和主体传输耗时下降。等待与空闲检查略慢，系统负载和文件系统缓存也会影响结果。数据仅反映本机调试构建，未测网络、加密、真实设备或发布构建。
+
+静态核对 FilmLogDevUITests 共 13 个测试方法、47 个标识均有源码匹配、13 处截图调用。新增 testBackupInventoryShowsCapacityWithoutWritingAFile。缺少 Xcode、Apple SDK 与模拟器，尚无运行截图和原生类型检查结果。真实服务器、授权与系统后台行为待联调。
+
 ## 2026-12-24 · F7/F8-34 增量同步开销与影视备份保护
 
 在影视模块目录使用临时 Linux Swift 6.1.2 和 SQLite。均为合成数据。
