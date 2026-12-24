@@ -68,7 +68,22 @@ struct AgentPrepared:Identifiable {
 }
 
 struct AgentRecord<T:Decodable>:Decodable {let cursor:Int,row:T}
-struct AgentReceipt:Decodable {let sha256:String?,json_sha256:String?,cursor:Int,scope:String}
+struct AgentReceipt:Decodable {
+    let sha256:String?,json_sha256:String?,cursor:Int,scope:String
+    func matches(scope:String,cursor:Int)->Bool {
+        guard self.scope==scope,self.cursor==cursor,sha256 != nil || json_sha256 != nil else {return false}
+        return (sha256.map(agentSHA) ?? true) && (json_sha256.map(agentSHA) ?? true)
+    }
+    // A ZIP may follow a metadata-only JSON for the same device/package.
+    // The transport digests differ, but the scope and end cursor cannot change.
+    static func checkReplay(_ raw:Data,manifest:AgentManifest) throws {
+        struct Saved:Decodable {let receipts:[String:AgentReceipt]}
+        let known=try JSONDecoder().decode(Saved.self,from:raw)
+        let key=manifest.device_id+":"+manifest.package_id
+        guard let saved=known.receipts[key], saved.matches(scope:manifest.scope_sha256,cursor:manifest.through_cursor)
+        else {throw AgentImportError.invalid("同一设备和包的范围或游标不一致，已保留原档案")}
+    }
+}
 struct AgentGame:Decodable,Identifiable {let id,title,platform:String;let enabled:Bool}
 struct AgentInstallation:Decodable {let id,game_id:String;let profile_id:String?}
 struct AgentProduct:Decodable {let game_id,provider,product_id:String;let profile_id:String?}
@@ -114,15 +129,50 @@ struct AgentArchiveIndex:Decodable {
 struct AgentFolderItem:Identifiable {
     let relative:String,ready:AgentReady
     var id:String {relative}
+    var packageKey:String {ready.device_id+":"+ready.package_id}
+    var cursorKey:String {ready.device_id+":"+ready.scope_sha256}
+    func samePayload(as other:Self)->Bool {
+        packageKey==other.packageKey && ready.scope_sha256==other.ready.scope_sha256 &&
+        ready.from_cursor==other.ready.from_cursor && ready.through_cursor==other.ready.through_cursor &&
+        ready.sha256==other.ready.sha256 && ready.bytes==other.ready.bytes
+    }
 }
-struct AgentFolderListing {let items:[AgentFolderItem];let pending:Int}
+
+struct AgentFolderListing {
+    let items:[AgentFolderItem]
+    let pending,conflicts,duplicates:Int
+
+    init(_ source:[AgentFolderItem],pending:Int) {
+        self.pending=pending
+        var unique=[String:AgentFolderItem]()
+        var blocked=Set<String>()
+        // The same package may appear in both the root and device directory.
+        // Neither location wins when markers disagree.
+        for item in source.sorted(by:{$0.relative<$1.relative}) {
+            if let prior=unique[item.packageKey] {
+                if !item.samePayload(as:prior) {blocked.insert(item.packageKey)}
+            } else {unique[item.packageKey]=item}
+        }
+        conflicts=blocked.count
+        duplicates=source.filter{!blocked.contains($0.packageKey)}.count-(unique.count-blocked.count)
+        items=unique.values.filter{!blocked.contains($0.packageKey)}.sorted {a,b in
+            if a.cursorKey != b.cursorKey {return a.cursorKey<b.cursorKey}
+            if a.ready.through_cursor != b.ready.through_cursor {return a.ready.through_cursor<b.ready.through_cursor}
+            if a.ready.kindOrder != b.ready.kindOrder {return a.ready.kindOrder<b.ready.kindOrder}
+            return a.packageKey<b.packageKey
+        }
+    }
+}
 
 /// ZIP receipts are separate from metadata-only JSON receipts.
 enum AgentFolderReceiptState: Equatable {
-    case new, metadataOnly, received, conflict
-    static func resolve(_ receipt:AgentReceipt?,marker:AgentReady)->Self {
-        guard let receipt else {return .new}
-        guard receipt.scope==marker.scope_sha256,receipt.cursor==marker.through_cursor else {return .conflict}
+    case new, metadataOnly, received, conflict, needsHistory
+    static func resolve(_ receipt:AgentReceipt?,marker:AgentReady,cursor:Int?=nil)->Self {
+        guard let receipt else {
+            if let from=marker.from_cursor, (cursor ?? -1)<from {return .needsHistory}
+            return .new
+        }
+        guard receipt.matches(scope:marker.scope_sha256,cursor:marker.through_cursor) else {return .conflict}
         guard let zip=receipt.sha256 else {return receipt.json_sha256 != nil ? .metadataOnly:.conflict}
         return zip==marker.sha256 ? .received:.conflict
     }
@@ -298,6 +348,7 @@ actor AgentVault {
             try agentRequire(m.files.first(where:{$0.path=="records.json"})?.sha256==agentHash(rData),"记录摘要不符")
             let rText=try text(rData),base=try rawIndex()
             let (_,summary)=try core.plan(text(base),mText,rText,zipSHA)
+            if summary.duplicate {try AgentReceipt.checkReplay(base,manifest:m)}
             for f in m.files where f.path != "records.json" {try zip.stage(f,at:directory)}
             try fm.removeItem(at:zipURL)
             return AgentPrepared(directory:directory,manifest:m,manifestText:mText,recordsText:rText,packageSHA:zipSHA,transport:"zip",baseline:agentHash(base),summary:summary)
@@ -323,6 +374,7 @@ actor AgentVault {
             let m=try core.manifest(mText),base=try rawIndex()
             try agentRequire(m.files.count==1 && m.files[0].path=="records.json" && m.files[0].size==rText.utf8.count,"纯 JSON 记录长度不符")
             let (_,summary)=try core.plan(text(base),mText,rText,digest,transport:"json")
+            if summary.duplicate {try AgentReceipt.checkReplay(base,manifest:m)}
             try fm.removeItem(at:staged)
             return AgentPrepared(directory:directory,manifest:m,manifestText:mText,recordsText:rText,packageSHA:digest,transport:"json",baseline:agentHash(base),summary:summary)
         } catch {
@@ -337,6 +389,7 @@ actor AgentVault {
     func commit(_ prepared:AgentPrepared) throws -> AgentArchiveIndex {
         let current=try rawIndex()
         guard agentHash(current)==prepared.baseline else {throw AgentImportError.stale}
+        if prepared.summary.duplicate {try AgentReceipt.checkReplay(current,manifest:prepared.manifest)}
         let (next,_)=try AgentCore().plan(text(current),prepared.manifestText,prepared.recordsText,prepared.packageSHA,transport:prepared.transport)
         // Content is published before the atomic index. A disk failure may
         // leave unreferenced verified content, but cannot publish a partial index.
@@ -641,12 +694,7 @@ actor AgentVault {
             do {let (_,r)=try readyIn(root,relative:rel);items.append(AgentFolderItem(relative:rel,ready:r))}
             catch {pending+=1}
         }
-        return AgentFolderListing(items:items.sorted {
-            if $0.ready.device_id != $1.ready.device_id {return $0.ready.device_id<$1.ready.device_id}
-            if $0.ready.scope_sha256 != $1.ready.scope_sha256 {return $0.ready.scope_sha256<$1.ready.scope_sha256}
-            if $0.ready.through_cursor != $1.ready.through_cursor {return $0.ready.through_cursor<$1.ready.through_cursor}
-            return $0.ready.kindOrder<$1.ready.kindOrder
-        },pending:pending)
+        return AgentFolderListing(items,pending:pending)
     }
     func prepareFolder(_ bookmark:Data,item:AgentFolderItem) throws -> AgentPrepared {
         let root=try rootURL(bookmark);defer{root.stopAccessingSecurityScopedResource()}
@@ -680,4 +728,6 @@ actor AgentVault {
         return root.appending(path:"objects").appending(path:digest)
     }
 }
-private extension AgentReady {var kindOrder:Int {from_cursor==nil ? 0:1}}
+private extension AgentReady {
+    var kindOrder:Int {from_cursor==nil ? 0:1}
+}

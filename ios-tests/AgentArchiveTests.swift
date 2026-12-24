@@ -114,6 +114,28 @@ final class AgentArchiveTests:XCTestCase {
         XCTAssertFalse(agentEntryName("C:\\private\\file.png"))
     }
 
+    func testFolderOrderGapAndDuplicates() throws {
+        let temp=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:temp)}
+        let (_,full)=try fixture("full",root:temp)
+        let (_,delta)=try fixture("delta",root:temp)
+        let base=AgentFolderItem(relative:"a",ready:full)
+        let next=AgentFolderItem(relative:"b",ready:delta)
+        let copy=AgentFolderItem(relative:"c",ready:full)
+        let listed=AgentFolderListing([next,copy,base],pending:0)
+        XCTAssertEqual(listed.items.map{ $0.packageKey },[base.packageKey,next.packageKey])
+        XCTAssertEqual(listed.duplicates,1)
+        XCTAssertEqual(AgentFolderReceiptState.resolve(nil,marker:delta),.needsHistory)
+        XCTAssertEqual(AgentFolderReceiptState.resolve(nil,marker:delta,cursor:full.through_cursor),.new)
+        let changed=AgentReady(format:full.format,device_id:full.device_id,package_id:full.package_id,
+                               filename:full.filename,sha256:delta.sha256,bytes:full.bytes,scope_sha256:full.scope_sha256,
+                               from_cursor:full.from_cursor,through_cursor:full.through_cursor)
+        let bad=AgentFolderListing([base,AgentFolderItem(relative:"other",ready:changed),next],pending:0)
+        XCTAssertEqual(bad.conflicts,1)
+        XCTAssertEqual(bad.items.map{$0.packageKey},[next.packageKey])
+    }
+
     func testFolderReceiptDistinguishesJSONAndZIP() throws {
         let temp=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
         try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)
