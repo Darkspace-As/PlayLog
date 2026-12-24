@@ -86,7 +86,7 @@ class Smoke {
                     typeof(Dashboard).GetField("book",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,DeskBook.Load());
                     typeof(Dashboard).GetField("catalog",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,fixture);
                     typeof(Dashboard).GetField("prefs",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,settings);
-                    for(int i=0;i<8;i++){
+                    for(int i=0;i<9;i++){
                         var node=d.RenderPreview(snapshot,i);
                         var bmp=new RenderTargetBitmap(1240,796,96,96,PixelFormats.Pbgra32);bmp.Render(node);
                         if(args.Length>1){

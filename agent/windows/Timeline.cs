@@ -50,8 +50,8 @@ public partial class Dashboard {
     }
     public static IEnumerable<Item> SortGames(IEnumerable<Item> src,DeskBook personal,int order,string word,bool fav){
         var rows=src.Where(x=>personal.Match(x,word)&&(!fav||personal.Card(x.Id).Star));
-        if(order==1)return rows.OrderBy(x=>x.Title,StringComparer.CurrentCultureIgnoreCase);
-        if(order==2)return rows.OrderByDescending(x=>x.Total).ThenBy(x=>x.Title);
+        if(order==1)return rows.OrderBy(x=>x.Display,StringComparer.CurrentCultureIgnoreCase);
+        if(order==2)return rows.OrderByDescending(x=>x.Total).ThenBy(x=>x.Display);
         return rows;
     }
     void Items(bool games){
@@ -77,7 +77,7 @@ public partial class Dashboard {
             Btn(surface,X,106,144,40,"搜索与筛选",null,FilterHistory,true);
             Btn(surface,X+154,106,95,40,"全部记录",null,()=>{ResetHistory();Draw();});
             var picked=data.Library.FirstOrDefault(g=>g.Id==onlyGame);
-            string label=string.Join("   ·   ",new[]{picked==null?"":picked.Title,term,onlySource,onlyDevice==""?"":ShortId(onlyDevice),fromDate.HasValue?fromDate.Value.ToString("yyyy-MM-dd")+" 起":"",throughDate.HasValue?throughDate.Value.AddDays(-1).ToString("yyyy-MM-dd")+" 止":""}.Where(s=>s!=""));
+            string label=string.Join("   ·   ",new[]{picked==null?"":picked.Display,term,onlySource,onlyDevice==""?"":ShortId(onlyDevice),fromDate.HasValue?fromDate.Value.ToString("yyyy-MM-dd")+" 起":"",throughDate.HasValue?throughDate.Value.AddDays(-1).ToString("yyyy-MM-dd")+" 止":""}.Where(s=>s!=""));
             Txt(surface,label==""?"点击一场查看截图、存档与观测详情":label,X+271,116,14,Dim,false,458);
             var selected=data.Library.Where(g=>(onlyGame==""||g.Id==onlyGame)&&(onlySource==""||g.Source==onlySource)&&book.Match(g,term));
             try{rounds=Agent.HistoryPage(selected,fromDate,throughDate,onlyDevice,current*RowsPerPage,RowsPerPage+1);}
@@ -97,7 +97,7 @@ public partial class Dashboard {
             var note=games?null:book.Note(r.Id);
             if(i>0)Box(panel,21,y,890,1,Line);
             Tile(panel,22,y+14,52,i%5,g);
-            Txt(panel,(book.Card(g.Id).Star?"★  ":"")+g.Title,91,y+15,16,Ink,true,305).ToolTip=g.Title;
+            Txt(panel,(book.Card(g.Id).Star?"★  ":"")+g.Display,91,y+15,16,Ink,true,305).ToolTip=g.Display;
             string sub=games?SourceName(g)+"    ·    "+BuildLabel(g):r.Start.ToString("yyyy-MM-dd   HH:mm:ss")+"    ·    "+SourceName(g);
             Txt(panel,sub,91,y+43,13,Dim,false,304).ToolTip=sub;
             Txt(panel,games?Duration(g.Total):TimeCode(r.Ms),410,y+16,16,Ink,true,164);
@@ -111,7 +111,7 @@ public partial class Dashboard {
         list.Content=panel;Add(surface,list,X,177);if(offset>0)list.ScrollToVerticalOffset(offset);
     }
     void Review(Round row){
-        StackPanel p;var w=Popup(row.Game.Title+"  ·  本次回顾",816,748,out p);
+        StackPanel p;var w=Popup(row.Game.Display+"  ·  本次回顾",816,748,out p);
         var game=row.Game;var note=book.Note(row.Id);
         Label(p,row.Start.ToString("yyyy-MM-dd  HH:mm:ss")+"   →   "+row.End.ToString("yyyy-MM-dd  HH:mm:ss")+"    ·    "+Reason(row),14);
         Label(p,"观察运行    "+Precise(row.Ms),25,Mint,true);

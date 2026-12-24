@@ -11,9 +11,9 @@ using IOPath=System.IO.Path;
 
 public partial class Dashboard {
     void GameInfo(Item g){
-        StackPanel p;var w=Popup(g.Title,755,725,out p);
+        StackPanel p;var w=Popup(g.Display,755,725,out p);
         Profile(p,g);
-        Actions(p,Act("编辑作品",()=>{w.Close();Edit(g);}),Act("游玩回顾",()=>{w.Close();ResetHistory(g.Id);Go(2);}),Act("来源与诊断",()=>{w.Close();Diagnose(g);}));
+        Actions(p,Act("编辑作品",()=>{w.Close();Edit(g);}),Act("成就与进度",()=>{w.Close();ShowFacts(g);}),Act("游玩回顾",()=>{w.Close();ResetHistory(g.Id);Go(2);}),Act("来源与诊断",()=>{w.Close();Diagnose(g);}));
         Label(p,"档案与保护",17,Ink,true);
         Label(p,Protection(g),14,Dim);
         Label(p,g.Shots+" 张截图    ·    "+g.Videos+" 段录像    ·    "+g.Saves+" 个存档版本    ·    原件 "+SizeText(g.Space),15,Ink,true);
@@ -89,7 +89,7 @@ public partial class Dashboard {
         var panel=new Canvas{Width=CW-35,VerticalAlignment=VerticalAlignment.Top,Height=visible.Count*63};int idx=0;
         foreach(var game in visible){
             var g=game;int y=idx++*63;Box(panel,23,y,893,1,Line);
-            Txt(panel,g.Title,23,y+20,15,Ink,true,276).ToolTip=g.Title;
+            Txt(panel,g.Display,23,y+20,15,Ink,true,276).ToolTip=g.Display;
             Txt(panel,"截图 "+g.Shots+"    ·    录像 "+g.Videos+"    ·    存档 "+g.Saves,315,y+8,14,Ink,false,323);
             Txt(panel,g.Protected==0?"未启用存档保护":g.LastSave.HasValue?"最近备份  "+g.LastSave.Value.ToString("yyyy-MM-dd HH:mm"):"已启用来源，等待稳定备份",315,y+33,12,g.Protected>0?Mint:Dim,false,323);
             Btn(panel,648,y+13,125,38,"管理来源",null,()=>GameInfo(g));
@@ -102,7 +102,9 @@ public partial class Dashboard {
         var view=new ScrollViewer{Width=CW-14,Height=627,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         var p=new StackPanel{Margin=new Thickness(26,16,31,18)};view.Content=p;
         string[][] info={
-            new[]{"本版新增   ·   用作品整理自己的经历","「游戏库」支持搜索名称、原名与别名，按最近游玩、名称或时长排序。点「查看档案 → 编辑作品」选择自己的封面、别名和收藏。可识别的 Steam 本地封面优先使用，缺少时保留像素风景。更名会随档案导出，个人封面、分类和笔记保留在电脑。"},
+            new[]{"0.3   ·   自动补全资料","从左侧「资料与进度 → 资料设置」开启。已确认的 Steam 游戏按编号查询，勾选名称搜索可为其他游戏找资料。同名匹配不会授予游戏所有权，识别错误可进「成就与进度 → 重新匹配」。中文名来自商店或 Wikidata，个人修改优先。"},
+            new[]{"成就和进度怎样看？","开启本机读取，在作品档案点击「成就与进度」。按 Steam 账号分开展示解锁数量、缓存中的成就名和目标数值。找不到时可在 Steam 打开成就页，再点刷新。星露谷物语和蔚蓝支持部分明文存档，其他游戏不猜测章节。成就解锁率与剧情进度分开。"},
+            new[]{"作品整理   ·   个人封面与别名","「游戏库」支持搜索名称、原名与别名，按最近游玩、名称或时长排序。点「查看档案 → 编辑作品」选择自己的封面、别名和收藏。优先显示自选封面，其次显示商店或本机封面，缺少时保留像素风景。更名会随档案导出，个人封面、分类和笔记保留在电脑。"},
             new[]{"移动游戏或认错本体怎么办？","先暂停记录。在「游戏库 → 查看档案 → 来源与诊断」选择重新定位、追加安装或纠正归属。原观察和商品身份保留。变更 EXE 不会挪动存档目录，请核对原来源。发现页也可把新找到的程序关联到已有作品。"},
             new[]{"回顾、看图和恢复","点击最近游玩或「游玩记录 → 本次回顾」查看时间证据和素材。可写备注或从七日趋势排除测试场次。截图可以放大，录像通过系统播放器打开。无时间证据的素材可在待整理里批量关联。存档详情支持收藏和备注，恢复预览逐项校验版本，列出与上一版本的差异。"},
             new[]{"自动交换和整机迁移","在「导出到手机」选择交换文件夹和范围，运行时每分钟检查。手机选择同一云盘目录，检查并确认接收。发布到目录不等于手机已收到。迁移前暂停，在「设置 → 备份与迁移」生成包含个人资料的校验副本。"},

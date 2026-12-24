@@ -10,6 +10,9 @@ using System.Security.Cryptography;
 
 public sealed class Item {
     public string Id,Title,Source;
+    public string Translated="",WebName="";
+    public bool ShowTitle;
+    public string Display{get{return ShowTitle?Translated:Title;}}
     public bool Enabled;
     public Dictionary<string,string> ObservedBy=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     public List<string> Paths=new List<string>(),Products=new List<string>();

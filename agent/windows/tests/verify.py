@@ -79,6 +79,13 @@ def run(t):
     harness=t/"Smoke.exe"
     sp.run([fx/"csc.exe","/platform:x64","/nologo","/codepage:65001","/out:"+str(harness),"/r:"+str(app),
             *["/r:"+str(fx/(name+".dll")) for name in refs],Path(__file__).with_name("Smoke.cs")], check=True)
+    isolated=t/"DataCases"
+    isolated.mkdir()
+    enrichment=t/"Enrichment.exe"
+    sp.run([fx/"csc.exe","/platform:x64","/nologo","/codepage:65001","/out:"+str(enrichment),"/r:"+str(app),
+            *["/r:"+str(fx/(name+".dll")) for name in refs],Path(__file__).with_name("Enrichment.cs")], check=True)
+    sp.run([enrichment],env=dict(os.environ,LOCALAPPDATA=str(isolated)),timeout=30,check=True)
+    print("Steam/Wikidata identity, consent, two profiles, cache, goals and XML saves PASS",flush=True)
     def check(*args):
         with tempfile.TemporaryFile() as out:
             proc=sp.run([harness,*args],stdout=out,stderr=out,env=dict(os.environ,LOCALAPPDATA=str(t)),timeout=55,creationflags=hidden)
@@ -252,7 +259,7 @@ def run(t):
             db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)",(str(uuid.uuid4()),key["game_id"],key["installation_id"],device,10000*n,10000*n+1000,1000,500,900,"process_exited"))
     assert check("old")==23
     print("cover, alias, history >250, move, review, verified screenshot, save diff, sync, offline backup PASS")
-    print("Windows independent process, %d ms, verified media, restore copy, ZIP -> iOS JS core and replay, 8 views PASS"%result["Recent"][0]["Ms"])
+    print("Windows independent process, %d ms, verified media, restore copy, ZIP -> iOS JS core and replay, 9 views PASS"%result["Recent"][0]["Ms"])
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="PL-win-") as directory:

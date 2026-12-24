@@ -38,7 +38,7 @@ public partial class Dashboard {
                 data=await Task.Run(()=>Agent.Read());
             }
         }catch(Exception ex){error="扫描失败 · "+ex.Message;}
-        finally{scanning=false;nextScan=DateTime.UtcNow.AddMinutes(10);Draw();}
+        finally{scanning=false;nextScan=DateTime.UtcNow.AddMinutes(10);checkFacts=0;Draw();Pump();}
     }
     Window Popup(string title,double width,double height,out StackPanel panel){
         var w=new Window{Title="PlayLog   ·   "+title,Owner=this,ShowInTaskbar=false,Width=width,Height=Math.Min(height,SystemParameters.WorkArea.Height-20),MaxWidth=SystemParameters.WorkArea.Width-20,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=B(Bg),Foreground=B(Ink),ResizeMode=ResizeMode.CanResize,FontFamily=Body};
@@ -114,7 +114,7 @@ public partial class Dashboard {
     void Configure(){
         if(scanning||working){MessageBox.Show(this,"请等当前扫描或操作结束后再修改设置。");return;}
         StackPanel p;var w=Popup("自动记录与归档",645,681,out p);
-        Label(p,"只在本机处理游戏资料。没有确认的程序不会计时，平台历史单独保存。");
+        Label(p,"游戏记录保存在本机。平台历史单独保存，联网资料可以独立开关。");
         var auto=Option(p,"打开时和每 10 分钟重扫平台与自定义目录",prefs.Auto);
         var approve=Option(p,"自动登记可确定本体的平台游戏，启动时开启记录",prefs.Approved||!prefs.Configured);
         Label(p,"只采用明确的安装清单和可验证的本体。重名、多本体、普通文件夹和非商店快捷方式仍需确认。",13);
@@ -123,11 +123,17 @@ public partial class Dashboard {
         Label(p,"归档只复制原件。Steam 截图需要同时打开上面两项。包括已登记游戏的专属目录及可唯一匹配的 Game Bar 文件。停用自动归档时请先暂停记录。",13);
         var hot=Option(p,"启用 Alt + F10 截取当前已登记游戏窗口并归档 PNG",prefs.Hotkey);
         Label(p,"仅在自己按键时截取前台游戏的可见客户区。请移开遮挡窗口，独占全屏或受保护内容可能无法截取。",13);
+        Label(p,"游戏资料与进度",17,Mint,true);
+        var online=Option(p,"联网按商品编号补全 Steam 封面、中文名、简介、厂商和发行日期",prefs.Online);
+        var names=Option(p,"联网时也向 Steam 发送其他已登记游戏的名称和必要的 EXE 产品名来寻找匹配",prefs.NameLookup);
+        var progress=Option(p,"本机读取 Steam 各账号成就缓存和支持的游戏存档进度",prefs.ReadProgress);
+        Label(p,"联网查询使用 Steam 商店和图片服务器，缺少中文名时按商品编号查询 Wikidata。进度从 Steam 本机资料、星露谷物语与蔚蓝标准存档和已授权的专属存档目录中只读。不会上传存档、截图和账号。",13);
         Actions(p,Act("应用并扫描",()=>{
             if(Agent.Recording&&((prefs.Media&&media.IsChecked!=true)||(prefs.History&&history.IsChecked!=true&&prefs.Media))){
                 MessageBox.Show(w,"请先在概览页暂停记录，再关闭现有自动归档来源。");return;
             }
             var changed=prefs.Copy();
+            changed.Online=online.IsChecked==true;changed.NameLookup=names.IsChecked==true;changed.ReadProgress=progress.IsChecked==true;
             changed.Configured=true;changed.Approved=approve.IsChecked==true;changed.History=history.IsChecked==true;
             changed.Auto=auto.IsChecked==true;changed.Media=media.IsChecked==true;changed.Hotkey=hot.IsChecked==true;
             bool begin=changed.Approved&&!prefs.Approved;
@@ -148,7 +154,7 @@ public partial class Dashboard {
                     await Agent.Cli(enable?"capture-enable":"capture-disable","--source",source.Id);
                 }
             }
-            prefs=next;prefs.Save();SetHotkey();
+            next.Save();prefs=next;RestartExtras();SetHotkey();
         }catch(Exception e){Fail(e);working=false;Draw();return;}
         working=false;page=5;filter="";ScanNow(begin);
     }

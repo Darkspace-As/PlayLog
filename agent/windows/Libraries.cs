@@ -31,6 +31,8 @@ public class Detection {
     }
 }
 public class Preferences{
+    public bool Online=false,NameLookup=false,ReadProgress=false;
+    public Dictionary<string,string> Pins=new Dictionary<string,string>();
     public List<string> Roots=new List<string>();
     public bool Configured=false, Resume=false, Approved=false, Auto=true, History=false, Media=false, Paused=false, Hotkey=false;
     public List<string> Managed=new List<string>();
@@ -41,7 +43,7 @@ public class Preferences{
     public static Preferences Load(){
         if(!File.Exists(FileName))return new Preferences();
         var val=Serializer().Deserialize<Preferences>(File.ReadAllText(FileName,Encoding.UTF8));
-        if(val==null||val.Details==null||val.Roots==null||val.Managed==null||val.Versions==null)throw new Exception("桌面设置损坏，已停止自动扫描。请保留原设置并检查备份。");
+        if(val==null||val.Pins==null||val.Details==null||val.Roots==null||val.Managed==null||val.Versions==null)throw new Exception("桌面设置损坏，已停止自动扫描。请保留原设置并检查备份。");
         return val;
     }
     public void Save(){
@@ -290,6 +292,15 @@ public class Libraries{
             string library=Folder(Path.Combine(path,"Library"));if(library!="")fallback.Add(library);
         }
         if(platform=="GOG")fallback.Add(path);
+    }
+    public static string[] RegisteredSteamRoots(){
+        var result=new HashSet<string>(IC);
+        foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
+        foreach(var view in new[]{RegistryView.Registry32,RegistryView.Registry64})
+        foreach(string key in new[]{"SteamPath","InstallPath","SteamExe"}){
+            string dir=Folder(Reg(hive,view,@"SOFTWARE\Valve\Steam",key));if(dir!="")result.Add(dir);
+        }
+        return result.ToArray();
     }
     void Defaults(){
         foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})

@@ -67,6 +67,9 @@ public partial class Dashboard {
         string path;
         if(!covers.TryGetValue(key,out path)){
             path=Covers.Locate(book.Card(key),g==null?app:g.SteamId,catalog.SteamRoots);
+            if(g!=null&&(book.Card(key).Cover==""||path=="")){
+                try{string remote=LocalExtras.Art(g.Id,Store(g));if(remote!="")path=remote;}catch(IOException){}catch(UnauthorizedAccessException){}
+            }
             covers[key]=path;
         }
         return path;
@@ -120,13 +123,23 @@ public partial class Dashboard {
             DockPanel.SetDock(cover,Dock.Left);wrap.Children.Add(cover);
         }
         wrap.Children.Add(info);p.Children.Add(wrap);
-        string original=c.Original!=""?c.Original:game.Original;
-        if(original!=""&&original!=game.Title)Label(info,original,15,Ink,true);
+        var remote=Store(game);
+        string original=c.Original!=""?c.Original:game.Original!=""?game.Original:game.Title;
+        if(remote.At>0){
+            Label(info,"Steam 商店  ·  "+remote.Basis+(remote.Wiki!=""?"  ·  中文名来自 Wikidata":""),13,Mint,true);
+            if(remote.Display!=game.Display)Label(info,remote.Display,15,Ink,true);
+            if(remote.Name!=game.Display&&remote.Name!=remote.Display&&remote.Name!=original)Label(info,remote.Name,14);
+        }
+        if(original!=""&&original!=game.Display)Label(info,original,15,Ink,true);
         if(c.Aliases!="")Label(info,"别名    "+c.Aliases,14);
         string company;
         if(c.Studio!="")Label(info,c.Studio,14,Ink);
+        else if(remote.Studio!="")Label(info,"开发商    "+remote.Studio,14,Ink);
         else if(prefs.Details.TryGetValue(game.Id,out company))Label(info,company,14,Ink);
-        if(c.Genres!=""||c.Released!="")Label(info,string.Join("    ·    ",new[]{c.Genres,c.Released}.Where(v=>v!="")),14);
+        if(remote.Publisher!="")Label(info,"发行商    "+remote.Publisher,14,Ink);
+        string genre=c.Genres!=""?c.Genres:remote.Genres,release=c.Released!=""?c.Released:remote.Released;
+        if(release!="")Label(info,"发行日期    "+release,14,Ink);
+        if(genre!="")Label(info,genre,14);
         if(game.Store!="")try{
             var d=Preferences.Serializer().Deserialize<Dictionary<string,object>>(game.Store);
             var fields=new List<string>();
@@ -137,21 +150,26 @@ public partial class Dashboard {
             }
             Label(info,"已导入 Steam 资料    "+string.Join("    ·    ",fields.Where(x=>x!="")),13);
         }catch{Label(info,"无法读取已导入的资料",13);}
-        if(c.Summary!="")Label(info,c.Summary,14,Ink);
+        if(c.Summary!=""||remote.About!="")Label(p,c.Summary!=""?c.Summary:remote.About,14,Ink);
+        var progress=Facts(game);
+        if(progress.Accounts.Count>0)Label(p,"成就    "+string.Join("    ",progress.Accounts.Select(a=>a.Account+"    "+Tally(a))),15,Mint,true);
+        if(progress.Saves.Count>0)Label(p,progress.Saves[0],14,Mint,true);
         Label(info,(c.Star?"★    ":"")+SourceName(game)+"    ·    "+BuildLabel(game)+"    ·    "+(game.Enabled?"已启用":"已停用"),14,Mint,true);
         Label(info,"已结束 "+game.Count+" 场     观察运行 "+TimeCode(game.Total),16,Ink,true);
         for(int i=0;i<game.History.Count;i++)Label(info,game.Accounts[i]+"    历史 "+(game.History[i]/60)+" 小时 "+(game.History[i]%60)+" 分",14);
-        Label(info,game.History.Count==0?"平台历史未读取，成就及进度未知。":"平台累计独立显示，成就及进度未知。",13);
+        Label(info,game.History.Count==0?"平台历史未读取。成就与存档进度请打开下方详情。":"平台累计独立显示，不加入本机运行时间。",13);
     }
     void Edit(Item g){
         var c=book.Card(g.Id);StackPanel p;var w=Popup("编辑作品",690,767,out p);
         Label(p,"显示名称会随档案导出。个人封面、别名与备注仅保存在此电脑，重新扫描不会覆盖。");
-        var name=Input(p,"显示名称",g.Title,120);
+        var name=Input(p,"本机名称 · 保存后也用于导出",g.Title,120);
+        var automatic=Option(p,"界面优先显示自动匹配的中文名，保留本机原名",!(c.ManualName??(book.Cards.ContainsKey(g.Id)&&c.Original!=g.Title)));
+        name.TextChanged+=(o,e)=>{if(name.Text.Trim()!=g.Title)automatic.IsChecked=false;};
         var original=Input(p,"原名",c.Original!=""?c.Original:g.Original!=""?g.Original:g.Title);
         var aliases=Input(p,"别名 · 也可用来搜索",c.Aliases,400);
         var fav=Option(p,"加入本机收藏",c.Star);
         string custom=c.Cover,picked=null;
-        var status=Label(p,custom==""?"自动选择本地 Steam 封面，缺图时使用像素风景。":"使用自选图片。",14,Mint);
+        var status=Label(p,custom==""?"优先使用已缓存的商店封面，其次使用本地图片。":"使用自选图片。",14,Mint);
         Actions(p,Act("选择封面",()=>{
             var d=new OpenFileDialog{Filter="游戏封面|*.png;*.jpg;*.jpeg;*.bmp",CheckFileExists=true};
             if(d.ShowDialog(w)==true){picked=d.FileName;status.Text=IO.GetFileName(picked);}
@@ -166,7 +184,7 @@ public partial class Dashboard {
             w.Close();Job(async delegate{
                 if(picked!=null)custom=Covers.Save(picked);
                 if(g.Title!=title)await Agent.Cli("rename","--game-id",g.Id,"--title",title);
-                if(StoreEdits(()=>book.Cards[g.Id]=new WorkCard{Original=original.Text.Trim(),Aliases=aliases.Text.Trim(),Studio=studio.Text.Trim(),Genres=genre.Text.Trim(),Released=date.Text.Trim(),Summary=summary.Text.Trim(),Cover=custom,Star=fav.IsChecked==true}))
+                if(StoreEdits(()=>book.Cards[g.Id]=new WorkCard{ManualName=automatic.IsChecked!=true,Original=original.Text.Trim(),Aliases=aliases.Text.Trim(),Studio=studio.Text.Trim(),Genres=genre.Text.Trim(),Released=date.Text.Trim(),Summary=summary.Text.Trim(),Cover=custom,Star=fav.IsChecked==true}))
                 Tell("已保存作品资料");
             });
         }),Act("取消",()=>w.Close()));w.ShowDialog();
@@ -176,7 +194,7 @@ public partial class Dashboard {
         Label(p,"按名称或别名查找。只改变此后记录的归属，原始场次、平台所有权和账号资料保持不变。");
         var box=Input(p,"","");var listBox=new ListBox{Height=285,FontSize=16,Background=B(Card),Foreground=B(Ink),BorderThickness=new Thickness(0),Margin=new Thickness(0,5,0,14)};
         p.Children.Add(listBox);
-        Action filterList=()=>{listBox.Items.Clear();foreach(var g in data.Library.Where(x=>x.Id!=except&&book.Match(x,box.Text)))listBox.Items.Add(new ListBoxItem{Content=g.Title+"   ·   "+SourceName(g)+"   ·   "+g.Id.Substring(0,8),Tag=g,Padding=new Thickness(11,8,9,8)});};
+        Action filterList=()=>{listBox.Items.Clear();foreach(var g in data.Library.Where(x=>x.Id!=except&&book.Match(x,box.Text)))listBox.Items.Add(new ListBoxItem{Content=g.Display+"   ·   "+SourceName(g)+"   ·   "+g.Id.Substring(0,8),Tag=g,Padding=new Thickness(11,8,9,8)});};
         box.TextChanged+=(o,e)=>filterList();filterList();
         Actions(p,Act("选择作品",()=>{var row=listBox.SelectedItem as ListBoxItem;if(row!=null){selected=(Item)row.Tag;w.Close();}}),Act("取消",()=>w.Close()));
         w.ShowDialog();return selected;

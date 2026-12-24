@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 public sealed class WorkCard {
     public string Original="",Aliases="",Cover="",Summary="",Studio="",Genres="",Released="";
     public bool Star;
+    public bool? ManualName;
 }
 public sealed class EntryNote {
     public string Text="",RoundId="";
@@ -24,7 +25,7 @@ public sealed class DeskBook {
     public EntryNote Note(string id){EntryNote n;return !string.IsNullOrEmpty(id)&&Entries.TryGetValue(id,out n)?n:new EntryNote();}
     public bool Match(Item g,string word){
         var c=Card(g.Id);
-        return string.IsNullOrWhiteSpace(word)||new[]{g.Title,c.Aliases,c.Original,g.Original,g.Source}.Concat(g.Products).Any(x=>(x??"").IndexOf(word.Trim(),StringComparison.OrdinalIgnoreCase)>=0);
+        return string.IsNullOrWhiteSpace(word)||new[]{g.Title,g.Translated,g.WebName,c.Aliases,c.Original,g.Original,g.Source}.Concat(g.Products).Any(x=>(x??"").IndexOf(word.Trim(),StringComparison.OrdinalIgnoreCase)>=0);
     }
     public static DeskBook Load(){
         if(!File.Exists(FileName))return new DeskBook();
@@ -147,6 +148,19 @@ public static partial class Agent {
             if((File.GetAttributes(DeskBook.Artwork)&FileAttributes.ReparsePoint)!=0)throw new IOException("封面目录被重定向。");
             var folder=Directory.CreateDirectory(Path.Combine(stage,"desktop-covers"));
             foreach(string p in Directory.EnumerateFiles(DeskBook.Artwork,"*.png"))VerifiedCopy(p,Path.Combine(folder.FullName,Path.GetFileName(p)));
+        }
+        if(Directory.Exists(LocalExtras.Root)){
+            LocalExtras.Ensure();
+            string folder=Directory.CreateDirectory(Path.Combine(stage,"desktop-insights")).FullName;
+            foreach(string p in Directory.EnumerateFiles(LocalExtras.Root,"*.json")){
+                Guid id;
+                if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(p),"N",out id))continue;
+                string rowPath=Path.Combine(folder,Path.GetFileName(p));
+                VerifiedCopy(p,rowPath);
+                var row=Preferences.Serializer().Deserialize<StoreRecord>(File.ReadAllText(rowPath,Encoding.UTF8));
+                string art=LocalExtras.Art(id.ToString(),row);
+                if(art!="")VerifiedCopy(art,Path.Combine(folder,Path.GetFileName(art)));
+            }
         }
         Directory.Move(stage,dest);
     }
