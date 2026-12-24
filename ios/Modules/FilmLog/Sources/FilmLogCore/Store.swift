@@ -193,3 +193,25 @@ extension FilmStore {
         return try ingest(csv ? HistoryImport.decodeCSV(data,source:source,allowedTargets:targets) : HistoryImport.decodeJSON(data,source:source,allowedTargets:targets))
     }
 }
+
+extension FilmStore {
+    public func previewTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> TraktImportPreview {
+        var movies: [Int64:Target] = [:], episodes: [Int64:Target] = [:], ambiguous = Set<Int64>()
+        for entry in try library(profile:profile) {
+            if entry.item.source == .tmdbMovie, let id = Int64(entry.item.externalID) { movies[id] = Target(work:entry.id) }
+            for season in try seasons(work:entry.id,profile:profile) {
+                for episode in season.episodes {
+                    let id = episode.remote.id, target = Target(work:entry.id,episode:episode.id)
+                    if let old = episodes[id], old != target { ambiguous.insert(id) }
+                    episodes[id] = target
+                }
+            }
+        }
+        for id in ambiguous { episodes.removeValue(forKey:id) }
+        return try TraktHistorySync.preview(data,source:Source(.trakt,connection:connection,profile:profile),movies:movies,episodes:episodes)
+    }
+    public func importTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> [ImportResult] {
+        let preview = try previewTraktHistory(data,profile:profile,connection:connection)
+        return try ingest(preview.events)
+    }
+}
