@@ -25,6 +25,15 @@ url='http://127.0.0.1:'+str(http.server_port)
 def post(x):
     return json.load(urlopen(Request(url+'/events',json.dumps(x).encode(),{'Authorization':'Bearer '+server.KEY})))
 class Tests(unittest.TestCase):
+    def test_web_shell_listen_backlog(self):
+        from http.server import ThreadingHTTPServer as StandardServer
+        import web_shell
+        # Include the document and service worker as well as all first-load assets.
+        self.assertIs(type(http), server.ThreadingHTTPServer)
+        self.assertIsNot(type(http), StandardServer)
+        self.assertGreaterEqual(http.request_queue_size, len(web_shell.ASSETS))
+        self.assertGreaterEqual(http.request_queue_size, max(64, StandardServer.request_queue_size))
+
     def test_library(self):
         from library_sync import records,upload
         raw=[dict(title='Demo',platform='Steam',appId='123',minutes=60,exe='secret')]
