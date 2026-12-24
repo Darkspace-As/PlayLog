@@ -1,3 +1,14 @@
+## V12.2 · 2026-12-24 · 授权同步、阅读历史与多窗口
+
+当前源代码 `95d941c7df028aa7f7fe48e9b062ee12dbc12692`，分支 `feat/book-prototype`。不改变 `BookLogRoot` 参数与 V9 数据。模块的 [README](../../ios/Modules/BookLog/README.md) 提供实际入口。
+
+1. 宿主独立校验便携包时，先用 `PortableBackup.unpack` 在专属临时目录提取，再用 `ReedenStore.stageSnapshot(from:directory:)` 对单文件复制件做只读校验。调用方清理临时目录，禁止直接替换活动库。
+2. 同一档案的所有场景传入相同原始数据库 URL 和相同的 `ReadingDigestChannel` 专属目录。模块隐藏时继续传入 inactive。快捷指令只读取有效摘要，宿主负责启用状态及设备权限。不要将 Widget 或 App Intent 设为摘要写入者。
+3. 窗口间共享每档案的前台节流。用户改变服务器、凭据或目标备份时先撤销连接。如更换书库，新建独立本机档案。保护状态变化会关闭旧窗口中的旧详情与预览，重新加载当前档案。
+4. 原生验收覆盖双窗口先后切换、摘要撤权和重授、来源转私密、窗口失活取消、备份预览与历史跨月检索。详见 [测试报告](TEST_REPORT.md)。
+
+---
+
 # Handoff
 
 Scope B, BookLog only. Current observed integration SHA 3529fbe899ba8052b5ba6f64b752bb1b5ea92e94 is NOT the approved contract baseline. Contract 404 at check. feat/book not found. This archive is an isolated prototype, not a git commit or official source checkout. No remote modifications.

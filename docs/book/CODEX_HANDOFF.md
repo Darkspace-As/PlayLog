@@ -1,3 +1,9 @@
+## V12.2 · 2026-12-24 · 授权同步、阅读历史与多窗口
+
+本轮以 [交接](HANDOFF.md) 和 [测试报告](TEST_REPORT.md) 为准。独立包与宿主保持相同公开根签名。已支持静态快照校验、受控的 WebDAV 刷新、手工历史和同档案多窗口协调。下文旧版封存状态仅供追溯。
+
+---
+
 # V12 接管记录
 
 继续使用 `feat/book-prototype`，已落实下列 V11 交接中未归档的三项工作。SQLite 包模块现为 BookLogSQLite，数据库先做只读结构核验，DevHost 仅在显式 UI 测试启动参数下提供模拟切换器。参见 [最新状态](FINAL_READINESS.md) 与 [开发日志](DEVELOPMENT_LOG.md)。V11 原始证据保留。
