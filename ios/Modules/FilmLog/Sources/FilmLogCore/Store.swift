@@ -998,6 +998,13 @@ extension FilmStore {
         }
     }
 
+    package func cloudConflictCount() throws -> Int {
+        guard FileManager.default.fileExists(atPath: cloudURL.path) else { return 0 }
+        return try cloudTransaction(save: false) { state in
+            state.peer == nil ? 0 : state.conflicts.count
+        }
+    }
+
     package func cloudStatus() throws -> FilmCloudStatus? {
         guard FileManager.default.fileExists(atPath: cloudURL.path) else { return nil }
         return try cloudTransaction(save: false) { state in

@@ -63,6 +63,21 @@ struct DiagnosticEntry: Identifiable {
         if diagnostics.count > 100 { diagnostics.removeLast(diagnostics.count - 100) }
     }
     private let directory: URL?
+    private(set) var databaseURL: URL?
+    @Published private(set) var cloudConflicts = 0
+    func refreshCloudCount() async {
+        guard let databaseURL else { return }
+        if let count = try? await FilmLogCloud.conflictCount(databaseURL: databaseURL) { cloudConflicts = count }
+    }
+    private var cloudRefreshPending = false
+    func reloadCloudChanges() async {
+        guard !busy else { cloudRefreshPending = true; return }
+        cloudRefreshPending = false
+        await load()
+    }
+    func finishPendingRefresh() async {
+        if cloudRefreshPending { await reloadCloudChanges() }
+    }
     private var store: FilmStore?
     let simkl: SimklConnection
     func checkSimkl(_ cursor: SimklCursor, account: Int64) async throws {
@@ -239,7 +254,9 @@ struct DiagnosticEntry: Identifiable {
                 if let directory { base = directory }
                 else { base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("FilmLog", isDirectory: true) }
                 try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-                store = try FilmStore(url: base.appendingPathComponent("film.sqlite"))
+                let url = base.appendingPathComponent("film.sqlite")
+                store = try FilmStore(url: url)
+                databaseURL = url
             }
             try await refresh(); ready = true; log(.archiveLoaded)
         } catch { log(.archiveFailed); errorMessage = "无法读取影视档案，原有数据已保留。请重试。" }
@@ -332,6 +349,7 @@ extension MediaKind {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.scenePhase) private var phase
     @Environment(\.filmLogAutomaticRefreshAllowed) private var allowAutomatic
+    @Environment(\.filmLogCloudSupported) private var supportsCloud
     @Environment(\.colorScheme) private var systemScheme
     @SceneStorage("FilmLog.status") private var status = LibraryStatus.completed
     @AppStorage("FilmLog.order") private var order = LibraryOrder.updated
@@ -350,6 +368,21 @@ extension MediaKind {
     public var body: some View {
         nativeTabs.tint(theme.tint).environment(\.colorScheme, appearance.scheme ?? systemScheme)
             .task { await model.load() }
+            .task(id: model.ready && supportsCloud && phase == .active) {
+                if model.ready && supportsCloud && phase == .active { await model.refreshCloudCount() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: FilmLogCloud.statusChanged)) { note in
+                guard supportsCloud, phase == .active, let url = note.object as? URL,
+                      url.standardizedFileURL == model.databaseURL?.standardizedFileURL else { return }
+                Task { await model.refreshCloudCount() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: FilmLogCloud.changed)) { note in
+                guard let url = note.object as? URL, url.standardizedFileURL == model.databaseURL?.standardizedFileURL else { return }
+                Task { await model.reloadCloudChanges() }
+            }
+            .onChange(of: model.busy) { _, busy in
+                if !busy { Task { await model.finishPendingRefresh() } }
+            }
             .onChange(of: phase == .active && allowAutomatic, initial: true) { _, allowed in
                 model.simkl.available = allowed
             }
@@ -489,6 +522,13 @@ extension MediaKind {
     private var archivePage: some View {
         List {
             SimklReviewLink(model: model, connection: model.simkl)
+            if supportsCloud, model.cloudConflicts > 0, let url = model.databaseURL {
+                Section {
+                    NavigationLink { FilmCloudPage(databaseURL: url) } label: {
+                        Label("有 \(model.cloudConflicts) 项同步冲突待核对", systemImage: "arrow.triangle.branch")
+                    }
+                }
+            }
             Section("私人档案") {
                 LabeledContent("已看作品", value: "\(model.entries.filter { $0.status == .completed }.count) 部")
                 LabeledContent("已记录观影", value: "\(model.events.count) 次")
@@ -801,6 +841,7 @@ struct HistoryPage: View {
 }
 
 @MainActor private struct SettingsPage: View {
+    @Environment(\.filmLogCloudSupported) private var supportsCloud
     @ObservedObject var model: LibraryModel
     @Binding var theme: FilmTheme
     @Binding var appearance: FilmAppearance
@@ -825,6 +866,13 @@ struct HistoryPage: View {
                 }.accessibilityIdentifier("film.settings.platforms")
             }
             Section("数据管理") {
+                if supportsCloud, let url = model.databaseURL {
+                    NavigationLink { FilmCloudPage(databaseURL: url) } label: {
+                        if model.cloudConflicts > 0 {
+                            LabeledContent("设备配对与同步", value: "\(model.cloudConflicts) 项待核对")
+                        } else { Text("设备配对与同步") }
+                    }.accessibilityIdentifier("film.settings.cloud")
+                }
                 NavigationLink("导入观看历史") { HistoryImportPage(model:model) }
                 NavigationLink("备份与恢复") { FilmBackupPage(model:model) }.accessibilityIdentifier("film.settings.backup")
                 NavigationLink("历史冲突") { FilmConflictPage(model: model) }
@@ -850,7 +898,7 @@ private struct FilmHelpPage: View {
                 Text("日历只列出想看或在看作品中有明确播出日期的单集。日期来自手动录入或缓存的 TMDB 资料，保留原日期，不推测具体播出时间。今天和未来七天按设备当地日期计算。已看标记仅依据手动单集记录。")
             }
             Section("备份与合并") {
-                Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突逐项对比。选择计入统计的版本后，原版本保留为副本，可再次切换。其余未合并项目保留在来源文件。")
+                Text("备份未加密，请仅使用本人可信的档案。空档案可恢复。已配对的空档案需先解除配对。已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突逐项对比。选择计入统计的版本后，原版本保留为副本，可再次切换。其余未合并项目保留在来源文件。")
             }
             Section("Jellyfin 配对") {
                 Text("仅连接可信的 HTTPS 服务器。使用个人访问令牌，或在已登录设备上批准 Quick Connect。配对使用服务器授予的个人会话，可能拥有写权限。FilmLog 只读取播放状态，核对账号并在你确认后保存匹配项。配对令牌不落盘，离开连接页时请求注销。若应用中断或未确认注销，请在 Jellyfin 的设备列表中移除会话。")
@@ -859,7 +907,7 @@ private struct FilmHelpPage: View {
             Section("Jellyfin 连接") {
                 Text("需要可核对当前用户的个人令牌。原用户 ID 可留空，识别到多个历史来源时请填入以前使用的 ID。只读取本人的播放状态。令牌不写入本机档案。")
             }
-            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 每次读取 1–10 页。开启本机续读后，确认时保存此账号的分页位置、活动时间及上页核对信息。未匹配记录可明确跳过，补全片库后请从头重读。服务未提供分页或活动信息时可关闭续读并逐页预览。清空本页只移除输入和预览。可单独移除本机进度，撤销授权请在 Trakt 账号中管理已授权应用。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。两者续读位置仅在当前页面保留，服务器片库变化后请从头重读。Plex 与 Bangumi 只读预览。当前档案保存在本机。") }
+            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 每次读取 1–10 页。开启本机续读后，确认时保存此账号的分页位置、活动时间及上页核对信息。未匹配记录可明确跳过，补全片库后请从头重读。服务未提供分页或活动信息时可关闭续读并逐页预览。清空本页只移除输入和预览。可单独移除本机进度，撤销授权请在 Trakt 账号中管理已授权应用。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。两者续读位置仅在当前页面保留，服务器片库变化后请从头重读。Plex 与 Bangumi 只读预览。设备配对只交换已存入片库的作品、季集、手动观看历史与私人档案。账号、平台历史、待确认内容和读取位置仅保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }
 }

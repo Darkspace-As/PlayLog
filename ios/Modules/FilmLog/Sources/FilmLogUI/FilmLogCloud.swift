@@ -20,12 +20,23 @@ public extension EnvironmentValues {
 @MainActor public enum FilmLogCloud {
     static let changed = Notification.Name("app.darkspace.filmlog.cloud.changed")
 
-    static func store(_ url: URL) throws -> FilmStore {
+    static let statusChanged = Notification.Name("app.darkspace.filmlog.cloud.statusChanged")
+
+    private nonisolated static func open(_ url: URL) async throws -> FilmStore {
+        try Task.checkCancellation()
+        return try FilmStore(cloudDatabaseURL: url)
+    }
+
+    static func store(_ url: URL) async throws -> FilmStore {
         try Task.checkCancellation()
         #if os(iOS)
         guard UIApplication.shared.isProtectedDataAvailable else { throw CancellationError() }
         #endif
-        return try FilmStore(cloudDatabaseURL: url)
+        return try await open(url)
+    }
+
+    public static func conflictCount(databaseURL: URL) async throws -> Int {
+        try await store(databaseURL).cloudConflictCount()
     }
 
     public static func prepare(databaseURL: URL) async throws -> String {
@@ -61,7 +72,7 @@ public extension EnvironmentValues {
     public static func step(databaseURL: URL, binding: Data, incoming: Data?,
                             authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
         try authorize()
-        let archive = try store(databaseURL)
+        let archive = try await store(databaseURL)
         let task = Task {
             try await archive.cloudStep(binding: binding, incoming: incoming, authorize: authorize)
         }
@@ -75,6 +86,7 @@ public extension EnvironmentValues {
             try await task.value
         }, onCancel: { task.cancel() })
         if updated { NotificationCenter.default.post(name: changed, object: databaseURL) }
+        NotificationCenter.default.post(name: statusChanged, object: databaseURL)
         try Task.checkCancellation()
         try authorize()
         return bytes

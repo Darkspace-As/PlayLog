@@ -128,6 +128,8 @@ final class FilmCloudTests: XCTestCase {
         try await FilmLogCloud.unpair(databaseURL: b.url, localID: b.local)
         let revoked = try await FilmLogCloud.validate(databaseURL: b.url, binding: b.grant)
         XCTAssertFalse(revoked)
+        let count = try await FilmLogCloud.conflictCount(databaseURL: b.url)
+        XCTAssertEqual(count, 0)
         await rejected { _ = try await b.step(ack) }
         let replacement = try await FilmLogCloud.prepare(databaseURL: b.url)
         XCTAssertNotEqual(replacement, b.local)
@@ -171,6 +173,8 @@ final class FilmCloudTests: XCTestCase {
             let receipt = try await b.send(data)
             try await a.expectIdle(receipt)
             let initial = try await b.store.cloudStatus()
+            let pending = try await FilmLogCloud.conflictCount(databaseURL: b.url)
+            XCTAssertEqual(pending, 1)
             let review = try XCTUnwrap(initial?.conflicts.first)
             XCTAssertEqual(review.local, .work(item, .planned))
             XCTAssertEqual(review.remote, .work(item, .watching))
