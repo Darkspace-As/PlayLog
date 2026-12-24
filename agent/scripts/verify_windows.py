@@ -1,6 +1,7 @@
 """Windows desktop or CI. Python 3.10+, .NET Framework csc, PowerShell, Node.
 Use only synthetic EXEs and temporary LOCALAPPDATA. --seconds 86400 or 259200 for soak.
 --tray requires interactive Explorer and controls only the test tray by PID.
+--external-parent tests a separate launcher process on noninteractive runners.
 """
 import argparse
 import base64
@@ -13,6 +14,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess as sp
+import sys
 import tempfile
 import time
 import zipfile
@@ -73,10 +75,10 @@ def until(check, timeout=25):
     raise TimeoutError("expected process state did not arrive")
 
 
-def run(t, exe, tray, seconds, ludusavi):
+def run(t, exe, tray, seconds, ludusavi, external_parent):
     data = t / "PlayLogAgent"
     game = t / "合成 游戏.exe"
-    link = t / "外部 快捷方式.lnk"
+    link = t / "external shortcut.lnk"
     stop = t / "finish"
     env = dict(os.environ, LOCALAPPDATA=str(t), GAME=str(game), SHORTCUT=str(link))
     ps = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
@@ -97,8 +99,12 @@ def run(t, exe, tray, seconds, ludusavi):
     }''', encoding="ascii")
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     sp.run([compiler, "/nologo", "/target:winexe", "/out:" + str(game), source], check=True, creationflags=HIDDEN)
-    sp.run(ps + ["$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:SHORTCUT);"
-                 "$s.TargetPath=$env:GAME; $s.Save()"], env=env, check=True, creationflags=HIDDEN)
+    if not external_parent:
+        sp.run(ps + ["$ErrorActionPreference='Stop';"
+                     "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:SHORTCUT);"
+                     "$s.TargetPath=$env:GAME; $s.Save()"], env=env, check=True,
+               stdout=sp.PIPE, stderr=sp.STDOUT, creationflags=HIDDEN)
+        assert link.is_file()
     reg = cli("register", "--title", "合成游戏", "--exe", game)
     assert not cli("autostart-status")["enabled"]
     assert cli("sync-list") == []
@@ -132,7 +138,7 @@ def run(t, exe, tray, seconds, ludusavi):
     cli("capture-scan")
     args = [] if tray else ["--data-dir", data, "run"]
     proc = sp.Popen([exe, *args], env=env, creationflags=HIDDEN)
-    direct = None
+    direct = launcher = None
     try:
         until(lambda: (data / "run.state").exists() or proc.poll() is not None)
         assert proc.poll() is None
@@ -141,7 +147,14 @@ def run(t, exe, tray, seconds, ludusavi):
             child = sp.check_output(ps + [f'(Get-CimInstance Win32_Process -Filter "ParentProcessId={proc.pid} AND Name=\'playlog-agent.exe\'").ProcessId'],
                                     creationflags=HIDDEN)
             pids.append(int(child))
-        os.startfile(link)
+        if external_parent:
+            # Independent launcher, no desktop/Explorer or scripting host required.
+            # The Agent must observe its child before the direct instance starts.
+            launcher = sp.Popen([sys.executable, "-c",
+                "import subprocess,sys;sys.exit(subprocess.call([sys.argv[1]]))", str(game)],
+                env=env, creationflags=HIDDEN)
+        else:
+            os.startfile(link)
         until(lambda: cli("status")["open_sessions"] == 1)
         direct = sp.Popen([game], env=env, creationflags=HIDDEN)
         start = time.monotonic()
@@ -174,6 +187,8 @@ def run(t, exe, tray, seconds, ludusavi):
         stop.touch(exist_ok=True)
         if direct is not None:
             direct.wait(10)
+        if launcher is not None:
+            launcher.wait(10)
         if proc.poll() is None:
             try:
                 cli("stop")
@@ -202,6 +217,7 @@ def run(t, exe, tray, seconds, ludusavi):
     restored = sp.check_output([exe, "--data-dir", backup, "status"], env=env, creationflags=HIDDEN)
     assert json.loads(restored)["observed_run_ms"] == observed
     print(json.dumps(dict(os=platform.platform(), arch=platform.machine(), tray=tray, processes=len(pids),
+                          launch="external-parent" if external_parent else "shortcut",
                           logical_cpus=os.cpu_count(), seconds=round(elapsed, 2), cpu_s=round(cpu, 4),
                           one_core_percent=round(100*cpu/elapsed, 3), mean_working_MiB=round(total/count, 2),
                           peak_sampled_MiB=round(peak, 2), observed_ms=observed, sessions=1,
@@ -214,8 +230,9 @@ if __name__ == "__main__":
     parser.add_argument("--tray", action="store_true")
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--ludusavi", type=Path, help="trusted Windows Ludusavi 0.31.0 binary")
+    parser.add_argument("--external-parent", action="store_true")
     args = parser.parse_args()
     if not 6 <= args.seconds <= 259200:
         parser.error("choose 6..259200 seconds")
     with tempfile.TemporaryDirectory(prefix="PlayLog-") as temp:
-        run(Path(temp), args.exe.resolve(strict=True), args.tray, args.seconds, args.ludusavi)
+        run(Path(temp), args.exe.resolve(strict=True), args.tray, args.seconds, args.ludusavi, args.external_parent)

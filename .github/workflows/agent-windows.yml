@@ -35,8 +35,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
       - name: Build unsigned portable Agent and inspect native dependencies
         run: ./scripts/package.ps1
-      - name: Exercise the actual portable binary via external shortcut and direct launch
-        run: python scripts/verify_windows.py target/portable/playlog-agent.exe
+      - name: Exercise the portable binary via independent launcher and direct launch
+        run: python -X utf8 scripts/verify_windows.py target/portable/playlog-agent.exe --external-parent
       - name: Upload portable Agent
         uses: actions/upload-artifact@v4
         with:

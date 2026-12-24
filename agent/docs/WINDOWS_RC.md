@@ -45,7 +45,7 @@ python agent/scripts/verify_windows.py $exe --tray --seconds 86400
 python agent/scripts/verify_windows.py $exe --tray --seconds 259200
 ```
 
-脚本对独立目录和合成进程操作。长稳预期机器正常保持唤醒，另测锁屏与休眠。使用秒表、系统进程累计 CPU、采样工作集；导入脚本调用原有 JS 只读协议源码。WSL 可在仓库根执行以下命令。
+Windows Server 构建机上 WScript.Shell 创建 .lnk 失败，改用 `--external-parent` 独立启动进程和直接 EXE 重叠验证，启动器本身未登记。桌面默认继续使用实际 .lnk 和直接 EXE。只在 Windows 11 桌面验证托盘。脚本对独立目录和合成进程操作。长稳预期机器正常保持唤醒，另测锁屏与休眠。使用秒表、系统进程累计 CPU、采样工作集；导入脚本调用原有 JS 只读协议源码。WSL 可在仓库根执行以下命令。
 
 ```sh
 python3 -m tests.integration.game_pc_receipts
