@@ -95,11 +95,11 @@ enum DatabaseBoundary {
             guard actual.isEmpty else { throw ReedenError.database }
         case (.synthetic, 1):
             guard let expected = synthetic, actual == expected else { throw ReedenError.database }
-        case (.reeden, 3...8):
+        case (.reeden, 3...9):
             guard let schema = reeden else { throw ReedenError.database }
             let expected = schema.filter { object in
                 if version < 4 && (object.table == "sync_receipts" || object.name == "source_day") { return false }
-                return !(5...8).contains { $0 > version && object.table.hasSuffix("_v\($0)") }
+                return !(5...9).contains { $0 > version && object.table.hasSuffix("_v\($0)") }
             }
             guard actual == expected else { throw ReedenError.database }
         default: throw ReedenError.database

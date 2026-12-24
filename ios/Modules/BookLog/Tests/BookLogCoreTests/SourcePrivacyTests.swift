@@ -45,7 +45,7 @@ final class SourcePrivacyTests: XCTestCase {
         let snapshot=try await s.exportSnapshot(directory:dir),staged=try await s.stageRecovery(from:snapshot,directory:dir),restored=try ReedenStore(path:staged.path)
         let restoredHold=try await restored.sourcePrivacyHold(account:"a");XCTAssertNotNil(restoredHold)
         var h:OpaquePointer?;XCTAssertEqual(sqlite3_open(snapshot.path,&h),SQLITE_OK);let db=try XCTUnwrap(h)
-        let rc=sqlite3_exec(db,"DROP TABLE source_holds_v8; PRAGMA user_version=7;",nil,nil,nil);sqlite3_close(db);XCTAssertEqual(rc,SQLITE_OK)
+        let rc=sqlite3_exec(db,"DROP TABLE favorites_v9; DROP TABLE positions_v9; DROP TABLE source_holds_v8; PRAGMA user_version=7;",nil,nil,nil);sqlite3_close(db);XCTAssertEqual(rc,SQLITE_OK)
         let legacy=try await s.stageRecovery(from:snapshot,directory:dir),migrated=try ReedenStore(path:legacy.path)
         let migratedHold=try await migrated.sourcePrivacyHold(account:"a");XCTAssertNotNil(migratedHold)
         let summary=try await migrated.summary(account:"a");XCTAssertEqual(summary.books,1)

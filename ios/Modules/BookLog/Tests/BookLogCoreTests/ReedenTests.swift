@@ -211,7 +211,7 @@ extension ReedenTests {
         let url=dir.appendingPathComponent("old.sqlite")
         do{let store=try ReedenStore(path:url.path);_ = try await store.apply(ReedenBackup.read(backup()),account:"a")}
         // Recreate the prior schema exactly by removing only the V4 additions.
-        var db:OpaquePointer?;XCTAssertEqual(sqlite3_open(url.path,&db),SQLITE_OK);guard let db else{return};let status=sqlite3_exec(db,"DROP TABLE source_holds_v8; DROP TABLE smart_shelves_v7; DROP TABLE personal_notes_v6; DROP TABLE conflict_decisions_v6; DROP TABLE covers_v5; DROP TABLE manual_entries_v5; DROP TABLE runs_v5; DROP TABLE editions_v5; DROP TABLE works_v5; DROP TABLE sync_receipts; DROP INDEX source_day; PRAGMA user_version=3;",nil,nil,nil);sqlite3_close(db);XCTAssertEqual(status,SQLITE_OK)
+        var db:OpaquePointer?;XCTAssertEqual(sqlite3_open(url.path,&db),SQLITE_OK);guard let db else{return};let status=sqlite3_exec(db,"DROP TABLE favorites_v9; DROP TABLE positions_v9; DROP TABLE source_holds_v8; DROP TABLE smart_shelves_v7; DROP TABLE personal_notes_v6; DROP TABLE conflict_decisions_v6; DROP TABLE covers_v5; DROP TABLE manual_entries_v5; DROP TABLE runs_v5; DROP TABLE editions_v5; DROP TABLE works_v5; DROP TABLE sync_receipts; DROP INDEX source_day; PRAGMA user_version=3;",nil,nil,nil);sqlite3_close(db);XCTAssertEqual(status,SQLITE_OK)
         let upgraded=try ReedenStore(path:url.path),summary=try await upgraded.summary(account:"a");XCTAssertEqual(summary.seconds,3600);XCTAssertEqual(summary.books,1)
         let result=try await upgraded.apply(ReedenBackup.read(backup()),account:"a");XCTAssertEqual(result.duplicate,4)
     }
@@ -240,7 +240,7 @@ extension ReedenTests {
     func testV4MigrationBackfillsSourceWithoutChangingTotals() async throws {
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString);try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true);defer{try? FileManager.default.removeItem(at:dir)}
         let url=dir.appendingPathComponent("prior.sqlite");do{let s=try ReedenStore(path:url.path);_ = try await s.apply(ReedenBackup.read(backup()),account:"a")}
-        var handle:OpaquePointer?;XCTAssertEqual(sqlite3_open(url.path,&handle),SQLITE_OK);guard let handle else{return};let status=sqlite3_exec(handle,"DROP TABLE source_holds_v8; DROP TABLE smart_shelves_v7; DROP TABLE personal_notes_v6; DROP TABLE conflict_decisions_v6; DROP TABLE covers_v5; DROP TABLE manual_entries_v5; DROP TABLE runs_v5; DROP TABLE editions_v5; DROP TABLE works_v5; PRAGMA user_version=4;",nil,nil,nil);sqlite3_close(handle);XCTAssertEqual(status,SQLITE_OK)
+        var handle:OpaquePointer?;XCTAssertEqual(sqlite3_open(url.path,&handle),SQLITE_OK);guard let handle else{return};let status=sqlite3_exec(handle,"DROP TABLE favorites_v9; DROP TABLE positions_v9; DROP TABLE source_holds_v8; DROP TABLE smart_shelves_v7; DROP TABLE personal_notes_v6; DROP TABLE conflict_decisions_v6; DROP TABLE covers_v5; DROP TABLE manual_entries_v5; DROP TABLE runs_v5; DROP TABLE editions_v5; DROP TABLE works_v5; PRAGMA user_version=4;",nil,nil,nil);sqlite3_close(handle);XCTAssertEqual(status,SQLITE_OK)
         let s=try ReedenStore(path:url.path),works=try await s.works(account:"a"),summary=try await s.summary(account:"a");XCTAssertEqual(works.first?.sourceBookID,"b1");XCTAssertEqual(summary.seconds,3600)
         let round=try await s.rounds(account:"a",editionID:"source:b1");XCTAssertTrue(round.isEmpty)
     }

@@ -245,6 +245,29 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     func addWork(title:String,author:String?) async throws->LibraryWork {let w=try await database().createWork(account:account,title:title,author:author);await reload();return w}
     func editions(_ work:String) async throws->[LibraryEdition] {try await database().editions(account:account,workID:work)}
     func addEdition(work:String,label:String,format:String?,isbn:String?,publisher:String?) async throws {let _=try await database().createEdition(account:account,workID:work,label:label,format:format,isbn:isbn,publisher:publisher);await reload()}
+    func position(_ runID: String) async throws -> ReadingPosition? {
+        try await database().position(account: account, runID: runID)
+    }
+    func updatePosition(_ runID: String, expected: ReadingPosition?, value: ReadingPosition?) async throws {
+        guard !busy, visibility == .available else { throw ArchiveRecoveryError.busy }
+        busy = true
+        defer { busy = false }
+        try await database().setPosition(account: account, runID: runID, expected: expected, value: value)
+        generation += 1
+    }
+    func favorite(_ id: String) async throws -> Bool {
+        try await database().favorite(account: account, workID: id)
+    }
+    func setFavorite(_ id: String, enabled: Bool) async throws {
+        guard !busy, visibility == .available else { throw ArchiveRecoveryError.busy }
+        busy = true
+        defer { busy = false }
+        try await database().setFavorite(account: account, workID: id, enabled: enabled)
+        generation += 1
+    }
+    func favorites(offset: Int) async throws -> [LibraryWork] {
+        try await database().favorites(account: account, offset: offset)
+    }
     func rounds(_ edition:String) async throws->[PersonalRound] {try await database().rounds(account:account,editionID:edition)}
     func startRound(edition:String,day:String) async throws {let _=try await database().startRound(account:account,editionID:edition,day:day);await reload()}
     func closeRound(id:String,day:String,state:ReadingRoundState) async throws {try await database().closeRound(account:account,runID:id,day:day,state:state);await reload()}
@@ -419,7 +442,13 @@ private struct LibraryPage:View {
     @ObservedObject var model:BookModel
     var body:some View {ScrollView{VStack(alignment:.leading,spacing:20){
         Surface{NavigationLink{ShelfResults(model:model,heading:"全部书籍").bookDetail()}label:{Label("搜索书名、作者或标签",systemImage:"magnifyingglass").foregroundStyle(.secondary)}}
-        Surface{NavigationLink("自建书籍与版本"){PersonalWorksPage(model:model)}}
+        Surface {
+            NavigationLink("自建书籍与版本") { PersonalWorksPage(model: model) }
+            Divider()
+            NavigationLink { FavoriteWorksPage(model: model) } label: {
+                Label("我的收藏", systemImage: "heart")
+            }
+        }
         Surface{NavigationLink{SmartShelfPage(model:model)}label:{Label("自定义智能书架",systemImage:"square.stack")}}
         Text("智能书架").font(.title3.bold())
         LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:12)],spacing:12){ForEach(ShelfFilter.allCases,id:\.self){filter in NavigationLink{ShelfResults(model:model,heading:filter.label,initialFilter:filter).bookDetail()}label:{Surface{Image(systemName:filter.glyph).font(.title2).foregroundStyle(Design.accent);Text(filter.label).font(.headline)}}.buttonStyle(.plain)}}
@@ -654,6 +683,166 @@ private struct ConflictReviewPage:View {
 // Personal archive navigation: work -> editions -> explicitly recorded reading rounds.
 private func optionalField(_ s:String)->String? {let t=s.trimmingCharacters(in:.whitespacesAndNewlines);return t.isEmpty ? nil:t}
 private extension ReadingRoundState {var label:String {switch self{case .active:return "在读";case .finished:return "已读完";case .abandoned:return "已弃读"}}}
+private struct FavoriteWorkButton: View {
+    let workID: String
+    @ObservedObject var model: BookModel
+    @State private var enabled: Bool?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if failed { Button("收藏操作失败，重试") { Task { await load() } } }
+            else if let enabled {
+                Button {
+                    Task {
+                        do { try await model.setFavorite(workID, enabled: !enabled) }
+                        catch { failed = true }
+                    }
+                } label: {
+                    Label(enabled ? "取消收藏" : "收藏作品", systemImage: enabled ? "heart.fill" : "heart")
+                }.disabled(model.busy)
+            } else { ProgressView() }
+        }.task(id: model.generation) { await load() }
+    }
+    private func load() async {
+        do {
+            let value = try await model.favorite(workID)
+            try Task.checkCancellation()
+            enabled = value
+            failed = false
+        } catch { if !Task.isCancelled { failed = true } }
+    }
+}
+
+private struct FavoriteWorksPage: View {
+    @ObservedObject var model: BookModel
+    @State private var works: [LibraryWork] = []
+    @State private var more = false, loading = true, failed = false
+    @State private var request = UUID()
+    var body: some View {
+        List {
+            ForEach(works) { work in
+                NavigationLink { WorkEditionsPage(work: work, model: model) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(work.title).font(.headline)
+                        if let author = work.author { Text(author).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            if loading { ProgressView() }
+            else if failed || more {
+                Button(failed ? "重试" : "加载更多") { Task { await load(reset: false) } }
+            }
+        }
+        .overlay {
+            if works.isEmpty && !loading && !failed {
+                ContentUnavailableView("暂无收藏", systemImage: "heart", description: Text("在作品的版本页添加收藏。"))
+            }
+        }
+        .navigationTitle("我的收藏").bookDetail()
+        .task(id: model.generation) { await load(reset: true) }
+    }
+    private func load(reset: Bool) async {
+        let token = UUID()
+        request = token
+        loading = true
+        if reset { works = [] }
+        defer { if token == request { loading = false } }
+        do {
+            let page = try await model.favorites(offset: works.count)
+            guard token == request, !Task.isCancelled else { return }
+            works += page
+            more = page.count == 100
+            failed = false
+        } catch { if token == request && !Task.isCancelled { failed = true } }
+    }
+}
+
+private struct PositionSection: View {
+    let round: PersonalRound
+    @ObservedObject var model: BookModel
+    @State private var position: ReadingPosition?
+    @State private var editing = false, loaded = false, failed = false
+    var body: some View {
+        Section("阅读位置") {
+            if failed { Button("读取失败，重试") { Task { await reload() } } }
+            else if !loaded { ProgressView() }
+            else {
+                if let page = position?.page { LabeledContent("页码", value: String(page)) }
+                if let chapter = position?.chapter { LabeledContent("章节", value: chapter) }
+                if round.state == .active {
+                    Button(position == nil ? "记录页码或章节" : "更新阅读位置") { editing = true }.disabled(model.busy)
+                } else if position == nil { Text("未记录").foregroundStyle(.secondary) }
+            }
+        }
+        .task(id: model.generation) { await reload() }
+        .sheet(isPresented: $editing) {
+            NavigationStack { PositionEditor(model: model, runID: round.id, expected: position) }
+        }
+    }
+    private func reload() async {
+        do {
+            let value = try await model.position(round.id)
+            try Task.checkCancellation()
+            position = value
+            loaded = true
+            failed = false
+        } catch { if !Task.isCancelled { failed = true } }
+    }
+}
+
+private struct PositionEditor: View {
+    @ObservedObject var model: BookModel
+    let runID: String, expected: ReadingPosition?
+    @Environment(\.dismiss) private var dismiss
+    @State private var page: String, chapter: String
+    @State private var saving = false, failed = false, clearing = false
+
+    init(model: BookModel, runID: String, expected: ReadingPosition?) {
+        self.model = model
+        self.runID = runID
+        self.expected = expected
+        _page = State(initialValue: expected?.page.map(String.init) ?? "")
+        _chapter = State(initialValue: expected?.chapter ?? "")
+    }
+    private var value: ReadingPosition? {
+        guard page.isEmpty || Int(page) != nil else { return nil }
+        return try? ReadingPosition(page: Int(page), chapter: optionalField(chapter))
+    }
+    var body: some View {
+        Form {
+            Section {
+                TextField("页码", text: $page).keyboardType(.numberPad)
+                TextField("章节名称或编号", text: $chapter)
+            } footer: {
+                if !page.isEmpty && value == nil { Text("请输入正整数页码和简短的章节名称。") }
+            }
+            if expected != nil { Button("清除位置", role: .destructive) { clearing = true } }
+            if failed { Text("位置未保存，请重新打开此轮次。").foregroundStyle(.secondary) }
+        }
+        .navigationTitle("阅读位置").navigationBarTitleDisplayMode(.inline)
+        .disabled(saving)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") { if let value { Task { await save(value) } } }
+                    .disabled(value == nil || saving || model.busy)
+            }
+        }
+        .confirmationDialog("清除此轮阅读位置？", isPresented: $clearing, titleVisibility: .visible) {
+            Button("清除", role: .destructive) { Task { await save(nil) } }
+        }
+        .interactiveDismissDisabled(saving)
+    }
+    @MainActor private func save(_ newValue: ReadingPosition?) async {
+        saving = true
+        defer { saving = false }
+        do {
+            try await model.updatePosition(runID, expected: expected, value: newValue)
+            dismiss()
+        } catch { failed = true }
+    }
+}
+
 private struct PersonalWorksPage:View {
     @ObservedObject var model:BookModel
     @State private var works:[LibraryWork]=[],query="",failed=false,loading=false,more=false,create=false,request=UUID()
@@ -747,7 +936,7 @@ private struct WorkEditionsPage:View {
     let work:LibraryWork;@ObservedObject var model:BookModel
     @State private var items:[LibraryEdition]=[],failed=false,adding=false,editing=false,current:LibraryWork?
     private var display:LibraryWork {current ?? work}
-    var body:some View {List{Section{LabeledContent("作品",value:display.title);if let author=display.author{LabeledContent("作者",value:author)};if display.sourceBookID==nil{Button("编辑作品"){editing=true}.disabled(model.busy)}};Section{NavigationLink("编辑封面"){CoverEditorPage(workID:work.id,model:model)};NavigationLink("个人笔记"){PersonalNotesPage(model:model,workID:work.id)}};Section("版本"){ForEach(items){e in NavigationLink{EditionRoundsPage(edition:e,model:model)}label:{VStack(alignment:.leading,spacing:4){Text(e.label).font(.headline);Text([e.format,e.sourceBookID == nil ? "自建":"Reeden"].compactMap{$0}.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)}}};Button{adding=true}label:{Label("新增版本",systemImage:"plus")};if failed{Button("重试"){Task{await reload()}}}}}.navigationTitle("作品与版本").bookDetail().sheet(isPresented:$adding){NavigationStack{NewEditionPage(workID:work.id,model:model)}}.sheet(isPresented:$editing){NavigationStack{NewWorkPage(model:model,expected:display)}}.task(id:model.generation){await reload()}}
+    var body:some View {List{Section{LabeledContent("作品",value:display.title);if let author=display.author{LabeledContent("作者",value:author)};if display.sourceBookID==nil{Button("编辑作品"){editing=true}.disabled(model.busy)}};Section{FavoriteWorkButton(workID:work.id,model:model);NavigationLink("编辑封面"){CoverEditorPage(workID:work.id,model:model)};NavigationLink("个人笔记"){PersonalNotesPage(model:model,workID:work.id)}};Section("版本"){ForEach(items){e in NavigationLink{EditionRoundsPage(edition:e,model:model)}label:{VStack(alignment:.leading,spacing:4){Text(e.label).font(.headline);Text([e.format,e.sourceBookID == nil ? "自建":"Reeden"].compactMap{$0}.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)}}};Button{adding=true}label:{Label("新增版本",systemImage:"plus")};if failed{Button("重试"){Task{await reload()}}}}}.navigationTitle("作品与版本").bookDetail().sheet(isPresented:$adding){NavigationStack{NewEditionPage(workID:work.id,model:model)}}.sheet(isPresented:$editing){NavigationStack{NewWorkPage(model:model,expected:display)}}.task(id:model.generation){await reload()}}
     private func reload() async {do{current=try await model.workByID(work.id);items=try await model.editions(work.id);failed=current==nil}catch{failed=true}}
 }
 private struct NewEditionPage:View {
@@ -768,7 +957,7 @@ private struct EditionRoundsPage:View {
 private struct RoundDetailPage:View {
     let editionID:String,runID:String;@ObservedObject var model:BookModel
     @State private var round:PersonalRound?,entries:[ManualReadingEntry]=[],adding=false,closing=false,closeState:ReadingRoundState = .finished,closeDay=Date(),busy=false,failed=false
-    var body:some View {List{if let r=round{Section{LabeledContent("状态",value:r.state.label);LabeledContent("开始",value:r.started);if let end=r.ended{LabeledContent("结束",value:end)};LabeledContent("手工时长",value:duration(r.seconds))};if r.state == .active{Section{Button{adding=true}label:{Label("补录阅读",systemImage:"plus")};Button("标记读完"){closeState = .finished;closeDay=Date();closing=true};Button("结束为弃读",role:.destructive){closeState = .abandoned;closeDay=Date();closing=true}}};Section("阅读记录"){ForEach(entries){e in NavigationLink{ManualRecordDetailPage(entry:e,model:model)}label:{LabeledContent(e.day,value:duration(e.seconds))}}}};if failed{Button("重试"){Task{await reload()}}}}.navigationTitle(round.map{"第 \($0.number) 次阅读"} ?? "阅读轮次").bookDetail().task(id:model.generation){await reload()}.sheet(isPresented:$adding){NavigationStack{ManualEntryPage(runID:runID,model:model)}}.sheet(isPresented:$closing){NavigationStack{Form{DatePicker("结束日期",selection:$closeDay,in:...Date(),displayedComponents:.date);if failed{Text("无法结束，请检查日期。").foregroundStyle(.secondary)}}.navigationTitle(closeState.label).navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){closing=false}.disabled(busy)};ToolbarItem(placement:.confirmationAction){Button("确认"){Task{busy=true;defer{busy=false};do{try await model.closeRound(id:runID,day:dayKey(closeDay),state:closeState);closing=false;await reload()}catch{failed=true}}}.disabled(busy)}}.interactiveDismissDisabled(busy)}}}
+    var body:some View {List{if let r=round{Section{LabeledContent("状态",value:r.state.label);LabeledContent("开始",value:r.started);if let end=r.ended{LabeledContent("结束",value:end)};LabeledContent("手工时长",value:duration(r.seconds))};PositionSection(round:r,model:model);if r.state == .active{Section{Button{adding=true}label:{Label("补录阅读",systemImage:"plus")};Button("标记读完"){closeState = .finished;closeDay=Date();closing=true};Button("结束为弃读",role:.destructive){closeState = .abandoned;closeDay=Date();closing=true}}};Section("阅读记录"){ForEach(entries){e in NavigationLink{ManualRecordDetailPage(entry:e,model:model)}label:{LabeledContent(e.day,value:duration(e.seconds))}}}};if failed{Button("重试"){Task{await reload()}}}}.navigationTitle(round.map{"第 \($0.number) 次阅读"} ?? "阅读轮次").bookDetail().task(id:model.generation){await reload()}.sheet(isPresented:$adding){NavigationStack{ManualEntryPage(runID:runID,model:model)}}.sheet(isPresented:$closing){NavigationStack{Form{DatePicker("结束日期",selection:$closeDay,in:...Date(),displayedComponents:.date);if failed{Text("无法结束，请检查日期。").foregroundStyle(.secondary)}}.navigationTitle(closeState.label).navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){closing=false}.disabled(busy)};ToolbarItem(placement:.confirmationAction){Button("确认"){Task{busy=true;defer{busy=false};do{try await model.closeRound(id:runID,day:dayKey(closeDay),state:closeState);closing=false;await reload()}catch{failed=true}}}.disabled(busy)}}.interactiveDismissDisabled(busy)}}}
     private func reload() async {do{round=try await model.rounds(editionID).first{$0.id==runID};entries=try await model.entries(runID);failed=round==nil}catch{failed=true}}
 }
 private struct ManualEntryPage:View {
