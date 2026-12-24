@@ -56,7 +56,7 @@ jobs:
       matrix:
         include:
           - {scheme: PlayLog, image: macos-26-intel}
-          - {scheme: BookLogDev, image: macos-15}
+          - {scheme: BookLogDev, image: macos-26-intel}
           - {scheme: FilmLogDev, image: macos-26-intel}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 35
