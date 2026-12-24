@@ -35,24 +35,34 @@ struct ExchangeBatch {
         return key.utf8.count + 2
     }
 
+    /// Charge a comma per key; the budget returns one for the first element.
+    static func stampCost(_ key: String) throws -> Int {
+        // JSON key, colon, quoted base64 SHA-256 stamp and one comma.
+        try keyBytes(key) + 48
+    }
+
+    /// Compute remaining room even for an oversized local map. An explicitly
+    /// accepted deletion may bring it back under the limit.
+    static func receiptRoom(token: UUID, local: Set<String>) throws -> Int {
+        let digest = String(repeating: "x", count: 44)
+        let envelope = ExchangeCursor(pair: token, turn: 1_000_000, token: token, sent: true,
+            stamps: [:], sentKeys: [], replyTo: token, cloudCopies: 1_000_000, manualEpoch: token,
+            packetStamp: digest, outbox: .init(predecessor: digest, consent: token),
+            deferredNotes: BookExchangeFile.maximumRows, deferredRecords: BookExchangeFile.maximumRows)
+        var remaining = BookExchangeFile.maximumBytes - (try BookExchangeFile.encode(envelope).count) + 1
+        for (index, key) in local.enumerated() {
+            if index.isMultiple(of: 128) { try Task.checkCancellation() }
+            remaining -= try stampCost(key)
+        }
+        return remaining
+    }
+
     init(packet: ExchangePacket, base: [String: String], local: Set<String>) throws {
         self.base = base
         stamps = base
         packetRoom = BookExchangeFile.maximumBytes - (try BookExchangeFile.pack(packet).count)
-        // Reserve metadata, the eventual full stamp map and a bounded sentKeys
-        // list. Manual and cloud cursors share the same persistent byte limit.
-        let digest = String(repeating: "x", count: 44)
-        let envelope = ExchangeCursor(pair: packet.pair, turn: 1_000_000, token: packet.token, sent: true,
-            stamps: [:], sentKeys: [], replyTo: packet.token, cloudCopies: 1_000_000, manualEpoch: packet.token,
-            packetStamp: digest, outbox: .init(predecessor: digest, consent: packet.token),
-            deferredNotes: BookExchangeFile.maximumRows, deferredRecords: BookExchangeFile.maximumRows)
-        keyRoom = BookExchangeFile.maximumBytes - (try BookExchangeFile.encode(envelope).count)
-        for (index, key) in local.enumerated() {
-            if index.isMultiple(of: 128) { try Task.checkCancellation() }
-            // Colon, quoted base64 SHA-256 stamp, and inter-item comma.
-            keyRoom -= try Self.keyBytes(key) + 47 + (index == 0 ? 0 : 1)
-            guard keyRoom >= 0 else { throw BookExchangeError.tooLarge }
-        }
+        keyRoom = try Self.receiptRoom(token: packet.token, local: local)
+        guard keyRoom >= 0 else { throw BookExchangeError.tooLarge }
         for key in Set(base.keys).subtracting(local).sorted() {
             try Task.checkCancellation()
             guard try include([Item(.tombstone(key), stamp: nil)]) else { throw BookExchangeError.tooLarge }

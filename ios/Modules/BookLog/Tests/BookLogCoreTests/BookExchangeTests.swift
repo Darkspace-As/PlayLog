@@ -660,3 +660,66 @@ extension BookExchangeTests {
         }
     }
 }
+
+private extension ReedenStore {
+    func fillLongEntryKeys(account: String, work: String) throws {
+        try exec("""
+            WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<157)
+            INSERT INTO editions_v5(account,id,work_id,label)
+            SELECT ?,printf('local:20000000-0000-0000-0000-%012d',i),?,'Paper' FROM ids
+            """, [account, work])
+        try exec("""
+            WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<157)
+            INSERT INTO runs_v5(account,id,edition_id,number,started,state)
+            SELECT ?,printf('30000000-0000-0000-0000-%012d',i),
+                printf('local:20000000-0000-0000-0000-%012d',i),1,'2026-01-01','active' FROM ids
+            """, [account])
+        try exec("""
+            WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<15700)
+            INSERT INTO manual_entries_v5(account,id,run_id,day,zone,seconds)
+            SELECT ?,printf('%05d',i)||?,printf('30000000-0000-0000-0000-%012d',1+(i-1)/100),
+                '2026-01-01','UTC',1 FROM ids
+            """, [account, String(repeating: "x", count: 991)])
+    }
+
+    func addSyntheticReceiptWorks(account: String) throws {
+        try exec("""
+            WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<3000)
+            INSERT INTO works_v5(account,id,title)
+            SELECT ?,printf('local:00000000-0000-0000-0000-%012d',i),'Small' FROM ids
+            """, [account])
+    }
+}
+
+extension BookExchangeTests {
+    func testTwoValidLibrariesCannotMergeIntoAnUnrepresentableFutureCursor() async throws {
+        guard ProcessInfo.processInfo.environment["BOOKLOG_SCALE"] == "1" else {
+            throw XCTSkip("Set BOOKLOG_SCALE=1 to exercise cross-device receipt capacity")
+        }
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        try await a.store.addSyntheticReceiptWorks(account: a.account)
+        let work = try await b.store.createWork(account: b.account, title: "B")
+        try await b.store.fillLongEntryKeys(account: b.account, work: work.id)
+        let independentlySendable = try await b.store.prepareExchangeExport(account: b.account)
+        XCTAssertGreaterThan(independentlySendable.count, 0)
+        XCTAssertGreaterThan(independentlySendable.deferredRecords, 0)
+        let receipt = try await a.send()
+        let plan = try await b.preview(receipt)
+        XCTAssertGreaterThan(plan.localReceiptRoom, 0)
+        XCTAssertEqual(plan.localRecordCount, 16015)
+        XCTAssertEqual(plan.inserted, 3000)
+        XCTAssertLessThan(plan.localRecordCount + plan.inserted, BookExchangeFile.maximumRows)
+        do {
+            _ = try await b.store.commitExchange(plan, account: b.account, location: b.location, choices: [:], trustNewPair: true)
+            XCTFail("An accepted packet would have exhausted the next turn's receipt budget")
+        } catch BookExchangeError.tooLarge {}
+        XCTAssertEqual(try b.location.choices().count, 1)
+        let status = try await b.status()
+        let actual = try await b.store.localWorkCount(account: b.account)
+        let seconds = try await b.store.manualSeconds(account: b.account)
+        XCTAssertNil(status)
+        XCTAssertEqual(actual, 1)
+        XCTAssertEqual(seconds, 15700)
+    }
+}
