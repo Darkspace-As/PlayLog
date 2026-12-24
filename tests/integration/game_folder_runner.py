@@ -425,6 +425,41 @@ try await checkReader()
         precondition(LocalJournal.writes==startWrites+1 && !restarted.needsRecovery)
     }
     print("PASS: cancellation just after save durably marks the journal; reviewed resume preserves a later local removal")
+
+    do {
+        var after=try packet(11)
+        after.rows[0].id="saved-before-marker"
+        let store=ReceptionStore()
+        let operation=PendingReception(packet:after,folderID:nil,paired:false,transaction:UUID())
+        var cursor=try store.begin(operation)
+        let before=try restarted.plan(after,personal:personal,useBaseline:false)
+        precondition(before.0.events.count==1 && before.1.uncertain==nil)
+        let bytes=try Data(contentsOf:store.url)
+        let writes=LocalJournal.writes
+        do {
+            try store.perform(&cursor,step:.journal) {
+                _=try LocalJournal.save(before.0.events)
+                // Prevent promotion while retaining the exact staged marker.
+                try Data([0]).write(to:store.url,options:.atomic)
+            }
+            fatalError("replaced receipt silently promoted")
+        } catch TransferFailure.stalePreview {}
+        try bytes.write(to:store.url,options:.atomic)
+        LocalJournal.rows.removeAll{$0.id=="saved-before-marker"}
+        let retry=FolderSync()
+        let unknown=try retry.recovery()!
+        precondition(unknown.uncertain == .journal && unknown.through==nil && unknown.caution != nil)
+        do {
+            _=try retry.receive(after,personal:personal,pair:false,review:before.1)
+            fatalError("obsolete approval allowed a previously unknown outcome")
+        } catch TransferFailure.stalePreview {}
+        let review=try retry.plan(after,personal:personal,useBaseline:false)
+        precondition(review.1.uncertain == .journal && review.0.events.isEmpty)
+        _=try retry.receive(after,personal:personal,pair:false,review:review.1)
+        precondition(!retry.needsRecovery && LocalJournal.writes==writes+1)
+        precondition(!LocalJournal.rows.contains{$0.id=="saved-before-marker"})
+    }
+    print("PASS: interrupted promotion requires new approval and never replays a later removal")
 }
 try await exercise()
 """,

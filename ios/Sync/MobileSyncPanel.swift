@@ -322,6 +322,7 @@ struct MobileSyncPanel:View {
             if let relay {
                 details="手动交换 · 第 "+String(relay.turn)+" 轮"+(receipt.keepExisting ? " · 仅新增":"")+"\n"+details
             }
+            if let uncertain=receipt.uncertain {details=uncertain.caution+"\n"+details}
             if !merge.conflicts.isEmpty {details+="\n"+merge.conflicts.prefix(5).joined(separator:"\n")}
             self.fromFolder=fromFolder;restoringReception=recovery;pending=packet
         } catch {notice=error.localizedDescription}
@@ -384,7 +385,7 @@ struct MobileSyncPanel:View {
                 Section("上次接收未完成") {
                     Label("已保存原接收文件。完成核对前暂停自动发送。",systemImage:"exclamationmark.arrow.triangle.2.circlepath").font(.footnote)
                     if !sync.recoveryStatus.isEmpty {
-                        Label(sync.recoveryStatus,systemImage:"checkmark.circle").font(.subheadline)
+                        Label(sync.recoveryStatus,systemImage:"info.circle").font(.subheadline)
                     }
                     Button("重新核对并继续") {
                         do {
@@ -836,7 +837,10 @@ private struct GameRelayInspector:View {
                     Section {
                         if decision.review.interrupted {
                             Label(decision.review.keepExisting ? "继续仅接收新增内容":"沿用上次确认的合并方式",systemImage:"lock")
-                            if let step=decision.review.through {Text(step.label).font(.subheadline)}
+                            if let uncertain=decision.review.uncertain {
+                                Label(uncertain.caution,systemImage:"exclamationmark.triangle")
+                                    .accessibilityIdentifier("games.relay.uncertain")
+                            } else if let step=decision.review.through {Text(step.label).font(.subheadline)}
                         } else {
                             Toggle("只接收新增，保留本机已有内容",isOn:$keepExisting)
                                 .accessibilityIdentifier("games.relay.additionsOnly")
@@ -858,7 +862,8 @@ private struct GameRelayInspector:View {
                     GameRelayExportControl(packet:item.packet) {data in confirm(false,data)}
                 } else {
                     Section {
-                        Button(decision?.review.interrupted==true ? "确认继续恢复":"确认接收") {confirm(keepExisting,nil)}
+                        Button(decision?.review.uncertain != nil ? "保留待核对项并继续" :
+                               (decision?.review.interrupted==true ? "确认继续恢复":"确认接收")) {confirm(keepExisting,nil)}
                             .accessibilityIdentifier("games.relay.confirm")
                     } footer:{
                         if decision?.review.interrupted==true {
