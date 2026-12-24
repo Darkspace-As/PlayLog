@@ -182,7 +182,12 @@ fn backup_db(conn: &Connection, destination: &Path) -> Result<()> {
         copy.pragma_update(None, "journal_mode", "DELETE")?;
         sql_check(&copy)?;
         drop(copy);
-        File::open(destination)?.sync_all()?;
+        // FlushFileBuffers requires a writable handle on Windows. Reopen
+        // the verified SQLite copy without creating or truncating anything.
+        OpenOptions::new()
+            .write(true)
+            .open(destination)?
+            .sync_all()?;
         Ok(())
     })();
     if result.is_err() {
@@ -813,7 +818,12 @@ pub fn log_event(root: &Path, event: &str, now: i64) -> Result<()> {
     ensure!(
         matches!(
             event,
-            "candidate_import"
+            "recorder_started"
+                | "recorder_recovered"
+                | "recorder_stopped"
+                | "recorder_error"
+                | "process_warning"
+                | "candidate_import"
                 | "candidate_confirm"
                 | "legacy_import"
                 | "steam_import"

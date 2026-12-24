@@ -79,11 +79,17 @@ fn record_independent_process_two_instances_and_stop() {
     let mut recorder = Managed(
         cli(&data)
             .args(["run", "--poll-ms", "500"])
-            .stderr(Stdio::null())
             .spawn()
             .unwrap(),
     );
-    wait_for(|| json(&data, &["status"])["open_sessions"] == 1);
+    wait_for(|| {
+        assert!(
+            recorder.0.try_wait().unwrap().is_none(),
+            "recorder quit before observing child"
+        );
+        assert!(a.0.try_wait().unwrap().is_none(), "fixture exited early");
+        json(&data, &["status"])["open_sessions"] == 1
+    });
     let second = cli(&data)
         .args(["run", "--poll-ms", "500"])
         .output()
@@ -117,4 +123,66 @@ fn record_independent_process_two_instances_and_stop() {
     let encoded = out.to_string();
     assert!(!encoded.contains(&game.to_string_lossy().to_string()));
     assert!(!encoded.contains("executable_key"));
+}
+#[test]
+fn crash_reopen_and_shutdown_preserve_only_committed_intervals() {
+    let temp = tempdir().unwrap();
+    let data = temp.path().join("本地 档案");
+    let game = temp.path().join("合成 游戏.exe");
+    let unrelated = temp.path().join("other").join("合成 游戏.exe");
+    fs::create_dir(unrelated.parent().unwrap()).unwrap();
+    fs::copy(std::env::current_exe().unwrap(), &game).unwrap();
+    fs::copy(&game, &unrelated).unwrap();
+    json(
+        &data,
+        &[
+            "register",
+            "--title",
+            "观察",
+            "--exe",
+            game.to_str().unwrap(),
+        ],
+    );
+    let _other = fixture_process(&unrelated);
+    assert_eq!(json(&data, &["scan"]), serde_json::json!([]));
+    let _game = fixture_process(&game);
+    let start = || {
+        Managed(
+            cli(&data)
+                .args(["run", "--poll-ms", "500"])
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let mut first = start();
+    wait_for(|| {
+        json(&data, &["status"])["observed_run_ms"]
+            .as_u64()
+            .unwrap()
+            >= 500
+    });
+    first.0.kill().unwrap();
+    first.0.wait().unwrap();
+    let committed = json(&data, &["status"])["observed_run_ms"].clone();
+    thread::sleep(Duration::from_millis(1100));
+    let mut second = start();
+    wait_for(|| json(&data, &["status"])["closed_sessions"] == 1);
+    wait_for(|| json(&data, &["status"])["observed_run_ms"].as_u64() > committed.as_u64());
+    assert!(cli(&data).arg("stop").status().unwrap().success());
+    wait_for(|| second.0.try_wait().unwrap().is_some());
+    let out = json(&data, &["export-preview"]);
+    let sessions = out["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2);
+    let before = sessions
+        .iter()
+        .find(|s| s["end_reason"] == "agent_restarted")
+        .unwrap();
+    assert_eq!(before["observed_run_ms"], committed);
+    let after = sessions
+        .iter()
+        .find(|s| s["end_reason"] == "agent_stopped")
+        .unwrap();
+    assert!(after["start_ms"].as_i64().unwrap() - before["end_ms"].as_i64().unwrap() >= 1000);
+    assert!(!data.join("run.state").exists());
+    assert_eq!(json(&data, &["status"])["open_sessions"], 0);
 }

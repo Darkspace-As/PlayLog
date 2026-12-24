@@ -945,8 +945,14 @@ fn game_quiet(db: &Database, s: &Source) -> Result<bool> {
     {
         return Ok(false);
     }
-    let snap = process::snapshot();
-    if !snap.complete {
+    let for_game = game_rules
+        .iter()
+        .map(|(k, v)| ((*k).clone(), (*v).clone()))
+        .collect();
+    let snap = process::snapshot_for(&for_game);
+    // On Windows the unresolved set is restricted to matching basenames.
+    // A protected game is not proof of a quiet save directory.
+    if !snap.complete || (cfg!(windows) && !snap.unresolved_pids.is_empty()) {
         return Ok(false);
     }
     Ok(!snap

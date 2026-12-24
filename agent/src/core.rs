@@ -75,7 +75,7 @@ impl Engine {
         Self {
             device_id,
             max_gap_ms,
-            wall_tolerance_ms: 2_000,
+            wall_tolerance_ms: 500,
             previous: None,
             active: BTreeMap::new(),
         }
@@ -132,6 +132,25 @@ impl Engine {
                     .insert(p.key.clone());
             }
         }
+        // Preserve an already observed installation while it is continuous.
+        // A second installation of the same work is not a second clock. If
+        // several appear together without a prior owner, attribution is unknown.
+        let mut owners = BTreeMap::new();
+        for (game, processes) in &running {
+            let continuous = self
+                .active
+                .get(game)
+                .is_some_and(|a| !a.processes.is_disjoint(processes));
+            let owner = owners
+                .entry(game.game_id.clone())
+                .or_insert((Some(game.clone()), continuous));
+            if continuous {
+                *owner = (Some(game.clone()), true);
+            } else if !owner.1 && owner.0.as_ref() != Some(game) {
+                owner.0 = None;
+            }
+        }
+        running.retain(|game, _| owners[&game.game_id].0.as_ref() == Some(game));
         let prior = std::mem::take(&mut self.active);
         for (game, mut a) in prior {
             if let Some(next_processes) = running.get(&game) {
@@ -158,7 +177,7 @@ impl Engine {
                     continue;
                 }
             }
-            let reason = if running.contains_key(&game) {
+            let reason = if owners.contains_key(&game.game_id) {
                 "process_identity_changed"
             } else if !rules.values().any(|key| key == &game) {
                 "mapping_disabled"

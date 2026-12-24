@@ -166,3 +166,24 @@ fn multiple_games_are_independent_and_disable_ends_one() {
     assert_eq!(stop[0].game, key("b"));
     assert_eq!(stop[0].end_ms, t(4000).wall_ms);
 }
+#[test]
+fn installations_of_one_work_never_run_two_clocks() {
+    let mut e = engine();
+    let mut r = rules();
+    let mut other = key("a");
+    other.installation_id = "other".into();
+    r.insert("copy".into(), other.clone());
+    let both = snap(vec![p(1, 1, "game"), p(2, 1, "copy")], None);
+    assert!(e.observe(t(0), &both, &r).is_empty());
+    let one = snap(vec![p(1, 1, "game")], Some(1));
+    let id = e.observe(t(1000), &one, &r)[0].id.clone();
+    let running = e.observe(t(2000), &both, &r);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, id);
+    assert_eq!(running[0].foreground_known_ms, 0);
+    let change = e.observe(t(3000), &snap(vec![p(2, 1, "copy")], None), &r);
+    assert_eq!(change.len(), 2);
+    assert_eq!(change[0].observed_run_ms, 1000);
+    assert_eq!(change[1].game, other);
+    assert_eq!(change[1].observed_run_ms, 0);
+}

@@ -113,9 +113,26 @@ fn clock(start: Instant) -> Result<ClockSample> {
     let wall = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("clock before Unix epoch")?;
+    #[cfg(windows)]
+    let monotonic_ms = {
+        // QPC may span sleep. Unbiased interrupt time excludes suspended time.
+        let _ = start;
+        let mut ticks = 0;
+        ensure!(
+            unsafe {
+                windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime(
+                    &mut ticks,
+                )
+            } != 0,
+            "awake time unavailable"
+        );
+        ticks / 10_000
+    };
+    #[cfg(not(windows))]
+    let monotonic_ms = u64::try_from(start.elapsed().as_millis())?;
     Ok(ClockSample {
         wall_ms: i64::try_from(wall.as_millis())?,
-        monotonic_ms: u64::try_from(start.elapsed().as_millis())?,
+        monotonic_ms,
     })
 }
 
@@ -234,7 +251,16 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
             }
         }
     });
+    event(
+        dir,
+        if recovered > 0 {
+            "recorder_recovered"
+        } else {
+            "recorder_started"
+        },
+    );
     let result = (|| -> Result<()> {
+        let mut unavailable = false;
         while !stop.load(Ordering::SeqCst) && !request.exists() {
             let rules = db.rules()?;
             let snap = if rules.is_empty() {
@@ -243,8 +269,13 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
                     ..Default::default()
                 }
             } else {
-                process::snapshot()
+                process::snapshot_for(&rules)
             };
+            let failed = !snap.complete || (cfg!(windows) && !snap.unresolved_pids.is_empty());
+            if failed && !unavailable {
+                event(dir, "process_warning");
+            }
+            unavailable = failed;
             let sample = clock(start)?;
             let changes = engine.observe(sample, &snap, &rules);
             db.persist(&changes)?;
@@ -271,6 +302,14 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
     if request.exists() {
         let _ = fs::remove_file(&request);
     }
+    event(
+        dir,
+        if result.is_ok() {
+            "recorder_stopped"
+        } else {
+            "recorder_error"
+        },
+    );
     let _ = fs::remove_file(&state);
     result
 }
@@ -1052,9 +1091,9 @@ fn main_impl() -> Result<()> {
         }
         "scan" => {
             ensure!(args.is_empty(), "scan has no arguments");
-            let snap = process::snapshot();
-            ensure!(snap.complete, "process enumeration unavailable");
             let rules = db.rules()?;
+            let snap = process::snapshot_for(&rules);
+            ensure!(snap.complete, "process enumeration unavailable");
             let games = snap
                 .processes
                 .iter()
