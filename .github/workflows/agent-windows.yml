@@ -1,0 +1,30 @@
+name: PlayLog Agent Windows x64
+on:
+  push:
+    branches: [feat/agent-windows-ready]
+    paths: ['agent/**', '.github/workflows/agent-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[agent-rc]')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Native tests with bundled SQLite
+        run: |
+          rustc -vV
+          cargo test --locked --all-targets --no-fail-fast
+      - name: Producer to iOS protocol
+        run: |
+          python ../tests/integration/agent_a8_exchange.py target/debug/playlog-agent.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test ../tests/javascript/agent-exchange.test.js
