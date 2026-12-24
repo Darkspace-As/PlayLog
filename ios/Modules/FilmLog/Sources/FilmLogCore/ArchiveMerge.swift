@@ -149,7 +149,7 @@ public struct FilmMergePreview {
             guard saved.updateValue(row, forKey: Key(row)) == nil else { throw FilmError.invalid }
         }
         var preserved = Set(pending)
-        let byTarget = Dictionary(grouping: local, by: \.target)
+        let byTarget = Dictionary(grouping: local, by: \.target).mapValues(OverlapIndex.init)
         func translated(_ row: WatchEvent) throws -> WatchEvent? {
             guard let target = refs.target(row.target) else { return nil }
             return try WatchEvent(source: row.source, externalID: row.externalID, target: target,
@@ -160,7 +160,7 @@ public struct FilmMergePreview {
             if let original = saved[Key(row)] {
                 if original != candidate && preserved.insert(candidate).inserted { conflicts.append(candidate) }
                 else { unchanged += 1 }
-            } else if (byTarget[candidate.target] ?? []).contains(where: { match(candidate, $0) == .review }) {
+            } else if byTarget[candidate.target]?.needsReview(candidate) == true {
                 skipped[.possibleDuplicate, default: 0] += 1
             } else {
                 saved[Key(row)] = candidate
@@ -225,5 +225,44 @@ public struct FilmMergePreview {
             next.revision = UUID()
             personal = next
         }
+    }
+}
+
+
+/// Bulk imports may have thousands of events for one show. Locate the
+/// beginning of the date window once and skip contiguous same-account rows.
+/// Both sides are already scoped to the same work, episode and profile.
+private struct OverlapIndex {
+    private struct Point {
+        let date: Date
+        let source: Source
+        var nextSource: Int
+    }
+    private let points: [Point]
+
+    init(_ events: [WatchEvent]) {
+        var values = events.compactMap { event in
+            event.watchedAt.map { Point(date: $0, source: event.source, nextSource: 0) }
+        }.sorted { $0.date < $1.date }
+        for i in values.indices.reversed() {
+            let next = i + 1
+            let same = next < values.count && values[next].source == values[i].source
+            let jump = same ? values[next].nextSource : next
+            values[i].nextSource = jump
+        }
+        points = values
+    }
+
+    func needsReview(_ event: WatchEvent) -> Bool {
+        guard let date = event.watchedAt else { return false }
+        var lower = 0, upper = points.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if date.timeIntervalSince(points[middle].date) > 120 { lower = middle + 1 }
+            else { upper = middle }
+        }
+        guard lower < points.count else { return false }
+        let index = points[lower].source == event.source ? points[lower].nextSource : lower
+        return index < points.count && abs(date.timeIntervalSince(points[index].date)) <= 120
     }
 }

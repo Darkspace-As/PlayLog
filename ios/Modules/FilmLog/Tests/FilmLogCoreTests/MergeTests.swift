@@ -173,3 +173,27 @@ extension MergeTests {
         XCTAssertFalse(preview.hasChanges)
     }
 }
+
+extension MergeTests {
+    func testOverlapWindowMatchesPairwiseReviewAcrossSourceRuns() async throws {
+        let local = try FilmStore(url: file()), origin = try FilmStore(url: file())
+        let film = try CatalogItem.manual(title: "Repeated", kind: .movie)
+        let a = try await local.save(item: film, status: .completed, profile: profile)
+        let b = try await origin.save(item: film, status: .completed, profile: profile)
+        let source = Source(.file, connection: UUID(), profile: profile)
+        let other = Source(.trakt, connection: UUID(), profile: profile)
+        let existing = try (0...300).map { i in
+            try WatchEvent(source: i == 200 ? other : source, externalID: "local-\(i)", target: Target(work: a.id),
+                           watchedAt: day.addingTimeInterval(Double(i)), observedSeconds: nil)
+        }
+        _ = try await local.ingest(existing)
+        let imported = try [79, 80, 200, 320, 321, 600].map { i in
+            try WatchEvent(source: source, externalID: "backup-\(i)", target: Target(work: b.id),
+                           watchedAt: day.addingTimeInterval(Double(i)), observedSeconds: nil)
+        }
+        _ = try await origin.ingest(imported)
+        let preview = try await local.previewMerge(backup(origin), profile: profile)
+        XCTAssertEqual(preview.skipped[.possibleDuplicate], 3)
+        XCTAssertEqual(Set(preview.events.map(\.externalID)), ["backup-79", "backup-321", "backup-600"])
+    }
+}
