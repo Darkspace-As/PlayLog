@@ -175,6 +175,39 @@ final class FilmLogDevUITests: XCTestCase {
         XCTAssertFalse(app.progressIndicators.firstMatch.exists)
     }
 
+    @MainActor func testSimklRequiresPublicClientBeforeAuthorization() {
+        let app = launch()
+        openArchive(app)
+        tap(app, "film.archive.settings")
+        tap(app, "film.settings.platforms")
+        tap(app, "film.platform.simkl")
+        expect(app, page: "Simkl")
+        let button = element(app, "film.simkl.authorize")
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        XCTAssertFalse(button.isEnabled)
+        tap(app, "film.simkl.client")
+        app.textFields["film.simkl.client"].typeText("synthetic")
+        XCTAssertTrue(button.isEnabled)
+        // Never submit the synthetic client identifier.
+        back(app, from: "Simkl", to: "平台连接")
+    }
+
+    @MainActor func testPausedHostDisablesSimklAuthorization() {
+        let app = launch(paused: true)
+        openArchive(app)
+        tap(app, "film.archive.settings")
+        tap(app, "film.settings.platforms")
+        tap(app, "film.platform.simkl")
+        expect(app, page: "Simkl")
+        for id in ["film.simkl.client", "film.simkl.authorize"] {
+            let control = element(app, id)
+            XCTAssertTrue(control.waitForExistence(timeout: 10))
+            XCTAssertFalse(control.isEnabled)
+        }
+        capture(app, "simkl-paused")
+        back(app, from: "Simkl", to: "平台连接")
+    }
+
     @MainActor func testAccessibleDarkEmptyLibrary() {
         let app = launch(accessible: true)
         capture(app, "accessible-dark-empty")
