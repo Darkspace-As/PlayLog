@@ -7,7 +7,7 @@ public struct BackupInspection: Equatable {
     public let eventRows: Int
 }
 public enum FilmBackupInspector {
-    static let maximumBytes = 64_000_000
+    package static let maximumBytes = 64_000_000
 
     static func fits(pageCount: Int64, pageSize: Int64) -> Bool {
         pageCount > 0 && pageSize > 0 && pageCount <= Int64(maximumBytes) / pageSize

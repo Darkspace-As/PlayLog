@@ -538,4 +538,78 @@ final class FilmCloudTests: XCTestCase {
         XCTAssertTrue(after?.conflicts.isEmpty == true)
         XCTAssertEqual(after?.previous?.remote, .work(work, .watching))
     }
+
+    func testTenRecentChoicesSurviveReopeningAndResetIsRevisionChecked() async throws {
+        let (a, b) = try await pair()
+        for i in 1...12 {
+            let item = try CatalogItem(source: .tmdbMovie, externalID: String(i), title: "Film \(i)", kind: .movie)
+            try await a.store.save(item: item, status: .completed, profile: profile)
+            try await b.store.save(item: item, status: .paused, profile: profile)
+        }
+        let first = try await a.send()
+        let ack = try await b.send(first)
+        try await a.expectIdle(ack)
+        let pending = try await b.store.cloudStatus()
+        let all = try XCTUnwrap(pending?.conflicts)
+        XCTAssertEqual(all.count, 12)
+        for item in all { try await b.store.resolveCloud(item, acceptRemote: true) }
+        let reopened = try FilmStore(cloudDatabaseURL: b.url)
+        let saved = try await reopened.cloudStatus()
+        let state = try XCTUnwrap(saved)
+        let retained = [state.previous].compactMap { $0 } + state.earlier
+        XCTAssertEqual(retained.map(\.id), all.suffix(10).reversed().map(\.id))
+        let earlier = try XCTUnwrap(state.earlier.last)
+        try await reopened.resolveCloud(earlier, acceptRemote: true)
+        await rejected { try await b.store.unpairCloud(localID: state.local, expected: state) }
+        let changed = try await b.send(ack)
+        XCTAssertEqual(try FilmCloudFrame.read(changed).rows, [earlier.remote])
+        let latest = try await reopened.cloudStatus()
+        XCTAssertEqual(latest?.previous?.remote, earlier.local)
+        XCTAssertEqual(latest?.earlier.count, 9)
+    }
+
+    func testReservationChecksRecipientBeforeRetryAndRejectsTooManyRows() async throws {
+        let (a, b) = try await pair()
+        let first = try await a.send()
+        let frame = try FilmCloudFrame.read(first)
+        let wrong = try FilmCloudFrame(format: frame.format, from: frame.from, to: UUID(), id: frame.id,
+                                       sequence: frame.sequence, acknowledges: nil, receipt: false, rows: []).encoded()
+        try sidecar(a) { db in
+            var state = try JSONDecoder().decode(FilmCloudControl.self, from: value(db, "SELECT payload FROM pairing")).state
+            state.pending = try FilmCloudState.Reservation(bytes: wrong, nonce: XCTUnwrap(state.nonce))
+            let control = try FilmCloudState.data(FilmCloudControl(state: state))
+            let hex = control.map { String(format: "%02x", $0) }.joined()
+            try sql(db, "UPDATE pairing SET payload=x'\(hex)'")
+        }
+        await rejected { _ = try await a.step() }
+        let publish = try await FilmLogCloud.validateOutgoing(databaseURL: a.url, binding: a.grant, data: wrong)
+        XCTAssertFalse(publish)
+        let rows = try (0...256).map { i in
+            try FilmCloudRow.work(.manual(title: "Fixture \(i)", kind: .movie), .planned)
+        }.sorted { $0.key < $1.key }
+        let large = try FilmCloudFrame(format: frame.format, from: frame.from, to: frame.to, id: frame.id,
+                                       sequence: frame.sequence, acknowledges: nil, receipt: false, rows: rows).encoded()
+        XCTAssertThrowsError(try JSONDecoder().decode(FilmCloudFrame.self, from: large))
+        await rejected { _ = try await b.step(large) }
+        let untouched = try await b.store.hasArchiveData()
+        XCTAssertFalse(untouched)
+    }
+
+    func testUnchangedIdleStepDoesNotRepublishStatusOrAlterStoredVersions() async throws {
+        let (a, b) = try await pair()
+        let initial = try await a.send()
+        let ack = try await b.send(initial)
+        try await a.expectIdle(ack)
+        let before = try sidecar(a) { try value($0, "SELECT payload FROM pairing") }
+        let reopened = try FilmStore(cloudDatabaseURL: a.url)
+        let (bytes, changed, notified) = try await reopened.cloudStep(binding: a.grant, incoming: ack, authorize: {})
+        XCTAssertNil(bytes)
+        XCTAssertFalse(changed)
+        XCTAssertFalse(notified)
+        XCTAssertEqual(try sidecar(a) { try value($0, "SELECT payload FROM pairing") }, before)
+        try await a.store.save(item: .manual(title: "Only local", kind: .movie), status: .completed, profile: profile)
+        let (update, _, observed) = try await reopened.cloudStep(binding: a.grant, incoming: ack, authorize: {})
+        XCTAssertNotNil(update)
+        XCTAssertTrue(observed)
+    }
 }

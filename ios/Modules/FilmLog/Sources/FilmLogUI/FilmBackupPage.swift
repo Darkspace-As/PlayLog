@@ -109,6 +109,12 @@ private struct FilmBackupDocument: FileDocument {
                 }
                 Button("取消", role: .cancel) { pendingPlain = nil }
             } message: { Text("校验和只能检查文件是否损坏。请确认这是你本人保存的档案。") }
+            .onChange(of: protection != nil) { _, available in
+                if !available {
+                    operation?.cancel()
+                    clear()
+                }
+            }
             .onChange(of: phase) { _, newPhase in
                 if newPhase != .active {
                     password = ""
@@ -198,7 +204,7 @@ private struct FilmBackupDocument: FileDocument {
     }
 
     private func run(_ action: @escaping @MainActor () async -> Void) {
-        guard !staging else { return }
+        guard !staging, phase != .background else { return }
         staging = true
         message = nil
         operation = Task {

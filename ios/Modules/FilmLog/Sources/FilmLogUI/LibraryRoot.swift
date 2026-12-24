@@ -217,7 +217,7 @@ struct DiagnosticEntry: Identifiable {
         guard ready, !busy, let store else { throw FilmError.invalid }
         busy = true; defer { busy = false }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("FilmLog-" + UUID().uuidString + ".sqlite")
-        try await store.backup(to:url)
+        try await store.exportBackup(to: url)
         return url
     }
     func importHistory(_ data: Data, connection: UUID, csv: Bool = false) async throws -> [ImportResult] {

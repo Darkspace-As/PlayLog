@@ -74,7 +74,7 @@ enum FilmBackupFile {
     static let magic = Data("FilmLog/1\n".utf8)
     static let protectedMagic = Data("FilmBakLocked/1\n".utf8)
     static let sqlite = Data("SQLite format 3\0".utf8)
-    static let databaseLimit = 64_000_000
+    static let databaseLimit = FilmBackupInspector.maximumBytes
     static let portableLimit = databaseLimit + magic.count + 32
     static let overhead = 60
     static let maximumBytes = portableLimit + overhead
