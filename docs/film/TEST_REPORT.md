@@ -1,5 +1,9 @@
 # 测试报告
 
+## 2026-12-24 · F3-24 多页读取
+
+源码 5829d2858d555147fb2f68b4e02e1005ba1048a5。在 ios/Modules/FilmLog 使用临时 WSL Swift 6.1.2 执行 swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/*.swift DevHost/App.swift 和 swift test --scratch-path /tmp/filmagent -j 4，语法解析成功，49 个 XCTest 全部通过。git diff --cached --check 通过。新增 PagingTests 四项，覆盖短页、未知总数、未匹配偏移、错误分页、限流后重试、确认不一致、跨页冲突回滚、双来源互不覆盖、重复保存、取消及缺失播放状态。未做原生类型检查或真实网络测试。
+
 ## 2026-12-24 · 9a10f3f67dc22a9f37574ac739d8940c475914aa
 
 Windows 主机，临时 WSL Linux x86_64，Swift 6.1.2、系统 SQLite。以下命令在 ios/Modules/FilmLog 下运行。
