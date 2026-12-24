@@ -986,7 +986,10 @@ struct Accounts: View {
             }
         })) {
             if let item=route {
-                AccountPanel(profile:item.profile,base:base,key:key,startWeb:item.startWeb) { value in
+                AccountPanel(profile:item.profile,base:base,key:key,startWeb:item.startWeb,isCurrent:{
+                    guard route?.id==item.id,loadedScope==scope,let revision,let book=try? ledger.read() else {return false}
+                    return revision==book.revision && book.accounts.contains(where:item.matches)
+                }) { value in
                     guard route?.id == item.id,item.matches(value) else {return false}
                     return update(value)
                 }.id(item.id)

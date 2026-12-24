@@ -15,7 +15,17 @@ struct Candidate: Codable, Identifiable, Equatable {
     // Shared catalogue metadata is not ownership or platform identity.
     var steamMetadataID: Int?
     var steamMetadataTitle: String?
-    var displayTitle:String {steamMetadataTitle ?? title}
+    var displayTitle:String {canMatchBaseGame ? steamMetadataTitle ?? title:title}
+    var canMatchBaseGame:Bool {productKind != "dlc" && productKind != "other"}
+    static func steamProduct(_ raw:String) -> Int? {
+        guard let value=UInt32(raw),value>0,String(value)==raw else {return nil}
+        return Int(value)
+    }
+    func catalogueID(for site:LibrarySite)->Int? {
+        if site == .steam {return Self.steamProduct(appId)}
+        guard site == .epic,canMatchBaseGame,let id=steamMetadataID,(1...Int(UInt32.max)).contains(id) else {return nil}
+        return id
+    }
     var productKind:String?
     // Link only when the provider actually returned an Epic product page.
     var epicStoreURL:String?
@@ -176,8 +186,10 @@ struct BrowserProfile: Codable, Identifiable {
             if let i=positions[game.id] {
                 let old=merged[i]
                 if game.cover.isEmpty || chosenCovers?.contains(game.id)==true {game.cover=old.cover}
-                if game.title==old.title {game.steamMetadataID=old.steamMetadataID;game.steamMetadataTitle=old.steamMetadataTitle}
                 game.productKind=game.productKind ?? old.productKind
+                if game.title==old.title && game.canMatchBaseGame {
+                    game.steamMetadataID=old.steamMetadataID;game.steamMetadataTitle=old.steamMetadataTitle
+                }
                 game.epicStoreURL=game.epicStoreURL ?? old.epicStoreURL
                 game.minutes=game.minutes ?? old.minutes
                 if game.earned==nil && game.total==nil {game.earned=old.earned;game.total=old.total}
@@ -196,6 +208,12 @@ struct BrowserProfile: Codable, Identifiable {
         })
         accessIssue=nil
         games=merged;selectedIDs=checkedIDs;lastAttempt=now;lastRead=now;count=rows.count;issue=nil
+    }
+    // Transfer files can retain the source device's lastRead. They cannot
+    // authorize disclosing its titles to a public catalogue on this device.
+    var mayAutoMatchCatalogue:Bool {
+        site == .epic && lastRead != nil && (transferID == nil || observedFields != nil) &&
+            issue == nil && accessIssue == nil
     }
     func catalogueCandidates(now:Date=Date(),force:Bool=false,limit:Int=10000) -> [Candidate] {
         guard site == .epic,limit>0 else {return []}
@@ -219,7 +237,7 @@ struct BrowserProfile: Codable, Identifiable {
     // existing native artwork, or any platform playtime/achievement.
     mutating func completeCatalogue(_ candidate:Candidate,steamID:Int?,artwork:String?=nil,nativeArtwork:String?=nil,steamTitle:String?=nil,now:Date=Date()) throws {
         guard site == .epic,checked.contains(candidate.id),
-              let index=library.firstIndex(where:{$0.id==candidate.id && $0.title==candidate.title}),
+              let index=library.firstIndex(where:{$0.id==candidate.id && $0.title==candidate.title && $0.epicStoreURL==candidate.epicStoreURL}),
               library[index].productKind != "dlc",library[index].productKind != "other" else {throw LedgerError.stale}
         var next=library
         if let nativeArtwork {
@@ -432,9 +450,9 @@ struct AccountLedger {
 // interval, but never refreshes a profile without the player's opt-in.
 extension BrowserProfile {
     var hasPublicRefresh:Bool {
-        guard let owner=externalID else {return false}
+        guard let owner=externalID,owner.rangeOfCharacter(from:.controlCharacters)==nil else {return false}
         if site == .gog {return owner != "." && owner != ".." && owner.range(of:"^[\\p{L}\\p{N}_.-]{1,100}$",options:.regularExpression) != nil}
-        return site == .steam && owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil
+        return site == .steam && owner.range(of:"^(profiles/[0-9]{17}|id/[A-Za-z0-9_-]{1,64})$",options:.regularExpression) != nil
     }
     func steamRefreshDue(now:Date,manual:Bool) -> Bool {
         site == .steam && publicRefreshDue(now:now,manual:manual)
@@ -459,7 +477,7 @@ struct CatalogueVersionIndex:Equatable {
         for profile in profiles {
             for game in profile.library {
                 let key=Key(platform:profile.site.rawValue,account:profile.alias,product:game.id)
-                if let id=game.steamMetadataID {
+                if profile.site == .epic,let id=game.catalogueID(for:profile.site) {
                     matches[key]=id
                     if let title=game.steamMetadataTitle {names[key]=title}
                 }
@@ -477,7 +495,7 @@ struct CatalogueVersionIndex:Equatable {
     }
     func steamID(_ row:Session)->Int? {
         guard let product=row.appId else {return nil}
-        if row.platform=="Steam",let id=Int(product),id>0 {return id}
+        if row.platform=="Steam" {return Candidate.steamProduct(product)}
         return matches[Key(platform:row.platform,account:row.account ?? "",product:product)]
     }
 }

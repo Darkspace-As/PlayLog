@@ -22,6 +22,8 @@ final class BuildFiveTests:XCTestCase {
         a.externalID="profiles/123"
         XCTAssertFalse(a.steamRefreshDue(now:now,manual:true))
         a.automatic=true
+        XCTAssertFalse(a.steamRefreshDue(now:now,manual:true))
+        a.externalID="profiles/76561198000000000"
         XCTAssertTrue(a.steamRefreshDue(now:now,manual:false))
         a.lastAttempt=now
         XCTAssertFalse(a.steamRefreshDue(now:now,manual:true))
