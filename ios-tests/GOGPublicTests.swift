@@ -68,7 +68,16 @@ final class GOGPublicTests:XCTestCase {
         XCTAssertEqual(GOGPublic.recordDelay(status:503,retryAfter:"10",defaults:settings,now:now)?.until,wait.until)
         XCTAssertNil(GOGPublic.cooldown(defaults:settings,now:wait.until))
         let date=GOGPublic.recordDelay(status:503,retryAfter:"Tue, 01 Jan 2030 00:00:00 GMT",defaults:settings,now:now)
-        XCTAssertEqual(date?.until,Date(timeIntervalSince1970:1893456000))
+        let deadline=now.addingTimeInterval(86_400)
+        XCTAssertEqual(date?.until,deadline)
+        let key=try XCTUnwrap(settings.persistentDomain(forName:suite)?.keys.first)
+        settings.set(Date.distantFuture,forKey:key)
+        XCTAssertEqual(GOGPublic.cooldown(defaults:settings,now:now)?.until,deadline)
+        let reopened=try XCTUnwrap(UserDefaults(suiteName:suite))
+        XCTAssertEqual(GOGPublic.cooldown(defaults:reopened,now:wait.until)?.until,deadline)
+        XCTAssertNil(GOGPublic.cooldown(defaults:reopened,now:deadline))
+        let huge=GOGPublic.recordDelay(status:429,retryAfter:String(repeating:"9",count:120),defaults:settings,now:now)
+        XCTAssertEqual(huge?.until,deadline)
     }
 
     func testPublicRefreshAndPortableIdentity() throws {

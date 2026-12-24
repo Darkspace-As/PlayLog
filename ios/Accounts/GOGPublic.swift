@@ -135,16 +135,32 @@ enum GOGPublic {
     }
     private static let delayKey="playlog.games.gog.public.available.v1"
     private static let delayLock=NSLock()
+    private static let maximumDelay:TimeInterval=24*60*60
+    // Repair an old excessive value once. Simply clipping on every read
+    // would move the end of the delay forward forever across restarts.
+    private static func storedDelay(_ defaults:UserDefaults,now:Date) -> Date? {
+        guard let raw=defaults.object(forKey:delayKey) else {return nil}
+        guard let date=raw as? Date,date.timeIntervalSince1970.isFinite,date>now else {
+            defaults.removeObject(forKey:delayKey)
+            return nil
+        }
+        let deadline=now.addingTimeInterval(maximumDelay)
+        guard date<=deadline else {
+            defaults.set(deadline,forKey:delayKey)
+            return deadline
+        }
+        return date
+    }
     static func cooldown(defaults:UserDefaults,now:Date=Date()) -> Delay? {
         delayLock.lock();defer {delayLock.unlock()}
-        guard let date=defaults.object(forKey:delayKey) as? Date,date>now else {return nil}
-        return Delay(until:date)
+        return storedDelay(defaults,now:now).map(Delay.init)
     }
     private static func nextDate(_ value:String?,now:Date) -> Date? {
         guard let value,value.utf8.count<=128 else {return nil}
         let text=value.trimmingCharacters(in:.whitespacesAndNewlines)
-        if !text.isEmpty,text.utf8.allSatisfy({$0>=48 && $0<=57}),let seconds=UInt64(text) {
-            return now.addingTimeInterval(min(Double(seconds),Date.distantFuture.timeIntervalSince(now)))
+        if !text.isEmpty,text.utf8.allSatisfy({$0>=48 && $0<=57}) {
+            let seconds=UInt64(text) ?? UInt64.max
+            return now.addingTimeInterval(min(Double(seconds),maximumDelay))
         }
         let formatter=DateFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")
@@ -159,9 +175,9 @@ enum GOGPublic {
     static func recordDelay(status:Int,retryAfter:String?,defaults:UserDefaults,now:Date=Date()) -> Delay? {
         guard status==429 || status==503 else {return nil}
         let suggested=nextDate(retryAfter,now:now) ?? now.addingTimeInterval(300)
-        let next=max(now.addingTimeInterval(10),suggested)
+        let next=min(now.addingTimeInterval(maximumDelay),max(now.addingTimeInterval(10),suggested))
         delayLock.lock();defer {delayLock.unlock()}
-        let previous=defaults.object(forKey:delayKey) as? Date ?? .distantPast
+        let previous=storedDelay(defaults,now:now) ?? .distantPast
         let until=max(previous,next)
         defaults.set(until,forKey:delayKey)
         return Delay(until:until)
