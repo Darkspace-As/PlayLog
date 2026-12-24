@@ -1473,7 +1473,7 @@ private struct DayList:View {
 }
 private struct BookDayPage:View {
     let id:String;@ObservedObject var model:BookModel;@State private var days:[DayTotal]=[];@State private var error=false
-    var body:some View {DayList(days:days).overlay{if error{ContentUnavailableView("读取失败",systemImage:"exclamationmark.circle")}}.task{do{days=try await model.bookDays(id)}catch{error=true}}}
+    var body:some View {DayList(days:days).overlay{if error{ContentUnavailableView("读取失败",systemImage:"exclamationmark.circle")}}.task{do{days=try await model.bookDays(id)}catch{self.error=true}}}
 }
 private struct NotePage:View {
     @ObservedObject var model:BookModel;let bookID:String?;@State private var notes:[SourceNote]=[];@State private var more=true;@State private var loading=false;@State private var failed=false;@State private var query="";@State private var requestID=UUID()
@@ -2609,9 +2609,11 @@ private struct NewWorkPage:View {
                 TextField("作者（选填）", text: $author)
             }.disabled(reading || saving)
             if fromEPUB {
-                Section("EPUB 版本") {
+                Section {
                     TextField("出版社（选填）", text: $publisher)
                     TextField("ISBN（选填）", text: $isbn)
+                } header: {
+                    Text("EPUB 版本")
                 } footer: {
                     Text("只保存已确认的资料，不复制电子书或生成阅读时长。")
                 }.disabled(reading || saving)
@@ -2690,7 +2692,7 @@ private struct NewEditionPage:View {
     @State private var error = false
     init(workID:String,model:BookModel,expected:LibraryEdition?=nil){self.workID=workID;self.model=model;self.expected=expected;_label=State(initialValue:expected?.label ?? "");_format=State(initialValue:expected?.format ?? "");_isbn=State(initialValue:expected?.isbn ?? "");_publisher=State(initialValue:expected?.publisher ?? "")}
     private var formats:[String] {let values=["","纸质书","EPUB","TXT","PDF","有声书","其他"];if let old=expected?.format,!values.contains(old){return values+[old]};return values}
-    var body:some View {Form{TextField("版本名称",text:$label);Picker("格式",selection:$format){ForEach(formats,id:\.self){Text($0.isEmpty ? "未指定":$0).tag($0)}};TextField("ISBN（选填）",text:$isbn).keyboardType(.asciiCapable);TextField("出版社（选填）",text:$publisher);if error{Text("未保存，请重新检查。").foregroundStyle(.secondary)}}.navigationTitle(expected==nil ? "新增版本":"编辑版本").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{let title=label.trimmingCharacters(in:.whitespacesAndNewlines);if let expected{try await model.editEdition(expected,label:title,format:optionalField(format),isbn:optionalField(isbn),publisher:optionalField(publisher))}else{try await model.addEdition(work:workID,label:title,format:optionalField(format),isbn:optionalField(isbn),publisher:optionalField(publisher))};dismiss()}catch{error=true}}}.disabled(optionalField(label)==nil || saving || model.busy)}}.interactiveDismissDisabled(saving)}
+    var body:some View {Form{TextField("版本名称",text:$label);Picker("格式",selection:$format){ForEach(formats,id:\.self){Text($0.isEmpty ? "未指定":$0).tag($0)}};TextField("ISBN（选填）",text:$isbn).keyboardType(.asciiCapable);TextField("出版社（选填）",text:$publisher);if error{Text("未保存，请重新检查。").foregroundStyle(.secondary)}}.navigationTitle(expected==nil ? "新增版本":"编辑版本").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{let title=label.trimmingCharacters(in:.whitespacesAndNewlines);if let expected{try await model.editEdition(expected,label:title,format:optionalField(format),isbn:optionalField(isbn),publisher:optionalField(publisher))}else{try await model.addEdition(work:workID,label:title,format:optionalField(format),isbn:optionalField(isbn),publisher:optionalField(publisher))};dismiss()}catch{self.error=true}}}.disabled(optionalField(label)==nil || saving || model.busy)}}.interactiveDismissDisabled(saving)}
 }
 private struct EditionRoundsPage:View {
     let edition:LibraryEdition;@ObservedObject var model:BookModel
@@ -2837,7 +2839,7 @@ private struct ManualEntryPage:View {
     @State private var saving = false
     @State private var id = UUID().uuidString
     private var valid:Bool {(words.isEmpty || (Int(words).map{(0...100_000_000).contains($0)} ?? false)) && (percent.isEmpty || (Double(percent).map{$0.isFinite && (0...100).contains($0)} ?? false))}
-    var body:some View {Form{DatePicker("日期",selection:$date,in:...Date(),displayedComponents:.date);Stepper("阅读时长 · \(minutes) 分钟",value:$minutes,in:1...1440);TextField("阅读字数（选填）",text:$words).keyboardType(.numberPad);TextField("当前进度 %（选填）",text:$percent).keyboardType(.decimalPad);if error{Text("记录未保存，请检查轮次、日期和时长。").foregroundStyle(.secondary)}}.navigationTitle("补录阅读").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{try await model.addEntry(ManualReadingEntry(id:id,runID:runID,day:dayKey(date),zone:TimeZone.current.identifier,seconds:minutes*60,words:Int(words),progress:Double(percent).map{Int(($0*100).rounded())}));dismiss()}catch{error=true}}}.disabled(!valid || saving)}}.interactiveDismissDisabled(saving)}
+    var body:some View {Form{DatePicker("日期",selection:$date,in:...Date(),displayedComponents:.date);Stepper("阅读时长 · \(minutes) 分钟",value:$minutes,in:1...1440);TextField("阅读字数（选填）",text:$words).keyboardType(.numberPad);TextField("当前进度 %（选填）",text:$percent).keyboardType(.decimalPad);if error{Text("记录未保存，请检查轮次、日期和时长。").foregroundStyle(.secondary)}}.navigationTitle("补录阅读").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{try await model.addEntry(ManualReadingEntry(id:id,runID:runID,day:dayKey(date),zone:TimeZone.current.identifier,seconds:minutes*60,words:Int(words),progress:Double(percent).map{Int(($0*100).rounded())}));dismiss()}catch{self.error=true}}}.disabled(!valid || saving)}}.interactiveDismissDisabled(saving)}
 }
 private struct ManualRecordDetailPage:View {
     let entry:ManualReadingEntry;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
