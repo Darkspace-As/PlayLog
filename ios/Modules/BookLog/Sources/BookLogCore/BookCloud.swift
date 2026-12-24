@@ -79,7 +79,13 @@ private extension ReedenStore {
     func plan(_ lease: BookCloudLease, incoming: Data?) throws -> MailboxAction {
         try lease.check()
         let account = BookCloudLease.account
-        let origin = try withExchange(account) { try pairedCursor(lease) }
+        let origin: ExchangeCursor? = try withExchange(account) {
+            let active = try pairedCursor(lease)
+            // A manual save may already have written a file. Wait for the user
+            // to verify or discard the interrupted save before reserving a turn.
+            return try stagedExchange(account) == nil ? active : nil
+        }
+        guard let origin else { return .wait }
         guard let incoming else {
             if !origin.sent { return .send(previous: origin.token, predecessor: nil) }
             guard let outbox = origin.outbox else { return .wait }
@@ -145,7 +151,7 @@ private extension ReedenStore {
         cursor.manualEpoch = lease.manualEpoch
         cursor.outbox = .init(predecessor: predecessor, consent: lease.grant.nonce)
         try withExchange(account, writing: true, cloud: lease) {
-            guard try pairedCursor(lease).token == previous else { throw BookExchangeError.stale }
+            guard try stagedExchange(account) == nil, try pairedCursor(lease).token == previous else { throw BookExchangeError.stale }
             try requireCurrentDraft(draft, account: account)
             try saveExchange(cursor, account: account)
             if acknowledging != nil { try exchangeEvent("EXCHANGE_APPLIED", account: account) }

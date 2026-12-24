@@ -95,6 +95,7 @@ extension ReedenStore {
     func saveExchange(_ cursor: ExchangeCursor, account: String) throws {
         let data = try BookExchangeFile.encode(cursor)
         guard data.count <= BookExchangeFile.maximumBytes else { throw BookExchangeError.tooLarge }
+        try removeStagedExchange(account)
         try exec("""
             INSERT INTO sync_receipts(account,resource,etag) VALUES(?,?,?)
             ON CONFLICT(account,resource) DO UPDATE SET etag=excluded.etag
@@ -121,6 +122,7 @@ extension ReedenStore {
             try exec("INSERT OR IGNORE INTO sync_receipts(account,resource,etag) VALUES(?,?,?)",
                      [account, try ExchangeCursor.retired(current.pair), "retired"])
             try exec("DELETE FROM sync_receipts WHERE account=? AND resource=?", [account, ExchangeCursor.resource])
+            try removeStagedExchange(account)
             try exchangeEvent("EXCHANGE_RESET", account: account)
         }
     }
@@ -313,6 +315,10 @@ extension ReedenStore {
         try withExchange(account, writing: true) {
             try requireCurrentDraft(draft, account: account)
             if draft.previous == draft.id { return }
+            if let marker = try stagedExchange(account) {
+                guard marker.id == draft.id, marker.previous == draft.previous,
+                      try BookExchangeFile.fingerprint(draft.data) == marker.packetStamp else { throw BookExchangeError.stale }
+            }
             var cursor = draft.cursor
             cursor.manualEpoch = UUID()
             try saveExchange(cursor, account: account)

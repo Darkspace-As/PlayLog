@@ -715,3 +715,109 @@ extension BookCloudTests {
         XCTAssertTrue(try BookExchangeFile.unpack(draft.data).changes.contains { $0.id == prior.id && $0.fields == nil })
     }
 }
+
+extension BookCloudTests {
+    func testInterruptedFirstExportRequiresSameEnvelopeAndPlaintextAndExplicitConfirmationAfterRestart() async throws {
+        let a = try Device(), b = try Device()
+        _ = try await a.work("合成秘密")
+        let draft = try await a.store.prepareExchangeExport(account: local)
+        // Synthetic transport bytes exercise the separate outer-file check.
+        let file = Data(repeating: 45, count: draft.data.count + 60)
+        _ = try await a.store.stageExchangeExport(draft, file: file, account: local)
+        let restarted = try ReedenStore(path: a.file.path)
+        let marker = try await restarted.pendingExchangeExport(account: local)
+        XCTAssertEqual(marker?.id, draft.id)
+        let raw = try await restarted.receipt(account: local, resource: PendingBookExchange.resource)
+        XCTAssertFalse(try XCTUnwrap(raw).contains("合成秘密"))
+        let status = try await a.status()
+        XCTAssertNil(status)
+        let snapshot = try await restarted.exportSnapshot(directory: a.root)
+        let restored = try ReedenStore(path: snapshot.path)
+        let other = try await restored.pendingExchangeExport(account: local)
+        XCTAssertNil(other)
+        try await restarted.forgetSyncReceipts(account: local)
+        await rejected(.stale) {
+            _ = try await restarted.reviewPendingExchange(file: draft.data, plaintext: draft.data, expected: draft.id, account: local)
+        }
+        await rejected(.stale) {
+            _ = try await restarted.reviewPendingExchange(file: file, plaintext: Data(), expected: draft.id, account: local)
+        }
+        let repair = try await restarted.reviewPendingExchange(file: file, plaintext: draft.data, expected: draft.id, account: local)
+        let before = try await restarted.exchangeStatus(account: local)
+        XCTAssertNil(before)
+        try await restarted.confirmExchangeExport(repair, account: local)
+        let after = try await restarted.pendingExchangeExport(account: local)
+        XCTAssertNil(after)
+        let retry = try await restarted.prepareExchangeExport(account: local, resend: true)
+        XCTAssertEqual(retry.data, draft.data)
+        try await b.receive(repair.data)
+        try await a.receive(b.send())
+        let eligible = try await a.bind()
+        let active = try await a.valid(eligible)
+        XCTAssertTrue(active)
+        await rejected(.stale) {
+            _ = try await restarted.reviewPendingExchange(file: file, plaintext: draft.data, expected: draft.id, account: local)
+        }
+    }
+
+    func testPendingSaveStopsAutomaticReservationAndDisconnectRemovesOnlyThisMarkersReceipt() async throws {
+        let a = try Device(), b = try Device()
+        let (left, _) = try await a.pair(with: b)
+        let status = try await a.status()
+        _ = try await a.work("自建作品")
+        let draft = try await a.store.prepareExchangeExport(account: local)
+        let staged = try await a.store.stageExchangeExport(draft, file: draft.data, account: local)
+        let waiting = try await a.step(left)
+        XCTAssertNil(waiting)
+        let unchanged = try await a.status()
+        XCTAssertEqual(status, unchanged)
+        let replacement = try await a.store.prepareExchangeExport(account: local)
+        await rejected(.stale) {
+            _ = try await a.store.stageExchangeExport(replacement, file: replacement.data, account: local)
+        }
+        await rejected(.stale) { try await a.store.discardPendingExchange(id: UUID(), account: local) }
+        try await a.store.discardPendingExchange(id: draft.id, account: local)
+        await rejected(.stale) { try await a.store.confirmExchangeExport(staged, account: local) }
+        let next = try await a.store.prepareExchangeExport(account: local)
+        _ = try await a.store.stageExchangeExport(next, file: next.data, account: local)
+        try await a.store.disconnectExchange(account: local, expected: XCTUnwrap(status?.token))
+        let cleared = try await a.store.pendingExchangeExport(account: local)
+        XCTAssertNil(cleared)
+        await rejected(.stale) {
+            _ = try await a.store.reviewPendingExchange(file: next.data, plaintext: next.data, expected: next.id, account: local)
+        }
+    }
+
+    func testInterruptedManualReplyDetectsLocalEditsBeforeAndAfterReviewAndPrivacyHoldClearsMarker() async throws {
+        let a = try Device(), b = try Device()
+        _ = try await a.work("第一轮")
+        try await b.receive(a.send())
+        let draft = try await b.store.prepareExchangeExport(account: local)
+        _ = try await b.store.stageExchangeExport(draft, file: draft.data, account: local)
+        let review = try await b.store.reviewPendingExchange(file: draft.data, plaintext: draft.data, expected: draft.id, account: local)
+        _ = try await b.work("又添加的书")
+        await rejected(.stale) { try await b.store.confirmExchangeExport(review, account: local) }
+        await rejected(.stale) {
+            _ = try await b.store.reviewPendingExchange(file: draft.data, plaintext: draft.data, expected: draft.id, account: local)
+        }
+        let before = try await b.status()
+        XCTAssertEqual(before?.turn, 1)
+        try await b.store.holdSource(account: local)
+        let marker = try await b.store.receipt(account: local, resource: PendingBookExchange.resource)
+        XCTAssertNil(marker)
+    }
+
+    func testForegroundSuccessfulExportClearsMarkerAndResendNeverStagesOne() async throws {
+        let a = try Device()
+        let draft = try await a.store.prepareExchangeExport(account: local)
+        let confirmed = try await a.store.stageExchangeExport(draft, file: draft.data, account: local)
+        try await a.store.confirmExchangeExport(confirmed, account: local)
+        let replay = try await a.store.prepareExchangeExport(account: local, resend: true)
+        let again = try await a.store.stageExchangeExport(replay, file: replay.data, account: local)
+        try await a.store.confirmExchangeExport(again, account: local)
+        let marker = try await a.store.pendingExchangeExport(account: local)
+        XCTAssertNil(marker)
+        let after = try await a.status()
+        XCTAssertEqual(after?.token, draft.id)
+    }
+}

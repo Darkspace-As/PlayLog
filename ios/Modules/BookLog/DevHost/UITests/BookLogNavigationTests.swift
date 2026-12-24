@@ -155,6 +155,28 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertFalse(app.staticTexts["加密云同步"].exists)
     }
 
+    func testInterruptedSaveOnlyAllowsVerifiedReceiptOrExplicitAbandonment() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--booklog-ui-test", "--booklog-ui-seeded", "--booklog-ui-reading",
+                               "--booklog-ui-interrupted-save"]
+        app.launch()
+        let tab = app.tabBars.buttons["我的"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("连接与导入", in: app)
+        enter("设备间同步", in: app)
+        let verify = app.buttons["book.exchange.verifySaved"]
+        XCTAssertTrue(verify.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["book.exchange.prepare"].exists)
+        XCTAssertFalse(app.buttons["book.exchange.receive"].exists)
+        app.buttons["book.exchange.abandon"].tap()
+        app.buttons["放弃保存"].tap()
+        XCTAssertTrue(app.buttons["book.exchange.prepare"].waitForExistence(timeout: 8))
+        XCTAssertFalse(verify.exists)
+        XCTAssertFalse(app.buttons["断开本机配对"].exists)
+    }
+
     func testExchangeDraftRequiresSaveAndCancellationKeepsLocalLibraryUnpaired() {
         let app = readingFixture()
         let tab = app.tabBars.buttons["我的"]

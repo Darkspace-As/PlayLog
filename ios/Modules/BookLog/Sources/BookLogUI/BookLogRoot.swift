@@ -659,9 +659,23 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             storageWarning: { try await self.exchangeStore().cloudStorageWarning() },
             status: { try await self.exchangeStore().exchangeStatus(account: self.account) },
             draft: { resend in try await self.exchangeStore().prepareExchangeExport(account: self.account, resend: resend) },
-            validate: { draft in try await self.exchangeStore().validateExchangeExport(draft, account: self.account) },
+            pending: { try await self.exchangeStore().pendingExchangeExport(account: self.account) },
+            stage: { draft, file in
+                let result = try await self.exchangeStore().stageExchangeExport(draft, file: file, account: self.account)
+                NotificationCenter.default.post(name: BookLogCloud.cursorChanged, object: nil)
+                return result
+            },
+            abandon: { id in
+                try await self.exchangeStore().discardPendingExchange(id: id, account: self.account)
+                NotificationCenter.default.post(name: BookLogCloud.cursorChanged, object: nil)
+            },
+            reviewSaved: { file, plaintext, id in
+                try await self.exchangeStore().reviewPendingExchange(file: file, plaintext: plaintext, expected: id,
+                                                                     account: self.account)
+            },
             sent: { draft in
                 try await self.exchangeStore().confirmExchangeExport(draft, account: self.account)
+                NotificationCenter.default.post(name: BookLogCloud.cursorChanged, object: nil)
                 await self.reload()
             },
             preview: { data in
