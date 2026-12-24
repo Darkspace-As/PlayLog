@@ -86,15 +86,10 @@ private struct ModuleSwitcher: View {
                         Label("管理应用", systemImage: "slider.horizontal.3")
                     }.accessibilityIdentifier("shell.manage")
                     NavigationLink {
-                        List(ordered) { module in
-                            Section(module.name) {
-                                Text(module.backupLocation)
-                                Button("打开 \(module.name)") {
-                                    draft.select(module.id)
-                                    apply(draft)
-                                }.disabled(!draft.enabled(module.id))
-                            }
-                        }.navigationTitle("备份与恢复").navigationBarTitleDisplayMode(.inline)
+                        BackupCenter(modules: ordered, preferences: draft) { id in
+                            draft.select(id)
+                            apply(draft)
+                        }
                     } label: {
                         Label("备份与恢复", systemImage: "externaldrive")
                     }

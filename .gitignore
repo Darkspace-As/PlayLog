@@ -24,3 +24,5 @@ recorder.lock
 *.sqlite-shm
 *.booklogbackup
 *.filmlogbackup
+*.filmlog
+*.playlogset
