@@ -13,6 +13,44 @@ struct TransferFile:FileDocument {
     func fileWrapper(configuration:WriteConfiguration) throws -> FileWrapper {FileWrapper(regularFileWithContents:data)}
 }
 
+/// Local write-ahead receipt. Only digests are stored, never the exported file.
+/// A crash may leave either the exact prior file or the intended replacement.
+/// Once verified, narrow acceptance to the new file even if defaults are stale.
+struct OutgoingReceipt {
+    let url: URL
+    let device: UUID
+
+    private struct Marker: Codable {
+        let device: UUID
+        let previous: Data?
+        let intended: Data
+    }
+
+    func permits(_ actual: Data?, legacy: Data?) throws -> Bool {
+        let bytes: Data
+        do { bytes = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // Legacy installs may select a fresh empty folder.
+            return actual == nil || actual == legacy
+        }
+        guard bytes.count <= 1024 else { throw TransferFailure.invalid }
+        let marker = try JSONDecoder().decode(Marker.self, from: bytes)
+        guard marker.device == device, marker.intended.count == 32,
+              marker.previous.map({ $0.count == 32 }) ?? true else { throw TransferFailure.invalid }
+        return actual == marker.previous || actual == marker.intended
+    }
+
+    func stage(previous: Data?, intended: Data) throws {
+        let marker = Marker(device: device, previous: previous, intended: intended)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(marker).write(to: url, options: [.atomic, .completeFileProtection])
+    }
+
+    func confirm(_ digest: Data) throws {
+        try stage(previous: digest, intended: digest)
+    }
+}
+
 enum TransferFolder {
     static func fingerprint(_ data:Data)->Data {Data(SHA256.hash(data:data))}
     static func read(_ file:URL) throws -> Data {
@@ -34,24 +72,27 @@ enum TransferFolder {
         return data
     }
 
-    static func exchange(_ bookmark:Data,packet:MobileTransfer,previous:Data?) throws -> ([MobileTransfer],Int,Data) {
+    static func exchange(_ bookmark:Data,packet:MobileTransfer,previous:Data?,receipt:OutgoingReceipt) throws -> ([MobileTransfer],Int,Data) {
         var stale=false
         let root=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
         guard !stale,root.startAccessingSecurityScopedResource() else {throw TransferFailure.permission}
         defer {root.stopAccessingSecurityScopedResource()}
-        return try exchange(in:root,packet:packet,previous:previous)
+        return try exchange(in:root,packet:packet,previous:previous,receipt:receipt)
     }
 
-    static func exchange(in root:URL,packet:MobileTransfer,previous:Data?=nil) throws -> ([MobileTransfer],Int,Data) {
+    static func exchange(in root:URL,packet:MobileTransfer,previous:Data?=nil,receipt:OutgoingReceipt?=nil) throws -> ([MobileTransfer],Int,Data) {
         let fm=FileManager.default
         let own=root.appendingPathComponent(packet.fileName)
         let files=try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
         let encoded=try packet.encode()
+        let digest=fingerprint(encoded)
+        guard receipt == nil || receipt?.device == packet.device else {throw TransferFailure.invalid}
         _=try MobileTransfer.decode(encoded)
         var problem:NSError?
         var result:Result<Void,Error> = .failure(TransferFailure.offline)
         NSFileCoordinator().coordinate(writingItemAt:own,options:.forReplacing,error:&problem){url in
             result=Result {
+                var actual: Data?
                 if fm.fileExists(atPath:url.path) {
                     let values=try url.resourceValues(forKeys:[.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey,.ubiquitousItemHasUnresolvedConflictsKey,.ubiquitousItemDownloadingStatusKey])
                     if values.ubiquitousItemDownloadingStatus == .notDownloaded {
@@ -61,12 +102,17 @@ enum TransferFolder {
                     guard values.isRegularFile==true,values.isSymbolicLink != true,values.ubiquitousItemHasUnresolvedConflicts != true,
                           (values.fileSize ?? Int.max)<=MobileTransfer.limit else {throw TransferFailure.conflict}
                     let prior=try Data(contentsOf:url)
-                    if prior==encoded {return}
-                    guard let previous,previous==fingerprint(prior) else {throw TransferFailure.changedFile}
+                    if prior==encoded {try receipt?.confirm(digest);return}
+                    actual=fingerprint(prior)
                     guard try MobileTransfer.decode(prior).device==packet.device else {throw TransferFailure.conflict}
                 }
+                if let receipt {
+                    guard try receipt.permits(actual,legacy:previous) else {throw TransferFailure.changedFile}
+                    try receipt.stage(previous:actual,intended:digest)
+                } else if actual != nil && actual != previous { throw TransferFailure.changedFile }
                 try encoded.write(to:url,options:.atomic)
                 guard try Data(contentsOf:url)==encoded else {throw TransferFailure.conflict}
+                try receipt?.confirm(digest)
             }
         }
         if let problem {throw problem}
@@ -82,7 +128,7 @@ enum TransferFolder {
                 peers.append(peer)
             } catch {skipped+=1}
         }
-        return (peers,skipped,fingerprint(encoded))
+        return (peers,skipped,digest)
     }
 }
 
@@ -172,7 +218,12 @@ struct ReceptionStore {
         try? FileManager.default.removeItem(at:baseline(id))
         objectWillChange.send()
     }
+    private var outgoingURL: URL? {
+        guard let folderID, let id=UUID(uuidString:folderID) else {return nil}
+        return URL.applicationSupportDirectory.appendingPathComponent("playlog-outgoing-"+id.uuidString+".json")
+    }
     func stop(){
+        if let outgoingURL {try? FileManager.default.removeItem(at:outgoingURL)}
         generation=UUID()
         UserDefaults.standard.removeObject(forKey:prefix+"outgoing")
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
@@ -263,8 +314,10 @@ struct ReceptionStore {
             let packet=try MobileTransfer.current()
             guard personal.validBundle(packet.personal) else {throw TransferFailure.invalid}
             let previous=UserDefaults.standard.data(forKey:prefix+"outgoing")
+            guard let outgoingURL else {throw TransferFailure.permission}
+            let receipt=OutgoingReceipt(url:outgoingURL,device:packet.device)
             let (inbox,bad,digest)=try await Task.detached(priority:.utility) {
-                try TransferFolder.exchange(bookmark,packet:packet,previous:previous)
+                try TransferFolder.exchange(bookmark,packet:packet,previous:previous,receipt:receipt)
             }.value
             guard token==generation,enabled else {return}
             UserDefaults.standard.set(digest,forKey:prefix+"outgoing")

@@ -127,7 +127,7 @@ enum LocalJournal {
         var index = Dictionary(uniqueKeysWithValues:saved.map { ($0.id,$0) })
         for var row in changes {
             let previous = index[row.id]?.rev ?? 0
-            if row.kind != "library" && previous != row.rev { throw SyncProblem.conflict }
+            guard previous == row.rev, previous >= 0, previous < Int.max else { throw SyncProblem.conflict }
             row.rev = previous + 1
             if row.deleted == true { index.removeValue(forKey:row.id) }
             else { index[row.id] = row }

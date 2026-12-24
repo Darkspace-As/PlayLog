@@ -794,27 +794,45 @@ struct JournalBackupView: View {
     @State private var exporting = false
     @State private var importing = false
     @State private var confirm = false
-    @State private var pending: [Session] = []
+    @State private var pending: JournalRestorePlan?
     @State private var message = ""
 
     private func preview(_ url:URL) throws {
+        pending = nil
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size<=32_000_000 else { throw SyncProblem.rejected }
+        let properties = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true,
+              let size = properties.fileSize, size <= 32_000_000 else { throw SyncProblem.rejected }
         let data=try Data(contentsOf:url)
         guard data.count<=32_000_000 else { throw SyncProblem.rejected }
         let bundle=try JSONDecoder().decode(BundleV1.self,from:data)
-        guard bundle.format=="playlog-local-v1", Set(bundle.rows.map(\.id)).count==bundle.rows.count else { throw SyncProblem.rejected }
-        let ids=Set(try LocalJournal.read().map(\.id))
-        var newRows=[Session]()
-        for var row in bundle.rows {
-            guard row.validHistoryEvent, row.deleted != true, !row.title.isEmpty, !row.platform.isEmpty,
-                  row.end < 253402300800, (row.minutes ?? 0) >= 0, (row.minutes ?? 0) < 4_000_000_000,
-                  row.kind=="library" || row.end>row.start else { throw SyncProblem.rejected }
-            if !ids.contains(row.id) { row.rev=0;newRows.append(row) }
+        guard bundle.format=="playlog-local-v1",
+              let plan = JournalRestorePlan(backup: bundle.rows, current: try LocalJournal.read()) else {
+            throw SyncProblem.rejected
         }
-        pending=newRows
-        if pending.isEmpty {message="没有需要新增的记录。"} else {confirm=true}
+        message = "可新增 \(plan.additions.count) 条 · 相同 \(plan.unchanged) 条 · 冲突保留本机 \(plan.conflicts) 条"
+        guard !plan.additions.isEmpty else { return }
+        pending = plan
+        confirm = true
+    }
+
+    private func restore() {
+        defer { pending = nil }
+        do {
+            guard let pending else { return }
+            let current = try LocalJournal.read()
+            let ids = Set(current.map(\.id))
+            let products = Set(current.compactMap(\.libraryProductKey))
+            guard ids.isDisjoint(with: pending.additions.map(\.id)),
+                  products.isDisjoint(with: pending.additions.compactMap(\.libraryProductKey)) else {
+                message = "本机游戏库已变化，请重新预览备份。"
+                return
+            }
+            _ = try LocalJournal.save(pending.additions)
+            message = "已新增 \(pending.additions.count) 条，冲突保留本机 \(pending.conflicts) 条。"
+            reload()
+        } catch { message = "恢复失败，请检查本机档案。" }
     }
 
     var body: some View {
@@ -838,17 +856,9 @@ struct JournalBackupView: View {
          .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
             do { try preview(result.get()) } catch { message="无法识别备份或文件超过 32 MB。未更改本机记录。" }
          }
-         .alert("新增 \(pending.count) 条本机记录？",isPresented:$confirm) {
-            Button("恢复") {
-                do {
-                    let current=Set(try LocalJournal.read().map(\.id))
-                    let rows=pending.filter{!current.contains($0.id)}
-                    _ = try LocalJournal.save(rows)
-                    message="新增 \(rows.count) 条记录";reload()
-                } catch {message="恢复失败，请检查本机档案。"}
-                pending=[]
-            }
-            Button("取消",role:.cancel) { pending=[] }
-         }
+         .alert("恢复缺失的游戏与场次？", isPresented: $confirm) {
+            Button("恢复") { restore() }
+            Button("取消", role: .cancel) { pending = nil }
+         } message: { Text(message) }
     }
 }

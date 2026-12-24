@@ -33,3 +33,42 @@ struct Session: Codable, Identifiable, Equatable {
         (appId ?? "") == (sent.appId ?? "")
     }
 }
+
+extension Session {
+    /// An account can own one copy per product. Sessions and records with
+    /// unknown product identity must never be collapsed by display title.
+    var libraryProductKey: [String]? {
+        guard kind == "library", let appId, !appId.isEmpty else { return nil }
+        return [platform, account ?? "", appId]
+    }
+}
+
+/// Append-only restoration for the original playlog-local-v1 wire format.
+/// Exclude every ambiguous product rather than trusting file order.
+struct JournalRestorePlan: Equatable {
+    private(set) var additions = [Session]()
+    private(set) var unchanged = 0
+    private(set) var conflicts = 0
+
+    init?(backup: [Session], current: [Session]) {
+        guard Set(backup.map(\.id)).count == backup.count,
+              Set(current.map(\.id)).count == current.count else { return nil }
+        let byID = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+        let existing = Set(current.compactMap(\.libraryProductKey))
+        let products = Dictionary(backup.compactMap(\.libraryProductKey).map { ($0, 1) }, uniquingKeysWith: +)
+        for var row in backup {
+            guard row.validHistoryEvent, row.deleted != true, !row.title.isEmpty, !row.platform.isEmpty,
+                  row.end < 253402300800, (0..<4_000_000_000).contains(row.minutes ?? 0),
+                  row.kind == "library" || row.end > row.start else { return nil }
+            if let local = byID[row.id] {
+                row.rev = local.rev
+                if local == row { unchanged += 1 } else { conflicts += 1 }
+            } else if let key = row.libraryProductKey, existing.contains(key) || products[key] != 1 {
+                conflicts += 1
+            } else {
+                row.rev = 0
+                additions.append(row)
+            }
+        }
+    }
+}
