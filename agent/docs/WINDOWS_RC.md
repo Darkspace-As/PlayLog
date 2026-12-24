@@ -1,8 +1,16 @@
-# Windows x64 便携候选交接 · 桌面 0.2
+# Windows x64 便携候选交接 · 桌面 0.3
 
 [下载与入门](../README.md) · [随包说明](START.txt) · [使用与恢复](USAGE.md) · [草稿 PR #17](https://github.com/Darkspace-As/PlayLog/pull/17)
 
-## 档案体验版 · 2026-12-25
+## 资料体验版 0.3 · 2026-12-25
+
+接续 1d4b2e7，WPF 侧的 Store.cs 只访问固定 HTTPS 端点。按 [Steam 商品](https://store.steampowered.com/app/2358720/) 的确切编号取简中资料，缺中文名时查询 [Wikidata Steam ID](https://www.wikidata.org/wiki/Property:P1733)，同名结果与正式平台身份分开。公开商店接口、CDN 图名和本机缓存均可能变化。只把本机应用读到的真实字段显示在界面。Steam Web API 的个人成就接口需要密钥，本版仅使用本机可读的成就缓存，无需输入密码、Cookie 或 API 密钥。
+
+- Windows 11 26100 使用已编译界面对公开的《黑神话：悟空》《星露谷物语》做资料、封面和中文标签验证，另用 WPF 控件模拟本地同名游戏的一键启用、查阅、停用和备份。只向外部服务发送公开商品标识和预设游戏名称。
+- CI 中的 tests/Enrichment.cs 用合成响应检查不可用网络、同名候选、编号错配、图片来源、两个独立账号、异常缓存、存档 XML 拒绝外部实体与只读性。缓存示例见 [Steam 客户端问题记录](https://github.com/ValveSoftware/steam-for-linux/issues/10521)，存档格式参考 [Stardew Checkup](https://github.com/MouseyPounds/stardew-checkup) 和 [Celeste Saves](https://github.com/frissyn/celeste-saves/blob/master/savedata.md)。
+- 个人账号与存档只用合成样本，尚待真实玩家验收。不是所有游戏都有成就缓存。存档只支持指南中列明的格式，没有通用通关百分比、自动成就解锁、云端账号访问或新增手机字段。旧版资源数据仅用于对应的历史构建。
+
+## 历史 · 档案体验版 0.2 · 2026-12-25
 
 接续 f61f186，复查 Games ee0e103。d0a34d5 为采集与规则更新，cde8272 为 iOS 游戏库和匹配测试，83db3ee 为桌面与完整流程测试。SQLite 仍为 v5，交换协议仍为 v1。新 EXE 的「设置」显示构建提交前十位。下载前按 [PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 的 head 和运行日志核对。未签名。
 

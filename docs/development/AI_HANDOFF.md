@@ -8,6 +8,8 @@
 
 ## Windows Agent 接续 · 2026-12-25
 
+0.3 接续 1d4b2e7。联网选项在「资料与进度」，Steam 商店、Wikidata 与 Steam 本地缓存分别处理。商店匹配不补造账号身份，个人成就与存档解析只读本机，新增缓存仅通过桌面备份迁移。先复跑 windows/tests/verify.py，再按 [使用指南](../../agent/docs/USAGE.md) 验证真实平台格式，保持现有手机协议。
+
 0.2 体验版接续 f61f186。优先核验本地 EXE 换目录后保持同一作品、截图与存档回顾、文件夹增量接收。桌面个人资料仅随「设置 → 备份与迁移」保留，手机在本机游戏概览单列准确匹配的 PC 来源。Swift 逻辑与语法已检查，仍需 Xcode、真机和云盘验证。勿用发布游标充当手机回执。
 
 最新 Windows 入口为 PlayLog.exe。agent/windows 下的 WPF 从本机库和用户补选目录识别游戏，嵌入同版 Rust 引擎。先复跑 windows/tests/verify.py，另在 Windows 交互桌面运行 desktop.py。四平台、截图录像与恢复均使用隔离合成资料，需继续实际平台和 Apple 验收。
