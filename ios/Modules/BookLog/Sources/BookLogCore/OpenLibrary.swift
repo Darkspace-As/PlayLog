@@ -52,6 +52,26 @@ public actor OpenLibrarySearch {
         return value
     }
 
+    /// ISBN-10 and its corresponding 978 ISBN-13 describe one edition.
+    /// An ISBN-13 with prefix 979 has no ISBN-10 equivalent.
+    static func editionCodes(_ raw: String?) -> (primary: String?, alternate: String?) {
+        guard let raw, let code = isbn(raw) else { return (nil, nil) }
+        if code.count == 13 {
+            guard code.hasPrefix("978") else { return (code, nil) }
+            let body = String(code.dropFirst(3).prefix(9))
+            let sum = body.utf8.enumerated().reduce(0) { total, pair in
+                total + Int(pair.element - 48) * (10 - pair.offset)
+            }
+            let check = (11 - sum % 11) % 11
+            return (code, body + (check == 10 ? "X" : String(check)))
+        }
+        let body = "978" + String(code.prefix(9))
+        let sum = body.utf8.enumerated().reduce(0) { total, pair in
+            total + Int(pair.element - 48) * (pair.offset.isMultiple(of: 2) ? 1 : 3)
+        }
+        return (body + String((10 - sum % 10) % 10), code)
+    }
+
     static func request(field: CatalogField, text: String) throws -> URLRequest {
         var query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, query.utf8.count <= 256, !query.unicodeScalars.contains(where: {
@@ -138,10 +158,11 @@ extension ReedenStore {
         try exec("BEGIN IMMEDIATE")
         do {
             try requireSourceAvailable(account: account)
+            let codes = OpenLibrarySearch.editionCodes(item.isbn)
             let duplicates = try rows("""
                 SELECT 1 FROM editions_v5 WHERE account=?
-                AND (substr(label,-length(?))=? OR replace(replace(upper(isbn),'-',''),' ','')=?) LIMIT 1
-                """, [account, " · Open Library " + item.id, " · Open Library " + item.id, item.isbn]) { _ in true }
+                AND (substr(label,-length(?))=? OR replace(replace(upper(isbn),'-',''),' ','') IN (?,?)) LIMIT 1
+                """, [account, " · Open Library " + item.id, " · Open Library " + item.id, codes.primary, codes.alternate]) { _ in true }
             guard duplicates.isEmpty else { throw CatalogError.duplicate }
             let work = try createWork(account: account, title: item.title, author: item.author)
             _ = try createEdition(account: account, workID: work.id, label: item.label, isbn: item.isbn, publisher: item.publisher)

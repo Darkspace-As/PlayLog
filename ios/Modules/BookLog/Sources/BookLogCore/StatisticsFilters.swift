@@ -22,6 +22,7 @@ public enum StatisticsFacet:String,CaseIterable,Sendable {case author,format,cat
 public struct StatisticsOption:Identifiable,Sendable,Equatable {public let id:String,name:String}
 extension ReedenStore {
     public func statisticsOptions(account:String,facet:StatisticsFacet,query:String="",limit:Int=100,offset:Int=0)throws->[StatisticsOption] {
+        try requireSourceAvailable(account: account)
         guard (1...500).contains(limit),offset>=0,query.utf8.count<=2048,!query.contains("\0") else{throw ReedenError.invalidMetadata}
         let inner:String
         switch facet {

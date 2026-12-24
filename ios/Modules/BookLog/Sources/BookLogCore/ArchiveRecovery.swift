@@ -18,13 +18,30 @@ public struct BookArchiveLocation:Sendable {
     private var pointer:URL{root.appendingPathComponent("booklog-active-archive.txt")}
     public var recoveredDirectory:URL{root.appendingPathComponent("RecoveredArchives",isDirectory:true)}
     public init(original:URL){self.original=original.standardizedFileURL}
+    private func rejectLink(_ url: URL) throws {
+        guard url.isFileURL,
+              (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil
+        else { throw ArchiveRecoveryError.invalidSelection }
+    }
+
+    func prepareRecoveredDirectory() throws {
+        try rejectLink(root)
+        try rejectLink(recoveredDirectory)
+        try FileManager.default.createDirectory(at: recoveredDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try rejectLink(recoveredDirectory)
+    }
+
     public func activeID()throws->String {
+        try rejectLink(root)
+        try rejectLink(pointer)
         guard FileManager.default.fileExists(atPath:pointer.path) else{return "original"}
         let values=try pointer.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]);guard values.isRegularFile==true,values.isSymbolicLink != true,(values.fileSize ?? 1000)<=64 else{throw ArchiveRecoveryError.invalidSelection}
         let id=try String(contentsOf:pointer,encoding:.utf8);guard id=="original" || UUID(uuidString:id)?.uuidString==id else{throw ArchiveRecoveryError.invalidSelection};return id
     }
     public func databaseURL(id:String)throws->URL {
-        if id=="original" {return original}
+        try rejectLink(root)
+        if id=="original" {try rejectLink(original);return original}
         guard UUID(uuidString:id)?.uuidString==id else{throw ArchiveRecoveryError.invalidSelection}
         let folder=recoveredDirectory.appendingPathComponent(id,isDirectory:true),url=folder.appendingPathComponent("BookLog.sqlite")
         for dir in [recoveredDirectory,folder] {let v=try dir.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]);guard v.isDirectory==true,v.isSymbolicLink != true else{throw ArchiveRecoveryError.missingArchive}}
@@ -32,6 +49,7 @@ public struct BookArchiveLocation:Sendable {
     }
     public func activeURL()throws->URL {let id=try activeID(),url=try databaseURL(id:id);if FileManager.default.fileExists(atPath:pointer.path),!FileManager.default.fileExists(atPath:url.path){throw ArchiveRecoveryError.missingArchive};return url}
     public func choices()throws->[ArchiveChoice] {
+        try rejectLink(recoveredDirectory)
         let active=try activeID();var result=[ArchiveChoice(id:"original",created:nil,isActive:active=="original")]
         guard FileManager.default.fileExists(atPath:recoveredDirectory.path) else{return result}
         for folder in try FileManager.default.contentsOfDirectory(at:recoveredDirectory,includingPropertiesForKeys:[.creationDateKey],options:[.skipsHiddenFiles]) {
@@ -39,7 +57,9 @@ public struct BookArchiveLocation:Sendable {
         }
         return [result[0]]+result.dropFirst().sorted{($0.created ?? .distantPast)>($1.created ?? .distantPast)}
     }
-    func select(_ id:String)throws {
+    func select(_ id:String, expected: String)throws {
+        try Task.checkCancellation()
+        guard try activeID() == expected else { throw ArchiveRecoveryError.invalidSelection }
         let url=try databaseURL(id:id);guard FileManager.default.fileExists(atPath:url.path) else{throw ArchiveRecoveryError.missingArchive}
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         try Data(id.utf8).write(to:pointer,options:.atomic)
@@ -49,13 +69,24 @@ public struct BookArchiveLocation:Sendable {
 /// One recovery preview at a time. The original and all activated recoveries are kept.
 public actor ArchiveRecoveryCoordinator {
     private let location:BookArchiveLocation,account:String
-    private var pending:(id:UUID,url:URL)?
+    private struct Pending: Sendable {
+        let id: UUID
+        let url: URL
+        let folder: URL
+        let previous: String
+    }
+    private var pending: Pending?
+    deinit {
+        if let pending { try? FileManager.default.removeItem(at: pending.folder) }
+    }
     private var busy=false
     public init(location:BookArchiveLocation,account:String){self.location=location;self.account=account}
     public func prepare(from input:URL,using current:ReedenStore) async throws->RecoveryPreview {
         guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};cancelPending()
+        let previous = try location.activeID()
+        try Task.checkCancellation()
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         do {
             let raw=try PortableBackup.isPackage(input) ? PortableBackup.unpack(input,directory:folder):input
             let staged=try await current.stageRecovery(from:raw,directory:folder)
@@ -68,16 +99,24 @@ public actor ArchiveRecoveryCoordinator {
             let personal=held ? nil : try await candidate.localWorkCount(account:account)
             let manual=held ? nil : try await candidate.manualSeconds(account:account)
             // Export a standalone copy to eliminate all live WAL dependency before activation.
-            let export=try await candidate.exportSnapshot(directory:folder);let id=UUID();pending=(id,export)
+            let export=try await candidate.exportSnapshot(directory:folder)
+            try Task.checkCancellation()
+            guard try location.activeID() == previous else { throw ArchiveRecoveryError.invalidSelection }
+            let id = UUID()
+            pending = Pending(id: id, url: export, folder: folder, previous: previous)
             return RecoveryPreview(id:id,sourceBooks:summary?.books,personalWorks:personal,notes:summary?.notes,sourceSeconds:summary?.seconds,manualSeconds:manual,privacyHeld:held)
         }catch{try? FileManager.default.removeItem(at:folder);throw error}
     }
     public func activate(previewID:UUID,using current:ReedenStore) async throws->String {
         guard !busy else{throw ArchiveRecoveryError.busy};guard let pending,pending.id==previewID else{throw ArchiveRecoveryError.invalidSelection};busy=true;defer{busy=false}
-        try FileManager.default.createDirectory(at:location.recoveredDirectory,withIntermediateDirectories:true)
+        guard try location.activeID() == pending.previous else {
+            cancelPending()
+            throw ArchiveRecoveryError.invalidSelection
+        }
+        try location.prepareRecoveredDirectory()
         let staged=try await current.stageRecovery(from:pending.url,directory:location.recoveredDirectory)
         let id=staged.deletingLastPathComponent().lastPathComponent
-        do{let candidate=try ReedenStore(path:staged.path),report=try await candidate.integrity(account:account);guard report.healthy else{throw ArchiveRecoveryError.integrity};try location.select(id);cancelPending();return id}
+        do{let candidate=try ReedenStore(path:staged.path),report=try await candidate.integrity(account:account);guard report.healthy else{throw ArchiveRecoveryError.integrity};try location.select(id,expected:pending.previous);cancelPending();return id}
         catch{try? FileManager.default.removeItem(at:staged.deletingLastPathComponent());throw error}
     }
     /// A new empty archive has no inherited source credentials, consent, or records.
@@ -85,23 +124,26 @@ public actor ArchiveRecoveryCoordinator {
     public func createEmptyArchive() async throws -> String {
         guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
         cancelPending();try Task.checkCancellation()
-        try FileManager.default.createDirectory(at:location.recoveredDirectory,withIntermediateDirectories:true)
+        let previous = try location.activeID()
+        try location.prepareRecoveredDirectory()
         let id=UUID().uuidString,folder=location.recoveredDirectory.appendingPathComponent(id,isDirectory:true)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
         do {
             let url=folder.appendingPathComponent("BookLog.sqlite"),candidate=try ReedenStore(path:url.path)
             let report=try await candidate.integrity(account:account)
             guard report.healthy else{throw ArchiveRecoveryError.integrity}
-            try Task.checkCancellation();try location.select(id);return id
+            try Task.checkCancellation();try location.select(id,expected:previous);return id
         }catch{try? FileManager.default.removeItem(at:folder);throw error}
     }
     public func switchTo(_ id:String) async throws {
         guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
+        let previous = try location.activeID()
+        try Task.checkCancellation()
         let url=try location.databaseURL(id:id);guard FileManager.default.fileExists(atPath:url.path) else{throw ArchiveRecoveryError.missingArchive}
-        let candidate=try ReedenStore(path:url.path),report=try await candidate.integrity(account:account);guard report.healthy else{throw ArchiveRecoveryError.integrity};try location.select(id)
+        let candidate=try ReedenStore(path:url.path),report=try await candidate.integrity(account:account);guard report.healthy else{throw ArchiveRecoveryError.integrity};try location.select(id,expected:previous);cancelPending()
     }
     public func cancel(){if !busy{cancelPending()}}
-    private func cancelPending(){if let pending{try? FileManager.default.removeItem(at:pending.url.deletingLastPathComponent().deletingLastPathComponent())};pending=nil}
+    private func cancelPending(){if let pending{try? FileManager.default.removeItem(at:pending.folder)};pending=nil}
 }
 extension ReedenStore {
     public func localWorkCount(account:String)throws->Int {try rows("SELECT COUNT(*) FROM works_v5 WHERE account=? AND source_book_id IS NULL",[account]){int($0,0) ?? 0}.first ?? 0}

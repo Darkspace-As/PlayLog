@@ -10,6 +10,7 @@ extension ReedenStore {
     }
     private func noteClock()->String {ISO8601DateFormatter().string(from:Date())}
     public func personalNotes(account:String,workID:String?=nil,query:String="",limit:Int=100,offset:Int=0)throws->[PersonalNote] {
+        try requireSourceAvailable(account: account)
         guard (1...500).contains(limit),offset>=0,query.utf8.count<=2048 else{throw RecordEditError.invalid}
         var sql="SELECT id,work_id,kind,title,body,created,modified,revision FROM personal_notes_v6 WHERE account=?";var args:[String?]=[account]
         if let workID {sql += " AND work_id=?";args.append(workID)}
@@ -18,7 +19,8 @@ extension ReedenStore {
         return try rows(sql,args){s in guard let kind=PersonalNoteKind(rawValue:str(s,2) ?? "") else{throw ReedenError.database};return PersonalNote(id:str(s,0) ?? "",workID:str(s,1) ?? "",kind:kind,title:str(s,3) ?? "",body:str(s,4) ?? "",created:str(s,5) ?? "",modified:str(s,6) ?? "",revision:int(s,7) ?? 0)}
     }
     public func personalNote(account:String,id:String)throws->PersonalNote? {
-        try rows("SELECT id,work_id,kind,title,body,created,modified,revision FROM personal_notes_v6 WHERE account=? AND id=?",[account,id]){s in guard let kind=PersonalNoteKind(rawValue:str(s,2) ?? "") else{throw ReedenError.database};return PersonalNote(id:str(s,0) ?? "",workID:str(s,1) ?? "",kind:kind,title:str(s,3) ?? "",body:str(s,4) ?? "",created:str(s,5) ?? "",modified:str(s,6) ?? "",revision:int(s,7) ?? 0)}.first
+        try requireSourceAvailable(account: account)
+        return try rows("SELECT id,work_id,kind,title,body,created,modified,revision FROM personal_notes_v6 WHERE account=? AND id=?",[account,id]){s in guard let kind=PersonalNoteKind(rawValue:str(s,2) ?? "") else{throw ReedenError.database};return PersonalNote(id:str(s,0) ?? "",workID:str(s,1) ?? "",kind:kind,title:str(s,3) ?? "",body:str(s,4) ?? "",created:str(s,5) ?? "",modified:str(s,6) ?? "",revision:int(s,7) ?? 0)}.first
     }
     public func createPersonalNote(account:String,workID:String,kind:PersonalNoteKind,title:String,body:String)throws->PersonalNote {
         guard validNote(title:title,body:body) else{throw RecordEditError.invalid};guard try workByID(account:account,id:workID) != nil else{throw RecordEditError.missing}

@@ -16,8 +16,14 @@ public struct ConflictValue:Sendable,Equatable {
     public let excerpt: String?
     public let comment: String?
     public let section: String?
+    public let isbn: String?
+    public let publisher: String?
+    public let translator: String?
     init(_ row:SourceRow){
         let payload = try? JSONSerialization.jsonObject(with: Data(row.payload.utf8)) as? [String:Any]
+        isbn = row.table == "book" ? payload?["isbn"] as? String : nil
+        publisher = row.table == "book" ? payload?["publisher"] as? String : nil
+        translator = row.table == "book" ? payload?["translator"] as? String : nil
         excerpt = row.table == "book_notes" ? payload?["description"] as? String : nil
         comment = row.table == "book_notes" ? payload?["comment"] as? String : nil
         section = row.table == "book_notes" ? payload?["section_name"] as? String : nil
@@ -26,12 +32,25 @@ public struct ConflictValue:Sendable,Equatable {
 public struct ConflictReview:Sendable,Equatable {
     public let id:String,kind:String,current:ConflictValue?,incoming:ConflictValue,canResolve:Bool,changedFields:[String]
     public let canKeepCurrent: Bool
+    public let editionMismatch: Bool
     public let bookTitle: String?
     // Opaque review snapshot prevents overwriting a changed row or recycled row ID.
     let account:String,sourceID:String,currentPayload:String?,incomingPayload:String
 }
 extension ReedenStore {
+    private static func differentEditions(_ left: String?, _ right: String?) -> Bool {
+        guard let a = OpenLibrarySearch.editionCodes(left).primary,
+              let b = OpenLibrarySearch.editionCodes(right).primary else { return false }
+        return a != b
+    }
+
     func sourceIdentityChanged(account:String,row:SourceRow)throws->Bool {
+        if row.table == "book" {
+            let existing = try rows("""
+                SELECT json_extract(payload,'$.isbn') FROM source_rows WHERE account=? AND kind='book' AND id=?
+                """, [account,row.id]) { str($0,0) }.first ?? nil
+            return Self.differentEditions(existing, ConflictValue(row).isbn)
+        }
         let old=try rows("SELECT book_id,day,hour FROM source_rows WHERE account=? AND kind=? AND id=?",[account,row.table,row.id]){s in (str(s,0),str(s,1),int(s,2))}.first
         guard let old else{return false};if old.0 != row.bookID{return true}
         return (row.table=="read_record" || row.table=="read_record_hourly") && (old.1 != row.day || old.2 != row.hour)
@@ -62,13 +81,13 @@ extension ReedenStore {
         // Accept only values actually shown in the review UI. Other metadata must remain pending.
         let visible: Set<String>
         switch incoming.table {
-        case "book": visible = ["update_at","title","author","read_progress","word_count"]
+        case "book": visible = ["update_at","title","author","read_progress","word_count","publisher","translator","isbn"]
         case "read_record","read_record_hourly": visible = ["update_at","read_seconds","word_count","date","hour"]
         case "book_notes": visible = ["update_at","description","comment"]
         default: visible = []
         }
         let supported = !visible.isEmpty && Set(changed).isSubset(of: visible)
-        let textFields: Set<String> = ["description","comment","title","author"]
+        let textFields: Set<String> = ["description","comment","title","author","publisher","translator","isbn"]
         let safeValues = changed.allSatisfy { key in
             [a?[key], b[key]].allSatisfy { item in
                 guard let item, !(item is NSNull) else { return true }
@@ -82,12 +101,13 @@ extension ReedenStore {
             }
         }
         let canKeep = try sameIdentity && supported && safeValues && !logicalCollision(account,incoming)
-        let canAccept = canKeep && currentRow.map {
+        let mismatch = incoming.table == "book" && Self.differentEditions(a?["isbn"] as? String, b["isbn"] as? String)
+        let canAccept = canKeep && !mismatch && currentRow.map {
             ReedenBackup.compareRevision($0.revision,incoming.revision) != .orderedDescending
         } == true
         return ConflictReview(id: id, kind: candidate.0, current: currentRow.map(ConflictValue.init),
                               incoming: ConflictValue(incoming), canResolve: canAccept,
-                              changedFields: changed, canKeepCurrent: canKeep,
+                              changedFields: changed, canKeepCurrent: canKeep, editionMismatch: mismatch,
                               bookTitle: bookTitle, account: account, sourceID: candidate.1,
                               currentPayload: old?.1, incomingPayload: candidate.3)
     }
