@@ -21,6 +21,11 @@ def main():
     parts = [
         (ROOT / "Session.swift").read_text(encoding="utf-8"),
         declaration("Library/Editor.swift", "enum SyncProblem:"),
+        *(declaration("Journal/PlayerJournal.swift", start) for start in (
+            "struct PersonalIdentity:", "struct PersonalChallenge:", "struct PersonalProfile:",
+            "struct SmartShelf:", "struct SmartShelfSnapshot:", "extension SmartShelfSnapshot ",
+            "struct PersonalCache:", "struct PersonalCacheStore ",
+        )),
         declaration("Library/GameGroups.swift", "struct GroupMember:"),
         declaration("Library/GameGroups.swift", "struct GameGroup:"),
         declaration("Library/GameGroups.swift", "struct GroupSnapshot:"),
@@ -120,6 +125,41 @@ rejects { _ = try cache.read() }
 rejects { try cache.save(GroupSnapshot(revision: 2), replacing: fresh) }
 check(defaults.data(forKey: cache.key) == corrupt)
 print("PASS: version group stale edits, duplicate products, rollback, corrupt data preservation")
+
+let journal = PersonalCacheStore(defaults: defaults, scope: "synthetic")
+var profile = PersonalProfile(identity: PersonalIdentity(row))
+profile.note = "v1"
+let legacy = try JSONEncoder().encode([profile])
+defaults.set(legacy, forKey: "playlog.personal.synthetic")
+let firstWindow = try journal.read()
+let secondWindow = try journal.read()
+check(firstWindow.profiles == [profile] && firstWindow.shelves.revision == 0)
+profile.note = "v2"
+let changed = PersonalCache(profiles: [profile], shelves: firstWindow.shelves)
+try journal.save(changed, replacing: firstWindow)
+let shelf = SmartShelf(name:"Weekend", platform:"Steam", progress:"", collection:"", search:"")
+let list = SmartShelfSnapshot(revision:1, items:[shelf])
+rejects { try journal.save(PersonalCache(profiles:secondWindow.profiles,shelves:list), replacing:secondWindow) }
+check(try journal.read() == changed)
+let combined = PersonalCache(profiles:[profile], shelves:list)
+try journal.save(combined, replacing:changed)
+rejects { try journal.save(firstWindow, replacing:combined) }
+rejects { try journal.save(PersonalCache(profiles:[],shelves:SmartShelfSnapshot(revision:1)), replacing:combined) }
+check(try journal.read() == combined)
+check(defaults.data(forKey:"playlog.personal.synthetic") == legacy)
+var spaced = shelf
+spaced.name += " "
+check(list.acknowledges([spaced], prior:firstWindow.shelves, status:200))
+check(list.acknowledges([spaced], prior:list, status:200))
+check(!list.acknowledges([], prior:list, status:200))
+check(!list.acknowledges([], prior:list, status:409))
+check(list.acknowledges([], prior:firstWindow.shelves, status:409))
+check(!SmartShelfSnapshot(revision:2,items:[shelf]).acknowledges([shelf],prior:firstWindow.shelves,status:200))
+defaults.set(corrupt, forKey:"playlog.personal.v2.synthetic")
+rejects { _ = try journal.read() }
+rejects { try journal.save(combined, replacing:firstWindow) }
+check(defaults.data(forKey:"playlog.personal.v2.synthetic") == corrupt)
+print("PASS: personal v1 retention, stale window, shelf revision/receipt, rollback, corrupt v2")
 """,
     ]
     subprocess.run(["swift", "-"], input="\n".join(parts), text=True,

@@ -76,9 +76,59 @@ struct PersonalReceipt: Decodable {
     }
     var message: String { "新增 \(profilesAdded) 个游戏档案、\(shelvesAdded) 个智能列表，保留已有 \(profilesRetained+shelvesRetained) 项。" }
 }
-private struct PersonalCache: Codable {
+struct PersonalCache: Codable, Equatable {
     let profiles: [PersonalProfile]
     let shelves: SmartShelfSnapshot
+}
+
+// All app reads and conditional writes run synchronously on the main actor.
+// Compare both collections because a profile-only edit need not advance shelves.
+struct PersonalCacheStore {
+    let defaults:UserDefaults
+    let scope:String
+    func read() throws -> PersonalCache {
+        // A corrupt current cache must never fall back to an older snapshot,
+        // which could then overwrite newer progress and history.
+        if let raw=defaults.object(forKey:"playlog.personal.v2."+scope) {
+            guard let data=raw as? Data else {throw SyncProblem.rejected}
+            return try JSONDecoder().decode(PersonalCache.self,from:data)
+        }
+        if let raw=defaults.object(forKey:"playlog.personal."+scope) {
+            guard let data=raw as? Data else {throw SyncProblem.rejected}
+            return PersonalCache(profiles:try JSONDecoder().decode([PersonalProfile].self,from:data),shelves:SmartShelfSnapshot())
+        }
+        return PersonalCache(profiles:[],shelves:SmartShelfSnapshot())
+    }
+
+    func save(_ next:PersonalCache, replacing current:PersonalCache) throws {
+        guard try read()==current else {throw SyncProblem.conflict}
+        guard next.shelves.revision>=0, next.shelves.revision > current.shelves.revision ||
+              next.shelves == current.shelves else {throw SyncProblem.rejected}
+        let data=try JSONEncoder().encode(next)
+        let key="playlog.personal.v2."+scope
+        defaults.set(data,forKey:key)
+        guard defaults.data(forKey:key)==data else {throw SyncProblem.rejected}
+    }
+}
+
+extension SmartShelfSnapshot {
+    // A successful replace echoes the normalized items. No-op writes retain
+    // the existing revision. Conflicts must supply a strictly newer snapshot.
+    func acknowledges(_ items:[SmartShelf], prior:Self, status:Int) -> Bool {
+        if status==409 {return revision>prior.revision}
+        guard status==200 else {return false}
+        let expected=items.map { item in
+            var normalized=item
+            normalized.name=item.name.trimmingCharacters(in:.whitespacesAndNewlines)
+            normalized.platform=item.platform.trimmingCharacters(in:.whitespacesAndNewlines)
+            normalized.collection=item.collection.trimmingCharacters(in:.whitespacesAndNewlines)
+            normalized.search=item.search.trimmingCharacters(in:.whitespacesAndNewlines)
+            return normalized
+        }
+        guard self.items==expected else {return false}
+        if expected==prior.items {return revision==prior.revision}
+        return prior.revision<Int.max && revision==prior.revision+1
+    }
 }
 
 struct GameMetadata: Codable {
@@ -123,27 +173,18 @@ struct CachedAchievement: Decodable, Identifiable {
     private var proof: Archive.Proof?
     @Published private(set) var cacheReadable=true
     var hasProfileSnapshot: Bool {
-        cacheReadable && (base == nil || UserDefaults.standard.data(forKey:"playlog.personal.v2."+scope) != nil)
+        cacheReadable && (base == nil || defaults.data(forKey:"playlog.personal.v2."+scope) != nil)
     }
     private var scope = "local"
     private var generation = UUID()
     private var configured = false
-    private static func read(_ scope:String) throws -> PersonalCache {
-        let defaults=UserDefaults.standard
-        // A corrupt current cache must never fall back to an older snapshot,
-        // which could then overwrite newer progress and history.
-        if let raw=defaults.object(forKey:"playlog.personal.v2."+scope) {
-            guard let data=raw as? Data else {throw SyncProblem.rejected}
-            return try JSONDecoder().decode(PersonalCache.self,from:data)
-        }
-        if let raw=defaults.object(forKey:"playlog.personal."+scope) {
-            guard let data=raw as? Data else {throw SyncProblem.rejected}
-            return PersonalCache(profiles:try JSONDecoder().decode([PersonalProfile].self,from:data),shelves:SmartShelfSnapshot())
-        }
-        return PersonalCache(profiles:[],shelves:SmartShelfSnapshot())
-    }
+    private let defaults:UserDefaults
+    init(defaults:UserDefaults = .standard) { self.defaults=defaults }
+    private var store:PersonalCacheStore { PersonalCacheStore(defaults:defaults,scope:scope) }
+    private var snapshot:PersonalCache { PersonalCache(profiles:profiles,shelves:shelves) }
+
     static func checkedLocalBundle() throws -> PersonalBundle {
-        let value=try read("local")
+        let value=try PersonalCacheStore(defaults:.standard,scope:"local").read()
         return PersonalBundle(profiles:value.profiles,shelves:value.shelves.items)
     }
     var canMergeLocal:Bool {configured && cacheReadable && base==nil && !busy}
@@ -151,37 +192,54 @@ struct CachedAchievement: Decodable, Identifiable {
         guard canMergeLocal,validBundle(value) else {throw TransferFailure.busy}
         guard shelves.revision<Int.max else {throw TransferFailure.invalid}
         let lists=SmartShelfSnapshot(revision:shelves.revision+1,items:value.shelves)
-        let data=try JSONEncoder().encode(PersonalCache(profiles:value.profiles,shelves:lists))
-        let storageKey="playlog.personal.v2."+scope
-        UserDefaults.standard.set(data,forKey:storageKey)
-        guard UserDefaults.standard.data(forKey:storageKey)==data else {throw TransferFailure.offline}
-        profiles=value.profiles;shelves=lists
+        try persistState(value.profiles,lists)
     }
     private var bundle: PersonalBundle { PersonalBundle(profiles:profiles,shelves:shelves.items) }
     private func persistState(_ rows:[PersonalProfile],_ lists:SmartShelfSnapshot) throws {
-        guard cacheReadable,validBundle(PersonalBundle(profiles:rows,shelves:lists.items)),lists.revision>=0 else {throw SyncProblem.rejected}
-        let data=try JSONEncoder().encode(PersonalCache(profiles:rows,shelves:lists))
-        let key="playlog.personal.v2."+scope
-        UserDefaults.standard.set(data,forKey:key)
-        guard UserDefaults.standard.data(forKey:key)==data else {throw SyncProblem.rejected}
+        guard cacheReadable,validBundle(PersonalBundle(profiles:rows,shelves:lists.items)) else {throw SyncProblem.rejected}
+        try store.save(PersonalCache(profiles:rows,shelves:lists),replacing:snapshot)
         profiles=rows;shelves=lists
     }
+    private func checkCurrent() throws {
+        guard try store.read()==snapshot else {throw SyncProblem.conflict}
+    }
+    private func reportConflict() {
+        if reloadCache() {error="另一窗口已更新档案。当前草稿仍保留，请核对后重新读取。"}
+    }
+    func rereadForEditing() -> Bool {
+        guard !busy, reloadCache() else {return false}
+        error=""
+        return true
+    }
+    @discardableResult func reloadCache() -> Bool {
+        guard configured else { return false }
+        do {
+            let cache=try store.read()
+            guard validBundle(PersonalBundle(profiles:cache.profiles,shelves:cache.shelves.items)),cache.shelves.revision>=0 else {throw SyncProblem.rejected}
+            if cache != snapshot { profiles=cache.profiles;shelves=cache.shelves }
+            cacheReadable=true
+            return true
+        } catch {
+            cacheReadable=false
+            self.error="个人档案无法读取，原数据保留；已暂停写入。"
+            return false
+        }
+    }
     func configure(_ base: URL?,key: String,archive: String? = nil,proof: Archive.Proof? = nil) {
+        let paused = self.proof != nil && proof == nil
         self.proof = proof
         let scope = base.map { Archive.scope($0.absoluteString,archive ?? "") } ?? "local"
-        if configured && self.scope == scope && secret == key && cacheReadable { return }
+        if configured && self.scope == scope && secret == key {
+            if paused { generation=UUID();busy=false }
+            if !busy { reloadCache() }
+            return
+        }
         configured = true; generation = UUID(); self.scope = scope
         self.base = base; self.secret = key; self.archive = archive
         busy = false; error = ""
         metadata=[:]
-        do {
-            let cache=try Self.read(scope)
-            guard validBundle(PersonalBundle(profiles:cache.profiles,shelves:cache.shelves.items)),cache.shelves.revision>=0 else {throw SyncProblem.rejected}
-            profiles=cache.profiles;shelves=cache.shelves;cacheReadable=true
-        } catch {
-            profiles=[];shelves=SmartShelfSnapshot();cacheReadable=false
-            self.error="个人档案无法读取，原数据保留；已暂停写入。"
-        }
+        profiles=[];shelves=SmartShelfSnapshot()
+        reloadCache()
     }
     func profile(_ id: PersonalIdentity) -> PersonalProfile {
         profiles.first(where:{$0.identity == id}) ?? PersonalProfile(identity:id)
@@ -203,7 +261,7 @@ struct CachedAchievement: Decodable, Identifiable {
         return req
     }
     func refresh() async {
-        guard cacheReadable,base != nil,!busy else { return }
+        guard base != nil,!busy,reloadCache() else { return }
         let token = generation
         busy = true
         defer { if generation == token { busy = false } }
@@ -212,23 +270,25 @@ struct CachedAchievement: Decodable, Identifiable {
             guard generation == token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             let profiles=try JSONDecoder().decode([PersonalProfile].self,from:data)
             guard validBundle(PersonalBundle(profiles:profiles,shelves:[])) else {throw SyncProblem.rejected}
-            try persist(profiles)
             let (shelfData,shelfResponse)=try await URLSession.shared.data(for:request("personal/shelves"))
             guard generation==token,!Task.isCancelled,(shelfResponse as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
             try persistState(profiles,JSONDecoder().decode(SmartShelfSnapshot.self,from:shelfData))
             error = ""
+        } catch SyncProblem.conflict {
+            if generation==token {reportConflict()}
         } catch { if generation == token { self.error = "个人档案暂时无法同步，已保留原记录。" } }
     }
-    func save(_ draft: PersonalProfile) async -> Bool {
+    func save(_ draft: PersonalProfile, original:PersonalProfile? = nil) async -> Bool {
         guard cacheReadable else {error="个人档案未能读取，原数据保留。";return false}
         guard PersonalProfile.statuses.contains(draft.status),draft.collections.count<=12,draft.collections.allSatisfy({!$0.isEmpty && $0.count<=40}),draft.note.count<=2000,draft.challenges.count<=30,draft.challenges.allSatisfy({!$0.title.isEmpty && $0.title.count<=120}) else {
             error = "请检查收藏夹、笔记或挑战长度。";return false
         }
-        guard !busy,profile(draft.identity).revision == draft.revision else { error = "档案已更新，请重新读取后编辑。"; return false }
+        guard !busy,profile(draft.identity).revision == draft.revision,original == nil || original==profile(draft.identity) else { error = "档案已更新，请重新读取后编辑。"; return false }
         let token = generation
         busy = true
         defer { if generation == token { busy = false } }
         do {
+            try checkCurrent()
             var value = draft
             try value.retainPastRounds(from:profile(draft.identity))
             guard validBundle(PersonalBundle(profiles:[value],shelves:[])) else {throw SyncProblem.rejected}
@@ -259,6 +319,9 @@ struct CachedAchievement: Decodable, Identifiable {
                 try persist(profiles.filter { $0.identity != value.identity } + [value])
             }
             error = ""; return true
+        } catch SyncProblem.conflict {
+            if generation==token {reportConflict()}
+            return false
         } catch { if generation == token { self.error = "保存未确认，草稿仍保留。" }; return false }
     }
     private func validShelves(_ items:[SmartShelf]) -> Bool {
@@ -275,17 +338,22 @@ struct CachedAchievement: Decodable, Identifiable {
         let token=generation;busy=true
         defer {if generation==token {busy=false}}
         do {
+            try checkCurrent()
             var value=SmartShelfSnapshot(revision:revision,items:items)
             if base != nil {
                 let (data,response)=try await URLSession.shared.data(for:request("personal/shelves",body:try JSONEncoder().encode(value)))
                 guard generation==token,!Task.isCancelled,let status=(response as? HTTPURLResponse)?.statusCode,status==200 || status==409 else {throw SyncProblem.rejected}
                 value=try JSONDecoder().decode(SmartShelfSnapshot.self,from:data)
+                guard value.acknowledges(items,prior:shelves,status:status) else {throw SyncProblem.rejected}
                 try persistState(profiles,value)
                 if status==409 { error="其他设备已修改收藏夹，请重新选择。";return false }
             } else {
                 guard value.revision<Int.max else {throw SyncProblem.rejected};value.revision += 1;try persistState(profiles,value)
             }
             error="";return true
+        } catch SyncProblem.conflict {
+            if generation==token {reportConflict()}
+            return false
         } catch {if generation==token {self.error="未确认保存，原列表已保留。"};return false}
     }
     func validBundle(_ b:PersonalBundle) -> Bool {
@@ -310,7 +378,7 @@ struct CachedAchievement: Decodable, Identifiable {
         guard cacheReadable,!busy else {throw SyncProblem.rejected}
         let token=generation;busy=true
         defer {if generation==token {busy=false}}
-        if base==nil {return bundle}
+        if base==nil {guard reloadCache() else {throw SyncProblem.rejected};return bundle}
         let (data,response)=try await URLSession.shared.data(for:request("personal/bundle"))
         guard generation==token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
         return try JSONDecoder().decode(PersonalBundle.self,from:data)
@@ -331,6 +399,7 @@ struct CachedAchievement: Decodable, Identifiable {
             Task { await self.refresh() }
             return receipt
         }
+        guard reloadCache() else {throw SyncProblem.rejected}
         let ids=Set(profiles.map(\.identity)),shelfIDs=Set(shelves.items.map(\.id)),names=Set(shelves.items.map{PersonalIdentity.normalized($0.name)})
         var additions=value.profiles.filter{!ids.contains($0.identity)}
         for i in additions.indices {additions[i].revision=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()}
@@ -373,11 +442,13 @@ struct PersonalProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     let row: Session
     @State private var draft: PersonalProfile
+    @State private var original: PersonalProfile
     @State private var tags: String
     @State private var challenge = ""
     init(row: Session,profile: PersonalProfile) {
         self.row = row
         _draft = State(initialValue:profile)
+        _original = State(initialValue:profile)
         _tags = State(initialValue:profile.collections.joined(separator:"，"))
     }
     var body: some View {
@@ -425,8 +496,10 @@ struct PersonalProfileEditor: View {
             if !model.error.isEmpty {
                 Text(model.error).font(.caption).foregroundStyle(.orange)
                 Button("重新读取档案（放弃当前草稿）") {
-                    draft=model.profile(draft.identity);tags=draft.collections.joined(separator:"，")
-                }
+                    guard model.rereadForEditing() else {return}
+                    original=model.profile(draft.identity)
+                    draft=original;tags=draft.collections.joined(separator:"，");challenge=""
+                }.disabled(model.busy)
             }
         }.navigationTitle(row.title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
             .toolbar {
@@ -436,7 +509,7 @@ struct PersonalProfileEditor: View {
                         value.collections=Array(Set(tags.components(separatedBy:CharacterSet(charactersIn:"，,")).map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty})).sorted()
                         if value.status=="通关" && value.completedAt==nil { value.completedAt=Int(Date.now.timeIntervalSince1970) }
                         if value.status != "通关" {value.completedAt=nil}
-                        Task {if await model.save(value) {dismiss()}}
+                        Task {if await model.save(value,original:original) {dismiss()}}
                     }.disabled(!model.cacheReadable || model.busy || tags.count>400 || draft.note.count>2000)
                 }
             }

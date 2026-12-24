@@ -250,7 +250,7 @@ struct ReceptionStore {
         let baseline:Data?
     }
     func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Review) {
-        guard personal.canMergeLocal else { throw TransferFailure.busy }
+        guard personal.canMergeLocal,personal.reloadCache() else { throw TransferFailure.busy }
         guard !useBaseline || peer.device != MobileTransfer.deviceID else { throw TransferFailure.invalid }
         if let pending=try recovery() {
             guard try pending.packet.encode()==peer.encode() else {throw TransferFailure.unfinished}
