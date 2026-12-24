@@ -142,6 +142,29 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
     }
 
+    func testExchangeDraftRequiresSaveAndCancellationKeepsLocalLibraryUnpaired() {
+        let app = readingFixture()
+        let tab = app.tabBars.buttons["我的"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("连接与导入", in: app)
+        enter("设备间同步", in: app)
+        let prepare = app.buttons["book.exchange.prepare"]
+        XCTAssertTrue(prepare.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["book.exchange.receive"].exists)
+        prepare.tap()
+        XCTAssertTrue(app.buttons["选择保存位置"].waitForExistence(timeout: 8))
+        let cancel = app.buttons["取消"]
+        if cancel.exists { cancel.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap() }
+        XCTAssertTrue(prepare.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["断开本机配对"].exists)
+        back(from: "设备间同步", in: app)
+        enter("设备间同步", in: app)
+        XCTAssertTrue(prepare.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["断开本机配对"].exists)
+    }
+
     func testLocalExportIsExplicitAndCanBeDiscardedWithoutSharing() {
         let app = readingFixture()
         let tab = app.tabBars.buttons["我的"]
