@@ -9,7 +9,7 @@ from tests.integration.game_accounts import model_sources
 from tests.integration.game_recovery import declaration
 
 
-def main():
+def runner_sources():
     parts = model_sources()
     parts[2] = r"""
 #if os(Linux)
@@ -58,6 +58,8 @@ enum LocalJournal {
     }
 }
 struct PlayerJournalModel {
+    func configure(_ base:URL?,key:String) {precondition(base==nil && key.isEmpty)}
+    static func validTransferBundle(_ data:PersonalBundle)->Bool {Self().validBundle(data)}
     var canMergeLocal=true
     func reloadCache()->Bool {true}
     static var fail=false
@@ -108,6 +110,12 @@ enum TransferFolder {
             "struct PeerCheckpoint:", "struct PeerCheckpointStore ", "struct GameRelay:",
             "@MainActor final class FolderSync:",
         )),
+    ]
+    return parts
+
+
+def main():
+    parts = runner_sources() + [
         r"""
 @MainActor func exercise() async throws {
     let root=Fixture.root
@@ -346,6 +354,10 @@ enum TransferFolder {
 try await exercise()
 """,
     ]
+    execute(parts)
+
+
+def execute(parts):
     swift = "\n".join(parts).replace("UserDefaults.standard", "Fixture.defaults")
     swift = swift.replace("defaults:UserDefaults = .standard", "defaults:UserDefaults = Fixture.defaults")
     swift = swift.replace("URL.applicationSupportDirectory", "Fixture.root")

@@ -5,6 +5,7 @@
 ## 基线和隔离
 
 - 2026-12-24 开工，远端 main d0a4bc0 已合入 feat/agent-a1 e6c45da，包括 b2bc5e7。Games bb0eef9 领先 main 46 个提交。integration/multi-app 2d12e58 包含该 Games 快照，相关 iOS Agent、同步与测试路径一致。四线 agent/ 相同。以 Games 为父线，不回拷 iOS；PR 仅贡献本轮变动。
+- 推送 67b1700 后复核，Games 已推进到 121fb7d，integration/multi-app 到 47a6fea。同步 Games 新增的四个提交，保留 G-059–061 的云端配对工作，协调两个共享 Markdown 章节。最新 Games 和本分支的 iOS、ios-tests 保持一致。
 - 既有工作流没有匹配本分支的 push 或 PR 触发器。新增 agent-windows.yml 用 windows-2025 和只读仓库权限，仅本分支 Agent 路径和显式提交标记 [agent-rc] 触发，也支持工作流注册后的手工调度。未改 main、Tags、Release、签名身份及手机构建。日后合入主线前另查 mobile.yml 对工作流文件路径的匹配。
 - 每次核对 PR 最新 SHA、Actions 的 head_sha、产物 BUILD.txt 与 SHA256。只采用对应成功运行的附件。30 天后附件可能过期，保留自己的下载副本。未签名，不使用身份或证书。依赖清单和第三方声明随包提供，完整发行许可审查待办。
 

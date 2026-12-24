@@ -366,6 +366,19 @@ struct GameRelay:Codable {
             }
             return blocked
         }
+        func verifyOwners(_ accounts:[PortableAccount]) throws {
+            for profile in accounts {
+                let alias=key(TransferKey.alias(profile))
+                if let known=entries[alias],try identity(profile) != known {throw TransferFailure.conflict}
+            }
+        }
+        func verifyCoverage(_ current:MobileTransfer) throws -> Index {
+            var local=Index()
+            _=try local.filter(current,changed:true)
+            guard entries.keys.allSatisfy({local.entries[$0] != nil}) else {throw TransferFailure.conflict}
+            try verifyOwners(current.accounts)
+            return local
+        }
         mutating func filter(_ packet:MobileTransfer,changed:Bool) throws -> MobileTransfer {
             func include<T:Encodable>(_ id:String,_ value:T) throws -> Bool {
                 let k=key(id),digest=TransferFolder.fingerprint(try GameRelay.bytes(value))
@@ -394,6 +407,48 @@ struct GameRelay:Codable {
         }
     }
 
+    /// Local-only provenance. A manually staged resend can never become an
+    /// automatic upload. A nil parent is permitted only for initial creation.
+    struct CloudReceipt:Codable {
+        let approval:Data
+        let expected:Data?
+        let children:[Data]
+        var observed:Bool?
+        func matches(_ token:Data)->Bool {
+            token.count==48 && TransferFolder.fingerprint(token)==approval
+        }
+        // An account or a personal profile is transferred as one record.
+        // Protect individual products, challenges and completion history too.
+        static func members(_ packet:MobileTransfer) throws -> Set<Data> {
+            var known=Set<Data>()
+            func include(_ parts:[String]) throws {
+                guard known.count<80_000 else {throw TransferFailure.large}
+                known.insert(TransferFolder.fingerprint(try GameRelay.bytes(parts)))
+            }
+            for account in packet.accounts {
+                for game in account.games {try include(["game",account.uid,game.id])}
+            }
+            for profile in packet.personal.profiles {
+                let key=TransferKey.profile(profile.identity)
+                for challenge in profile.challenges {try include(["challenge",key,challenge.id])}
+                for date in profile.completionDates {try include(["completion",key,String(date)])}
+            }
+            return known
+        }
+        init(binding:Data,expected:Data?,local:MobileTransfer) throws {
+            self.approval=TransferFolder.fingerprint(binding);self.expected=expected
+            children=try Self.members(local).sorted{$0.lexicographicallyPrecedes($1)}
+        }
+    }
+    struct CloudGrant {
+        let binding:Data
+        let authorize:@Sendable () throws -> Void
+        func check() throws {
+            try Task.checkCancellation()
+            try authorize()
+            try Task.checkCancellation()
+        }
+    }
     struct Link:Codable {
         let owner:UUID
         let session:UUID
@@ -402,7 +457,24 @@ struct GameRelay:Codable {
         let head:Data
         var index:Index
         let resend:GameRelay?
+        var cloud:CloudReceipt?
         var waiting:Bool {resend != nil}
+        private func challenge(_ nonce:Data) throws -> Data {
+            guard let partner,partner != owner,turn>=2,nonce.count==16 else {throw TransferFailure.permission}
+            let fields=["playlog.games.mailbox.v1",owner.uuidString,partner.uuidString,
+                        session.uuidString,String(turn),head.base64EncodedString(),nonce.base64EncodedString()]
+            return nonce+TransferFolder.fingerprint(try GameRelay.bytes(fields))
+        }
+        func binding() throws -> Data {
+            // Each explicit endpoint configuration has a distinct nonce. A new
+            // endpoint cannot claim a pending upload staged under old consent.
+            try challenge(withUnsafeBytes(of:UUID().uuid){Data($0)})
+        }
+        func accepts(_ token:Data) throws -> Bool {
+            guard token.count==48 else {return false}
+            if cloud?.matches(token)==true {return true}
+            return try challenge(Data(token.prefix(16)))==token
+        }
     }
     struct State:Codable {
         var version=1
@@ -414,6 +486,15 @@ struct GameRelay:Codable {
             guard link.owner==owner,!retired.contains(link.session),link.partner != owner,
                   link.head.count==32,(1..<Int.max).contains(link.turn),link.index.valid,
                   link.partner != nil || (link.turn==1 && link.waiting) else {throw TransferFailure.invalid}
+            if let cloud=link.cloud {
+                guard cloud.approval.count==32,link.partner != nil,link.turn>=3,
+                      link.waiting || cloud.observed != true,
+                      cloud.children.count<=80_000,cloud.children.allSatisfy({$0.count==32}),
+                      Set(cloud.children).count==cloud.children.count,
+                      cloud.expected.map({$0.count==32}) ?? true,
+                      link.waiting ? (cloud.expected==nil || cloud.expected==link.resend?.header.parent)
+                                   : cloud.expected==link.head else {throw TransferFailure.invalid}
+            }
             if let packet=link.resend {
                 let data=try packet.encode()
                 _=try GameRelay.decode(data)
@@ -760,6 +841,7 @@ struct ReceptionStore {
         let turn:Int
         let partner:UUID?
         let waiting:Bool
+        let hasCloudReceipt:Bool
         let head:Data
     }
     struct RelayDraft {
@@ -771,7 +853,8 @@ struct ReceptionStore {
     }
     func relayStatus() throws -> RelayStatus? {
         try relayStore.read(owner:MobileTransfer.deviceID).link.map {
-            RelayStatus(id:$0.session,turn:$0.turn,partner:$0.partner,waiting:$0.waiting,head:$0.head)
+            RelayStatus(id:$0.session,turn:$0.turn,partner:$0.partner,waiting:$0.waiting,
+                        hasCloudReceipt:$0.cloud != nil,head:$0.head)
         }
     }
     func relayDraft(_ personal:PlayerJournalModel) throws -> RelayDraft {
@@ -790,21 +873,29 @@ struct ReceptionStore {
         return RelayDraft(packet:packet,generation:generation,preview:TransferFolder.fingerprint(try packet.encode()),
                           source:source,replay:state.link?.waiting==true)
     }
-    func issueRelay(_ draft:RelayDraft,personal:PlayerJournalModel) throws -> Data {
+    func issueRelay(_ draft:RelayDraft,personal:PlayerJournalModel,grant:GameRelay.CloudGrant?=nil,
+                    mailbox:Data?=nil) throws -> Data {
+        try grant?.check()
         guard generation==draft.generation,!working,try recovery()==nil,
               personal.canMergeLocal,personal.reloadCache() else {throw TransferFailure.stalePreview}
         let owner=MobileTransfer.deviceID,state=try relayStore.read(owner:owner)
         let data=try draft.packet.encode()
         guard TransferFolder.fingerprint(data)==draft.preview else {throw TransferFailure.stalePreview}
         if draft.replay {
-            guard try state.link?.resend?.encode()==data else {throw TransferFailure.stalePreview}
+            guard grant==nil,try state.link?.resend?.encode()==data else {throw TransferFailure.stalePreview}
             return data
         }
         let now=try MobileTransfer.current()
         guard personal.validBundle(now.personal),try TransferFolder.fingerprint(now.encode())==draft.source else {
             throw TransferFailure.stalePreview
         }
-        let next=try state.advancing(draft.packet,owner:owner,sending:true)
+        var next=try state.advancing(draft.packet,owner:owner,sending:true)
+        if let grant {
+            guard let link=state.link,try link.accepts(grant.binding),
+                  mailbox==link.head || (mailbox==nil && link.cloud==nil) else {throw TransferFailure.changedPeer}
+            next.link?.cloud=try GameRelay.CloudReceipt(binding:grant.binding,expected:mailbox,local:now)
+            try grant.check()
+        }
         try relayStore.commit(next,replacing:state,owner:owner)
         generation=UUID()
         objectWillChange.send()
@@ -884,6 +975,12 @@ struct ReceptionStore {
             if pending != nil,let link=state.link,!link.waiting,link.session==relay.session,
                link.partner==peer.device,link.turn==relay.turn,try link.head==TransferFolder.fingerprint(package.encode()) {
                 // Crash between persisting the new turn and removing the receipt.
+                // An explicit manual recovery invalidates prior cloud consent.
+                if link.cloud != nil {
+                    var reset=state
+                    reset.link?.cloud=nil
+                    exchange=(state,reset)
+                }
                 alreadyCommitted=true
             } else {
                 exchange=(state,try state.advancing(package,owner:now.device,sending:false))
@@ -936,7 +1033,9 @@ struct ReceptionStore {
         return true
     }
 
-    func receive(_ peer:MobileTransfer,personal:PlayerJournalModel,pair:Bool,review:Review?=nil) throws -> String {
+    func receive(_ peer:MobileTransfer,personal:PlayerJournalModel,pair:Bool,review:Review?=nil,
+                 grant:GameRelay.CloudGrant?=nil) throws -> String {
+        try grant?.check()
         guard review==nil || !working else {throw TransferFailure.busy}
         let prepared=try prepare(peer,personal:personal,useBaseline:pair,relay:review?.relay,keepExisting:review?.keepExisting)
         let merge=prepared.merge,current=prepared.review
@@ -944,6 +1043,12 @@ struct ReceptionStore {
             guard review==current else {throw TransferFailure.stalePreview}
         } else {
             guard pair && paired(peer.device),prepared.pending==nil else {throw TransferFailure.stalePreview}
+        }
+        if let grant {
+            guard !pair,prepared.pending==nil,merge.conflicts.isEmpty,!current.keepExisting,
+                  let link=prepared.exchange?.0.link,try link.accepts(grant.binding) else {
+                throw TransferFailure.conflict
+            }
         }
         if pair {
             guard enabled,folderID != nil else {throw TransferFailure.permission}
@@ -961,6 +1066,7 @@ struct ReceptionStore {
         if operation.relay != nil && prepared.pending==nil {
             operation.relayDigest=try pendingRelayDigest(operation)
         }
+        try grant?.check()
         try reception.begin(operation)
         needsRecovery=true
         // A paired import can be explicitly resumed as a one-off after
@@ -971,14 +1077,17 @@ struct ReceptionStore {
             recoveryStatus=operation.through?.label ?? ""
         }
         if merge.changedAccounts>0 {
+            try grant?.check()
             _=try AccountLedger(scope:"local").commit(merge.profiles,at:current.revision)
             try committed(.accounts)
         }
         if !merge.events.isEmpty {
+            try grant?.check()
             _=try LocalJournal.save(merge.events)
             try committed(.journal)
         }
         if merge.changedPersonal>0 {
+            try grant?.check()
             try personal.applyTransfer(merge.personal)
             try committed(.personal)
         }
@@ -991,7 +1100,13 @@ struct ReceptionStore {
             UserDefaults.standard.set(true,forKey:prefix+peer.device.uuidString)
             try history.stage(previous:nil,next:next)
         }
-        if let (old,next)=prepared.exchange {
+        if let (old,accepted)=prepared.exchange {
+            var next=accepted
+            if let grant {
+                next.link?.cloud=try GameRelay.CloudReceipt(binding:grant.binding,expected:accepted.link?.head,
+                                                           local:MobileTransfer.current())
+                try grant.check()
+            }
             try relayStore.commit(next,replacing:old,owner:MobileTransfer.deviceID)
             generation=UUID()
         }
@@ -1074,5 +1189,140 @@ struct ReceptionStore {
                 status="同步未完成。"+error.localizedDescription
             }
         }
+    }
+}
+
+
+/// A paired, single-message mailbox. The host owns endpoint authorization,
+/// authenticated encryption, conditional PUT and scheduling. These methods
+/// never perform transport, and no await separates a local check and commit.
+@MainActor enum GameRelayCloud {
+    private struct Snapshot {
+        let link:GameRelay.Link
+        let current:MobileTransfer
+        let local:GameRelay.Index
+
+        func verifies(_ data:Data) throws -> Bool {
+            guard let receipt=link.cloud,receipt.observed != true,let pending=link.resend,try pending.encode()==data else {return false}
+            var index=local
+            let stale=try index.filter(pending.changes,changed:true)
+            return stale.accounts.isEmpty && stale.rows.isEmpty && !stale.personal.hasData
+        }
+    }
+
+    /// Read an established local ledger without creating a device ID or
+    /// migrating a legacy account file during a background eligibility check.
+    private static func paired() throws -> GameRelay.Link? {
+        try Task.checkCancellation()
+        guard let raw=UserDefaults.standard.string(forKey:"mobile.device.v1"),
+              let owner=UUID(uuidString:raw),
+              let link=try GameRelay.Store().read(owner:owner).link,
+              link.turn>=2,link.partner != nil else {return nil}
+        return link
+    }
+    private static func snapshot(_ link:GameRelay.Link) throws -> Snapshot {
+        guard try ReceptionStore().read()==nil else {throw TransferFailure.unfinished}
+        let book=try AccountLedger(scope:"local").read()
+        let current=MobileTransfer(device:link.owner,accounts:book.accounts.map(PortableAccount.init),
+                                   rows:try LocalJournal.read(),personal:try PlayerJournalModel.checkedLocalBundle())
+        _=try MobileTransfer.decode(current.encode())
+        guard PlayerJournalModel.validTransferBundle(current.personal) else {throw TransferFailure.invalid}
+        let local=try link.index.verifyCoverage(current)
+        let present=try GameRelay.CloudReceipt.members(current)
+        if let receipt=link.cloud,!present.isSuperset(of:receipt.children) {throw TransferFailure.conflict}
+        return Snapshot(link:link,current:current,local:local)
+    }
+
+    static func binding() async throws -> Data {
+        guard let link=try paired() else {throw TransferFailure.permission}
+        _=try snapshot(link)
+        return try link.binding()
+    }
+    static func validate(binding:Data) async throws -> Bool {
+        // This identity gate is also used for a read-only encrypted rescue
+        // download. An interrupted local journal must not prevent that path.
+        guard let link=try paired() else {return false}
+        return try link.accepts(binding)
+    }
+    static func validateOutgoing(binding:Data,data:Data) async throws -> Bool {
+        guard data.count<=MobileTransfer.limit,let link=try paired(),link.cloud?.matches(binding)==true else {return false}
+        return try snapshot(link).verifies(data)
+    }
+
+    static func step(binding:Data,incoming:Data?,authorize:@escaping @Sendable () throws -> Void) async throws -> Data? {
+        let grant=GameRelay.CloudGrant(binding:binding,authorize:authorize)
+        try grant.check()
+        guard let link=try paired(),try link.accepts(binding) else {throw TransferFailure.permission}
+        let sync=FolderSync.shared
+        guard !sync.working else {return nil}
+        let base=try snapshot(link)
+        let remote=try incoming.map(GameRelay.decode)
+        let digest=incoming.map(TransferFolder.fingerprint)
+        try grant.check()
+
+        if let remote {
+            guard remote.header.session==link.session,try remote.encode()==incoming else {
+                throw TransferFailure.changedPeer
+            }
+        }
+        if let pending=link.resend {
+            if digest==link.head {
+                // A successful GET proves the issued bytes reached the mailbox.
+                // From here a missing file or a restored predecessor is a rollback.
+                if let receipt=link.cloud,receipt.observed != true {
+                    let store=GameRelay.Store()
+                    let previous=try store.read(owner:link.owner)
+                    guard previous.link?.head==link.head,previous.link?.cloud?.approval==receipt.approval else {
+                        throw TransferFailure.stalePreview
+                    }
+                    var confirmed=previous
+                    confirmed.link?.cloud?.observed=true
+                    try grant.check()
+                    try store.commit(confirmed,replacing:previous,owner:link.owner)
+                }
+                return nil
+            }
+            if remote==nil && link.cloud==nil {return nil} // Never publish a manual outbox.
+            if let proof=link.cloud,proof.matches(binding),proof.observed != true,digest==proof.expected {
+                let retry=try pending.encode()
+                guard try base.verifies(retry) else {throw TransferFailure.conflict}
+                try grant.check()
+                return retry
+            }
+            guard let remote,remote.changes.device==link.partner,remote.header.recipient==link.owner,
+                  remote.header.turn==link.turn+1,remote.header.parent==link.head else {
+                throw TransferFailure.changedPeer
+            }
+        } else {
+            // A newly bound sender can create an absent file. A missing mailbox
+            // after an accepted cloud turn must never silently restart a stream.
+            guard digest==link.head || (incoming==nil && link.cloud==nil) else {throw TransferFailure.changedPeer}
+        }
+
+        let personal=PlayerJournalModel()
+        personal.configure(nil,key:"")
+        guard personal.canMergeLocal else {throw TransferFailure.busy}
+        if link.waiting,let remote {
+            let change=remote.changes
+            try link.index.verifyOwners(change.accounts)
+            let plan=try sync.plan(change,personal:personal,useBaseline:false,relay:remote.header)
+            guard plan.0.conflicts.isEmpty else {throw TransferFailure.conflict}
+            // A nested deletion can look like an ordinary account/profile
+            // replacement. Compare the merged collections before any write.
+            let result=MobileTransfer(device:link.owner,accounts:plan.0.profiles.map(PortableAccount.init),
+                                      rows:[],personal:plan.0.personal)
+            guard try GameRelay.CloudReceipt.members(result).isSuperset(of:GameRelay.CloudReceipt.members(base.current))
+            else {throw TransferFailure.conflict}
+            try grant.check()
+            _=try sync.receive(change,personal:personal,pair:false,review:plan.1,grant:grant)
+        }
+        // Even with no local edits, a reply gives the peer the next turn.
+        // The host rate-limits polling. The issued bytes survive process loss.
+        try grant.check()
+        let draft=try sync.relayDraft(personal)
+        guard !draft.replay else {throw TransferFailure.stalePreview}
+        let data=try sync.issueRelay(draft,personal:personal,grant:grant,mailbox:digest)
+        try grant.check()
+        return data
     }
 }

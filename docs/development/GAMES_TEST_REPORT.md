@@ -1,3 +1,25 @@
+# Games 第十七批 · 加密云信箱业务端
+
+2026-12-24，起点 `bb0eef97c5db5cbf2be231586fdc8654cd5792fc`。Windows 独立工作树、WSL Swift 6.1.2，仅用合成档案、临时目录和仓库测试样例。
+
+| 提交 | 范围 |
+| --- | --- |
+| `c7d1e93d8f60a0b26df0ff29ebdaf41e3c23a4de` | G-059 首次手动配对校验、自动交替、授权检查和持久化后发送 |
+| `7d9147643c59efac4c4b79fe2dd3b2095d86aecc` | G-060 每次配置独立、上轮回退保护、仅限原绑定重发、嵌套删除与冲突保护 |
+| `6daf03e5e9522f794c71ee973d1e6390f51171d9` | G-061 云同步授权提示、投递状态、帮助与撤回边界 |
+
+## 已执行
+
+- `python3 -m tests.integration.game_cloud` 9 组通过。为两台设备分别创建目录、账本、状态与轮次，分别切换标识及内存记录，重建控制器模拟冷启动。运行同一份业务适配器，覆盖只读配对资格、首包确认、换配置后拒绝发布旧包、原始待发包重试、上传前内容变化、合并成功但未准备回复时中断、旧回执和回退、空确认、账号归属变动、移除平台游戏或个人挑战、本机删除、双方冲突、撤权、写入故障、手动恢复及结束交换。
+- `python3 -m tests.integration.game_relay` 8 组，`python3 -m tests.integration.game_folder_runner` 8 组，`python3 -m tests.integration.game_recovery` 12 组通过。以上四项在最终业务逻辑下复验。
+- `python3 -m tests.integration.game_accounts` 4 组，`python3 -m tests.integration.game_peer_sync` 4 组，`python3 -m tests.integration.game_journal` 4 组，`python3 -m tests.integration.game_pc_receipts` 5 组，`python3 -m tests.integration.game_public_updates` 7 组通过。本轮九个入口共 61 组。
+- `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过。136 项 Python、31 个 Node 脚本、DST 与 JS 语法、真实临时进程识别、回环 HTTP、断网恢复、录制器队列、性能采样及 Swift Foundation 契约。未启用浏览器。并行环境的性能数据不代表真机帧率或性能验收。
+- `find ios ios-tests ios-ui-tests -name "*.swift" | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过。提取本轮 XCTest 声明并用 Linux 依赖替身执行 `swiftc -j 1 -typecheck` 通过。`git diff --check origin/Games..HEAD` 通过。
+
+## 未执行与边界
+
+当前测试在业务适配器边界传递明文包，摘要使用确定性测试标记，模型、文件提供者及通知使用替身。未与真实 WebDAV、Keychain 或玩家账号通信。宿主传输、加密和调度需单独记录。无 Xcode、iOS 模拟器及真机，未执行原生 XCTest、后台唤醒、设备锁定、双机联网、授权界面及大档案实测。
+
 # Games 第十六批 · 手动双向增量与分歧恢复
 
 ## 追加 G-058 · 文件保护接入

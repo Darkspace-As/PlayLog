@@ -1,5 +1,11 @@
 # PlayLog · AI 接手说明
 
+## Games · 第十七批（2026-12-24）
+
+从 bb0eef9 接续至 6daf03e。`GameRelayCloud` 只处理已往返配对的本机档案。首次授权必须由宿主在用户配置时调用一次 `binding()`，保存该值及独立授权凭据，运行期间原样传入。切勿为每轮重新生成绑定。撤销时先失效宿主许可，另行配置时申请新绑定。游戏端不保存云端密码和凭据。
+
+用户先手动完成首包及回包，再从应用切换器配置加密云同步。文件投递、条件请求、密码派生与调度由宿主管理。本分支没有启动自动上传。冲突时可取回密文并走手动核对，推进轮次后需重新授权。中断恢复优先保留两端及云端文件。详见[协议与边界](../research/GAMES_RESEARCH.md)和[测试记录](GAMES_TEST_REPORT.md)。
+
 ## Windows Agent 接续 · 2026-12-24
 
 从 Games bb0eef9 接续 A1–A8，用 feat/agent-windows-ready 交付独立 Windows 候选。[PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 指向 Games。验证范围、回滚、用户步骤与待办见 [Windows 交接](../../agent/docs/WINDOWS_RC.md)。保留既有 iOS、旧备份及投影回执，未授权跨产品 CI、合并 main、签名或发布。
