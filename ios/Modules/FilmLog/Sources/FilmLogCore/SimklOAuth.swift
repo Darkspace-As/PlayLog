@@ -49,7 +49,9 @@ public enum SimklOAuth {
         guard validClient(clientID), let url = URL(string: "https://api.simkl.com/oauth2/" + endpoint) else {
             throw SimklFailure.client
         }
-        var request = URLRequest(url: url, timeoutInterval: 20)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpShouldHandleCookies = false
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -94,9 +96,35 @@ public enum SimklOAuth {
     }
     private struct ErrorReply: Decodable { let error: String }
 
+    // JSONDecoder can silently choose one spelling of a duplicate key.
+    // Count top-level members before decoding, including escaped spellings.
+    // Quotes and nested extension values are legal.
+    private static func decode<T: Decodable>(_ type: T.Type, from bytes: Data, errorReply: Bool = false) throws -> T {
+        guard bytes.count <= 65_536,
+              let fields = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              fields.keys.contains("error") == errorReply else { throw SimklFailure.invalid }
+        var string = false, escaped = false, depth = 0, count = 0
+        for byte in bytes {
+            if escaped { escaped = false; continue }
+            if string && byte == 92 { escaped = true; continue }
+            if byte == 34 { string.toggle(); continue }
+            if string { continue }
+            switch byte {
+            case 123, 91: depth += 1
+            case 125, 93: depth -= 1
+            case 58 where depth == 1: count += 1
+            default: break
+            }
+        }
+        guard count == fields.count, let value = try? JSONDecoder().decode(type, from: bytes) else {
+            throw SimklFailure.invalid
+        }
+        return value
+    }
+
     static func device(_ bytes: Data, clientID: String, now: Date) throws -> SimklDevice {
         guard validClient(clientID), bytes.count <= 65_536 else { throw SimklFailure.invalid }
-        let reply = try JSONDecoder().decode(DeviceReply.self, from: bytes)
+        let reply = try decode(DeviceReply.self, from: bytes)
         let expected = "https://simkl.com/pin"
         let complete = expected + "?user_code=" + reply.user_code
         guard reply.verification_uri == expected,
@@ -119,7 +147,7 @@ public enum SimklOAuth {
 
     static func decodedGrant(_ data: Data, clientID: String, now: Date) throws -> (grant: SimklGrant, scope: String) {
         guard data.count <= 65_536 else { throw SimklFailure.invalid }
-        let result = try JSONDecoder().decode(TokenReply.self, from: data)
+        let result = try decode(TokenReply.self, from: data)
         guard result.token_type.lowercased() == "bearer", (1...31_536_000).contains(result.expires_in) else {
             throw SimklFailure.invalid
         }
@@ -132,7 +160,7 @@ public enum SimklOAuth {
     static func check(_ response: (Data,Int)) throws {
         if response.1 == 200 { return }
         if response.1 == 429 { throw SimklFailure.rateLimited }
-        if let error = try? JSONDecoder().decode(ErrorReply.self, from: response.0) {
+        if let error = try? decode(ErrorReply.self, from: response.0, errorReply: true) {
             switch error.error {
             case "invalid_client": throw SimklFailure.client
             case "invalid_grant": throw SimklFailure.disconnected
@@ -149,17 +177,29 @@ public enum SimklOAuth {
                      discardUnusable: (SimklGrant) async -> Void = { _ in },
                      send: (URLRequest) async throws -> (Data, Int)) async throws -> SimklGrant {
         var interval = device.interval
-        while now() < device.expires {
+        // Bound the attempt even if the wall clock moves backwards.
+        // Only poll requests are retried. Never replay a browser code.
+        var budget = 900
+        while budget > 0 && now() < device.expires {
             try Task.checkCancellation()
-            let remaining = Int(ceil(device.expires.timeIntervalSince(now())))
-            guard remaining > 0 else { break }
-            try await wait(min(interval, remaining))
+            let remaining = device.expires.timeIntervalSince(now())
+            guard remaining > 0, remaining <= 900 else { break }
+            let delay = min(interval, Int(ceil(remaining)), budget)
+            budget -= delay
+            try await wait(delay)
             try Task.checkCancellation()
-            guard now() < device.expires else { break }
+            guard now() < device.expires, delay == interval, budget > 0 else { break }
             guard await canPoll() else { continue }
             try Task.checkCancellation()
-            let reply = try await send(pollRequest(device))
-            if reply.1 == 400, let error = try? JSONDecoder().decode(ErrorReply.self, from: reply.0) {
+            guard now() < device.expires else { break }
+            let reply: (Data, Int)
+            do { reply = try await send(pollRequest(device)) }
+            catch let error as URLError where error.code == .timedOut {
+                try Task.checkCancellation()
+                interval = min(900, interval * 2)
+                continue
+            }
+            if reply.1 == 400, let error = try? decode(ErrorReply.self, from: reply.0, errorReply: true) {
                 if error.error == "authorization_pending" { continue }
                 if error.error == "slow_down" { interval = min(900, interval + 5); continue }
             }
@@ -169,9 +209,11 @@ public enum SimklOAuth {
                 await discardUnusable(grant)
                 throw SimklFailure.scope
             }
-            if Task.isCancelled || now() >= device.expires {
+            let permitted = await canPoll()
+            if Task.isCancelled || !permitted || now() >= device.expires {
                 await discardUnusable(grant)
                 try Task.checkCancellation()
+                guard permitted else { throw CancellationError() }
                 throw SimklFailure.expired
             }
             return grant
@@ -180,8 +222,10 @@ public enum SimklOAuth {
     }
 
     public static func begin(clientID: String) async throws -> SimklDevice {
+        try Task.checkCancellation()
         let start = Date()
         let result = try await send(startRequest(clientID: clientID))
+        try Task.checkCancellation()
         try check(result)
         return try device(result.0, clientID: clientID, now: start)
     }
@@ -218,9 +262,10 @@ public enum SimklOAuth {
     }
 
     static func send(_ request: URLRequest) async throws -> (Data,Int) {
-        guard let url = request.url, url.host == "api.simkl.com", url.scheme == "https",
-              request.httpMethod == "POST", url.query == nil,
-              ["/oauth2/device", "/oauth2/token", "/oauth2/revoke"].contains(url.path) else { throw SimklFailure.invalid }
+        guard let url = request.url, request.httpMethod == "POST",
+              ["device", "token", "revoke"].contains(where: {
+                  url.absoluteString == "https://api.simkl.com/oauth2/" + $0
+              }) else { throw SimklFailure.invalid }
         let reply = try await FilmHTTP.send(request, maximum: 65_536)
         return (reply.data, reply.http.statusCode)
     }
