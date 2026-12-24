@@ -686,4 +686,163 @@ extension SimklConnectionTests {
         XCTAssertFalse(worker.backgroundAuthorized)
     }
 }
+
+extension SimklConnectionTests {
+    @MainActor func testForegroundIntervalSurvivesRelaunchAndStaleWindowsCannotReplaceIt() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        let other = SimklConnection(vault: vault, service: service())
+        other.load()
+        owner.setForegroundInterval(.sixHours)
+        other.setForegroundInterval(.day)
+        XCTAssertEqual(other.foregroundInterval, .sixHours)
+        var time = Date()
+        let start = time
+        var count = 0
+        var api = service()
+        api.fetch = { _,_,_,_,_ in count += 1; return .unchanged }
+        func window() -> SimklConnection {
+            let client = SimklConnection(vault: vault, service: api, now: { time })
+            client.available = true
+            return client
+        }
+        await window().foreground(model)
+        time = start.addingTimeInterval(21_599)
+        await window().foreground(model)
+        XCTAssertEqual(count, 1)
+        time = start.addingTimeInterval(21_600)
+        await window().foreground(model)
+        XCTAssertEqual(count, 2)
+        time = time.addingTimeInterval(900)
+        let outcome = await background(window(), model)
+        XCTAssertEqual(outcome, .unchanged, "the separate background gate retains its own interval")
+        XCTAssertEqual(count, 3)
+        time = start.addingTimeInterval(-60)
+        await window().foreground(model)
+        XCTAssertEqual(count, 4, "a clock correction cannot lock out future checks indefinitely")
+    }
+
+    @MainActor func testAutomaticRateLimitIsSharedAcrossReadersCappedAndClearedOnSuccess() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        var api = service()
+        var time = Date()
+        var count = 0
+        api.fetch = { _,_,_,_,_ in
+            count += 1
+            switch count {
+            case 1: throw SyncReadError.rateLimited
+            case 2: throw URLError(.timedOut)
+            case 3: throw SimklFailure.rateLimited
+            case 4, 5: throw SyncReadError.response(503)
+            default: return .unchanged
+            }
+        }
+        func reader() -> SimklConnection {
+            let c = SimklConnection(vault: vault, service: api, now: { time })
+            c.available = true
+            c.load()
+            return c
+        }
+        let original = try Data(contentsOf: model.file)
+        for (index, seconds) in [1800,3600,7200,14400,14400].enumerated() {
+            if index.isMultiple(of: 2) { await reader().foreground(model) }
+            else {
+                let result = await background(reader(), model)
+                XCTAssertEqual(result, .failed)
+            }
+            let next = reader()
+            XCTAssertTrue(next.retrying)
+            XCTAssertEqual(next.earliestForeground, time.addingTimeInterval(Double(seconds)))
+            time = time.addingTimeInterval(Double(seconds - 1))
+            let early = await background(reader(), model)
+            XCTAssertEqual(early, .skipped)
+            await reader().foreground(model)
+            XCTAssertEqual(count, index + 1)
+            time = time.addingTimeInterval(1)
+        }
+        let success = await background(reader(), model)
+        XCTAssertEqual(success, .unchanged)
+        let resumed = reader()
+        XCTAssertFalse(resumed.retrying)
+        XCTAssertEqual(resumed.earliestForeground, time.addingTimeInterval(900))
+        XCTAssertEqual(count, 6)
+        XCTAssertEqual(try Data(contentsOf: model.file), original)
+    }
+
+    @MainActor func testAutomaticRateLimitDoesNotPreventExplicitPreviewOrCarryAcrossDisconnect() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        var api = service()
+        api.fetch = { _,_,_,_,_ in throw SimklFailure.unavailable }
+        let check = await background(SimklConnection(vault: vault, service: api), model)
+        XCTAssertEqual(check, .failed)
+        let manual = SimklConnection(vault: vault, service: deltaService())
+        manual.available = true
+        manual.load()
+        XCTAssertTrue(manual.retrying)
+        await manual.read(model, restart: false)
+        XCTAssertNotNil(manual.pending)
+        XCTAssertFalse(manual.retrying)
+        await owner.disconnect(remote: false)
+        manual.load()
+        XCTAssertFalse(manual.connected)
+        XCTAssertNil(manual.lastAutomaticAttempt)
+        XCTAssertNil(manual.pending)
+    }
+
+    @MainActor func testDisconnectDuringForegroundCancelsBothAutomaticGatesAndLateFailure() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        let original = try Data(contentsOf: model.file)
+        var entered = false
+        var api = service()
+        api.fetch = { _,_,_,_,permission in
+            entered = true
+            while await permission() { await Task.yield() }
+            throw SyncReadError.rateLimited
+        }
+        let worker = SimklConnection(vault: vault, service: api)
+        worker.available = true
+        let operation = Task { await worker.foreground(model) }
+        for _ in 0..<1000 where !entered { await Task.yield() }
+        XCTAssertTrue(entered)
+        await owner.disconnect(remote: false)
+        operation.cancel()
+        await operation.value
+        XCTAssertNil(vault.data)
+        XCTAssertFalse(worker.backgroundAuthorized)
+        XCTAssertNil(worker.pending)
+        XCTAssertEqual(try Data(contentsOf: model.file), original)
+    }
+}
+
+extension SimklConnectionTests {
+    @MainActor func testStaleDisconnectCannotInterruptReplacementAutomaticReader() async throws {
+        let (vault, model, current) = try await authorized()
+        let previous = SimklConnection(vault: vault, service: service())
+        previous.load()
+        await current.disconnect(remote: false)
+        await current.connect(clientID: "synthetic")
+        await current.read(model, restart: false)
+        await current.apply(model, changes: [], skip: false)
+        current.setAutomatic(true)
+        var api = service()
+        var checked = false
+        api.fetch = { _,_,_,_,permission in
+            await previous.disconnect(remote: false)
+            let stillPermitted = await permission()
+            XCTAssertTrue(stillPermitted)
+            checked = true
+            return .unchanged
+        }
+        let worker = SimklConnection(vault: vault, service: api)
+        worker.available = true
+        await worker.foreground(model)
+        XCTAssertTrue(checked)
+        current.load()
+        XCTAssertTrue(current.automatic)
+        XCTAssertFalse(current.suspended)
+    }
+}
 #endif

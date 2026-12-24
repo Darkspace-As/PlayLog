@@ -67,7 +67,7 @@ import FilmLogCore
             if connection.connected {
                 Section {
                     Button("断开连接", role: .destructive) { confirmDisconnect = true }
-                        .disabled(connection.busy)
+                        .disabled(connection.busy && !connection.checkingAutomatically)
                         .confirmationDialog("断开 Simkl 连接？", isPresented: $confirmDisconnect, titleVisibility: .visible) {
                             Button("请求撤销授权并移除本机连接", role: .destructive) {
                                 task = Task { await connection.disconnect(remote: true) }
@@ -152,6 +152,29 @@ import FilmLogCore
                 }.disabled(model.busy || !model.ready || connection.busy || !connection.available)
             }
         }.disabled(connection.busy && !connection.checkingAutomatically)
+        if connection.automatic || connection.backgroundEnabled {
+            Section("自动检查") {
+                if connection.automatic {
+                    Picker("前台最短间隔", selection: Binding(
+                        get: { connection.foregroundInterval }, set: { connection.setForegroundInterval($0) })) {
+                        ForEach(SimklConnection.ForegroundInterval.allCases, id: \.rawValue) { interval in
+                            Text(interval.title).tag(interval)
+                        }
+                    }.disabled(connection.busy)
+                        .accessibilityIdentifier("film.simkl.interval")
+                }
+                if let last = connection.lastAutomaticAttempt {
+                    LabeledContent("上次尝试", value: last.formatted(date: .abbreviated, time: .shortened))
+                }
+                if connection.retrying {
+                    Label("网络或服务暂不可用，已延长重试间隔", systemImage: "clock.arrow.circlepath")
+                }
+                if connection.automatic, connection.pending == nil, connection.reviewCount == nil,
+                   let next = connection.earliestForeground, next > Date() {
+                    LabeledContent("前台最早可检查", value: next.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+        }
         if (backgroundSupport && connection.canEnableBackground) || connection.backgroundEnabled {
             Section {
                 Toggle("后台检查片库变化", isOn: Binding(
@@ -228,7 +251,7 @@ struct SimklHelpPage: View {
             }
             Section("片库检查") {
                 Text("首次读取并确认后，可选择回到影视时检查变化。支持后台刷新的安装还需要有效的增量时间，开启后由系统决定何时检查。锁屏、暂停或权限失效时不采集。")
-                Text("两种自动检查共用 15 分钟最短间隔。小批变化暂存于本机钥匙串，较大批次仅保留数量和时间，需重新读取。放弃预览不会推进同步位置。")
+                Text("前台和后台两次自动读取至少相隔 15 分钟。前台可单独延长间隔，限流或网络故障后两者会共同退避，最长 4 小时。小批变化暂存于本机钥匙串，较大批次仅保留数量和时间，需重新读取。放弃预览不会推进同步位置。")
             }
             Section("确认与冲突") {
                 Text("只按明确的 TMDB 标识添加作品。已有状态默认保留，不按状态补写观看记录，也不删除本机作品。")

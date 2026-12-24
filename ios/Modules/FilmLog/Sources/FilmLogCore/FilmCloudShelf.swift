@@ -9,17 +9,18 @@ struct FilmCloudShelf {
     var works = [String: LibraryEntry]()
     var seasons = [UUID: [Int: StoredSeason]]()
     private var episodeIDs = [UUID: [Int64: UUID]]()
+    private var ids = [UUID: String]()
+    private var refs = [UUID: (UUID, Int64)]()
     var personal: PersonalArchive
     var dirtyWorks = [LibraryEntry]()
     var dirtySeasons = [UUID: StoredSeason]()
     var dirtyEvents = [WatchEvent]()
     var dirtyPersonal = false
+    private(set) var changedSiblingMetadata = false
     var changed: Bool { dirtyPersonal || !dirtyWorks.isEmpty || !dirtySeasons.isEmpty || !dirtyEvents.isEmpty }
 
     init(works: [LibraryEntry], seasons: [StoredSeason], personal: PersonalArchive, events: [WatchEvent]) throws {
         self.personal = personal
-        var ids = [UUID: String]()
-        var refs = [UUID: (UUID, Int64)]()
         for entry in works {
             guard ids[entry.id] == nil, entry.profile == Self.profile, self.works[entry.item.id] == nil,
                   try entry.item.validated() == entry.item else { throw FilmError.invalid }
@@ -39,15 +40,7 @@ struct FilmCloudShelf {
             }
         }
         for event in events where event.source == Self.source {
-            guard let work = ids[event.target.work], let id = UUID(uuidString: event.externalID),
-                  id.uuidString == event.externalID else { throw FilmError.invalid }
-            var episode: Int64?
-            if let key = event.target.episode {
-                guard let pair = refs[key], pair.0 == event.target.work else { throw FilmError.invalid }
-                episode = pair.1
-            }
-            try add(.watch(id: id, work: work, episode: episode, date: event.watchedAt,
-                           seconds: event.observedSeconds, diary: event.diary))
+            try add(portable(event))
         }
         try personal.validate(works: Set(ids.keys))
         for (id, value) in personal.notes {
@@ -57,6 +50,19 @@ struct FilmCloudShelf {
         for list in personal.collections {
             try add(.collection(id: list.id, name: list.name, works: list.works.compactMap { ids[$0] }))
         }
+    }
+
+    func portable(_ event: WatchEvent) throws -> FilmCloudRow {
+        guard event.source == Self.source, let work = ids[event.target.work],
+              let id = UUID(uuidString: event.externalID), id.uuidString == event.externalID
+        else { throw FilmError.invalid }
+        var episode: Int64?
+        if let key = event.target.episode {
+            guard let pair = refs[key], pair.0 == event.target.work else { throw FilmError.invalid }
+            episode = pair.1
+        }
+        return .watch(id: id, work: work, episode: episode, date: event.watchedAt,
+                      seconds: event.observedSeconds, diary: event.diary)
     }
 
     private mutating func add(_ row: FilmCloudRow) throws {
@@ -94,6 +100,9 @@ struct FilmCloudShelf {
                   old == nil || season?.episodes.contains(where: { $0.id == old }) == true,
                   seasons[work.id]?.values.contains(where: { $0.number != number && $0.remoteID == seasonID }) != true
             else { throw FilmError.conflict }
+            // A season title is represented on each portable episode. A
+            // rename can therefore invalidate already enumerated siblings.
+            if let season, season.title != title { changedSiblingMetadata = true }
             let episode = StoredEpisode(id: old ?? UUID(), remote: item, active: active)
             var episodes = season?.episodes ?? []
             if let index = episodes.firstIndex(where: { $0.id == old }) { episodes[index] = episode }
