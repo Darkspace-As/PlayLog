@@ -1,5 +1,13 @@
 # 研究记录
 
+## 2026-12-24 · F3/F8-30 Simkl 分段增量与 Jellyfin 临时配对
+
+[Simkl 同步指南](https://api.simkl.org/guides/sync)与[片库接口](https://api.simkl.org/api-reference/simkl/get-all-items)规定，遇到 HTTP 400 且 error 为 max_items 时，先分 movies、shows、anime，再仅对超限类型按状态拆开。电影没有 watching 和 hold。每个子请求沿用已确认的 date_from，单个空分段可以返回空对象。超限父请求下的所有分段均为空、响应类别或状态错误、标识重复、活动变化时拒绝合并。最多尝试 17 个片库请求，其中最多 13 份有效分段。单状态仍超限时不循环重试。
+
+[AUTH V2 令牌说明](https://api.simkl.org/api-reference/oauth2-tokens)明确刷新令牌复用且访问令牌更新。刷新若越过原授权边界则停用读取。HTTP 403 不触发反复刷新。若设备授权响应包含额外权限，拒绝保存并尽力撤销。仍需用真实公开客户端确认上一阶段记录的 PKCE 分歧。
+
+Jellyfin 的[配对入口](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/QuickConnectController.cs)和[服务端管理器](https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/QuickConnect/QuickConnectManager.cs)支持带客户端和设备信息的 POST 申请，当前实现使用六位配对码和十分钟期限。按[用户控制器](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/UserController.cs)在用户明确批准后直接 POST 交换密钥，避免在 URL 中传递密钥。按[会话实现](https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Session/SessionManager.cs)核对设备和用户，保存前再查询当前用户。按[会话控制器](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/SessionController.cs)请求注销，预期 204。只对本次配对返回且设备匹配的会话发出注销。Quick Connect 属于 Jellyfin 原生个人登录，不提供 Simkl 那样的 OAuth 范围约束。未请求其他用户列表或远端写入播放记录。
+
 ## 2026-12-24 · F3/F8-29 Simkl OAuth 和片库增量
 
 [Simkl 认证概览](https://api.simkl.org/authentication) 的 PKCE 概括与[设备流程](https://api.simkl.org/api-reference/oauth2-device)、[设备端点](https://api.simkl.org/api-reference/simkl/oauth2-device) 及[令牌端点](https://api.simkl.org/api-reference/simkl/oauth2-token) 的具体字段存在差异。当前按设备流程发送 client_id 与 media:read，换取令牌时使用 device_code 授权类型。未发送私钥，未注册回调。授权码流程另有 [PKCE S256 参数](https://api.simkl.org/api-reference/oauth2-authorization-code)。真实联调第一项是验证注册公开客户端可否按设备端点说明工作。若服务要求其他参数或拒绝该客户端，停止并核对官方说明，不降级到旧版 PIN，也不把私钥放进安装包。

@@ -1,5 +1,20 @@
 # 测试报告
 
+## 2026-12-24 · F3/F8-30 Simkl 分段增量与 Jellyfin 临时配对
+
+验证版本 ad8fb64ef6a53982bc6adfcd39b9f1c3f4ca2da7，工作目录 ios/Modules/FilmLog。临时 WSL Swift 6.1.2 和 SQLite 开发库。最终执行以下命令。
+
+~~~sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift Tests/FilmLogCoreTests/*.swift DevHost/App.swift DevHost/UITests/*.swift
+swift test --scratch-path /tmp/film6 -j 3 -Xswiftc -warnings-as-errors
+~~~
+
+iOS 语法解析通过，Linux XCTest 120 项通过，0 失败。新增 24 项，含传输 3 项、Simkl 分段和容量 10 项、授权和连接控制器 4 项、Jellyfin 临时配对 7 项。真实 URLSession 委托使用拦截测试协议验证响应声明、未知长度、分块超限及取消，独立测试包的这 3 项连续运行 20 轮无失败。未发送真实账号、服务器或授权请求。
+
+大库合成测试使用 10,001 部电影、10,000 部剧集和空动漫段，经过分段、活动复核、片库预览、确认事务、SQLite 备份与检查。备份内有 20,001 部作品、0 条观影事件。还覆盖全部 13 个状态分段、错误类别、合法空结果、超限后整类空缺、重复身份、限流、撤销失败后重新打开、403 不刷新、错误设备、过期授权与清理失败。旧档迁移、备份、冲突处理等原有用例均保留。
+
+开发宿主 FilmLogDevUITests 现有 9 项、35 个标识引用静态匹配，预计保留 9 张合成截图。未执行 Xcode 构建、XCUITest、真机、截图、钥匙串与真实服务联调。传输上限针对 FilmHTTP 接收缓冲，未度量系统网络栈与 JSON 解码峰值。Simkl 每段限 8,000,000 字节和 20,000 项，成功分段合计限 32,000,000 字节与 80,000 项。其他资料与海报使用各自既有传输逻辑。
+
 ## 2026-12-24 · F3/F8-29 Simkl OAuth 和片库增量
 
 工作目录为 ios/Modules/FilmLog，验证代码 b37c5665771032447d4dbf113a9885455bbd671f。临时 Linux 环境使用 Swift 6.1.2 与 SQLite 开发库。
