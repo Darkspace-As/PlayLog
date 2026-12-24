@@ -1,0 +1,75 @@
+import Foundation
+#if os(Linux) && CHECK_BACKUP_LOCK
+import Crypto
+import TestKDF
+#else
+import CommonCrypto
+import CryptoKit
+#endif
+
+/// Immutable suite v1. No algorithm, allocation or iteration parameters come from a file.
+/// AAD = version + salt. Combined AES-GCM carries nonce, ciphertext and tag.
+/// The encrypted payload is an unmodified PlayLogSet/1, including the entire manifest.
+enum BackupLock {
+    enum Failure: Error { case password, unavailable, invalid }
+    private static let magic = Data("PlayLogLocked/1\n".utf8)
+    private static let saltBytes = 16
+    private static let headerSize = magic.count + saltBytes
+    private static let overhead = headerSize + 12 + 16
+    private static let rounds: UInt32 = 600_000
+    static let fileLimit = BackupSet.limit + 8192 + overhead
+
+    static func recognizes(_ file: Data) -> Bool { file.starts(with: magic) }
+
+    static func validPassword(_ value: String) -> Bool {
+        let normalized = value.precomposedStringWithCanonicalMapping
+        return normalized.utf8.count <= 1024 && normalized.count >= 12 &&
+               !normalized.contains("\0") && !normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static func derive(_ password: String, salt: Data) throws -> SymmetricKey {
+        guard validPassword(password) else { throw Failure.password }
+        try Task.checkCancellation()
+        let normalized = password.precomposedStringWithCanonicalMapping
+        let length = normalized.utf8.count
+        var key = [UInt8](repeating: 0, count: 32)
+        defer { _ = key.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+        let ok = normalized.withCString { bytes in
+            #if os(Linux) && CHECK_BACKUP_LOCK
+            return PKCS5_PBKDF2_HMAC(bytes, Int32(length), Array(salt), Int32(saltBytes),
+                                     Int32(rounds), EVP_sha256(), 32, &key) == 1
+            #else
+            return CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), bytes, length, Array(salt),
+                saltBytes, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), rounds, &key, 32) == kCCSuccess
+            #endif
+        }
+        guard ok else { throw Failure.unavailable }
+        try Task.checkCancellation()
+        return SymmetricKey(data: key)
+    }
+
+    static func seal(_ package: Data, password: String) throws -> Data {
+        guard !package.isEmpty, package.count <= fileLimit - overhead else { throw Failure.invalid }
+        let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        let header = magic + salt
+        let key = try derive(password, salt: salt)
+        let box = try AES.GCM.seal(package, using: key, authenticating: header)
+        guard let combined = box.combined else { throw Failure.unavailable }
+        try Task.checkCancellation()
+        return header + combined
+    }
+
+    static func open(_ file: Data, password: String) throws -> Data {
+        guard file.count > overhead, file.count <= fileLimit, recognizes(file) else { throw Failure.invalid }
+        let header = Data(file.prefix(headerSize))
+        let key = try derive(password, salt: Data(header.suffix(saltBytes)))
+        // Use a zero-based buffer even when the input is a slice.
+        let plaintext: Data
+        do {
+            let box = try AES.GCM.SealedBox(combined: Data(file.dropFirst(headerSize)))
+            plaintext = try AES.GCM.open(box, using: key, authenticating: header)
+        } catch { throw Failure.invalid }
+        try Task.checkCancellation()
+        return plaintext
+    }
+}

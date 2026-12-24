@@ -18,6 +18,17 @@ ln -s "$PWD/ios" "$temp/ios"
 cp tests/integration/Modules/Package.swift "$joint"
 cp tests/integration/Modules/Sources/ModuleCheck/*.swift tests/integration/backup_contract.swift \
     ios/AppShell/{ModuleRegistry,BackupSet,BookLogSummary,StableBackupFile}.swift "$joint/Sources/ModuleCheck"
+if [[ -n "${PLAYLOG_SWIFT_CRYPTO:-}" ]]; then
+    test "$(uname -s)" = Linux
+    test -f "$PLAYLOG_SWIFT_CRYPTO/Package.swift"
+    test -f /usr/include/openssl/evp.h
+    mkdir -p "$joint/Sources/TestKDF"
+    printf '#include <openssl/evp.h>\n' > "$joint/Sources/TestKDF/shim.h"
+    printf 'module TestKDF [system] { header "shim.h" link "crypto" export * }\n' > "$joint/Sources/TestKDF/module.modulemap"
+    cp ios/AppShell/BackupLock.swift "$joint/Sources/ModuleCheck"
+else
+    echo 'Backup encryption interoperability not run. Set PLAYLOG_SWIFT_CRYPTO to a local Swift Crypto checkout on Linux.'
+fi
 python3 -m tests.integration.game_backup_source > "$joint/Sources/ModuleCheck/GameTransfer.swift"
 swift run --package-path "$joint" --scratch-path "$temp/modules" -j 4 -Xswiftc -DCHECK_HOST_BACKUP ModuleCheck "$PWD/ios/Modules/BookLog/DevHost/Fixtures/synthetic-ui.red"
 swift test --package-path ios/Modules/FilmLog --scratch-path "$temp/film" -j 4

@@ -71,6 +71,38 @@ enum BackupTests {
         print("PASS: summary consent, expiry, timezone, read-only access, module disable and revocation")
     }
 
+    #if CHECK_BACKUP_LOCK
+    static func checkEncryption(_ plaintext: Data, checks: BackupSet.Checks) throws {
+        let password = "Synthe\u{301}tique-2026!"
+        let vector = Data(base64Encoded: "UGxheUxvZ0xvY2tlZC8xCgABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhubNS+RpMXtaMXUPDIeYs6MrWyrXHVmdDABZ9Mo2wdvDrDjyBd8GQ==")!
+        let opened = try BackupLock.open(vector, password: password)
+        precondition(opened == Data("PlayLogSet/1\nsynthetic".utf8))
+        for invalid in ["", "short", String(repeating: " ", count: 16),
+                        String(repeating: "书", count: 342), password + "\0"] {
+            precondition((try? BackupLock.seal(plaintext, password: invalid)) == nil)
+        }
+        let first = try BackupLock.seal(plaintext, password: password)
+        let second = try BackupLock.seal(plaintext, password: password)
+        precondition(first.count == plaintext.count + 60 && first != second)
+        precondition(first.prefix(32) != second.prefix(32) && first[32..<44] != second[32..<44])
+        precondition(first.range(of: Data("BOOKLOG1\n".utf8)) == nil)
+        precondition((try? BackupSet.review(first, checks: checks)) == nil)
+        let legacy = try BackupLock.open(first, password: "Synthétique-2026!")
+        let restored = try BackupSet.inspect(legacy, checks: checks)
+        precondition(legacy == plaintext && restored.items.map(\.id) == [.games, .books, .film])
+        precondition((try? BackupLock.open(first, password: password + "!")) == nil)
+        for index in [0, 14, 16, 32, 44, first.count - 1] {
+            var bad = first
+            bad[index] ^= 1
+            precondition((try? BackupLock.open(bad, password: password)) == nil)
+        }
+        for bad in [Data(), plaintext, Data(first.prefix(60)), Data(first.dropLast()), first + Data([0])] {
+            precondition((try? BackupLock.open(bad, password: password)) == nil)
+        }
+        print("PASS: encrypted real three-module exports, Node vector, Unicode, wrong password, tampering and truncation")
+    }
+    #endif
+
     static func run(dir: URL, portable: URL, filmData: Data, bookData: Data) throws {
         try checkDigest(in: dir)
         let item = Candidate(title: "Synthetic", appId: "12", cover: "", minutes: 30)
@@ -147,6 +179,24 @@ enum BackupTests {
         let restored = try BackupSet.inspect(encoded, checks: checks)
         precondition(restored.items.map(\.bytes) == [game, book, film])
         precondition(restored.items.map(\.id) == [.games, .books, .film])
+        let completeReport = try BackupSet.review(encoded, checks: checks)
+        precondition(completeReport.identical(in: saved) == [.games])
+        var changedTransfer = packet
+        changedTransfer.rows.removeAll()
+        var old = BackupSet()
+        let changedBytes = try changedTransfer.encode()
+        try old.append(changedBytes, checks: checks)
+        precondition(completeReport.identical(in: old).isEmpty && completeReport.conflicts(in: old) == [.games])
+        let replacedFiles = try completeReport.adding([.books, .games], to: old, replacing: [.games])
+        precondition(replacedFiles.items.map(\.bytes) == [game, book])
+        for wrong: Set<ModuleID> in [[], [.books], [.games, .film], [.music]] {
+            precondition((try? completeReport.adding([.games, .books], to: old, replacing: wrong)) == nil)
+        }
+        precondition(old.items.map(\.bytes) == [changedBytes])
+        print("PASS: identical backups, explicit replacement, extra or missing consent, original selection preserved")
+        #if CHECK_BACKUP_LOCK
+        try checkEncryption(encoded, checks: checks)
+        #endif
         selected.remove(.games)
         let partial = try selected.encode(digest: hash)
         let package = dir.appendingPathComponent("combined.playlogset")

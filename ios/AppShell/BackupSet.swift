@@ -156,11 +156,22 @@ struct BackupSet {
         fileprivate let verified: BackupSet
         var validIDs: Set<ModuleID> { Set(verified.items.map(\.id)) }
 
-        /// Explicit subset selection only. No unchecked bytes survive inspection.
-        func adding(_ chosen: Set<ModuleID>, to previous: BackupSet) throws -> BackupSet {
+        func conflicts(in previous: BackupSet) -> Set<ModuleID> {
+            validIDs.intersection(previous.items.map(\.id))
+        }
+
+        func identical(in previous: BackupSet) -> Set<ModuleID> {
+            Set(verified.items.compactMap { incoming in
+                previous.items.contains(where: { $0.id == incoming.id && $0.bytes == incoming.bytes }) ? incoming.id : nil
+            })
+        }
+
+        /// Replacement affects only this temporary selection. Require exact approval of all collisions.
+        func adding(_ chosen: Set<ModuleID>, to previous: BackupSet, replacing: Set<ModuleID> = []) throws -> BackupSet {
             guard !chosen.isEmpty, chosen.isSubset(of: validIDs) else { throw Invalid.format }
-            guard chosen.isDisjoint(with: previous.items.map(\.id)) else { throw Invalid.duplicate }
+            guard chosen.intersection(conflicts(in: previous)) == replacing else { throw Invalid.duplicate }
             var updated = previous
+            for id in replacing { updated.remove(id) }
             for item in verified.items where chosen.contains(item.id) {
                 guard item.bytes.count <= BackupSet.limit - updated.byteCount else { throw Invalid.size }
                 updated.items.append(item)

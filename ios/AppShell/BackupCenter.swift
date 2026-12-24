@@ -15,6 +15,30 @@ private struct ExportFile: FileDocument {
     }
 }
 
+private struct BackupPreview: Identifiable {
+    let id = UUID()
+    let report: BackupSet.Review
+    let identical: Set<ModuleID>
+    let unlocked: Bool
+
+    init(_ bytes: Data, current: BackupSet, unlocked: Bool) throws {
+        let checked = try BackupSet.review(bytes, checks: BackupCenter.checks)
+        self.report = checked
+        self.identical = checked.identical(in: current)
+        self.unlocked = unlocked
+    }
+}
+
+private enum PlaintextExport: Identifiable {
+    case legacy
+    case member(BackupSet.Item)
+
+    var id: String {
+        if case .member(let item) = self { return item.filename }
+        return "PlayLog.playlogset"
+    }
+}
+
 struct BackupCenter: View {
     let modules: [ModuleDescriptor]
     let preferences: ShellPreferences
@@ -25,10 +49,16 @@ struct BackupCenter: View {
     @State private var filename = ""
     @State private var exporting = false
     @State private var selection = BackupSet()
-    @State private var review: BackupSet.Review?
+    @State private var review: BackupPreview?
+    @State private var prompt: BackupPasswordPage.Request?
+    @State private var protectedResult: BackupPasswordPage.Output?
+    @State private var plaintext: PlaintextExport?
+    @Environment(\.scenePhase) private var phase
+    @State private var includesUnlockedData = false
     private enum ImportResult {
         case selection(BackupSet)
-        case review(BackupSet.Review)
+        case review(BackupPreview)
+        case encrypted(Data)
     }
     @State private var feedback: String?
     @State private var operation: Task<Void, Never>?
@@ -40,7 +70,7 @@ struct BackupCenter: View {
               try packet.encode() == bytes else { throw BackupSet.Invalid.game }
     }
 
-    nonisolated private static var checks: BackupSet.Checks {
+    nonisolated fileprivate static var checks: BackupSet.Checks {
         .init(digest: digest, verifyTransfer: verifyTransfer)
     }
 
@@ -63,13 +93,13 @@ struct BackupCenter: View {
                 }
                 if let feedback { Text(feedback).foregroundStyle(.secondary) }
             } footer: {
-                Text("支持游戏原始互传 JSON、书籍便携备份、影视新版备份，每种一份，合计最多 64 MB。文件含私人记录且未加密。仅选择你信任的导出文件。")
+                Text("支持游戏原始互传 JSON、书籍便携备份、影视新版备份，每种一份，合计最多 64 MB。请只选择可信来源的文件。")
             }
             if !selection.items.isEmpty {
                 Section {
                     ForEach(selection.items) { item in
                         Button {
-                            offer(item.bytes, as: item.filename)
+                            plaintext = .member(item)
                         } label: {
                             if let module = modules.first(where: { $0.id == item.id }) {
                                 Label {
@@ -92,12 +122,29 @@ struct BackupCenter: View {
                             }
                         }
                     }
-                    Button("保存组合备份") { pack() }
-                    Button("清除本次选择", role: .cancel) { selection = BackupSet(); feedback = nil }
+                    Button {
+                        prompt = .init(action: .protect(selection))
+                    } label: {
+                        Label("加密保存组合备份", systemImage: "lock.doc")
+                    }
+                    .accessibilityIdentifier("shell.backup.encrypt")
+                    Menu("更多选项", systemImage: "ellipsis.circle") {
+                        Button("导出未加密的旧版组合包") { plaintext = .legacy }
+                        Button("清除本次选择", role: .destructive) { reset() }
+                    }
                 } header: {
                     Text("已选 \(selection.items.count) 份 · \(ByteCountFormatter.string(fromByteCount: Int64(selection.byteCount), countStyle: .file))")
                 } footer: {
-                    Text("校验和只检查文件完整性。恢复时请在对应应用中选择拆出的文件，预览后确认。单独的 PC 档案与周目仍需独立备份。")
+                    Text("加密只保护新组合包。拆出文件后，请在对应应用中预览恢复。PC 档案与周目仍需独立备份。")
+                }
+            }
+            if includesUnlockedData {
+                Section {
+                    Button { reset() } label: {
+                        Label("锁定并清除选择", systemImage: "lock.fill")
+                    }
+                } footer: {
+                    Text("进入后台将清空本次选择。已导出的文件不受影响。")
                 }
             }
             Section("各应用的恢复入口") {
@@ -114,6 +161,21 @@ struct BackupCenter: View {
         }
         .disabled(busy)
         .onDisappear { operation?.cancel(); operation = nil }
+        .onChange(of: exporting) { _, active in
+            // Cancelling a document picker need not invoke the completion callback.
+            if !active { export = nil; filename = "" }
+        }
+        .onChange(of: selection.items.count) { _, count in
+            if count == 0 { includesUnlockedData = false }
+        }
+        .onChange(of: phase) { _, next in
+            guard next == .background else { return }
+            prompt = nil
+            protectedResult = nil
+            plaintext = nil
+            review = nil
+            if includesUnlockedData { reset() }
+        }
         .navigationTitle("备份与恢复").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if busy {
@@ -126,9 +188,26 @@ struct BackupCenter: View {
                 }
             }
         }
-        .sheet(item: $review) { report in
-            BackupReviewPage(report: report, current: selection, modules: modules) { updated in
+        .alert(item: $plaintext) { request in
+            Alert(title: Text("导出未加密的文件？"),
+                  message: Text("能打开 \(request.id) 的人可以查看其中的私人记录。"),
+                  primaryButton: .destructive(Text("导出明文")) {
+                      switch request {
+                      case .legacy: pack()
+                      case .member(let item): offer(item.bytes, as: item.filename)
+                      }
+                  }, secondaryButton: .cancel(Text("取消")))
+        }
+        .sheet(item: $prompt, onDismiss: finishProtection) { request in
+            BackupPasswordPage(request: request) { result in
+                protectedResult = result
+                prompt = nil
+            }
+        }
+        .sheet(item: $review) { preview in
+            BackupReviewPage(preview: preview, current: selection, modules: modules) { updated in
                 selection = updated
+                includesUnlockedData = includesUnlockedData || preview.unlocked
                 review = nil
                 feedback = "已添加选中的文件。尚未写入任何应用。"
             }
@@ -150,6 +229,23 @@ struct BackupCenter: View {
         }
     }
 
+    private func reset() {
+        operation?.cancel()
+        operation = nil
+        selection = BackupSet()
+        includesUnlockedData = false
+        feedback = nil
+    }
+
+    private func finishProtection() {
+        defer { protectedResult = nil }
+        guard phase != .background, let result = protectedResult else { return }
+        switch result {
+        case .encrypted(let file): offer(file, as: "PlayLog.playloglock")
+        case .preview(let page): review = page
+        }
+    }
+
     private func choose(_ split: Bool) {
         feedback = nil
         unpacking = split
@@ -163,8 +259,10 @@ struct BackupCenter: View {
             let job = Task.detached(priority: .userInitiated) { () throws -> ImportResult in
                 if split {
                     guard urls.count == 1, let url = urls.first else { throw BackupSet.Invalid.format }
-                    let data = try StableBackupFile.coordinated(url, maximum: BackupSet.limit + 8192)
-                    return .review(try BackupSet.review(data, checks: Self.checks))
+                    let data = try StableBackupFile.coordinated(url, maximum: BackupLock.fileLimit)
+                    if BackupLock.recognizes(data) { return .encrypted(data) }
+                    guard url.pathExtension.lowercased() != "playloglock" else { throw BackupSet.Invalid.format }
+                    return .review(try BackupPreview(data, current: snapshot, unlocked: false))
                 }
                 return .selection(try snapshot.adding(urls, split: false, checks: Self.checks,
                                                       read: StableBackupFile.coordinated))
@@ -178,6 +276,8 @@ struct BackupCenter: View {
                 case .selection(let files):
                     selection = files
                     feedback = "文件已添加。恢复时请在对应应用中确认。"
+                case .encrypted(let file):
+                    prompt = .init(action: .unlock(file, snapshot))
                 case .review(let report):
                     review = report
                 }
@@ -200,7 +300,7 @@ struct BackupCenter: View {
         }
     }
 
-    nonisolated private static func digest(_ bytes: Data) -> Data { Data(SHA256.hash(data: bytes)) }
+    nonisolated fileprivate static func digest(_ bytes: Data) -> Data { Data(SHA256.hash(data: bytes)) }
 
     private func pack() {
         let snapshot = selection
@@ -228,16 +328,27 @@ struct BackupCenter: View {
 
 /// Checking a set is read-only. Extraction always requires a separate user decision.
 private struct BackupReviewPage: View {
-    let report: BackupSet.Review
+    let preview: BackupPreview
+    private var report: BackupSet.Review { preview.report }
     let current: BackupSet
     let modules: [ModuleDescriptor]
     let accept: (BackupSet) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var chosen = Set<ModuleID>()
     @State private var failed = false
+    @State private var confirming = false
 
-    private var occupied: Set<ModuleID> { Set(current.items.map(\.id)) }
-    private var eligible: Set<ModuleID> { report.validIDs.subtracting(occupied) }
+    private var occupied: Set<ModuleID> { report.conflicts(in: current) }
+    private var eligible: Set<ModuleID> { report.validIDs.subtracting(preview.identical) }
+    private var fresh: Set<ModuleID> { eligible.subtracting(occupied) }
+    private var replacing: Set<ModuleID> { chosen.intersection(occupied) }
+    private var remaining: Int {
+        BackupSet.limit - current.items.reduce(0) { $0 + (replacing.contains($1.id) ? 0 : $1.bytes.count) }
+    }
+    private func add() {
+        do { accept(try report.adding(chosen, to: current, replacing: replacing)) }
+        catch { failed = true }
+    }
     private var size: Int {
         report.rows.reduce(0) { total, row in total + (chosen.contains(row.id) ? row.count : 0) }
     }
@@ -245,7 +356,11 @@ private struct BackupReviewPage: View {
     private func status(_ item: BackupSet.Review.Row) -> String {
         if item.failure == .checksum { return "校验和不符" }
         if item.failure != nil { return "内容损坏或格式不兼容" }
-        if occupied.contains(item.id) { return "已有同类文件" }
+        if preview.identical.contains(item.id) { return "内容相同，已跳过" }
+        if let old = current.items.first(where: { $0.id == item.id }) {
+            let size = ByteCountFormatter.string(fromByteCount: Int64(old.bytes.count), countStyle: .file)
+            return replacing.contains(item.id) ? "将替换已选的 \(size) 文件" : "已选另一份 \(size) 文件，点选可替换"
+        }
         return "校验通过"
     }
 
@@ -283,15 +398,18 @@ private struct BackupReviewPage: View {
                 } header: {
                     Text("通过校验 \(report.validIDs.count) / \(report.rows.count)")
                 } footer: {
-                    Text("仅添加选中的文件，不会覆盖现有选择。校验和不能证明文件来源。")
+                    Text(preview.unlocked ? "组合包已解密并通过认证。进入后台会关闭预览。" : "未加密的组合包。校验和不能证明文件来源。")
                 }
                 if !eligible.isEmpty {
                     Section {
-                        Button(chosen == eligible ? "取消全选" : "全选可用文件") {
-                            chosen = chosen == eligible ? [] : eligible
+                        if !fresh.isEmpty {
+                            Button(fresh.isSubset(of: chosen) ? "取消选择新增文件" : "全选新增文件") {
+                                if fresh.isSubset(of: chosen) { chosen.subtract(fresh) }
+                                else { chosen.formUnion(fresh) }
+                            }
                         }
                         LabeledContent("本次添加", value: ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
-                        if size > BackupSet.limit - current.byteCount {
+                        if size > remaining {
                             Text("超过 64 MB 上限，请减少选择。").foregroundStyle(.red)
                         }
                     }
@@ -302,11 +420,128 @@ private struct BackupReviewPage: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") {
-                        do { accept(try report.adding(chosen, to: current)) }
-                        catch { failed = true }
-                    }.disabled(chosen.isEmpty || size > BackupSet.limit - current.byteCount)
+                    Button(replacing.isEmpty ? "添加" : "核对替换") {
+                        if replacing.isEmpty { add() } else { confirming = true }
+                    }.disabled(chosen.isEmpty || size > remaining)
+                        .alert("替换已选文件？", isPresented: $confirming) {
+                            Button("仅替换本次选择", role: .destructive) { add() }
+                            Button("取消", role: .cancel) {}
+                        } message: {
+                            let names = modules.filter { replacing.contains($0.id) }.map(\.name)
+                            Text(names.joined(separator: "、") + " 的原文件和应用内记录均不会改变。")
+                        }
                 }
+            }
+        }
+    }
+}
+
+/// Passwords are transient view state, never scene storage, preferences or part of a document.
+private struct BackupPasswordPage: View {
+    struct Request: Identifiable {
+        enum Action { case protect(BackupSet), unlock(Data, BackupSet) }
+        let id = UUID()
+        let action: Action
+        var saving: Bool {
+            if case .protect = action { return true }
+            return false
+        }
+    }
+    enum Output { case encrypted(Data), preview(BackupPreview) }
+    let request: Request
+    let finish: (Output?) -> Void
+    @State private var password = ""
+    @State private var repeated = ""
+    @State private var message: String?
+    @State private var running: Task<Void, Never>?
+    @Environment(\.scenePhase) private var phase
+    private var matches: Bool { !request.saving || password == repeated }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField(request.saving ? "设置备份密码" : "备份密码", text: $password)
+                        .accessibilityIdentifier("shell.backup.password")
+                    if request.saving {
+                        SecureField("再输入一次", text: $repeated)
+                            .accessibilityIdentifier("shell.backup.repeat")
+                    }
+                } header: {
+                    Label(request.saving ? "保护私人记录" : "验证组合备份", systemImage: "lock.shield")
+                } footer: {
+                    if request.saving {
+                        Text("请使用至少 12 个字符的独立长密码，并另行妥善保管。PlayLog 不保存密码，遗忘后无法恢复。")
+                    } else {
+                        Text("验证后可选择要取出的文件。应用内的记录不会自动改变。")
+                    }
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                if !password.isEmpty && !BackupLock.validPassword(password) {
+                    Text("密码需至少 12 个字符，最多 1024 字节，不能全为空白或含空字符。")
+                        .foregroundStyle(.secondary)
+                } else if !repeated.isEmpty && !matches {
+                    Text("两次输入不一致。").foregroundStyle(.secondary)
+                }
+                if let message { Text(message).foregroundStyle(.red) }
+                if running != nil { ProgressView(request.saving ? "正在加密" : "正在验证") }
+            }
+            .disabled(running != nil)
+            .navigationTitle(request.saving ? "加密备份" : "解锁备份")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { clear(); finish(nil) }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(request.saving ? "加密" : "解锁") { process() }
+                        .disabled(running != nil || !matches || !BackupLock.validPassword(password))
+                        .accessibilityIdentifier("shell.backup.confirm")
+                }
+            }
+            .interactiveDismissDisabled(running != nil)
+            .onDisappear { clear() }
+            .onChange(of: phase) { _, next in if next == .background { clear() } }
+        }
+    }
+
+    private func clear() {
+        running?.cancel()
+        running = nil
+        password = ""
+        repeated = ""
+    }
+
+    private func process() {
+        let secret = password
+        let action = request.action
+        message = nil
+        password = ""
+        repeated = ""
+        running = Task { @MainActor in
+            let job = Task.detached(priority: .userInitiated) { () throws -> Output in
+                try Task.checkCancellation()
+                switch action {
+                case .protect(let files):
+                    let raw = try files.encode(digest: BackupCenter.digest)
+                    return .encrypted(try BackupLock.seal(raw, password: secret))
+                case .unlock(let file, let snapshot):
+                    let raw = try BackupLock.open(file, password: secret)
+                    return .preview(try BackupPreview(raw, current: snapshot, unlocked: true))
+                }
+            }
+            do {
+                let result = try await withTaskCancellationHandler {
+                    try await job.value
+                } onCancel: { job.cancel() }
+                try Task.checkCancellation()
+                running = nil
+                finish(result)
+            } catch {
+                guard !Task.isCancelled else { return }
+                running = nil
+                message = request.saving ? "未能加密，未导出文件。" : "无法解锁，请核对密码和文件完整性。"
             }
         }
     }

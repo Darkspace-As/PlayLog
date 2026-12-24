@@ -3,6 +3,23 @@ import XCTest
 @testable import PlayLog
 
 final class ShellBackupTests: XCTestCase {
+    func testEncryptedBackupOpensNodeVectorAndRejectsChanges() throws {
+        let secret = "Synthe\u{301}tique-2026!"
+        let vector = try XCTUnwrap(Data(base64Encoded: "UGxheUxvZ0xvY2tlZC8xCgABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhubNS+RpMXtaMXUPDIeYs6MrWyrXHVmdDABZ9Mo2wdvDrDjyBd8GQ=="))
+        let plain = Data("PlayLogSet/1\nsynthetic".utf8)
+        XCTAssertEqual(try BackupLock.open(vector, password: secret), plain)
+        let locked = try BackupLock.seal(plain, password: secret)
+        XCTAssertNotEqual(locked, try BackupLock.seal(plain, password: secret))
+        XCTAssertEqual(try BackupLock.open(locked, password: "Synthétique-2026!"), plain)
+        XCTAssertThrowsError(try BackupLock.open(locked, password: secret + "x"))
+        for index in [0, 16, 32, 44, locked.count - 1] {
+            var changed = locked
+            changed[index] ^= 1
+            XCTAssertThrowsError(try BackupLock.open(changed, password: secret))
+        }
+        XCTAssertThrowsError(try BackupLock.seal(plain, password: "short"))
+    }
+
     func testExactTransferAndOpaqueRoundTrip() throws {
         var account = BrowserProfile(site: .steam, alias: "Synthetic", id: UUID())
         try account.receive([Candidate(title: "Fixture", appId: "1", cover: "", minutes: 3)])
@@ -14,7 +31,10 @@ final class ShellBackupTests: XCTestCase {
         var picked = BackupSet()
         try picked.append(data, checks: checks)
         let package = try picked.encode(digest: checks.digest)
-        let roundTrip = try BackupSet.inspect(package, checks: checks)
+        let encrypted = try BackupLock.seal(package, password: "Synthetic test phrase")
+        let decrypted = try BackupLock.open(encrypted, password: "Synthetic test phrase")
+        XCTAssertEqual(package, decrypted)
+        let roundTrip = try BackupSet.inspect(decrypted, checks: checks)
         XCTAssertEqual(roundTrip.items.map(\.bytes), [data])
         XCTAssertEqual(roundTrip.items.map(\.id), [.games])
         XCTAssertEqual(try MobileTransfer.decode(roundTrip.items[0].bytes).accounts, game.accounts)
