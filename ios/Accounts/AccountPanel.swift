@@ -17,6 +17,9 @@ struct AccountPanel:View {
     @State private var message=""
     @State private var editingGame:Candidate?
     @State private var search=""
+    @State private var timeFilter: AccountLibraryOverview.TimeFilter = .all
+    private var searchTerm: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var filtering: Bool { !searchTerm.isEmpty || timeFilter != .all }
     @State private var confirm=false
     @State private var plan:AccountImport?
     @State private var comparison=0
@@ -32,8 +35,8 @@ struct AccountPanel:View {
     }
     private var needsID:Bool {profile.site == .psn || profile.site == .xbox}
     private var filtered:[Candidate] {
-        let games=profile.library.filter(AccountLibraryOverview.included)
-        let term=search.trimmingCharacters(in:.whitespacesAndNewlines)
+        let games=profile.library.filter { AccountLibraryOverview.included($0) && timeFilter.accepts($0) }
+        let term=searchTerm
         if term.isEmpty {return games}
         return games.filter{StoreSearch.score($0.title,query:term)>0 || StoreSearch.score($0.displayTitle,query:term)>0}
     }
@@ -233,6 +236,7 @@ struct AccountPanel:View {
     @State private var showAllGames=false
     @State private var selectedGame:Candidate?
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.horizontalSizeClass) private var widthClass
     private var showingGrid:Bool {grid && !textSize.isAccessibilitySize}
     private var results:[Candidate] {
         filtered.sorted {
@@ -254,7 +258,8 @@ struct AccountPanel:View {
         VStack(spacing:PlayLogUI.small) {
             HStack {
                 Text("我的游戏").font(.headline)
-                Text("\(filtered.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(filtering ? "\(filtered.count) / \(profile.library.filter(AccountLibraryOverview.included).count)" : "\(filtered.count)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
                 Menu {
                     Picker("排序",selection:$ordering) {
@@ -271,6 +276,22 @@ struct AccountPanel:View {
                 TextField("搜索这个账号的游戏",text:$search).autocorrectionDisabled()
                 if !search.isEmpty {Button {search=""} label:{Image(systemName:"xmark.circle.fill")}}
             }.padding(PlayLogUI.small).background(.quaternary,in:.rect(cornerRadius:PlayLogUI.compactRadius))
+            HStack {
+                Menu {
+                    Picker("游玩状态", selection: $timeFilter) {
+                        ForEach(AccountLibraryOverview.TimeFilter.allCases) { value in
+                            Text(value.rawValue).tag(value)
+                        }
+                    }
+                } label: {
+                    Label(timeFilter == .all ? "全部时长" : timeFilter.rawValue, systemImage:"line.3.horizontal.decrease.circle")
+                        .font(.subheadline)
+                }.accessibilityIdentifier("account.timeFilter")
+                Spacer()
+                if filtering {
+                    Button("清除筛选") { search="";timeFilter = .all }.font(.caption)
+                }
+            }
             HStack {
                 Button(selectingGames ? "完成选择":"选择入库 · \(profile.checked.count)") {selectingGames.toggle()}
                 Spacer()
@@ -289,9 +310,9 @@ struct AccountPanel:View {
     private var collection:some View {
         let items=results
         let longest=profile.library.filter(AccountLibraryOverview.included).compactMap(\.minutes).max() ?? 0
-        let expanded=showAllGames || selectingGames || !search.isEmpty
+        let expanded=showAllGames || selectingGames || filtering
         let visible=expanded ? items : Array(items.prefix(showingGrid ? 6 : 5))
-        let columns=Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:showingGrid ? 3:1)
+        let columns=Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:GameShelfDensity.columns(grid:showingGrid,portrait:true,regular:widthClass == .regular,accessibility:textSize.isAccessibilitySize))
         return LazyVGrid(columns:columns,spacing:showingGrid ? PlayLogUI.tight:PlayLogUI.standard){
             ForEach(visible) { game in
                 Button {
@@ -428,14 +449,14 @@ struct AccountPanel:View {
                 }
                 libraryControls
                 collection
-                if search.isEmpty && !selectingGames && overview.games.count > (showingGrid ? 6 : 5) {
+                if !filtering && !selectingGames && overview.games.count > (showingGrid ? 6 : 5) {
                     Button { showAllGames.toggle() } label: {
                         Label(showAllGames ? "收起为游戏预览" : "全部游戏 · \(overview.games.count)", systemImage: showAllGames ? "chevron.up" : "chevron.down")
                             .frame(maxWidth: .infinity, minHeight: PlayLogUI.touchTarget)
                             .modifier(PlayLogCard(inset: PlayLogUI.tiny))
                     }.buttonStyle(.plain).accessibilityIdentifier("account.games.expand")
                 }
-                if !overview.games.isEmpty && search.isEmpty && !selectingGames {
+                if !overview.games.isEmpty && !filtering && !selectingGames {
                     Text("游戏卡片中的条形表示相对本账号最长的已知平台时长。")
                         .font(.caption2).foregroundStyle(.secondary)
                     AccountTimeDistribution(overview: overview)

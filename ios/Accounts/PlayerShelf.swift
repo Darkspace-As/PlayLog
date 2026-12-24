@@ -77,11 +77,27 @@ struct AccountLibraryOverview {
     static func included(_ game: Candidate) -> Bool {
         game.productKind != "dlc" && game.productKind != "other"
     }
+    enum TimeFilter: String, CaseIterable, Identifiable {
+        case all = "全部", played = "已玩", unplayed = "零时长", unknown = "时长未知"
+        var id: String { rawValue }
+        func accepts(_ game: Candidate) -> Bool {
+            switch self {
+            case .all: return true
+            case .played: return (game.minutes ?? 0) > 0
+            case .unplayed: return game.minutes == 0
+            case .unknown: return game.minutes == nil || (game.minutes ?? 0) < 0
+            }
+        }
+    }
+    static func validPair(_ game: Candidate) -> Bool {
+        guard let earned=game.earned,let total=game.total else { return false }
+        return earned >= 0 && total >= earned
+    }
     enum AchievementFilter: String, CaseIterable, Identifiable {
         case all = "全部", perfect = "全成就", inProgress = "未完成", unknown = "进度未知"
         var id: String { rawValue }
         func accepts(_ game: Candidate) -> Bool {
-            let completePair = game.earned != nil && game.total != nil
+            let completePair = AccountLibraryOverview.validPair(game)
             switch self {
             case .all: return game.earned != nil || game.total != nil
             case .perfect: return completePair && (game.total ?? 0) > 0 && game.earned == game.total
@@ -285,14 +301,17 @@ struct AccountAchievementList: View {
 
 struct PlayerStats {
     let minutes:Int?,earned:Int?,perfect:Int,top:[Candidate]
-    let count:Int,timeKnown:Int,achievementsKnown:Int
+    let count:Int,timeKnown:Int,achievementsKnown:Int,pairedCoverage:Int
     init(_ source:[Candidate],site:LibrarySite? = nil) {
         let games=source.filter(AccountLibraryOverview.included)
-        let times=games.compactMap(\.minutes),scores=games.compactMap(\.earned)
-        count=games.count;timeKnown=times.count;achievementsKnown=scores.count
+        let overview=AccountLibraryOverview(games)
+        let times=games.compactMap(\.minutes).filter{$0 >= 0}
+        count=games.count;timeKnown=times.count;achievementsKnown=overview.earnedCoverage
         minutes=times.isEmpty ? nil:times.reduce(0,+)
-        earned=scores.isEmpty ? nil:scores.reduce(0,+)
-        perfect=games.filter{($0.total ?? 0)>0 && $0.total==$0.earned}.count
+        earned=overview.knownEarned
+        perfect=overview.perfect
+        pairedCoverage=overview.pairedCoverage
+        // Keep known platform metrics consistent with the account overview.
         // Keep unknown statistics unknown. Prefer usable artwork for the five
         // actual previews, even when another game has more recorded minutes.
         func hasArt(_ game:Candidate) -> Bool {
@@ -301,7 +320,10 @@ struct PlayerStats {
         top = Array(games.sorted {
             let a = hasArt($0), b = hasArt($1)
             if a != b { return a }
-            return ($0.minutes ?? -1) > ($1.minutes ?? -1)
+            let x=$0.minutes ?? -1,y=$1.minutes ?? -1
+            if x != y {return x > y}
+            let name=$0.displayTitle.localizedStandardCompare($1.displayTitle)
+            return name == .orderedSame ? $0.id < $1.id : name == .orderedAscending
         }.prefix(5))
     }
 }
@@ -366,7 +388,7 @@ struct PlayerBanner:View {
                 Circle().fill(profile.issue == nil ? (profile.lastRead==nil ? Color.gray:.mint):.orange).frame(width:7,height:7)
                 Text(profile.status).fixedSize(horizontal:false,vertical:true)
                 Spacer()
-                if stats.earned != nil {Text("\(stats.perfect) 款全成就")}
+                if stats.pairedCoverage > 0 {Text("\(stats.perfect) 款全成就")}
             }.font(.caption2)
         }.padding(PlayLogUI.standard).foregroundStyle(.white)
          .background {

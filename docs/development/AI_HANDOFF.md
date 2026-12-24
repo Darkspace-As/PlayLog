@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## Games · 第四批（2026-12-24）
+从 c4fa8d9 接续 N0–N8。账号库时长筛选和宽屏、逐项成就搜索/排序/分批、账号统计与成就中心隔离均为源码候选。Linux Swift 隔离18/18断言通过；新增3个XCTest待运行，原生编译/真机/全仓未验证。N1保留P0，继续原生问题诊断、Steam/Epic账号、详情、足迹及游戏侧PC vault；总控合同未确认，不改宿主入口、公共工程、Agent或其他模块，不擅自远端CI/发行。
+
+
 ## Games · 当前交接（2026-12-24）
 用户指定 Games 为游戏专属分支，继承 97c9937；旧 work/ios-recovery 停止写入。先核对实际 Games/main/integration/multi-app、PR、CI、本地状态。遵循总控文件归属，合同未确认不改宿主入口/工程。第三批改游戏库密度与搜索：Linux Swift 隔离函数 16/16 组合通过，XCTest、Xcode、真机及全仓未执行。N1 仍 P0 阻塞，后续按 N0–N8 推进；Agent 独立，禁止擅自 CI、签名、发行。
 

@@ -352,8 +352,15 @@ struct CachedAchievement: Decodable, Identifiable {
             if metadata.count > 200,let first = metadata.keys.first(where:{$0 != id}) { metadata[first] = nil }
         } catch {}
     }
-    func achievementCenter() async throws -> [CachedAchievement] {
+    func achievementCenter(expected: ActivityScope? = nil) async throws -> [CachedAchievement] {
         let token = generation
+        if let expected {
+            // A local-only view must never read a previously connected archive.
+            guard expected.base != nil else { return [] }
+            guard expected == ActivityScope(base:base,key:secret,archive:archive) else {
+                throw SyncProblem.rejected
+            }
+        }
         guard base != nil else { return [] }
         let (data,response) = try await URLSession.shared.data(for:request("personal/achievements"))
         guard generation == token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
@@ -493,13 +500,19 @@ struct AchievementTotals {
 
 struct PersonalAchievementCenter: View {
     @EnvironmentObject private var model: PlayerJournalModel
+    @Environment(\.playlogArchive) private var archive
     let rows:[Session]
     let profiles:[BrowserProfile]
     let base:URL?
     let key:String
-    @State private var games=[CachedAchievement]()
+    @State private var snapshots=[CachedAchievement]()
+    @State private var snapshotScope: ActivityScope?
+    @State private var refreshTicket=UUID()
     @State private var refreshError=""
     @State private var loading=true
+    private var scope: ActivityScope { ActivityScope(base:base,key:key,archive:archive) }
+    private var games: [CachedAchievement] { snapshotScope==scope ? snapshots:[] }
+    private var visibleError: String { snapshotScope==scope ? refreshError:"" }
     private var titles:[PersonalIdentity:String] {
         Dictionary(rows.map{(PersonalIdentity($0),$0.title)},uniquingKeysWith:{first,_ in first})
     }
@@ -590,8 +603,8 @@ struct PersonalAchievementCenter: View {
     var body:some View {
         List {
             Section("已同步的 Steam 成就") {
-                if loading {ProgressView()}
-                if games.isEmpty && !loading {Text(refreshError.isEmpty ? "暂无已读取的 Steam 成就快照":refreshError).foregroundStyle(.secondary)}
+                if loading || snapshotScope != scope {ProgressView()}
+                if games.isEmpty && !loading && snapshotScope==scope {Text(visibleError.isEmpty ? "暂无已读取的 Steam 成就快照":visibleError).foregroundStyle(.secondary)}
                 if !games.isEmpty {
                     PlayLogDetailMetrics(values:[
                         (totals.covered>0 ? "\(totals.unlocked)/\(totals.total)":"—","已获取成就"),
@@ -607,7 +620,7 @@ struct PersonalAchievementCenter: View {
                     }
                     NavigationLink {steamList()} label:{Label("全部 Steam 成就 · \(games.count) 个版本",systemImage:"trophy")}
                 }
-                if !refreshError.isEmpty && !games.isEmpty {Text(refreshError).font(.caption).foregroundStyle(.secondary)}
+                if !visibleError.isEmpty && !games.isEmpty {Text(visibleError).font(.caption).foregroundStyle(.secondary)}
             }
             Section("游戏账号进度") {
                 if cachedAccounts.isEmpty {Text("暂无账号进度").foregroundStyle(.secondary)}
@@ -633,12 +646,22 @@ struct PersonalAchievementCenter: View {
                 }
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"成就与里程碑"))
-            .task {await load()}.refreshable {await load()}
+            .task(id:scope) {await load()}.refreshable {await load()}
     }
     @MainActor private func load() async {
-        loading=true;defer{loading=false}
-        do {games=try await model.achievementCenter();refreshError=""}
-        catch {if !Task.isCancelled {refreshError="暂时无法刷新平台成就，保留上次数据。"}}
+        let target=scope, ticket=UUID()
+        refreshTicket=ticket
+        if snapshotScope != target {snapshots=[];snapshotScope=target;refreshError=""}
+        loading=true
+        defer {if refreshTicket==ticket {loading=false}}
+        do {
+            let next=try await model.achievementCenter(expected:target)
+            guard !Task.isCancelled,scope==target,refreshTicket==ticket else {return}
+            snapshots=next;refreshError=""
+        } catch {
+            guard !Task.isCancelled,scope==target,refreshTicket==ticket else {return}
+            refreshError="暂时无法刷新平台成就，保留同一档案上次数据。"
+        }
     }
 }
 

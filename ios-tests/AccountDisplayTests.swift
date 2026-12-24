@@ -113,4 +113,55 @@ final class AccountDisplayTests: XCTestCase {
         XCTAssertEqual(PlayerStats(games).perfect,1)
     }
 
+
+    func testAccountTimeFiltersKeepZeroAndUnknownSeparate() {
+        let games = [
+            Candidate(title:"Zero",appId:"z",cover:"",minutes:0),
+            Candidate(title:"Played",appId:"p",cover:"",minutes:3),
+            Candidate(title:"Unknown",appId:"u",cover:""),
+            Candidate(title:"Invalid",appId:"i",cover:"",minutes:-1)
+        ]
+        XCTAssertEqual(games.filter(AccountLibraryOverview.TimeFilter.all.accepts).map(\.id),["z","p","u","i"])
+        XCTAssertEqual(games.filter(AccountLibraryOverview.TimeFilter.played.accepts).map(\.id),["p"])
+        XCTAssertEqual(games.filter(AccountLibraryOverview.TimeFilter.unplayed.accepts).map(\.id),["z"])
+        XCTAssertEqual(games.filter(AccountLibraryOverview.TimeFilter.unknown.accepts).map(\.id),["u","i"])
+        XCTAssertEqual(PlayerStats(games).timeKnown,2)
+        XCTAssertEqual(PlayerStats(games).minutes,3)
+    }
+
+    func testInvalidAchievementPairsRemainUnknown() {
+        let games = [
+            Candidate(title:"Zero",appId:"z",cover:"",earned:0,total:0),
+            Candidate(title:"Invalid",appId:"i",cover:"",earned:5,total:4),
+            Candidate(title:"Negative",appId:"n",cover:"",earned:-1,total:4),
+            Candidate(title:"Partial",appId:"p",cover:"",earned:1)
+        ]
+        let overview=AccountLibraryOverview(games)
+        XCTAssertEqual(overview.pairedCoverage,1)
+        XCTAssertEqual(Set(overview.achievements(.unknown).map(\.id)),Set(["i","n","p"]))
+        XCTAssertEqual(PlayerStats(games).pairedCoverage,1)
+        XCTAssertEqual(PlayerStats(games).perfect,0)
+        XCTAssertNil(overview.completion)
+    }
+
+    func testSteamAchievementSearchFiltersAndOrdering() {
+        let rows = [
+            SteamAchievement(id:"a",name:"Alpha",description:"Find a key",icon:"",unlocked:true,unlockTime:100,rarity:10),
+            SteamAchievement(id:"b",name:"Beta",description:"Finish a stage",icon:"",unlocked:true,unlockTime:200,rarity:2),
+            SteamAchievement(id:"c",name:"Gamma",description:"Find a key",icon:"",unlocked:false,unlockTime:nil,rarity:1),
+            SteamAchievement(id:"d",name:"Delta",description:"Secret",icon:"",unlocked:true,unlockTime:nil,rarity:nil)
+        ]
+        func ids(_ mode:String="全部",_ query:String="",_ order:SteamAchievementQuery.Order = .recent)->[String] {
+            SteamAchievementQuery.select(rows,mode:mode,query:query,order:order).map(\.id)
+        }
+        XCTAssertEqual(ids(),["b","a","d","c"])
+        XCTAssertEqual(ids("已解锁"),["b","a","d"])
+        XCTAssertEqual(ids("未解锁"),["c"])
+        XCTAssertEqual(ids("全部"," KEY "),["a","c"])
+        XCTAssertEqual(ids("全部","beta"),["b"])
+        XCTAssertEqual(ids("全部","",.rare),["c","b","a","d"])
+        XCTAssertEqual(ids("全部","",.name),["a","b","d","c"])
+        XCTAssertTrue(ids("全部","absent").isEmpty)
+    }
+
 }
