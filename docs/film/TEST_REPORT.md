@@ -1,5 +1,18 @@
 # 测试报告
 
+## 2026-12-24 · F3/F8-29 Simkl OAuth 和片库增量
+
+工作目录为 ios/Modules/FilmLog，验证代码 b37c5665771032447d4dbf113a9885455bbd671f。临时 Linux 环境使用 Swift 6.1.2 与 SQLite 开发库。
+
+~~~sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift Tests/FilmLogCoreTests/*.swift DevHost/App.swift DevHost/UITests/*.swift
+swift test --scratch-path /tmp/film5 -j 3 -Xcc -I/usr/local/include -Xlinker -L/usr/local/lib
+~~~
+
+语法解析通过。Linux XCTest 96 条通过，0 失败。新增 6 条授权、7 条同步与 4 条连接控制器测试。覆盖表单和权限、暂停与退避、迟到令牌、首次确认、增量、去重、跳过、文件隔离、恢复、事务回滚、另一窗口操作、刷新后身份变化、撤销失败和位置写入失败。控制器通过 FilmLogUI 正常依赖 FilmLogCore 编译。测试以内存保险库和合成服务替代设备钥匙串与真实网络，写入临时 SQLite。
+
+FilmLogDevUITests 现在有 8 条，包含授权入口和宿主暂停。33 个界面标识引用均找到定义，预计保留 8 张合成截图。没有 Xcode，未构建 iOS 目标、未运行原生界面测试、未生成截图。SwiftUI、Security 和 Apple URLSession.AsyncBytes 分支只做语法解析。Apple 授权响应流上限 64 KiB。Linux 授权响应与通用 GET 数据仍在接收后限长，极端响应峰值内存未验收。未接入真实账号，超 20,000 条或 8 MB 的片库暂时拒绝处理，尚未按类别拆分。
+
 ## 2026-12-24 · F3/F8-28 跨会话续读和授权用户核对
 
 代码 520b46985abb4f8979a1b6f2b6be02656eed69c8。Windows 主机临时 WSL、Swift 6.1.2。在 ios/Modules/FilmLog 运行。
