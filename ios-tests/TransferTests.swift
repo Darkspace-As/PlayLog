@@ -24,6 +24,17 @@ final class TransferTests:XCTestCase {
         XCTAssertThrowsError(try TransferMerge(good,current:good,book:ledger,previous:nil))
     }
 
+    func testLocalAndDecodedTransferValidationAgree() throws {
+        let original=Session(id:"one",title:"Fixture",platform:"Steam",device:"A",start:2,end:9,rev:1)
+        try packet([original]).validateLocal()
+        var invalid=original
+        invalid.cover="http://example.invalid/image"
+        for bad in [packet([original,original]),packet([invalid])] {
+            XCTAssertThrowsError(try bad.validateLocal())
+            XCTAssertThrowsError(try MobileTransfer.decode(bad.encode()))
+        }
+    }
+
     func testManualGameExchangeDoesNotEchoRevisionsAndRejectsReplays() throws {
         let other=UUID()
         let row=Session(id:"synthetic",title:"Unchanged",platform:"Steam",device:"A",start:5,end:8,rev:20)

@@ -170,13 +170,14 @@ final class ReadGate:@unchecked Sendable {
 
 @MainActor func checkPendingRead(_ device:Side,data:Data) async throws {
     let before=try device.state()
-    for mode in 0..<3 {
+    for mode in 0..<4 {
         let gate=ReadGate()
         LocalJournal.onRead=gate.block
-        let task=Task {try await GameRelayCloud.validateOutgoing(binding:device.key,data:data)}
+        let candidate=mode==3 ? data+Data([0]):data
+        let task=Task {try await GameRelayCloud.validateOutgoing(binding:device.key,data:candidate)}
         try await gate.suspendUntilReading()
         switch mode {
-        case 0:
+        case 0,3:
             let ledger=AccountLedger(scope:"local")
             let current=try ledger.read()
             _=try ledger.commit(current.accounts,at:current.revision)
@@ -186,9 +187,9 @@ final class ReadGate:@unchecked Sendable {
         }
         gate.proceed.signal()
         do {
-            _=try await task.value
-            fatalError("stale or cancelled upload validation")
-        } catch is GameRelayCloud.RetryableChange {check(mode != 2)}
+            let valid=try await task.value
+            check(mode==3 && !valid)
+        } catch is GameRelayCloud.RetryableChange {check(mode==0 || mode==1)}
           catch is CancellationError {check(mode==2)}
         LocalJournal.onRead=nil
         Fixture.defaults.removeObject(forKey:"playlog.personal.v2.local")
@@ -251,6 +252,38 @@ final class ReadGate:@unchecked Sendable {
     print("PASS: while a new inbound packet is compared, another window can edit or cancel without creating a receipt")
 }
 
+@MainActor func checkLargeRead(_ device:Side,data:Data) async throws {
+    let original=LocalJournal.rows
+    defer {LocalJournal.rows=original;LocalJournal.onRead=nil}
+    let gate=ReadGate()
+    LocalJournal.onRead=gate.block
+    for index in 0..<10_000 {
+        var row=original[0]
+        row.id="large-"+String(index)
+        LocalJournal.rows.append(row)
+    }
+    let task=Task {try await GameRelayCloud.validateOutgoing(binding:device.key,data:data)}
+    try await gate.suspendUntilReading()
+    var beats=0
+    let actor=Task { @MainActor in
+        while !Task.isCancelled {
+            beats+=1
+            do {try await Task.sleep(nanoseconds:5_000_000)} catch {return}
+        }
+    }
+    defer {actor.cancel()}
+    gate.proceed.signal()
+    let valid=try await task.value
+    actor.cancel();LocalJournal.onRead=nil
+    check(valid && LocalJournal.rows.count==10_001)
+    print("PASS: 10,001 local records, unchanged staged record accepted; main actor 5 ms timer ticks during worker read:",beats)
+    LocalJournal.rows[9_900].title=""
+    do {
+        _=try await GameRelayCloud.validateOutgoing(binding:device.key,data:data)
+        fatalError("corrupt local row accepted")
+    } catch TransferFailure.invalid {}
+}
+
 @MainActor func exercise() async throws {
     let revocations=Revocations()
     let observer=NotificationCenter.default.addObserver(forName:GameRelayCloud.pairingRevoked,object:nil,queue:nil) {
@@ -306,6 +339,7 @@ final class ReadGate:@unchecked Sendable {
     check(try GameRelay.decode(third).header.turn==3)
     check(try await GameRelayCloud.validateOutgoing(binding:a.key,data:third))
     try await checkPendingRead(a,data:third)
+    try await checkLargeRead(a,data:third)
     try await checkSendPreparation(a)
     let rawLedger=try Data(contentsOf:GameRelay.Store().url)
     check(!String(decoding:rawLedger,as:UTF8.self).contains(a.key.base64EncodedString()))

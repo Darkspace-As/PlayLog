@@ -113,18 +113,32 @@ struct MobileTransfer:Codable,Identifiable {
     static func decode(_ data:Data) throws -> Self {
         guard data.count<=limit else {throw TransferFailure.large}
         let value=try JSONDecoder().decode(Self.self,from:data)
-        guard value.format=="playlog-mobile",value.version==1,value.accounts.count<=200,
-              Set(value.accounts.map(\.key)).count==value.accounts.count,
-              Set(value.accounts.map(\.uid)).count==value.accounts.count,
-              value.accounts.allSatisfy(\.valid),value.rows.count<=100_000,
-              Set(value.rows.map(\.id)).count==value.rows.count,
-              value.rows.allSatisfy({row in
-                  row.validHistoryEvent && row.rev<Int.max && row.deleted != true && !row.title.isEmpty &&
-                  !row.platform.isEmpty && row.end<253402300800 && (row.kind=="library" || row.end>row.start) &&
-                  (0...100_000_000).contains(row.minutes ?? 0) && row.title.count<=2000 &&
-                  (row.cover?.isEmpty != false || URL(string:row.cover ?? "")?.scheme=="https")
-              }) else {throw TransferFailure.invalid}
+        try value.validateContents()
         return value
+    }
+    // Revalidate in-memory previews and decoded receipts without allocating
+    // another copy of the entire decoded library. Enforce the same byte limit.
+    func validateLocal() throws {
+        try Task.checkCancellation()
+        _=try encode()
+        try validateContents()
+    }
+    private func validateContents() throws {
+        try Task.checkCancellation()
+        guard format=="playlog-mobile",version==1,accounts.count<=200,
+              Set(accounts.map(\.key)).count==accounts.count,
+              Set(accounts.map(\.uid)).count==accounts.count,
+              accounts.allSatisfy(\.valid),rows.count<=100_000 else {throw TransferFailure.invalid}
+        var ids=Set<String>()
+        ids.reserveCapacity(rows.count)
+        for row in rows {
+            try Task.checkCancellation()
+            guard ids.insert(row.id).inserted,row.validHistoryEvent,row.rev<Int.max,row.deleted != true,!row.title.isEmpty,
+                  !row.platform.isEmpty,row.end<253402300800,row.kind=="library" || row.end>row.start,
+                  (0...100_000_000).contains(row.minutes ?? 0),row.title.count<=2000,
+                  row.cover?.isEmpty != false || URL(string:row.cover ?? "")?.scheme=="https"
+            else {throw TransferFailure.invalid}
+        }
     }
 }
 
@@ -174,6 +188,7 @@ struct TransferMerge {
         if !unlinked.isEmpty {conflicts.append("账号关联已变化，已略过相关场次 · "+String(unlinked.count)+" 个账号")}
         var byKey=Dictionary(uniqueKeysWithValues:profiles.enumerated().map{([$0.element.site.rawValue,$0.element.alias],$0.offset)})
         for account in incoming.accounts {
+            try Task.checkCancellation()
             let old=previous?.accounts.first{$0.uid==account.uid}
             if let old {
                 let stale=(old.lastRead.flatMap {prior in account.lastRead.map{$0<prior}} ?? false)
@@ -207,6 +222,7 @@ struct TransferMerge {
         }
         var knownLibrary=Set(current.rows.compactMap(\.libraryProductKey))
         for var row in incoming.rows {
+            try Task.checkCancellation()
             let local=localRows[row.id], old=oldRows[row.id]
             if let old,!independentRevisions,row.rev < old.rev || (row.rev == old.rev && row != old) {
                 throw TransferFailure.conflict
@@ -240,6 +256,7 @@ struct TransferMerge {
         let indices=Dictionary(uniqueKeysWithValues:personal.profiles.enumerated().map{($0.element.identity,$0.offset)})
         let previousProfiles=Dictionary(uniqueKeysWithValues:(previous?.personal.profiles ?? []).map{($0.identity,$0)})
         for var p in incoming.personal.profiles {
+            try Task.checkCancellation()
             let old=previousProfiles[p.identity]
             if old==p {continue}
             if let index=indices[p.identity] {
@@ -261,6 +278,7 @@ struct TransferMerge {
             changedPersonal+=1
         }
         for item in incoming.personal.shelves {
+            try Task.checkCancellation()
             let old=previous?.personal.shelves.first{$0.id==item.id}
             if old==item || personal.shelves.contains(item) {continue}
             if personal.shelves.contains(where:{$0.id != item.id && PersonalIdentity.normalized($0.name)==PersonalIdentity.normalized(item.name)}) {
