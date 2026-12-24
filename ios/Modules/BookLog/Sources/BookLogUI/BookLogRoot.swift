@@ -1,12 +1,50 @@
 #if os(iOS)
 import SwiftUI
+import Combine
 import UIKit
 import UniformTypeIdentifiers
 import Charts
 import BookLogCore
 
-// The development host can omit the switch action.
+private let selectionChanged = Notification.Name("BookLog.archiveSelectionChanged")
+private let connectionChanged = Notification.Name("BookLog.connectionChanged")
+private let summaryChanged = Notification.Name("BookLog.readingDigestChanged")
+
+// The development host can omit the switch action. Each window owns its
+// navigation and sheets, but a selection change replaces every stale model.
 @MainActor public struct BookLogRoot: View {
+    private let databaseURL: URL
+    private let allowExternalConnections: Bool
+    private let readingDigestChannel: ReadingDigestChannel?
+    private let onReadingDigestChange: @MainActor () -> Void
+    private let presentSwitcher: (() -> Void)?
+    private let session: BookArchiveSession
+    @State private var generation: UUID
+
+    public init(databaseURL:URL,allowExternalConnections:Bool=true,readingDigestChannel:ReadingDigestChannel?=nil,onReadingDigestChange:@escaping @MainActor ()->Void={},presentSwitcher:(() -> Void)?=nil) {
+        self.databaseURL = databaseURL
+        self.allowExternalConnections = allowExternalConnections
+        self.readingDigestChannel = readingDigestChannel
+        self.onReadingDigestChange = onReadingDigestChange
+        self.presentSwitcher = presentSwitcher
+        let shared = BookArchiveSession.shared(for: BookArchiveLocation(original: databaseURL))
+        session = shared
+        _generation = State(initialValue: shared.generation)
+    }
+
+    public var body: some View {
+        BookWindow(databaseURL: databaseURL, allowExternalConnections: allowExternalConnections,
+                   readingDigestChannel: readingDigestChannel, onReadingDigestChange: onReadingDigestChange,
+                   presentSwitcher: presentSwitcher, session: session, generation: generation)
+            .id(generation)
+            .onAppear { generation = session.generation }
+            .onReceive(NotificationCenter.default.publisher(for: selectionChanged)) { _ in
+                generation = session.generation
+            }
+    }
+}
+
+@MainActor private struct BookWindow: View {
     @StateObject private var model: BookModel
     @AppStorage("booklog.theme") private var theme="system"
     @AppStorage("booklog.palette") private var palette="pine"
@@ -15,11 +53,13 @@ import BookLogCore
     @SceneStorage("booklog.tab") private var tab=0
     private let presentSwitcher: (() -> Void)?
     @State private var importFile=false
-    public init(databaseURL:URL,allowExternalConnections:Bool=true,readingDigestChannel:ReadingDigestChannel?=nil,onReadingDigestChange:@escaping @MainActor ()->Void={},presentSwitcher:(() -> Void)?=nil) {
+    init(databaseURL: URL, allowExternalConnections: Bool, readingDigestChannel: ReadingDigestChannel?,
+         onReadingDigestChange: @escaping @MainActor () -> Void, presentSwitcher: (() -> Void)?,
+         session: BookArchiveSession, generation: UUID) {
         self.presentSwitcher = presentSwitcher
-        _model=StateObject(wrappedValue:BookModel(url:databaseURL,allowExternalConnections:allowExternalConnections,digestChannel:readingDigestChannel,onDigestChange:onReadingDigestChange))
+        _model=StateObject(wrappedValue:BookModel(url:databaseURL,allowExternalConnections:allowExternalConnections,digestChannel:readingDigestChannel,onDigestChange:onReadingDigestChange,session:session,window:generation))
     }
-    public var body:some View {
+    var body:some View {
         Group {
             if model.visibility == .checking { ProgressView() }
             else if model.visibility == .held { HeldArchivePage(model:model,presentSwitcher:presentSwitcher) }
@@ -33,7 +73,13 @@ import BookLogCore
         }
             } // available tab navigation
         }
-        .id(model.archiveGeneration)
+        .onDisappear { model.stopDownload() }
+        .onReceive(NotificationCenter.default.publisher(for: connectionChanged)) { _ in
+            if model.visibility == .available { model.readConnectionState() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: summaryChanged)) { _ in
+            model.readDigestState()
+        }
         .tint(BookPalette.color(palette)).accentColor(BookPalette.color(palette))
         .environment(\.colorScheme, theme=="dark" ? .dark:theme=="light" ? .light:systemScheme)
         .task(id: scenePhase) {
@@ -108,7 +154,6 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     @Published var categories:[ShelfCategory]=[]
     @Published var localCount = 0
     @Published var manualTotal:Int?
-    @Published var archiveGeneration=0
     @Published var activeArchive="original"
     @Published var savedConnection=false
     @Published var automaticRefresh=false
@@ -116,52 +161,104 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     @Published private(set) var connectionUnavailable = false
     @Published private(set) var openConflicts = 0
     @Published private(set) var syncStatus: String?
-    private var downloadTask: Task<BackupSyncResult, Error>?
-    private var limitedUntil: Date?
-    func stopDownload() { downloadTask?.cancel() }
+    private let owner = UUID()
+    func stopDownload() { session.stopDownload(owner: owner) }
     var latestSync: DiagnosticEntry? { logs.first { $0.code.hasPrefix("SYNC_") } }
 
     @Published var digestStatus:ReadingDigestStatus = .disabled
     @Published var digestEnabled=false
     private let digestChannel:ReadingDigestChannel?
     private let onDigestChange:@MainActor ()->Void
-    private var digestRevision=UUID()
+    private let session: BookArchiveSession
+    private let window: UUID
     private var digestWriteBlocked=false
     var digestSupported:Bool {digestChannel != nil}
-    private var foregroundGate=ForegroundSyncGate()
     private var reloadToken=UUID()
     private var store:ReedenStore?
     private let location:BookArchiveLocation
     private let allowExternalConnections:Bool
     private let recovery:ArchiveRecoveryCoordinator
     private let account="reeden.local-import" // one explicitly local source; no automatic account matching
-    init(url:URL,allowExternalConnections:Bool=true,digestChannel:ReadingDigestChannel?=nil,onDigestChange:@escaping @MainActor ()->Void={}){
-        let l=BookArchiveLocation(original:url);location=l;self.allowExternalConnections=allowExternalConnections;recovery=ArchiveRecoveryCoordinator(location:l,account:"reeden.local-import")
-        self.digestChannel=digestChannel;self.onDigestChange=onDigestChange
-        digestEnabled=digestChannel?.isEnabled() ?? false;digestStatus=digestChannel?.status() ?? .disabled
+    init(url: URL, allowExternalConnections: Bool, digestChannel: ReadingDigestChannel?,
+         onDigestChange: @escaping @MainActor () -> Void, session: BookArchiveSession, window: UUID) {
+        let l = BookArchiveLocation(original: url)
+        location = l
+        self.session = session
+        self.window = window
+        self.allowExternalConnections = allowExternalConnections
+        recovery = ArchiveRecoveryCoordinator(location: l, account: "reeden.local-import")
+        self.digestChannel = digestChannel
+        self.onDigestChange = onDigestChange
     }
-    private func readDigestState(){digestEnabled=digestChannel?.isEnabled() ?? false;digestStatus=digestChannel?.status() ?? .disabled}
-    private func invalidateDigest(disable:Bool)throws {
-        digestRevision=UUID()
-        guard let channel=digestChannel else{return}
-        do {if disable{try channel.disable()}else{try channel.suspend()};readDigestState();onDigestChange()}
-        catch{digestWriteBlocked=true;readDigestState();throw error}
+
+    func readDigestState() {
+        guard visibility == .available, (try? session.check(window: window, archive: activeArchive)) != nil else {
+            digestEnabled = false
+            digestStatus = .disabled
+            return
+        }
+        digestEnabled = digestChannel?.isEnabled() ?? false
+        digestStatus = digestChannel?.status() ?? .disabled
     }
-    func setDigestEnabled(_ enabled:Bool) async throws {
-        guard visibility == .available,!busy,let channel=digestChannel else{throw ArchiveRecoveryError.busy}
-        if enabled{digestRevision=UUID();try channel.enable();digestWriteBlocked=false;readDigestState();onDigestChange();await refreshDigest()}
-        else{try invalidateDigest(disable:true)}
+
+    private func didChangeDigest() {
+        NotificationCenter.default.post(name: summaryChanged, object: nil)
+        readDigestState()
+        onDigestChange()
     }
+
+    private func invalidateDigest(disable: Bool) throws {
+        guard let channel = digestChannel else { return }
+        _ = try session.beginDigestChange(window: window, archive: activeArchive)
+        do {
+            if disable { try channel.disable() } else { try channel.suspend() }
+            didChangeDigest()
+        } catch { digestWriteBlocked = true; readDigestState(); throw error }
+    }
+
+    func setDigestEnabled(_ enabled: Bool) async throws {
+        guard visibility == .available, !busy, let channel = digestChannel else { throw ArchiveRecoveryError.busy }
+        if !enabled { try invalidateDigest(disable: true); return }
+        let revision = try session.beginDigestChange(window: window, archive: activeArchive)
+        try await database().requireSourceAvailable(account: account)
+        try session.checkPublication(window: window, archive: activeArchive, revision: revision)
+        try channel.enable()
+        digestWriteBlocked = false
+        didChangeDigest()
+        await refreshDigest()
+    }
+
     func refreshDigest() async {
-        guard visibility == .available,!digestWriteBlocked,let channel=digestChannel,channel.isEnabled() else{readDigestState();return}
-        let revision=UUID();digestRevision=revision
-        do{let s=try database(),archive=activeArchive;let digest=try await s.readingDigest(account:account)
-            guard visibility == .available,!digestWriteBlocked,revision==digestRevision,archive==activeArchive,channel.isEnabled() else{return}
-            try channel.publish(digest);readDigestState();onDigestChange()
-        }catch{guard revision==digestRevision else{return};try? invalidateDigest(disable:false);readDigestState()}
+        guard visibility == .available, !digestWriteBlocked, let channel = digestChannel, channel.isEnabled(),
+              let revision = try? session.beginDigestChange(window: window, archive: activeArchive)
+        else { readDigestState(); return }
+        do {
+            let digest = try await database().readingDigest(account: account)
+            try session.checkPublication(window: window, archive: activeArchive, revision: revision)
+            guard visibility == .available, !digestWriteBlocked, channel.isEnabled() else { return }
+            try channel.publish(digest)
+            didChangeDigest()
+        } catch {
+            guard (try? session.checkPublication(window: window, archive: activeArchive, revision: revision)) != nil
+            else { return }
+            try? invalidateDigest(disable: false)
+            readDigestState()
+        }
     }
+
     private func database() throws -> ReedenStore {
-        if let store{return store};let url=try location.activeURL();try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true);let s=try ReedenStore(path:url.path);store=s;activeArchive=try location.activeID();return s
+        if let store {
+            try session.check(window: window, archive: activeArchive)
+            return store
+        }
+        let selected = try location.activeID()
+        try session.check(window: window, archive: selected)
+        activeArchive = selected
+        let url = try location.activeURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let s = try ReedenStore(path: url.path)
+        store = s
+        return s
     }
     func reload() async {
         let token=UUID();reloadToken=token
@@ -226,7 +323,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         // Local review is not confirmation of upstream privacy. Stop automatic access first.
         try invalidateDigest(disable:true)
         if allowExternalConnections {try ConnectionKeychain.remove(archive:activeArchive)}
-        savedConnection=false;automaticRefresh=false;foregroundGate.forget(archive:activeArchive)
+        savedConnection=false;automaticRefresh=false;try notifyConnectionChange()
         try await s.acknowledgeSourceHold(account:account,expected:currentHold);await reload()
     }
     func bookDays(_ id:String) async throws->[DayTotal] {try await database().days(account:account,bookID:id)}
@@ -323,26 +420,24 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         return try await recovery.prepare(from:url,using:database())
     }
     func cancelRecovery() async {await recovery.cancel()}
-    func activateRecovery(_ id:UUID) async throws {
-        guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
-        try invalidateDigest(disable:true);let _=try await recovery.activate(previewID:id,using:database());await changedArchive()
+    func activateRecovery(_ id: UUID) async throws {
+        let current = try database()
+        try await selectArchive { _ = try await recovery.activate(previewID: id, using: current) }
     }
-    func switchArchive(_ id:String) async throws {
-        guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
-        try invalidateDigest(disable:true);try await recovery.switchTo(id);await changedArchive()
+    func switchArchive(_ id: String) async throws {
+        try await selectArchive { try await recovery.switchTo(id) }
     }
     func createEmptyArchive() async throws {
-        guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
-        try invalidateDigest(disable:true);_ = try await recovery.createEmptyArchive();await changedArchive()
+        try await selectArchive { _ = try await recovery.createEmptyArchive() }
     }
-    private func changedArchive() async {
-        openConflicts = 0
-        syncStatus = nil
-        savedConnection = false
-        automaticRefresh = false
-        limitedUntil = nil
-        reloadToken=UUID();visibility = .checking;currentHold=nil;store=nil;books=[];days=[];logs=[];categories=[];summary=nil;manualTotal=nil;pending=nil;message=nil
-        await reload();archiveGeneration += 1
+    private func selectArchive(_ operation: () async throws -> Void) async throws {
+        guard !busy else { throw ArchiveRecoveryError.busy }
+        busy = true
+        defer { busy = false }
+        try await session.change(window: window, archive: activeArchive, disable: {
+            try invalidateDigest(disable: true)
+        }, operation: operation)
+        NotificationCenter.default.post(name: selectionChanged, object: nil)
     }
     func cover(_ workID:String) async throws->Data? {try await database().cover(account:account,workID:workID)}
     func setCover(_ workID:String,url:URL) async throws {let s=try database(),archive=activeArchive;let data=try await Task.detached(priority:.userInitiated){try LocalCoverImage.thumbnail(from:url)}.value;try await s.setCover(account:account,workID:workID,jpeg:data);if archive==activeArchive{await reload()}}
@@ -360,6 +455,11 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
             automaticRefresh = false
         }
     }
+    private func notifyConnectionChange() throws {
+        try session.connectionChanged(window: window, archive: activeArchive)
+        NotificationCenter.default.post(name: connectionChanged, object: nil)
+    }
+
     func changeAutomaticRefresh(_ enabled: Bool) throws {
         guard !busy, visibility == .available, let existing = try currentConnection() else {
             throw ArchiveRecoveryError.busy
@@ -369,6 +469,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
             receiptScope: existing.receiptScope)
         try ConnectionKeychain.save(changed, archive: activeArchive)
         automaticRefresh = enabled
+        NotificationCenter.default.post(name: connectionChanged, object: nil)
     }
     func refreshSavedConnection() async {
         guard !busy, visibility == .available else { return }
@@ -401,30 +502,22 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         try await s.forgetSyncReceipts(account:account)
         try Task.checkCancellation()
         guard try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
-        try ConnectionKeychain.save(cfg,archive:activeArchive);savedConnection=true;automaticRefresh=cfg.autoRefresh;foregroundGate.forget(archive:activeArchive);return cfg
+        try ConnectionKeychain.save(cfg,archive:activeArchive);savedConnection=true;automaticRefresh=cfg.autoRefresh;try notifyConnectionChange();return cfg
     }
-    func revokeConnection() async throws {guard allowExternalConnections else{throw BackupSyncError.unsupportedResource};guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};let s=try database();try ConnectionKeychain.remove(archive:activeArchive);savedConnection=false;automaticRefresh=false;syncStatus=nil;foregroundGate.forget(archive:activeArchive);try await s.forgetSyncReceipts(account:account)}
-    func foregroundRefresh() async {guard !Task.isCancelled,pending == nil,visibility == .available,allowExternalConnections,!busy,let cfg=try? currentConnection(),foregroundGate.begin(archive:activeArchive,enabled:cfg.autoRefresh) else{return};await synchronize(root:cfg.root,path:cfg.path,user:cfg.user,password:cfg.password,quiet:true,receiptScope:cfg.receiptScope)}
+    func revokeConnection() async throws {guard allowExternalConnections else{throw BackupSyncError.unsupportedResource};guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};let s=try database();try ConnectionKeychain.remove(archive:activeArchive);savedConnection=false;automaticRefresh=false;syncStatus=nil;try notifyConnectionChange();try await s.forgetSyncReceipts(account:account)}
+    func foregroundRefresh() async {guard !Task.isCancelled,pending == nil,visibility == .available,allowExternalConnections,!busy,let cfg=try? currentConnection(),cfg.autoRefresh else{return};await synchronize(root:cfg.root,path:cfg.path,user:cfg.user,password:cfg.password,quiet:true,receiptScope:cfg.receiptScope)}
     func synchronize(root:String,path:String,user:String,password:String,quiet:Bool=false,receiptScope:UUID?=nil) async {
         guard visibility == .available,allowExternalConnections,!busy else{return};busy=true;defer{busy=false}
-        guard limitedUntil.map({ $0 <= Date() }) ?? true else {
-            syncStatus = "请求过于频繁，请稍后再试。"
-            return
-        }
-        if !quiet, receiptScope != nil { _ = foregroundGate.begin(archive: activeArchive, enabled: true) }
         do {guard let url=URL(string:root) else{throw DAVError.invalidEndpoint};let dav=try WebDAVReadOnly(root:url),s=try database(),sync=BackupSynchronizer(store:s),credentials=user.isEmpty && password.isEmpty ? nil:try DAVCredentials(username:user,password:password)
             let source = account
-            let task = Task {
+            downloading = true
+            defer { downloading = false }
+            let response = try await session.synchronize(window: window, archive: activeArchive, owner: owner,
+                                                         automatic: quiet, saved: receiptScope != nil) {
                 try await sync.synchronize(dav: dav, segments: path.components(separatedBy: "/"),
                                            account: source, credentials: credentials, receiptScope: receiptScope)
             }
-            downloadTask = task
-            downloading = true
-            syncStatus = nil
-            defer { downloading = false; downloadTask = nil }
-            let result = try await withTaskCancellationHandler(operation: {
-                try await task.value
-            }, onCancel: { task.cancel() })
+            guard let result = response else { return }
             switch result {
             case .notModified: syncStatus = "已是最新备份"
             case .imported(let r):
@@ -432,8 +525,9 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
             }
             await reload()
         } catch {
-            if let syncError = error as? BackupSyncError, syncError == .httpStatus(429) {
-                limitedUntil = Date().addingTimeInterval(60)
+            if (error as? BackupSyncError) == .busy {
+                syncStatus = "另一个窗口正在同步。"
+                return
             }
             syncStatus = statusText(for: BackupSynchronizer.diagnosticCode(error))
             if (error as? ReedenError) == .unsupportedPrivacyState || (error as? ReedenError) == .sourceHeld {
@@ -758,7 +852,7 @@ private struct NotePage:View {
 private struct SettingsPage:View {
     @ObservedObject var model:BookModel;@Binding var theme:String;let importFile:()->Void
     let presentSwitcher: (() -> Void)?
-    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("独立宿主支持授权生成近期汇总，摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden；切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("不确定的新旧版本会保留待处理，日志显示冲突数量。在帮助与诊断中比较记录；只有身份明确且受支持的冲突才能确认处理。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
+    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("不确定的新旧版本会保留待处理，日志显示冲突数量。在帮助与诊断中比较记录；只有身份明确且受支持的冲突才能确认处理。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
 }
 private struct ReadingAutomationPage:View {
     @ObservedObject var model:BookModel
@@ -910,6 +1004,13 @@ private struct SyncPage: View {
         }
         .navigationTitle("WebDAV 同步").bookDetail()
         .task { readSettings() }
+        .onReceive(NotificationCenter.default.publisher(for: connectionChanged)) { _ in
+            showPicker = false
+            showRevoke = false
+            password = ""
+            confirm = false
+            readSettings()
+        }
         .sheet(isPresented: $showPicker) {
             NavigationStack {
                 DAVBackupPicker(model: model, root: root, user: user, password: password) { name in
