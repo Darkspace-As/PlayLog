@@ -60,3 +60,36 @@ final class TrackingTests: XCTestCase {
         XCTAssertEqual(try stats([100, nil, 25]).repeatedTargets, 2)
     }
 }
+
+extension TrackingTests {
+    func testAnnualAndAllTimeDrilldownUseLocalPeriodsAndDistinctWorks() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+        let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1)))
+        let nextMonth = try XCTUnwrap(calendar.date(byAdding: .month, value: 1, to: first))
+        let p = UUID(), a = UUID(), b = UUID()
+        func event(_ profile: UUID, _ work: UUID, _ date: Date?, _ episode: UUID? = nil) throws -> WatchEvent {
+            try WatchEvent(source: Source(.manual, connection: profile, profile: profile), externalID: UUID().uuidString,
+                           target: Target(work: work, episode: episode), watchedAt: date, observedSeconds: nil)
+        }
+        let rows = try [
+            event(p, a, first.addingTimeInterval(-1)), event(p, a, first),
+            event(p, b, first, UUID()), event(p, b, nextMonth, UUID()), event(p, UUID(), nil),
+            event(UUID(), UUID(), nextMonth)
+        ]
+        let year = ArchiveStats(events: rows, profile: p, period: .year, anchor: first, calendar: calendar)
+        XCTAssertEqual(year.distinctWorks, 2)
+        XCTAssertEqual(year.segments.map(\.start), [nextMonth, first])
+        XCTAssertEqual(year.segments.map { $0.events.count }, [1, 2])
+        XCTAssertEqual(Set(year.segments.flatMap(\.events)), Set(year.events))
+        let all = ArchiveStats(events: rows, profile: p, period: .all, anchor: first, calendar: calendar)
+        XCTAssertEqual(all.distinctWorks, 3)
+        XCTAssertEqual(all.segments.map { $0.events.count }, [3, 1])
+        XCTAssertEqual(all.undatedEvents, 1)
+        XCTAssertTrue(all.segments.flatMap(\.events).allSatisfy { $0.watchedAt != nil && $0.source.profile == p })
+        let month = ArchiveStats(events: rows, profile: p, period: .month, anchor: first, calendar: calendar)
+        XCTAssertTrue(month.segments.isEmpty)
+        XCTAssertEqual(month.days.count, 1)
+        XCTAssertEqual(month.events.count, 2)
+    }
+}
