@@ -33,6 +33,9 @@ enum FilmSchema {
               (0...migrations.count).contains(version) else { throw FilmError.storage("unsupported schema") }
         let schema = try values("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_stat[1-4]'")
         let expected = migrations.prefix(version).flatMap { $0 }
+        // Fresh and migrated FilmLog databases keep the exact DDL. Retain
+        // the existing normalized comparison for older whitespace variants.
+        if schema == expected { return version }
         func normalize(_ sql: String) -> String {
             sql.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         }

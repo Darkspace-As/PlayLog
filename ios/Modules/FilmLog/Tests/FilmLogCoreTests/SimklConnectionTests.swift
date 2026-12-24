@@ -248,7 +248,7 @@ final class SimklConnectionTests: XCTestCase {
         var attempts = 0, identities = 0
         api.identify = { _ in
             identities += 1
-            return identities == 1 ? 1 : 2
+            return identities <= 2 ? 1 : 2
         }
         api.fetch = { _,_,_,_,_ in
             attempts += 1
@@ -262,7 +262,7 @@ final class SimklConnectionTests: XCTestCase {
         other.load()
         await client.read(model, restart: false)
         XCTAssertEqual(attempts, 1)
-        XCTAssertEqual(identities, 2)
+        XCTAssertEqual(identities, 3, "binding, read, then renewed grant")
         XCTAssertNil(client.pending)
         XCTAssertNotEqual(original, vault.data)
         XCTAssertTrue(client.suspended)
@@ -645,7 +645,7 @@ extension SimklConnectionTests {
         let worker = SimklConnection(vault: vault, service: api)
         worker.available = true
         await worker.foreground(model)
-        XCTAssertEqual(identities, 0)
+        XCTAssertEqual(identities, 1, "only the initial read, never the replaced grant")
         XCTAssertEqual(calls, 1)
         XCTAssertTrue(String(decoding: try XCTUnwrap(vault.data), as: UTF8.self).contains("fixture-replacement"))
         XCTAssertNil(worker.pending)
@@ -843,6 +843,113 @@ extension SimklConnectionTests {
         current.load()
         XCTAssertTrue(current.automatic)
         XCTAssertFalse(current.suspended)
+    }
+}
+
+extension SimklConnectionTests {
+    @MainActor func testAutomaticIdentityDriftStopsBeforeAnyLibraryRequest() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        var api = deltaService()
+        var fetches = 0
+        api.identify = { _ in 2 }
+        api.fetch = { _,_,_,_,_ in fetches += 1; return .unchanged }
+        let worker = SimklConnection(vault: vault, service: api)
+        let result = await background(worker, model)
+        XCTAssertEqual(result, .unavailable)
+        owner.load()
+        XCTAssertTrue(owner.suspended)
+        XCTAssertFalse(owner.automatic)
+        XCTAssertEqual(worker.backgroundSchedule, .unauthorized)
+        XCTAssertEqual(fetches, 0)
+        XCTAssertNil(owner.reviewCount)
+    }
+
+    @MainActor func testAccountSwitchBetweenPreviewAndApplyDoesNotVerifyOrCommit() async throws {
+        let (vault, model, _) = try await authorized()
+        var api = deltaService()
+        var account: Int64 = 1, verifies = 0
+        api.identify = { _ in account }
+        api.verify = { _,_,_ in verifies += 1 }
+        let client = SimklConnection(vault: vault, service: api)
+        client.available = true
+        client.load()
+        await client.read(model, restart: false)
+        XCTAssertNotNil(client.pending)
+        account = 2
+        await client.apply(model, changes: [], skip: false)
+        XCTAssertEqual(verifies, 0)
+        XCTAssertTrue(client.suspended)
+        XCTAssertNil(client.pending)
+        XCTAssertTrue(client.hasCursor)
+    }
+
+    @MainActor func testIdentity401RenewsOnceThenUsesCheckedGrant() async throws {
+        let (vault, model, _) = try await authorized()
+        var api = deltaService()
+        var identities = 0, renewals = 0
+        api.identify = { _ in
+            identities += 1
+            if identities == 1 { throw SyncReadError.unauthorized }
+            return 1
+        }
+        api.refresh = { grant in renewals += 1; return grant }
+        let worker = SimklConnection(vault: vault, service: api)
+        let result = await background(worker, model)
+        XCTAssertEqual(result, .updated)
+        XCTAssertEqual(identities, 2)
+        XCTAssertEqual(renewals, 1)
+        XCTAssertEqual(worker.backgroundSchedule, .waitingForReview)
+    }
+
+    @MainActor func testIdentityReplyAfterWithdrawalCannotStartCollection() async throws {
+        let (vault, model, owner) = try await authorized()
+        var api = deltaService()
+        var calls = 0
+        api.identify = { _ in owner.setBackground(false); return 1 }
+        api.fetch = { _,_,_,_,_ in calls += 1; return .unchanged }
+        let worker = SimklConnection(vault: vault, service: api)
+        let result = await background(worker, model)
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertEqual(calls, 0)
+        XCTAssertFalse(worker.backgroundAuthorized)
+        XCTAssertNil(worker.reviewCount)
+    }
+
+    @MainActor func testSchedulingHintHonorsBackoffAndReviewAcrossRestart() async throws {
+        let (vault, model, _) = try await authorized()
+        var time = Date()
+        var api = deltaService()
+        var attempts = 0
+        api.identify = { _ in
+            attempts += 1
+            if attempts < 3 { throw SyncReadError.rateLimited }
+            return 1
+        }
+        func fresh() -> SimklConnection { SimklConnection(vault: vault, service: api, now: { time }) }
+        let worker = fresh()
+        XCTAssertEqual(worker.backgroundSchedule, .ready(notBefore: nil))
+        for delay: TimeInterval in [1800, 3600] {
+            let result = await background(worker, model)
+            XCTAssertEqual(result, .failed)
+            let due = time.addingTimeInterval(delay)
+            XCTAssertEqual(fresh().backgroundSchedule, .ready(notBefore: due))
+            time = due.addingTimeInterval(-1)
+            let early = await background(fresh(), model)
+            XCTAssertEqual(early, .skipped)
+            time = due
+        }
+        let result = await background(fresh(), model)
+        XCTAssertEqual(result, .updated)
+        let reader = fresh()
+        reader.load()
+        XCTAssertEqual(reader.backgroundSchedule, .waitingForReview)
+        XCTAssertTrue(reader.backgroundAuthorized)
+        reader.clearReview()
+        XCTAssertEqual(fresh().backgroundSchedule, .ready(notBefore: time.addingTimeInterval(900)))
+        XCTAssertEqual(attempts, 3)
+        vault.data = Data([0])
+        XCTAssertNil(reader.backgroundSchedule)
     }
 }
 #endif

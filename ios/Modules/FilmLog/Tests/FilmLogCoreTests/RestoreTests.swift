@@ -18,6 +18,72 @@ final class RestoreTests: XCTestCase {
         }
     }
 
+    func testRealNearLimitExportRestoreAndOversizedMergeRollback() async throws {
+        let dir = try directory(), profile = UUID()
+        let source = try FilmStore(url: dir.appendingPathComponent("source.sqlite"))
+        let movie = try CatalogItem.manual(title: "Capacity fixture", kind: .movie)
+        let entry = try await source.save(item: movie, status: .completed, profile: profile)
+        let origin = Source(.manual, connection: profile, profile: profile)
+        let diary = String(repeating: "x", count: 32_768)
+        func records(_ range: Range<Int>) throws -> [WatchEvent] {
+            try range.map { index in
+                try WatchEvent(source: origin, externalID: String(format: "00000000-0000-0000-0000-%012d", index),
+                               target: Target(work: entry.id), watchedAt: nil, observedSeconds: index, diary: diary)
+            }
+        }
+        // Follow actual page growth instead of assuming the platform page size.
+        var n = 0
+        var size = try await source.backupInventory()
+        while size.bytes < 63_500_000 {
+            let next = n + max(1, min(100, Int(63_500_000 - size.bytes) / 50_000))
+            _ = try await source.ingest(records(n..<next))
+            n = next
+            size = try await source.backupInventory()
+        }
+        XCTAssertTrue(size.exportable)
+        XCTAssertEqual(size.events, Int64(n))
+        let portable = dir.appendingPathComponent("backup.sqlite")
+        try await source.exportBackup(to: portable)
+        let length = try portable.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        XCTAssertEqual(length, Int(size.bytes))
+        let plan = try FilmRestorePlan(bytes: Data(contentsOf: portable), profile: profile)
+        XCTAssertEqual(plan.events.count, n)
+        XCTAssertEqual(plan.events.first?.diary, diary)
+        let receiver = try FilmStore(url: dir.appendingPathComponent("restored.sqlite"))
+        try await receiver.restoreIntoEmptyArchive(plan, profile: profile)
+        let rebuilt = try await receiver.backupInventory()
+        XCTAssertEqual(rebuilt.events, size.events)
+        XCTAssertTrue(rebuilt.exportable)
+        let addition = try FilmStore(url: dir.appendingPathComponent("extra.sqlite"))
+        let extra = try await addition.save(item: .manual(title: "Additional", kind: .movie), status: .planned, profile: profile)
+        let extraEvents = try (0..<32).map { index in
+            try WatchEvent(source: origin, externalID: UUID().uuidString, target: Target(work: extra.id),
+                           watchedAt: nil, observedSeconds: index, diary: diary)
+        }
+        _ = try await addition.ingest(extraEvents)
+        let extraFile = dir.appendingPathComponent("additional-backup.sqlite")
+        try await addition.exportBackup(to: extraFile)
+        let extraPlan = try FilmRestorePlan(bytes: Data(contentsOf: extraFile), profile: profile)
+        let preview = try await receiver.previewMerge(extraPlan, profile: profile)
+        XCTAssertEqual(preview.events.count, 32)
+        do {
+            try await receiver.commitMerge(preview, profile: profile)
+            XCTFail("over-limit merge committed")
+        } catch FilmArchiveCapacity.exceeded {}
+        let rolledBack = try await receiver.backupInventory()
+        XCTAssertEqual(rolledBack.events, rebuilt.events)
+        XCTAssertEqual(rolledBack.works, rebuilt.works)
+        XCTAssertEqual(rolledBack.bytes, rebuilt.bytes)
+        _ = try await source.ingest(records(n..<n+32))
+        let oversized = try await source.backupInventory()
+        XCTAssertFalse(oversized.exportable)
+        let forbidden = dir.appendingPathComponent("oversized.sqlite")
+        do { try await source.exportBackup(to: forbidden); XCTFail("oversized snapshot") }
+        catch FilmError.invalid {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: forbidden.path))
+        print("FilmBackup-large events=\(n) source=\(size.bytes) restored=\(rebuilt.bytes) rollback=\(rolledBack.bytes) refused=\(oversized.bytes)")
+    }
+
     func testRestoreRoundTripAndRefuseOverwrite() async throws {
         let dir = try directory(), profile = UUID()
         let db = try FilmStore(url: dir.appendingPathComponent("source.sqlite"))
