@@ -1,5 +1,14 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
+## Games · 第十一批与多应用接入
+
+从 Games 的 f4eaa07709348194240cc3f8bad3b4e5353582b3 继续，保留全部原有平台、布局、配色、扩展与 Agent A8 交换合同。总控在 integration/multi-app 注入切换入口及场景阶段，Games 独立入口仍是 Home()。本轮优先处理 N1 导航、N2 搜索与账号、N5 原档保护，结果见 [测试报告](GAMES_TEST_REPORT.md)。
+
+- N1 需在同一整合 SHA 跑完九组 iOS 验证，重复检查「我的 → 设置 → 帮助」边缘返回、诊断页、切到书籍或影视再返回，以及两次 AX 启动失败的独立复现。
+- N2、N3 核对已入库 Steam 离线搜索、不同账号的同商品、公开读取中修改选项、Epic 匹配原图及 GOG 身份变化。真实账号须另有授权，未知值保持未知。
+- N5 使用临时档案和测试目录，在替换前、替换后及完成回执后中断，逐一核对原始文件和冲突。Windows → iPhone 的原始交换、iCloud 与其他实际文件提供器仍待验收。
+- N4 不修改独立 Agent。未获后续授权不进入 N6 签名与发行。
+
 ## Games · 当前游戏专属分支（2026-12-24）
 用户指定大小写敏感的 `Games` 为后续游戏业务唯一活动分支，从 work/ios-recovery 97c9937 创建，继承 main d0a4bc0 与前两批工作。旧分支仅作历史保留。继续 N0–N8，N1 原生阻塞 P0，N2 账号/成就/发现/游戏库按小黑盒参考推进，N3 真实账号，N5 游戏侧交换与备份。遵循 [多应用总规划](https://github.com/Darkspace-As/PlayLog/blob/integration/multi-app/docs/integration/MASTER_PLAN.md)：游戏独立导航、数据和业务；总控独占宿主、公共合同及工程配置，其他模块不得在 Games 开发。Agent 独立；未来按总控合同协调 PR 到 integration/multi-app。未经授权不启动 CI、签名、候选、发行或合并 main。下文旧分支记录为历史。
 

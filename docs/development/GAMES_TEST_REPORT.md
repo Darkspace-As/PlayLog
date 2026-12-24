@@ -1,0 +1,28 @@
+# Games 第十一批 · 回归与交接
+
+2026-12-24。Windows 独立工作树，活动分支 `Games`。下列 SHA 均为游戏分支，宿主跟踪见整合分支。合成档案和临时目录测试不读取真实账号或用户数据库。
+
+| 源码提交 | 验证范围 |
+| --- | --- |
+| `f4eaa07709348194240cc3f8bad3b4e5353582b3` | 起点，PC 投影回执及之前十批。Windows 基线回归通过 |
+| `7c94d8fc1a92d4e44ee91188be5efeb32e5b1497` | G-033，设置、帮助、应用内诊断与导航测试 |
+| `d8fd8c2eca28caf3576b85957c646d4706f5d9ce` | G-034，本机恢复、目录回执、版本与商品身份 |
+| `ffdf4f0444e2fab30ea7dffb5c51386c0a19cb1a` | G-035/036，场景轮询、账号读取、Steam 搜索与发现 |
+| `4229cdb3fcfb8d6bd84885ab27f07303932ce959` | G-037，版本分组保护及最终游戏源码回归 |
+
+## 已执行
+
+- Windows 基线及 G-033 使用 `PYTHONUTF8=1`，运行 `python verify_source.py --integration --performance` 通过。
+- Windows 上用 Playwright 与本机 Chrome 在隔离上下文运行 `python -c 'import verify_source; verify_source.browser()'`。六平台合成 DOM、320/390/1120 px 六布局八配色、深浅色、玻璃开关、两页锁协调、离线刷新与 Service Worker 升级保留记录均通过。该结果属于 Web。
+- WSL Ubuntu 24.04、Swift 6.1.2 下运行 `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过。末次源码为 4229cdb，覆盖 135 个 Python 测试、31 个 Node 脚本（含 Agent JS 11/11）、DST、JS 语法、隔离进程、回环 HTTP 多端冲突及备份恢复、10000 条统计基准、Swift 场次/日历/旧档恢复和小程序合同。性能测试记录结果，未设发行阈值。
+- `python3 -m tests.integration.game_recovery` 通过。直接抽取生产声明，在临时目录与独立偏好域测试目录写入前后两阶段、过期和损坏回执、错误设备、PC 投影删除重放、100000 条回执往返、日志容量及清空、分组回退与损坏保护。Linux 对不可用的 Apple Application Support 入口设为误调用即失败。未运行文件提供器协调。
+- `cat ios/StoreSearch.swift ios-search-contract.swift | swift -` 通过。检查空输入、精确标题、歧义和版本、商店标签及评测、Epic 图片来源、公开成就、离线别名与排序、游标上限。
+- `cat ios/StoreSearch.swift ios-search-live.swift | swift -` 在 G-036 源码上实测公开 Steam 商店，热销两页各 25 项且第二页含新增商品，中文别名查询返回 25 项并命中预期 ID。无登录，未验证私有库、授权保持、价格准确性或其他地区。
+- `find ios ios-tests ios-ui-tests -name '*.swift' | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过，56 个游戏 Swift 文件。仅语法，不能代替 SDK 类型检查或原生 UI 测试。
+- `git diff --check` 通过。
+
+## 验证边界
+
+直接执行 `cat ios/Session.swift ios/AccountLedger.swift ios-ledger-contract.swift | swift -` 缺少 Apple CryptoKit。补充兼容测试在临时输入将 SHA256.hash 映射至系统 sha256sum，拒绝访问默认 Application Support 路径，其余账本业务和合同沿用仓库源码，三账号隔离、迁移、旧回执、损坏保护、Epic 标题与封面断言通过。该适配未进入 App 或仓库，原生 CryptoKit 合约仍待重跑。
+
+[历史失败分析](../research/GAMES_RESEARCH.md) 和 [真机清单](../mobile/IOS_ACCEPTANCE.md) 继续适用。未执行 Xcode、九组 XCTest、模拟器截图、设备安装与升级、真实 Steam/Epic/GOG、账号撤权、网盘和 Windows Agent → iOS 真机交换。集成后应先复核退出游戏时轮询暂停、返回时编辑和导航保留，再验侧滑、动态字号、深浅色、六布局八配色与单独备份恢复。不得据此签名、发行或关闭 N1/N3/N5。

@@ -105,3 +105,25 @@ final class LibraryIndexTests: XCTestCase {
     }
 
 }
+
+extension LibraryIndexTests {
+    func testVersionCacheRejectsStaleOrCorruptSnapshotsWithoutReplacingThem() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = GroupSnapshotCache(defaults: defaults, key: "synthetic")
+        let group = GameGroup(id: "fixture", title: "Game", members: [
+            GroupMember(platform: "steam", appId: "1"),
+            GroupMember(platform: "gog", appId: "1")
+        ])
+        let original = GroupSnapshot(revision: 1, groups: [group])
+        try cache.save(original, replacing: GroupSnapshot())
+        XCTAssertThrowsError(try cache.save(GroupSnapshot(revision: 2), replacing: GroupSnapshot()))
+        XCTAssertThrowsError(try cache.save(GroupSnapshot(revision: 1), replacing: original))
+        XCTAssertEqual(try cache.read(), original)
+        let corrupt = Data("invalid".utf8)
+        defaults.set(corrupt, forKey: cache.key)
+        XCTAssertThrowsError(try cache.save(GroupSnapshot(revision: 2), replacing: original))
+        XCTAssertEqual(defaults.data(forKey: cache.key), corrupt)
+    }
+}

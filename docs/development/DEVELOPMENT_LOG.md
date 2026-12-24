@@ -1,5 +1,11 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-24 · Games 第十一批
+
+从 f4eaa07 开始，复核 [历史 iOS run 51371472035](https://github.com/Darkspace-As/PlayLog/actions/runs/51371472035) 的失败日志。7c94d8f 将设置下级页纳入值路由并加入脱敏诊断。d8fd8c2 补目录写入前回执、旧档恢复与冲突保护。ffdf4f0 按场景阶段管理轮询，隔离账号预览与入库失败，增加离线 Steam 搜索，调整辅助字号和宽屏卡片。4229cdb 保护已损坏及发生并发修改的版本分组。未触碰根工程、其他应用、原始数据、CI 或独立 Agent。
+
+本轮在 WSL Swift 6.1.2 上运行游戏范围合约、合成进程、HTTP 冲突恢复、公开 Steam 查询和 iOS 语法检查。详见 [测试报告](GAMES_TEST_REPORT.md)。原生返回手势、AX 初始化、真实账号、真实网盘、Apple 平台库及真机仍需验收。
+
 ## 2026-12-24 · Games 第十批
 从 29a2b38 接续。新增 ProjectionReceiptBackup/Store，保留 playlog-agent-projection-v1.json 裸数组和原确定性 ID；独立 JSON 备份校验格式、版本、字段、重复 ID、8 MB/100000 上限，追加合并并检查预览基线及现有手机记录 ID。LocalJournal 删除已存在 PC 投影记录前保留回执；回执仅用于 PC 投影去重，不是删除事件，不阻止显式手机记录恢复。新增原生下级回执维护页与备份范围提示，不改 MobileTransfer v1、服务器、Android、Agent 交换协议或现有主题和小程序。Linux Swift 复用实际存储/备份源码、最小 Session/Apple URL 适配与合成 ID 执行 23/23 独立断言，包括真实文件系统、失效符号链接、损坏文件不覆盖与 10 万 ID。四个新增 XCTest 尚未执行。无 Xcode，直接 clone 仍 DNS 失败，完整仓库/原生/设备/真实云盘及平台账号未验证；未触发 CI、构建、签名、发行或整合。
 
