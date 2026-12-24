@@ -126,6 +126,12 @@ final class AgentArchiveTests:XCTestCase {
         let listed=AgentFolderListing([next,copy,base],pending:0)
         XCTAssertEqual(listed.items.map{ $0.packageKey },[base.packageKey,next.packageKey])
         XCTAssertEqual(listed.duplicates,1)
+        let grouped=try XCTUnwrap(listed.items.first)
+        let fallback=try grouped.verifiedSource(read:{(temp.appendingPathComponent($0),full)},
+                                               exists:{$0.lastPathComponent=="c"})
+        XCTAssertEqual(fallback.0.lastPathComponent,"c")
+        XCTAssertThrowsError(try grouped.verifiedSource(read:{(temp.appendingPathComponent($0),$0=="c" ? delta:full)},
+                                                       exists:{_ in true}))
         XCTAssertEqual(AgentFolderReceiptState.resolve(nil,marker:delta),.needsHistory)
         XCTAssertEqual(AgentFolderReceiptState.resolve(nil,marker:delta,cursor:full.through_cursor),.new)
         let changed=AgentReady(format:full.format,device_id:full.device_id,package_id:full.package_id,
