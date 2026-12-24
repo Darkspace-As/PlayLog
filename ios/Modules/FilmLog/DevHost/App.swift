@@ -20,6 +20,7 @@ import FilmLogUI
                             .dynamicTypeSize(.accessibility2)
                     } else {
                         FilmLogRoot(directory: path).defaultAppStorage(defaults)
+                            .environment(\.filmLogAutomaticRefreshAllowed, !arguments.contains("--film-ui-paused"))
                     }
                 } else {
                     Text("无法创建隔离测试环境")

@@ -3,6 +3,17 @@ import SwiftUI
 import UIKit
 import FilmLogCore
 
+private struct FilmAutomaticRefreshKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+public extension EnvironmentValues {
+    var filmLogAutomaticRefreshAllowed: Bool {
+        get { self[FilmAutomaticRefreshKey.self] }
+        set { self[FilmAutomaticRefreshKey.self] = newValue }
+    }
+}
+
 struct FilmSurface: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage("FilmLog.theme") private var theme = FilmTheme.midnight
@@ -56,6 +67,8 @@ enum PosterLayout: String, CaseIterable { case gallery, cinema, dense, list
     let url: URL
     let placeholder: Image
     @Environment(\.scenePhase) private var phase
+    @Environment(\.filmLogAutomaticRefreshAllowed) private var automatic
+    private struct Request: Equatable { let url: URL?; let automatic: Bool }
     @State private var loaded: (URL, UIImage)?
     private static let images: NSCache<NSURL, UIImage> = {
         let cache = NSCache<NSURL, UIImage>()
@@ -71,13 +84,13 @@ enum PosterLayout: String, CaseIterable { case gallery, cinema, dense, list
                 Image(uiImage: loaded.1).resizable().scaledToFill()
             } else { placeholder.font(.title2).foregroundStyle(.secondary) }
         }
-        .task(id: phase == .active ? url : nil) {
+        .task(id: Request(url: phase == .active ? url : nil, automatic: automatic)) {
             guard phase == .active else { return }
             if let hit = Self.images.object(forKey: url as NSURL) {
                 loaded = (url, hit)
                 return
             }
-            guard url.host == "image.tmdb.org",
+            guard automatic, !Task.isCancelled, url.host == "image.tmdb.org",
                   let bytes = try? await SyncTransport.read(URLRequest(url: url, timeoutInterval: 15)),
                   !Task.isCancelled, let image = UIImage(data: bytes),
                   let thumbnail = await image.byPreparingThumbnail(ofSize: CGSize(width: 342, height: 513)),
