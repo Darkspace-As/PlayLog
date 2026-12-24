@@ -131,3 +131,29 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | Simkl 暂停范围说明与后台状态辅助功能 | c0957a6042b4b5e54bc82170ddfbb9a4b27a8f8d |
 | feat/film-prototype · 301bf982479ea7ecaac10ce1d78b4d110cf19e2c | 01ec94b9a90facf63ffde92ac1fc85bef368f875 |
 | Games · 8c0b3416eaf9ed60815910f74c5e0f196dffea80 | df7452adaa468a277f8f45a01d6e74ec8fa2ac77 |
+
+## 第六轮 · 2026-12-24
+
+起点 767433b3b3084a256d05f78fd8f69a18548a34d5。每批接入前读取远端、检查祖先与路径归属、验证无删除和跨模块写入。预检合并树后逐个按 SHA 合并。一次影视文档合入时并发状态检查短暂持有索引锁，未删除锁或重置。重新核对 HEAD、MERGE_HEAD、写出树和暂存检查后完成。后续仅文档的合并保留已测试代码 b3ef8d4931e9d6c77408df8bf1410f0e4848e2c4。
+
+| 输入或宿主工作 | 本轮整合提交 |
+|---|---|
+| 组合备份加密、恢复差异与互通测试 | e63380df480cfe3193727690a790c8b818f40bd5 |
+| 后台间隔、重启保护与取消等待 | 70e09c77db69229f8c51fc059b0e7c78cc5dc8d7 |
+| Games · c2c8ce038f627d66294f2d39c87e32978dadfe44 | 1cbe23bcda1a9e3262cb130f4c020c5abf0399fd |
+| feat/film-prototype · 1f4b13a35960801283a29d0337c034c0ecc0d37c | e98d4f87d94a39750dcff6f6fbeef0927f208918 |
+| Jellyfin 临时配对 HTTPS 联测和游戏交换回归 | b77d2e1bce743c38feeba4f379c013dda6fa7adb |
+| Games · 046c6abb1ffd45889eba2a38ccd40e8aed649169 | f839fd9b75dc19560b09074d184da93f92605b9a |
+| feat/book-prototype · ed82538e6d744a30ad1f4e79b72d1ae679bdae33 | 40e5276bd53f946072db2753bbd48895f5f7edd5 |
+| 书籍回传增量、恢复和影视重复事件隔离 | 9633e86ee986e1443b17aa4e02789a339f2f5732 |
+| Games · 549b880453707f868172b6b72bcd0e4cc2441820 | cef63d9fbe3c122d909c729581cb453f46c2ec0e |
+| feat/film-prototype · ad8fb64ef6a53982bc6adfcd39b9f1c3f4ca2da7 | 2426abe5f2e0a350cddf6c0bcbe5976c2f7af334 |
+| feat/book-prototype · dbc77252e844c0c0f688be1fb5d4b4851f9d028a | f90f449f0018981fe0c8044cb5bcb7b3e9ac1111 |
+| feat/film-prototype · 6ffeec17c38726b7aa662a0ca4155a108c39e761 | 93bc25b11fc2c188208c0e01095c49d77f6ff921 |
+| feat/book-prototype · a28e153cdb0392dd4ed56939b5315c3e33cf6e8d | 2018ea2c708a73165b0292f6a2383e25430c6948 |
+| feat/film-prototype · bb3221ff26ffdb6737c85d16d86994ade7bb2a53 | f4f9d7f481d1d5dd3ef9f2510428b4601eccb1bb |
+| Games · efadae55bb01a818c90d48c1306345c32b9f36e1 | ba4245da6e42a94aa61531badabe22f53869e1a9 |
+| feat/book-prototype · 55367fdc305e8ca2df8e7848834d05350748c414 | d2b1873754c2391d4585cd23186a0fd829ec3ecd |
+| 两种加密交换用途、授权会话、发现配置与联合测试 | b3ef8d4931e9d6c77408df8bf1410f0e4848e2c4 |
+| Games · bb0eef97c5db5cbf2be231586fdc8654cd5792fc | d326b4a4f67991ca40b4f8cb03e21a2a27579783 |
+| feat/book-prototype · 684b285b1d3d720ab6fb383090417a65572756bf | 118ac78c3746ea4504fcdf2314d8f9df377e02e2 |

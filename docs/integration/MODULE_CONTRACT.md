@@ -29,11 +29,26 @@
 
 ## 备份边界
 
-[备份中心](../../ios/AppShell/BackupCenter.swift) 接收用户主动选择的已导出文件。PlayLog 互传 JSON、BOOKLOG1 便携备份和带校验的 FilmLog/1 各最多一份。组合上限为 64,000,000 字节，更大的文件继续用模块入口。PlayLogSet/1 带长度受限的 JSON 清单和每份文件的 SHA-256，拒绝重复字段、重复模块、错标、截断和尾随数据。整包读取要求所有成员通过。交互审阅仅在清单及边界完整时允许勾选通过外层和内层校验的文件。损坏成员、已有同类文件不可选。取消审阅不会写入应用。文件未加密，校验和不能认证来源。不得加入密钥、原始账号导出、实时数据库或 Cookie。
+[备份中心](../../ios/AppShell/BackupCenter.swift) 接收用户主动选择的已导出文件。PlayLog 互传 JSON、BOOKLOG1 便携备份和带校验的 FilmLog/1 各最多一份。组合上限为 64,000,000 字节，更大的文件继续用模块入口。PlayLogSet/1 带长度受限的 JSON 清单和每份文件的 SHA-256，拒绝重复字段、重复模块、错标、截断和尾随数据。整包读取要求所有成员通过。交互审阅仅在清单及边界完整时允许勾选通过外层和内层校验的文件。损坏成员不可选。已有同类且相同的文件直接跳过，其他同类文件须逐项选择并二次确认，仅替换本次选择。取消审阅不会写入应用。旧版明文文件的校验和不能认证来源。不得加入密钥、原始账号导出、实时数据库或 Cookie。
 
 [组合备份](../../ios/AppShell/BackupSet.swift) 只接受当前客户端原始游戏互传输出。用 MobileTransfer 解码、个人资料规则和同格式重新编码比对，拒绝多余字段。书籍由 PortableBackup.unpack 核对清单、长度和 CRC，再由 ReedenStore.stageSnapshot 检查结构、关联与隐私条件。影视核对内部摘要，再由 FilmBackupInspector 只读检查库结构。检查在各自临时目录中完成，结束清理。宿主不实现任何模块的 SQL。分批添加与拆包失败保留旧选择。外层文件摘要正确也必须通过内层检查。
 
 拆包只提取文件。游戏自行核对冲突及设备回执。PC 档案、周目与其他单独备份仍需原入口。书籍在隔离目录验证并切换档案，影视保留空库恢复，并允许在预览后对非空库只追加。预览绑定档案和连接版本，提交前再验证。写入失败回滚，成功后无自动撤销。宿主不安装 SQLite 文件，不提供跨库一键覆盖或分布式回滚。旧版客户端不支持 BookLog v9，升级前须另存原版快照。
+
+### 密码文件合同 v1
+
+[BackupLock](../../ios/AppShell/BackupLock.swift) 提供无状态的加密与认证解密。文件头为以下 16 字节 ASCII 常量之一，末尾含单个换行 LF。接着是 16 字节随机盐、12 字节随机 nonce、密文和 16 字节认证标签。附加认证数据是文件头和盐。开销固定为 60 字节。密文覆盖完整的原格式，认证通过后仍由模块执行原始格式、身份、冲突和轮次验证。
+
+| 文件头（省略 LF） | 载荷 | 明文限额 |
+|---|---|---|
+| PlayLogLocked/1 | 组合包 PlayLogSet/1 | 64,000,000 字节加上最多 8,192 字节外层结构 |
+| GameLogLocked/1 | 游戏 GameRelay JSON | 24,000,000 字节 |
+| BookLogLocked/1 | 书籍 BOOKLOGSYNC1 | 16 MiB |
+
+- 密码按 NFC 规范化后取 UTF-8。至少 12 个字符、至多 1,024 字节，禁止全空白与 NUL。每次导出独立随机盐，PBKDF2-HMAC-SHA256 600,000 次派生 32 字节密钥，使用 AES-256-GCM。算法、循环次数和大小上限由实现固定。参考 [Apple CommonCrypto](https://github.com/apple-oss-distributions/CommonCrypto/blob/main/include/CommonKeyDerivation.h)、[CryptoKit](https://developer.apple.com/documentation/cryptokit/aes/gcm) 和 [OWASP 参数建议](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
+- 宿主不持久化密码或派生密钥。分离用途的闭包随根注入。模块内确认、取消或切到后台时清理密码状态。密码派生在后台线程执行，运行中的系统派生调用返回后才能观察取消。不能保证 Swift 字符串的所有内存副本均已擦除。未提供找回密码功能。
+- 受保护文件不能跨用途解密，改写头部也不能通过认证。认证失败不尝试明文恢复。加密未覆盖数据库本体、外部原件、旧版导出、模块私有的恢复副本或已拆出的文件。文件名、长度、用途仍可见。密码应经独立渠道传递。仍需向对端核实身份，避免不可信的首轮配对。
+- 游戏按会话、设备、轮次和父摘要确认，首包后才确定对端。先生成密文，再核对预览与本机状态并提交可重发的轮次。文件选择器取消时可重发。书籍按档案、配对、轮次、回传标识和逐行摘要比较，保存后再确认游标，待发记录未变时可以补存。接收时对删除及并行变更逐项决定，应用前另存副本。两种交换不回写 Reeden、不授予后台网络权限，也不替代原 v1 目录传输。
 
 ## 原生行为参考
 
@@ -60,7 +75,7 @@
 
 Trakt 位置文件包含敏感元数据，留在 FilmLog 档案目录，不能附在诊断或组合备份里。原地恢复使旧位置失效。清空连接页或本机位置不会撤销服务端授权。WebDAV 使用 Apple CryptoKit 生成回执键，非 Apple 测试构建的替代键不保证跨进程命中。
 
-[ScenePrivacy](../../ios/AppShell/ScenePrivacy.swift) 按场景观察失活、后台和重新激活，在应用自己窗口的内容上方覆盖不透明视图。不会关闭当前表单或清空草稿。范围不包括其他系统窗口，无法防止活跃时截屏。需要在真机核对应用切换预览、授权弹窗和多窗口。设计依据见 [Apple 后台界面准备指南](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)。
+[ScenePrivacy](../../ios/AppShell/ScenePrivacy.swift) 按场景观察失活、后台和重新激活，在应用自己窗口的内容上方覆盖不透明视图。遮罩本身不修改草稿。密码输入和解锁预览另有后台清理规则。范围不包括其他系统窗口，无法防止活跃时截屏。需要在真机核对应用切换预览、授权弹窗和多窗口。设计依据见 [Apple 后台界面准备指南](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)。
 
 ## 第五轮后台调度与增量合同
 
@@ -69,7 +84,7 @@ Trakt 位置文件包含敏感元数据，留在 FilmLog 档案目录，不能�
 [App 代理](../../ios/AppShell/BookWakeBridge.swift) 在应用启动结束前注册一次 `app.darkspace.playlog.books.refresh`。Info.plist 只声明 fetch 和该任务。宿主不得为不同模块复用此标识。书籍开发宿主默认隐藏后台选项。授权变更通知没有载荷，宿主只向模块查询当前授权状态。
 
 1. [调度器](../../ios/AppShell/BookWake.swift) 读取严格校验的切换设置并复核系统限制、全局与分应用暂停、书籍启用和设备保护状态。只有全部通过才询问 BookLog。无授权会取消排队，暂时无法读取时不视为授权或撤销。锁屏收到已安排的任务时不联网，允许延期。
-2. 仅在后台投递且授权有效时调用模块。前台抢占、锁定、撤权、暂停或到期时取消。完成回调按任务 ID 区分，迟到的回调不能结束新请求。模块 18 秒发起取消，宿主有 20 秒保护。连续失败按 30、60、120、240 分钟限制重试。系统可推迟或完全不唤醒。进程重启后复核最近一次任务结果和时间，拒绝过早投递。聚合状态不包含账号、标题、链接或错误正文。
+2. 仅在后台投递且授权有效时调用模块。前台抢占、锁定、撤权、暂停或到期时取消。完成回调按任务 ID 区分，迟到的回调不能结束新请求。模块 18 秒发起取消，宿主有 20 秒保护。最短间隔可选 30 分钟、2 小时、6 小时、24 小时。连续失败按 30、60、120、240 分钟退避，取两者较长时间。启动前在偏好中记下未结束状态，结束后写回结果。旧任务收到取消但还未退出时不会重入。锁屏提前投递不能清除已有退避。偏好写入不具有断电事务保证。系统可推迟或完全不唤醒。进程重启后复核最近一次任务结果和时间，拒绝过早投递。聚合状态不包含账号、标题、链接或错误正文。
 3. 书籍模块使用不可交互的设备 Keychain 连接，授权绑定档案、数据库文件、连接和本次同意。只读一个 HTTPS .red 资源，后台最多 12 MiB、50,000 行，和前台共用条件请求回执与互斥。变更后重新核对授权、数据库版本及隐私状态。详见[模块交接](../book/HANDOFF.md)。
 
 系统接线参考 [Apple 注册约束](https://developer.apple.com/documentation/backgroundtasks/bgtaskscheduler/register%28fortaskwithidentifier%3Ausing%3Alaunchhandler%3A%29)、[后台执行策略](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app)和[过期处理](https://developer.apple.com/documentation/backgroundtasks/bgtask/expirationhandler)。
@@ -79,3 +94,9 @@ Trakt 位置文件包含敏感元数据，留在 FilmLog 档案目录，不能�
 - 游戏目录按 v1 全量传输、在本机增量合并。检查点保留最近 32 份包的摘要和缺项摘要，按来源设备隔离。相同输入跳过，近期旧包拦截。单包上限 24 MB，收件最多 12 台设备及合计 48 MB。已提交的账号、游戏库与个人资料各自推进本机进度，进度文件与业务数据库没有跨库原子提交。中断后先检查当前记录。不得把近期窗口当作全部历史防重放保证。
 - FilmLog 的 [Simkl 设备授权](https://api.simkl.org/api-reference/oauth2-device) 只申请 media:read。设备码与批准链接仅临时展示。Keychain 服务 `app.darkspace.filmlog.simkl.oauth2` 存放按档案隔离的授权和确认位置。前台自动检查须单独开启。暂停时 Simkl 连接的授权轮询和手动读取一并暂停，断开及迟到授权清理独立处理。
 - 读取增量前核对账号、档案和本地位置，确认前再检查远端活动和本地版本。用户确认后提交，跳过项须明确同意。SQLite 写入与保存位置分步进行，位置未确认时应重新读取。账本缺失、移动或不匹配时需从头核对。远端移除不触发本机删除。仅凭媒体状态不新增历史。详见[影视交接](../film/HANDOFF.md)。
+
+### 第六轮交互授权
+
+- Simkl [授权码登录](https://api.simkl.org/api-reference/oauth2-authorization-code) 与设备码都只申请 media:read。移动客户端登记 `app.darkspace.filmlog://auth/simkl`。使用 [ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession)，不在全局 URL 入口接收授权。S256、随机 state 与固定 issuer 逐次核对。系统浏览器临时失焦允许等待，启动和兑换需要活动场景。切到后台、停用、离页或暂停时取消。授权码和验证串不进入数据库。
+- 服务端限制或响应超限时按类型、状态拆分。每段最多 20,000 项、8 MB，成功段合计最多 80,000 项、32 MB。重复身份、账号变化、分段时活动发生变化或单段失败时丢弃批次。暂停同时约束手动读取。撤销失败会停读，可独立重试。
+- [Jellyfin 临时配对](https://jellyfin.org/docs/general/clients/quick-connect/) 要求 HTTPS。仅在用户确认批准后兑换。调用前后核对个人会话，禁止重定向。暂停后仍允许退出与注销。个人会话可能拥有写权限，本客户端只读取状态和请求注销。仅原手动令牌入口保留主动查询。异常退出或远端注销失败时在服务端复查设备。

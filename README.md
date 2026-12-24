@@ -28,9 +28,9 @@ PlayLog 是一个以个人数据为中心的多应用项目，致力于整理游
 
 | 应用 | 产品定位 | 开发状态 |
 | --- | --- | --- |
-| **PlayLog · 游迹** | 游戏库、游玩记录、账号、成就、收藏、游戏日记与统计 | 账号授权刷新、PC 回执核对与跨设备分步恢复已接入 |
-| **BookLog** | 书籍与小说管理、阅读进度、阅读历史、笔记与阅读统计 | 书架、导入预览、前台与可选后台条件读取已接入 |
-| **FilmLog** | 电影、电视剧、动漫片库、观看进度、追剧与个人观影档案 | 逐集记录、Trakt 续读、Jellyfin 身份核对与 Simkl 授权已接入 |
+| **PlayLog · 游迹** | 游戏库、游玩记录、账号、成就、收藏、游戏日记与统计 | 账号授权刷新、PC 回执核对、双向增量文件与分步恢复 |
+| **BookLog** | 书籍与小说管理、阅读进度、阅读历史、笔记与阅读统计 | 书架、导入预览、授权后台读取、双向交换与笔记冲突处理 |
+| **FilmLog** | 电影、电视剧、动漫片库、观看进度、追剧与个人观影档案 | 逐集记录、Trakt 续读、Jellyfin 临时配对和 Simkl 系统登录 |
 | **MusicLog** | 音乐记录与个人音乐档案 | 预留，需求待定 |
 
 PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，最终产品品牌、图标和命名将在整合阶段确定。
@@ -54,7 +54,7 @@ PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，
 
 可从在读轮次继续，按书名、版本和日期筛选手工阅读历史，从月报查看记录。日历分别展示来源统计、手工阅读和读完次数。可纠正最近一次结束的轮次，按月回顾重读。不同 ISBN 的版本需核对后处理。导入 Reeden 备份前可预览新增、重复和冲突。通过 HTTPS WebDAV 只读连接指定备份后，可选进入时刷新，或另行开启前台每 15 分钟检查。支持取消、条件读取和手动重新下载核对。无法解析的隐私状态会暂停访问。实际云端更新、删除与重读语义仍需验证。
 
-若需要后台刷新，在“我的 → 连接与导入 → WebDAV 备份同步”保存连接后，单独开启“允许系统后台检查”。默认关闭，按档案和连接授权。系统决定执行时间，锁屏时不读取。大备份可前台手动同步。
+若需要后台刷新，在“我的 → 连接与导入 → WebDAV 备份同步”保存连接后，单独开启“允许系统后台检查”。默认关闭，按档案和连接授权。可在切换器的“自动检查”中设置最短间隔。系统决定执行时间，锁屏时不读取。大备份可前台手动同步。
 
 在“我的 → 阅读偏好”可选择授权今日阅读摘要。整合宿主新增本机快捷指令，仅读取近期汇总，来源和手工时长分开显示。默认关闭，停用 BookLog 后不返回摘要。锁屏和 Siri 行为待真机验收。
 
@@ -64,7 +64,9 @@ PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，
 
 片库、追踪、片单和档案分别承载电影、剧集及动漫。支持离线添加、逐集记录、重看、评价、日记、缓存播出日期和月年回顾。TMDB 需要用户配置令牌。可编辑本地播出日期，按日筛选追更中的未看单集。Trakt 可选择在本机保留续读位置，下次需重新授权并核对历史变化。Jellyfin 按个人令牌核对用户，Emby 由用户填写 ID。两者均提供分页预览。播放位置不推算为观看历史。Bangumi 和 Plex 仍限预览。年报可逐月查看，未提供日期的观看记录不会分摊到某月。
 
-在“档案 → 设置 → 平台连接 → Simkl”输入已注册 AUTH V2 应用的公开 Client ID，在系统浏览器批准只读访问。首次核对并确认片库后，可选择回到影视时自动检查变化。导入仍需确认。远端移除仅提示，本机不会根据片库状态生成观看历史。可请求撤销授权或仅移除本机连接。详见[接入条件](docs/film/HANDOFF.md)。
+在“档案 → 设置 → 平台连接 → Simkl”输入已注册 AUTH V2 应用的公开 Client ID。选择“使用 Simkl 登录”时，需将移动客户端的回调精确登记为 `app.darkspace.filmlog://auth/simkl`。也可单独选择设备码。两种方式都只申请读取片库。首次核对并确认片库后，可选择回到影视时自动检查变化。导入仍需确认。远端移除仅提示，本机不会根据片库状态生成观看历史。可请求撤销授权或仅移除本机连接。大库可按类型和状态分段读取，任何一段有误都保留原确认位置。详见[接入条件](docs/film/HANDOFF.md)。
+
+在 Jellyfin 连接页输入可信的 HTTPS 地址，用已登录设备批准临时配对。FilmLog 会在保存前核对账号。服务器授予的是个人会话，可能包含写权限。应用仅用它读取和注销。异常退出后请检查服务器设备列表。
 
 [影视模块](ios/Modules/FilmLog/) · [来源研究](docs/film/RESEARCH.md) · [影视交接](docs/film/HANDOFF.md)
 
@@ -82,7 +84,7 @@ Agent 与手机应用独立运行、构建和发行。既有交换协议继续�
 
 从游戏的“今天”、书籍的“阅读”、影视的“片库”或各自设置进入切换器。可调整顺序、启用或停用应用。新窗口默认回到上次使用的应用，也可固定启动应用。已有窗口优先恢复自己的选择。各模块保留独立导航、主题、数据库、账号与同步队列。停用不会删除档案。
 
-在“切换应用 → 自动检查”可暂停全部应用或单个应用，查看 BookLog 后台请求状态。更改立即作用于所有窗口，解除总暂停会保留单独暂停的选择。暂停覆盖书籍后台刷新及 Simkl 授权连接的手动读取，不会撤销平台授权或停止独立的设备文件同步。需要断开账号时请在相应应用中操作。
+在“切换应用 → 自动检查”可暂停全部应用或单个应用，查看 BookLog 后台请求状态。更改立即作用于所有窗口，解除总暂停会保留单独暂停的选择。暂停覆盖书籍后台刷新、Simkl 和 Jellyfin 配对的授权、读取与确认保存，不会撤销平台授权或停止独立的设备文件同步。需要断开账号时请在相应应用中操作。
 
 ~~~text
 PlayLog.app  /  app.darkspace.playlog
@@ -119,9 +121,27 @@ MusicLog 仅预留标识。Windows Agent 独立运行。游戏沿用原路径、
 
 用户决定记录哪些活动、连接哪些账号，以及何时导出和同步。各应用独立维护数据与凭据，不因切换应用而改变记录归属；关闭应用模块不等同于删除其数据。第三方服务遵守实际权限、授权范围与使用条款。
 
+### 在两台设备之间同步
+
+两台设备都应使用支持该格式的版本。先在一端导出，在另一端核对、接收并回传。首轮建立基准，后续文件只包含变化。每轮由用户传递文件，可存放在自己控制的文件提供器中。
+
+| 入口 | 可交换的内容 | 需要注意 |
+|---|---|---|
+| PlayLog 本机模式 → 跨设备同步 → 双向增量交换 | 账号资料、游戏、场次、个人档案和列表 | 首包不指定接收设备。核对首次回复的设备和交换编号。分歧时可只接收新增内容。原 v1 快照与授权目录仍提供单独入口 |
+| BookLog 我的 → 连接与导入 → 设备间同步 | 自建作品、版本、阅读轮次、手工记录、位置、收藏和笔记 | 删除和冲突逐项确认。笔记可同时保留两版。写入前另存恢复副本。Reeden 仍只读 |
+| FilmLog 档案 → 设置 → 平台连接 | 按来源读取片库或播放状态 | 预览后确认。对外不回写影视状态 |
+
+在整合宿主中，游戏和书籍交换默认使用密码加密。请将密码与文件分开传递。独立开发版本未接入宿主保护时仍导出明文。手动交换无需共享云盘账号，不会自行上传文件。
+
+### 组合备份与恢复
+
 切换器的“备份与恢复”接收各应用已导出的文件。游戏选择本机跨设备同步导出的原始 JSON，书籍选择便携备份，影视选择带校验的新版备份。每种最多一份，合计最多 64 MB。可以分次添加或左滑移除。原始数据库、旧格式、大文件、PC 档案和周目继续走各应用原有入口。
 
-组合包未加密，校验和无法证明来源。添加和拆分都要验证内容，失败保留已有选择。清单和边界完整时，可从部分损坏的组合包中单独勾选通过核验的文件。损坏成员无法导出。拆分后在对应应用中预览确认。书籍恢复到独立档案，旧客户端无法读取 v9，升级前需保留原快照。影视可恢复到空档案，或对非空档案预览后只追加可确认的新记录。同来源同事件的冲突可切换计入统计的版本，两份记录都保留。其他跳过项仍在原文件。合并成功后没有自动撤销，请先导出本机备份。
+优先选择“加密保存组合备份”。新包使用 `.playloglock`，密码至少 12 个字符，请独立保管。遗忘后无法找回。加密只保护新生成的文件，原件、旧版组合包和拆出的单项文件保持原格式。导出明文需再次确认。
+
+恢复时选择“检查并拆分组合备份”。密码错误或认证失败时不会提取内容。旧版 `.playlogset` 仍可读取，校验和不能证明文件来源。清单和边界完整时可选择校验通过的成员。遇到同类备份，可以只替换临时选择。最后在各应用中预览确认。
+
+书籍恢复到独立档案，旧客户端无法读取 v9，升级前需保留原快照。影视可恢复到空档案，或对非空档案预览后只追加可确认的新记录。同来源同事件的冲突可切换计入统计的版本，两份记录都保留。其他跳过项仍在原文件。合并成功后没有自动撤销，请先导出本机备份。
 
 禁止将私人档案、账号凭据、Cookie、真实媒体、存档及私人记录提交到仓库。不同应用在同一安装包内采用逻辑数据隔离，不宣称具有独立系统沙盒级的安全边界。
 
@@ -153,9 +173,10 @@ PlayLog/
 
 ### 本地验证
 
-Linux 本地回归需要 Python 3、psutil、Node.js、Swift、sha256sum、SQLite 与 zlib 开发文件。在整合分支根目录执行。脚本分别检查进程与 HTTP、游戏互传、两套 Swift 包、联合备份和原生测试清单。
+Linux 本地回归需要 Python 3、psutil、Node.js、Swift、sha256sum、SQLite、OpenSSL 3 和 zlib 开发文件。加密互通测试另需 OpenSSL 开发文件和本地 Swift Crypto 3.6.1 源码。在整合分支根目录执行。脚本分别检查进程与 HTTP、游戏互传、两套 Swift 包、联合备份和原生测试清单。
 
 ~~~bash
+export PLAYLOG_SWIFT_CRYPTO=/absolute/path/to/swift-crypto
 bash tests/integration/check_portable.sh
 ~~~
 
@@ -166,7 +187,7 @@ python -m tests.integration.smoke
 python -m tests.integration.smoke --parallel
 ~~~
 
-可选运行 `python -m tests.integration.simkl_discovery` 核对 Simkl 的公开授权端点和只读范围。该命令需要联网，不提交 Client ID 或请求令牌。
+可选运行 `python -m tests.integration.simkl_discovery` 核对 Simkl 的公开授权端点、签发方、PKCE 支持和只读范围。该命令需要联网，不提交 Client ID 或请求令牌。
 
 原生验证需要 macOS、Xcode 26、XcodeGen 与专用模拟器。先用 xcrun simctl list devices available 确认模拟器标识，再传入其 UUID 与新结果目录。脚本在临时副本生成工程。三个方案分别运行，核对测试方法、结果包和主应用产物中的 Bundle ID、设备支持、多窗口声明及唯一的后台刷新标识。完整导航验收使用 iOS 26 iPhone 模拟器，iPad 与旧系统另做专项验证。
 
@@ -208,7 +229,9 @@ Linux 进程、HTTPS 回环、浏览器回归和设备清单见 [测试矩阵](d
 | [Open Library](https://openlibrary.org/dev/docs/api/search) · [Reeden](https://docs.reeden.app/backup) · [BookWyrm](https://github.com/bookwyrm-social/bookwyrm) | 书目检索、授权备份和阅读管理研究 |
 | [Yamtrack](https://github.com/FuzzyGrim/Yamtrack) · [Ryot](https://github.com/ignisda/ryot) | 媒体进度、重复体验与个人记录 |
 | [Jellyfin SDK](https://typescript-sdk.jellyfin.org/interfaces/generated-client.UserItemDataDto.html) · [Trakt API](https://trakt.docs.apiary.io/reference/sync) | 观看状态、历史事件与授权同步研究 |
-| [Simkl AUTH V2](https://api.simkl.org/api-reference/oauth2-device) | 设备授权、增量片库读取与服务端撤销 |
+| [Simkl 授权码](https://api.simkl.org/api-reference/oauth2-authorization-code) · [设备授权](https://api.simkl.org/api-reference/oauth2-device) · [Jellyfin Quick Connect](https://jellyfin.org/docs/general/clients/quick-connect/) | 浏览器授权、设备配对及连接管理 |
+| [CryptoKit](https://developer.apple.com/documentation/cryptokit/aes/gcm) · [CommonCrypto](https://github.com/apple-oss-distributions/CommonCrypto/blob/main/include/CommonKeyDerivation.h) | Apple 平台的文件保护与密码派生 |
+| [Swift Crypto 3.6.1](https://github.com/apple/swift-crypto/tree/3.6.1) · [许可](https://github.com/apple/swift-crypto/blob/3.6.1/LICENSE.txt) · [OpenSSL 3](https://www.openssl.org/) | Linux 测试与格式互通，未打包进 iOS 应用 |
 | [Apple Background Tasks](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app) | 系统后台刷新、取消与运行时限 |
 | Plex、Emby、TMDB、Bangumi | 媒体资料与授权接口，实际权限和配额待验 |
 
