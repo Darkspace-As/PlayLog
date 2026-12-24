@@ -25,7 +25,7 @@ struct GamePublicStore {
 @MainActor final class GamePublicRunner {
     static let shared=GamePublicRunner()
     final class Viewer {}
-    private struct Window {weak var viewer:Viewer?}
+    private struct Window {weak var viewer:Viewer?;let editing:Bool}
     private var windows=[Window]()
     private var token:UUID?
     private var current:Viewer?
@@ -37,10 +37,14 @@ struct GamePublicStore {
             "已检查 \(checked) 个账号 · 更新 \(updated) 款 · 待重试 \(failed) 个 · 暂停 \(paused) 个"
         }
     }
-    func register(_ viewer:Viewer) {
+    func register(_ viewer:Viewer,editing:Bool=false) {
         windows.removeAll{$0.viewer==nil || $0.viewer===viewer}
-        windows.append(Window(viewer:viewer))
-        if current==nil {stop(nil)}
+        windows.append(Window(viewer:viewer,editing:editing))
+        if token != nil && (current==nil || editing) {stop(current)}
+    }
+    func unregister(_ viewer:Viewer) {
+        windows.removeAll{$0.viewer==nil || $0.viewer===viewer}
+        stop(viewer)
     }
     func stop(_ viewer:Viewer?) {
         guard current===viewer else {return}
@@ -51,7 +55,10 @@ struct GamePublicStore {
              progress:(BrowserProfile,Int,Int)->Void,
              fetch:@escaping @MainActor (BrowserProfile,String) async throws -> AccountReading) async throws -> Summary? {
         windows.removeAll{$0.viewer==nil}
-        guard token==nil,active(),!Task.isCancelled,viewer != nil || windows.isEmpty else {return nil}
+        // A retained but inactive app or iPad scene must not block the other
+        // window. A visible editor, however, owns its current ledger draft.
+        guard token==nil,active(),!Task.isCancelled,!windows.contains(where:{$0.editing}),
+              viewer==nil ? windows.isEmpty:windows.contains(where:{$0.viewer===viewer}) else {return nil}
         let id=UUID()
         token=id;current=viewer
         defer {if token==id {stop(viewer)}}
@@ -145,6 +152,22 @@ extension GamePublicRunner {
     }
 }
 
+struct GamePublicStatusLabel:View {
+    let account:BrowserProfile
+    @Environment(\.gameAutomaticRefreshAllowed) private var allowed
+    var body:some View {
+        switch account.publicStatus(allowed:allowed) {
+        case .unavailable: EmptyView()
+        case .needsConfirmation: Label("需手动核对账号",systemImage:"lock.circle").foregroundStyle(.orange)
+        case .off: Text("已关闭自动更新")
+        case .paused: Label("自动检查已暂停",systemImage:"pause.circle")
+        case .ready: Text("等待前台检查")
+        case .waiting(let date):
+            Text("下次检查不早于 \(date.formatted(date:.omitted,time:.shortened))")
+        }
+    }
+}
+
 struct StoreBrowser: UIViewRepresentable {
     let browser: WKWebView
     @Binding var error: String
@@ -173,6 +196,10 @@ struct StoreBrowser: UIViewRepresentable {
 }
 
 struct LoginSheet: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.gameAutomaticRefreshAllowed) private var automaticAllowed
+    @State private var autoReading=false
+    let isCurrent:()->Bool
     @Environment(\.playlogArchive) private var archive
     @Environment(\.playlogProof) private var proof
     @State private var profile:BrowserProfile
@@ -182,7 +209,8 @@ struct LoginSheet: View {
     let key: String
     @Environment(\.dismiss) private var dismiss
     @State private var browser: WKWebView
-    init(profile:BrowserProfile,base:URL?,key:String,save:@escaping (BrowserProfile)->Bool) {
+    init(profile:BrowserProfile,base:URL?,key:String,isCurrent:@escaping ()->Bool,save:@escaping (BrowserProfile)->Bool) {
+        self.isCurrent=isCurrent
         _profile=State(initialValue:profile); self.base=base;self.key=key;self.save=save
         _browser=State(initialValue:profile.makeBrowser())
     }
@@ -208,6 +236,7 @@ struct LoginSheet: View {
         let reading:AccountReading
         let target:URL?
         let ticket:UUID
+        let automatic:Bool
     }
     @State private var identityReview:IdentityReview?
     @State private var askingIdentity=false
@@ -228,23 +257,29 @@ struct LoginSheet: View {
     }
 
     @MainActor func read(automatic: Bool = false) async {
-        guard !busy,identityReview==nil,accountPage,
-              (!automatic || !identityDeclined),(items.isEmpty || !automatic) else { return }
+        guard !Task.isCancelled,phase == .active,!busy,identityReview==nil,accountPage,
+              (!automatic || (automaticAllowed && !identityDeclined && items.isEmpty &&
+                              profile.accessIssue?.requiresConfirmation != true)) else {return}
+        guard isCurrent() else {error="账号已变动，请重新进入。";identityDeclined=true;return}
         let target=browser.url,ticket=loadTicket
+        autoReading=automatic
         readPage=0;readCount=0;busy = true
-        defer { busy = false }
+        defer { busy=false;autoReading=false }
         do {
             let reading=try await profile.preview(in:browser)
-            guard browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled else {return}
+            guard browser.url==target,accountPage,loadTicket==ticket,!Task.isCancelled,phase == .active,
+                  !automatic || automaticAllowed else {return}
+            guard isCurrent() else {error="读取期间账号已变动，保留本机修改。";identityDeclined=true;return}
             if reading.changedName {
-                identityReview=IdentityReview(reading:reading,target:target,ticket:ticket)
+                identityReview=IdentityReview(reading:reading,target:target,ticket:ticket,automatic:automatic)
                 askingIdentity=true
                 return
             }
             identityDeclined=false
             applyReading(reading)
         } catch {
-            guard !Task.isCancelled,loadTicket==ticket else {return}
+            guard !Task.isCancelled,loadTicket==ticket,phase == .active,
+                  browser.url==target,accountPage,!automatic || automaticAllowed,isCurrent() else {return}
             let message:String
             let reason:ProfileAccess
             switch error {
@@ -257,8 +292,9 @@ struct LoginSheet: View {
             default: reason = .unavailable; message="网页暂时无法读取，请稍后重试。未覆盖已保存的游戏。"
             }
             profile.failed(reason,message:message)
+            if reason.requiresConfirmation {identityDeclined=true}
             if !save(profile) {self.error="账号状态写入失败。"}
-            else if reason == .signIn || !automatic || profile.site.console || error is LedgerError {self.error=message}
+            else if reason.requiresConfirmation || !automatic || profile.site.console || error is LedgerError {self.error=message}
         }
     }
 
@@ -301,7 +337,8 @@ struct LoginSheet: View {
         identityReview=nil
         // Cancel suppresses automatic retry until a user explicitly reads again.
         identityDeclined=true
-        guard accepted,browser.url==review.target,accountPage,loadTicket==review.ticket else {
+        guard accepted,phase == .active,browser.url==review.target,accountPage,loadTicket==review.ticket,
+              (!review.automatic || automaticAllowed),isCurrent() else {
             error="未确认网页玩家。保留原账号和游戏，请核对后重新读取或另建账号。";return
         }
         identityDeclined=false
@@ -347,7 +384,9 @@ struct LoginSheet: View {
     }
 
     @MainActor func send() async {
-        guard !busy,!selected.isEmpty,!alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return}
+        guard !busy,phase == .active,!selected.isEmpty,!alias.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return}
+        guard isCurrent() else {error="账号已变化，未提交。请重新进入。";return}
+        let ticket=loadTicket
         busy = true;sending = true
         defer { busy = false;sending = false }
         let account = alias.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -374,6 +413,10 @@ struct LoginSheet: View {
             try Archive.protectVerified(&req,archive,proof)
             let (_,response) = try await URLSession.shared.data(for:req)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            guard !Task.isCancelled,phase == .active,loadTicket==ticket,isCurrent() else {
+                error="提交后账号或页面变动，请返回核对服务器导入来源。"
+                return
+            }
             profile.lastImport=Date();_ = save(profile);dismiss()
         } catch { self.error = base == nil ? "本机保存失败，请稍后重试。" : "未确认同步结果。可安全重试，原有游戏及记录不会被清空。" }
     }
@@ -390,7 +433,9 @@ struct LoginSheet: View {
                     .font(.caption).foregroundStyle(.orange)
             }
             StoreBrowser(browser:browser,error:$error)
-            Text(profile.site.hint).font(.caption).foregroundStyle(.secondary)
+            Text(automaticAllowed && profile.accessIssue?.requiresConfirmation != true
+                 ? profile.site.hint:"自动检查已暂停，可点“读取游戏”。")
+                .font(.caption).foregroundStyle(.secondary)
             if profile.page != nil {
                 HStack {
                     Button(profile.site.console ? "返回平台主页" : "返回 "+store+" 游戏库") {visitLibrary()}.disabled(busy)
@@ -499,19 +544,37 @@ struct LoginSheet: View {
             }
         }
     }
+    private func invalidateReading(automaticOnly:Bool) {
+        guard !automaticOnly || autoReading || identityReview?.automatic==true else {return}
+        loadTicket=UUID()
+        if identityReview != nil {
+            identityReview=nil;askingIdentity=false;identityDeclined=true
+            error="已取消上次身份核对，请手动重新读取。"
+        }
+        if busy && !sending {
+            error="页面已暂停，未写入本次读取结果。"
+            let browser=browser
+            Task { @MainActor in
+                _ = try? await browser.callAsyncJavaScript(
+                    "if(globalThis.playlogReadState)globalThis.playlogReadState.cancelled=true;return true",
+                    arguments:[:],in:nil,contentWorld:.defaultClient)
+            }
+        }
+    }
     private func observeURL(_ url:URL?) {
         address=url?.host ?? ""
         let next=url?.absoluteString ?? ""
         if pageURL != next {pageURL=next;loadTicket=UUID()}
     }
     private func observeLoading(_ loading:Bool) {
-        if !browsingMore && !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
+        if phase == .active && automaticAllowed && !browsingMore && !profile.site.console && profile.site != .steam && !loading && accountPage && items.isEmpty && !busy {
             Task {await read(automatic:true)}
         }
     }
     @MainActor private func readWhenReady() async {
         // A SPA can arrive at the account page before its session is ready.
-        guard accountPage,!browsingMore,profile.site != .nintendo else {return}
+        guard phase == .active,automaticAllowed,accountPage,!browsingMore,profile.site != .nintendo,
+              profile.accessIssue?.requiresConfirmation != true else {return}
         if profile.site.console && browser.url?.lastPathComponent.lowercased() != profile.externalID?.lowercased() {return}
         let ticket=loadTicket
         var attempts=0
@@ -548,7 +611,13 @@ struct LoginSheet: View {
             }
             .onReceive(browser.publisher(for:\.url)) {observeURL($0)}
             .onReceive(browser.publisher(for:\.isLoading,options:[.new])) {observeLoading($0)}
-            .task(id:pageURL) {await readWhenReady()}
+            .task(id:[pageURL,String(automaticAllowed),String(phase == .active)]) {await readWhenReady()}
+            .onChange(of:phase) {_,new in
+                if new != .active {invalidateReading(automaticOnly:false)}
+            }
+            .onChange(of:automaticAllowed) {_,allowed in
+                if !allowed {invalidateReading(automaticOnly:true)}
+            }
             .onAppear {
                 alias = profile.alias
                 if browser.url == nil { visitLibrary() }
@@ -712,6 +781,13 @@ struct Accounts: View {
             if revision != book.revision {browsers=book.accounts;revision=book.revision}
         } catch {revision=nil;message="暂时无法读取账号，已暂停写入。请解锁后下拉重试。"}
     }
+    private func registerRefreshViewer() {
+        if base==nil && scene == .active {
+            GamePublicRunner.shared.register(refreshViewer,editing:route != nil)
+        } else {
+            GamePublicRunner.shared.unregister(refreshViewer)
+        }
+    }
     private func stopRefresh() {
         GamePublicRunner.shared.stop(refreshViewer)
         refreshToken=UUID();refreshingID=nil;manualRefresh=false;progress=""
@@ -739,8 +815,10 @@ struct Accounts: View {
                 if manual {progress=result==nil ? "其他窗口正在更新。":"暂无可刷新的已授权账号。"}
                 return
             }
-        } catch is CancellationError {return}
-        catch {
+        } catch is CancellationError {
+            if token==refreshToken {progress=""}
+            return
+        } catch {
             guard current() else {return}
             GameDiagnostics.shared.record(.accountChanged)
             progress="账号或游戏库已变化，请重新核对。"
@@ -1016,6 +1094,11 @@ struct Accounts: View {
                             HStack {ProgressView();Text(progress);Spacer();Button("停止"){stopRefresh()}}
                         } else {
                             if !progress.isEmpty {Text(progress).font(.caption).foregroundStyle(.secondary)}
+                            if browsers.contains(where:\.publicRefreshEnabled) {
+                                Button {Task {await refreshPublic(manual:true)}} label:{
+                                    Label("检查已授权账号",systemImage:"arrow.clockwise.circle")
+                                }.accessibilityIdentifier("accounts.public.refresh")
+                            }
                         }
                     }
                 }
@@ -1024,7 +1107,16 @@ struct Accounts: View {
                     ForEach(browsers) { item in
                         HStack {
                             Button {route=AccountRoute(item)} label:{
-                                HStack {AccountBadge(profile:item);Text(item.alias);Spacer()}
+                                HStack {
+                                    AccountBadge(profile:item)
+                                    VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                                        Text(item.alias).font(.headline)
+                                        if base==nil {
+                                            GamePublicStatusLabel(account:item).font(.subheadline).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                }.accessibilityElement(children:.combine)
                             }.buttonStyle(.plain)
                             Button("移除",role:.destructive){forgetting=item}.buttonStyle(.borderless)
                         }
@@ -1067,7 +1159,7 @@ struct Accounts: View {
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
             if !attempt.isEmpty { Button("取消等待",role:.cancel) { attempt = "";message = "已停止等待。若已完成授权，账号将在刷新后显示。" } }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"游戏账号"))
-        .onAppear {if base==nil {GamePublicRunner.shared.register(refreshViewer)}}
+        .onAppear {registerRefreshViewer()}
         .task(id:scope) {
             guard route==nil else {return}
             stopRefresh();readProfiles()
@@ -1083,8 +1175,12 @@ struct Accounts: View {
                 do {try await Task.sleep(for:.seconds(60))} catch {return}
             }
         }
-        .onChange(of:route?.id) { _,_ in stopRefresh() }
-        .onDisappear {stopRefresh()}
+        .onChange(of:route?.id) { _,_ in stopRefresh();registerRefreshViewer() }
+        .onChange(of:scope) { _,_ in stopRefresh();registerRefreshViewer() }
+        .onDisappear {
+            stopRefresh()
+            if route==nil {GamePublicRunner.shared.unregister(refreshViewer)}
+        }
         .refreshable {readProfiles();await fetchLinks();await fetchImports();await reload();await refreshPublic(manual:true)}
         .alert("解绑 Steam 账号？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { item in
             Button("解绑",role:.destructive) { Task { await manage(item,"unlink") } }
@@ -1114,7 +1210,7 @@ struct Accounts: View {
             }
         })) {
             if let item=route {
-                AccountPanel(profile:item.profile,base:base,key:key,startWeb:item.startWeb,isCurrent:{
+                AccountPanel(profile:item.profile,base:base,key:key,startWeb:item.startWeb,viewer:refreshViewer,isCurrent:{
                     guard route?.id==item.id,loadedScope==scope,let revision,let book=try? ledger.read() else {return false}
                     return revision==book.revision && book.accounts.contains(where:item.matches)
                 }) { value in
@@ -1126,9 +1222,19 @@ struct Accounts: View {
         .alert("移除本机网页登录？",isPresented:Binding(get:{forgetting != nil},set:{if !$0 {forgetting=nil}}),presenting:forgetting) { item in
             Button("移除",role:.destructive) {
                 stopRefresh()
+                guard var account=browsers.first(where:AccountRoute(item).matches) else {return}
+                // Revoke before WebKit's asynchronous cleanup. On failure the
+                // account remains accessible for another cleanup, with sync off.
+                account.automatic=false
+                guard update(account) else {return}
+                let started=revision,original=scope
                 WKWebsiteDataStore.remove(forIdentifier:item.id) { failure in
+                    guard original==scope,loadedScope==original,revision==started else {
+                        message="账号已变更，请核对后重新移除。"
+                        return
+                    }
                     if failure == nil { _ = persist(browsers.filter{$0.id != item.id}) }
-                    else { message="未能清除网页登录，请关闭网页后重试。" }
+                    else { message="已关闭自动更新。未能清除网页登录，请关闭网页后重试。" }
                 }
             }
             Button("取消",role:.cancel) {}
@@ -1139,7 +1245,11 @@ struct Accounts: View {
                 do { try await Task.sleep(for:.seconds(3)) } catch { break }
             }
         }
-        .onChange(of:scene) { _,phase in if phase != .active {stopRefresh()} }
+        .onChange(of:scene) { _,phase in
+            if phase != .active {stopRefresh()}
+            registerRefreshViewer()
+            if phase == .active && route==nil {readProfiles()}
+        }
         .onChange(of:automaticAllowed) { _,allowed in if !allowed && !manualRefresh {stopRefresh()} }
     }
 }

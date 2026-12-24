@@ -9,6 +9,7 @@ struct AccountPanel:View {
     @State private var profile:BrowserProfile
     let base:URL?
     let key:String
+    let viewer:GamePublicRunner.Viewer
     let ledgerIsCurrent:()->Bool
     let save:(BrowserProfile)->Bool
     @State private var web:Bool
@@ -28,8 +29,8 @@ struct AccountPanel:View {
     @State private var profileGeneration = UUID()
     @State private var compareFailed=false
 
-    init(profile:BrowserProfile,base:URL?,key:String,startWeb:Bool,isCurrent:@escaping ()->Bool,save:@escaping (BrowserProfile)->Bool) {
-        self.base=base;self.key=key;self.ledgerIsCurrent=isCurrent;self.save=save
+    init(profile:BrowserProfile,base:URL?,key:String,startWeb:Bool,viewer:GamePublicRunner.Viewer,isCurrent:@escaping ()->Bool,save:@escaping (BrowserProfile)->Bool) {
+        self.viewer=viewer;self.base=base;self.key=key;self.ledgerIsCurrent=isCurrent;self.save=save
         _profile=State(initialValue:profile)
         _nickname=State(initialValue:profile.nickname ?? "")
         _region=State(initialValue:profile.declaredRegion ?? "")
@@ -96,6 +97,11 @@ struct AccountPanel:View {
     }
     @MainActor private func checkPublic() async {
         guard let owner=lookup else {return}
+        guard !Task.isCancelled,scene == .active,ledgerIsCurrent() else {
+            lookup=nil;publicAssociation=nil
+            message="账号或页面已变化，请重新核对。"
+            return
+        }
         let generation = profileGeneration
         defer {if !Task.isCancelled && lookup==owner {lookup=nil;publicAssociation=nil}}
         @MainActor func isCurrent() -> Bool {
@@ -194,7 +200,7 @@ struct AccountPanel:View {
                     Label("请先手动更新并核对玩家，再重新开启",systemImage:"lock.circle")
                         .foregroundStyle(.orange).font(.subheadline)
                 } else if profile.publicRefreshEnabled {
-                    LabeledContent("自动检查",value:automaticAllowed ? "前台 · 仅更新已入库游戏":"已暂停")
+                    GamePublicStatusLabel(account:profile).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             if profile.site.console && base==nil && !profile.library.isEmpty {
@@ -219,26 +225,33 @@ struct AccountPanel:View {
     @State private var artGeneration=0
     @State private var consumedArtGeneration=0
     @State private var cataloguePaused=false
+    @State private var manualArtwork=false
+    @State private var automaticArtworkTicket=UUID()
     @Environment(\.scenePhase) private var scene
     @MainActor private func fillEpicArtwork() async {
         guard base==nil,profile.site == .epic,!web,scene == .active,!matchingArt,!cataloguePaused else {return}
         let force=artGeneration != consumedArtGeneration
-        guard profile.mayAutoMatchCatalogue || force else {return}
+        guard (automaticAllowed && profile.mayAutoMatchCatalogue) || force else {return}
+        guard ledgerIsCurrent() else {artMessage="账号已变化，请重新进入。";return}
         consumedArtGeneration=artGeneration
         let candidates=profile.catalogueCandidates(force:force)
         guard !candidates.isEmpty else {return}
         let read=profile.lastRead
+        let ticket=automaticArtworkTicket
+        manualArtwork=force
         matchingArt=true
         var solved=0,failures=0
         var changed=false
-        defer {matchingArt=false;if changed {plan=nil;comparison+=1}}
+        defer {matchingArt=false;manualArtwork=false;if changed {plan=nil;comparison+=1}}
         for (index,candidate) in candidates.enumerated() {
-            guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read else {return}
+            guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read,
+                  force || (automaticAllowed && ticket==automaticArtworkTicket) else {return}
             artMessage="自动匹配资料 \(index+1)/\(candidates.count) · 已匹配 \(solved)"
             do {
                 let generation=profileGeneration
                 let (id,image,native,name)=try await candidate.resolveEpicCatalogue()
-                guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read else {return}
+                guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read,
+                  force || (automaticAllowed && ticket==automaticArtworkTicket) else {return}
                 guard generation==profileGeneration else {
                     artMessage="账号或选择已变化，请重新匹配。"
                     return
@@ -417,7 +430,7 @@ struct AccountPanel:View {
                         Text(artMessage).font(.caption).foregroundStyle(.secondary)
                         Spacer(minLength:4)
                         if matchingArt && !cataloguePaused {Button("暂停"){cataloguePaused=true;artMessage="已暂停；可继续匹配。"}.font(.caption)}
-                        else if cataloguePaused {Button("继续"){cataloguePaused=false}.font(.caption)}
+                        else if cataloguePaused {Button("继续"){cataloguePaused=false;artGeneration+=1}.font(.caption)}
                         else if profile.site == .epic {Button("重试"){artGeneration+=1}.font(.caption)}
                     }
                 }
@@ -612,7 +625,7 @@ struct AccountPanel:View {
             }
         }
         .fullScreenCover(isPresented:$web) {
-            LoginSheet(profile:profile,base:base,key:key,save:{accept($0)}).id(profile.id)
+            LoginSheet(profile:profile,base:base,key:key,isCurrent:ledgerIsCurrent,save:{accept($0)}).id(profile.id)
         }
         .sheet(isPresented:$batch) {
             CoverBatch(games:profile.library.filter{$0.cover.isEmpty}) {art in
@@ -639,15 +652,25 @@ struct AccountPanel:View {
             Button("取消",role:.cancel){}
         } message:{ Text((plan?.summary ?? "")+"。不删除旧游戏，不改动游玩场次。") }
         .task(id:comparison) {await compareLibrary()}
-        .task(id:[String(web),String(artGeneration),String(cataloguePaused),String(describing:scene),profile.lastRead.map{String($0.timeIntervalSince1970)} ?? ""]) {
+        .task(id:[String(web),String(artGeneration),String(cataloguePaused),automaticArtworkTicket.uuidString,String(describing:scene),profile.lastRead.map{String($0.timeIntervalSince1970)} ?? ""]) {
             while matchingArt && !Task.isCancelled {
                 do {try await Task.sleep(for:.milliseconds(100))}catch{return}
             }
             guard !Task.isCancelled else {return}
             await fillEpicArtwork()
         }
+        .onChange(of:automaticAllowed) { _,allowed in
+            if !manualArtwork {
+                automaticArtworkTicket=UUID()
+                if !allowed && matchingArt {artMessage="自动检查已暂停，已保存的匹配保留。"}
+            }
+        }
         .task(id:lookup) {await checkPublic()}
         .onChange(of: scene) { _, phase in
+            if phase == .active && base==nil {
+                GamePublicRunner.shared.register(viewer,editing:true)
+                if !ledgerIsCurrent() {message="另一窗口已更新账号。请返回重新进入，原记录保留。"}
+            } else {GamePublicRunner.shared.unregister(viewer)}
             if phase != .active && lookup != nil {
                 lookup = nil
                 publicAssociation = nil

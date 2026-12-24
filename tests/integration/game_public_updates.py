@@ -87,6 +87,12 @@ enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new ga
     failed.failed(.unavailable,message:"retry",now:now)
     precondition(!failed.publicRefreshDue(now:now.addingTimeInterval(299),manual:false))
     precondition(failed.publicRefreshDue(now:now.addingTimeInterval(300),manual:false))
+    precondition(failed.publicStatus(allowed:false,now:now) == .paused)
+    precondition(failed.publicStatus(allowed:true,now:now) == .waiting(now.addingTimeInterval(300)))
+    precondition(authorized.publicStatus(allowed:true,now:now) == .waiting(now.addingTimeInterval(1800)))
+    precondition(authorized.publicStatus(allowed:true,now:Date()) == .ready)
+    precondition(disabled.publicStatus(allowed:true,now:Date()) == .off)
+    precondition(book.accounts[2].publicStatus(allowed:true,now:Date()) == .needsConfirmation)
     print("PASS: login required, privacy and identity failures require opt-in again; transient failures back off")
 
     let before=writes
@@ -165,6 +171,40 @@ enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new ga
     }
     precondition(visible?.checked==1 && rows.count==3 && rows[2]==history)
     print("PASS: pinned GOG identity, interactive page priority, overlapping task exclusion and explicit refresh")
+
+    let editor=GamePublicRunner.Viewer()
+    runner.register(editor,editing:true)
+    book.accounts=[authorized]
+    let draft=GamePublicRequest(authorized,revision:book.revision,manual:false,now:Date())!
+    let blocked=try await runner.run(viewer:viewer,manual:false,store:store,active:{true},progress:{_,_,_ in}) {_,_ in
+        fatalError("editor is active")
+    }
+    precondition(blocked==nil)
+    runner.unregister(editor)
+    runner.unregister(viewer)
+    let late=try await runner.run(viewer:viewer,manual:false,store:store,active:{true},progress:{_,_,_ in}) {_,_ in
+        fatalError("hidden viewer cannot refresh")
+    }
+    precondition(late==nil)
+    let home=try await check {try AccountReading($0,rows:[later],owner:$1,name:nil)}
+    precondition(home?.checked==1)
+    runner.register(editor,editing:true)
+    do {_=try draft.index(in:book);fatalError("stale editor") } catch LedgerError.stale {}
+    let hiddenAgain=try await check {_,_ in fatalError("reactivated editor")}
+    precondition(hiddenAgain==nil)
+    runner.unregister(editor)
+    runner.register(viewer)
+    book.accounts=[authorized]
+    let beforeHide=writes
+    do {
+        _=try await runner.run(viewer:viewer,manual:false,store:store,active:{true},progress:{_,_,_ in}) {profile,owner in
+            runner.unregister(viewer)
+            return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+        }
+        fatalError("switched out during request")
+    } catch is CancellationError {}
+    precondition(writes==beforeHide)
+    print("PASS: two windows, hidden retained editors, foreground Home handoff, reactivation and late fetch cancellation")
 }
 try await exercise()
 """,

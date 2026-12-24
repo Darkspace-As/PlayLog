@@ -52,6 +52,20 @@ final class BuildFiveTests:XCTestCase {
         XCTAssertThrowsError(try request.index(in:.init(version:1,revision:3,accounts:[account])))
     }
 
+    func testTemporaryPausePreservesOptInAndBackoff() throws {
+        let now=Date(timeIntervalSince1970:1000)
+        var account=BrowserProfile(site:.steam,alias:"Steam1",id:UUID(),externalID:"profiles/76561198000000000",automatic:true)
+        account.lastAttempt=now
+        XCTAssertEqual(account.publicStatus(allowed:false,now:now),.paused)
+        XCTAssertTrue(account.publicRefreshEnabled)
+        XCTAssertEqual(account.publicStatus(allowed:true,now:now),.waiting(now.addingTimeInterval(1800)))
+        account.failed(.unavailable,message:"offline",now:now)
+        XCTAssertEqual(account.publicStatus(allowed:true,now:now),.waiting(now.addingTimeInterval(300)))
+        XCTAssertEqual(account.publicStatus(allowed:true,now:now.addingTimeInterval(300)),.ready)
+        account.failed(.signIn,message:"expired",now:now)
+        XCTAssertEqual(account.publicStatus(allowed:true,now:now),.needsConfirmation)
+    }
+
     func testSteamRefreshIntervals() {
         let now=Date()
         var a=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())

@@ -485,7 +485,21 @@ extension BrowserProfile {
         guard publicRefreshEnabled else {return false}
         guard let lastAttempt else {return true}
         let elapsed=now.timeIntervalSince(lastAttempt)
-        return elapsed<0 || elapsed >= (manual ? 10 : (issue==nil ? 1800 : 300))
+        return elapsed<0 || elapsed >= (manual ? 10 : refreshInterval)
+    }
+    private var refreshInterval:TimeInterval {issue==nil ? 1800:300}
+    enum PublicStatus:Equatable {
+        case unavailable,needsConfirmation,off,paused,ready,waiting(Date)
+    }
+    func publicStatus(allowed:Bool,now:Date=Date())->PublicStatus {
+        guard hasPublicRefresh else {return .unavailable}
+        guard accessIssue?.requiresConfirmation != true else {return .needsConfirmation}
+        guard automatic==true else {return .off}
+        guard allowed else {return .paused}
+        if let lastAttempt,!publicRefreshDue(now:now,manual:false) {
+            return .waiting(lastAttempt.addingTimeInterval(refreshInterval))
+        }
+        return .ready
     }
 }
 
