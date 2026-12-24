@@ -223,6 +223,34 @@ final class ReadGate:@unchecked Sendable {
     if before.link?.waiting==true {print("PASS: cancelled build, journal replacement and permission expiry never stage a new item or consume a retry")}
 }
 
+@MainActor func checkReceivePreparation(_ device:Side,packet:Data) async throws {
+    let before=try device.state(),rows=LocalJournal.rows,writes=LocalJournal.writes
+    for cancel in [true,false] {
+        let gate=ReadGate()
+        LocalJournal.onRead=gate.block
+        let task=Task {
+            try await GameRelayCloud.step(binding:device.key,incoming:packet) {}
+        }
+        try await gate.suspendUntilReading()
+        if cancel {task.cancel()}
+        else {
+            let ledger=AccountLedger(scope:"local"),book=try ledger.read()
+            _=try ledger.commit(book.accounts,at:book.revision)
+        }
+        gate.proceed.signal()
+        do {
+            _=try await task.value
+            fatalError("invalid receive started")
+        } catch is GameRelayCloud.RetryableChange {check(!cancel)}
+          catch is CancellationError {check(cancel)}
+        LocalJournal.onRead=nil
+        check(try ReceptionStore().read()==nil)
+        check(try GameRelay.bytes(device.state())==GameRelay.bytes(before))
+        check(rows==LocalJournal.rows && writes==LocalJournal.writes)
+    }
+    print("PASS: while a new inbound packet is compared, another window can edit or cancel without creating a receipt")
+}
+
 @MainActor func exercise() async throws {
     let revocations=Revocations()
     let observer=NotificationCenter.default.addObserver(forName:GameRelayCloud.pairingRevoked,object:nil,queue:nil) {
@@ -308,6 +336,8 @@ final class ReadGate:@unchecked Sendable {
 
     var added=initial;added.id="B-new";added.title="B";added.rev=1
     b.rows.append(added)
+    b.boot()
+    try await checkReceivePreparation(b,packet:third)
     let interruption=Stop()
     await rejects {_=try await b.step(third,check:{try interruption.after(7)})}
     check(try b.state().link?.turn==3)
