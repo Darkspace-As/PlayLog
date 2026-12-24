@@ -224,3 +224,24 @@ swiftc -typecheck -swift-version 6 -I /tmp/books6/debug/Modules -Xcc -fmodule-ma
 - 170 项 XCTest 通过，0 失败。新增 6 项覆盖密码边界与 NFC 确认、拒绝未保护或超限输出、输入与解锁后容量、取消后晚返回、两端失败重试和预览不推进游标、档案变更使草稿失效。取消用例额外 15 次均通过。
 - 合成规模流程 10,000 本书、100,000 条日记录、50,000 条笔记共 11.757 秒。离线 CLI 13 项通过，5 项合法、8 项预期拒绝。未访问私人服务。HTTPS 回环交总控另验。
 - iOS 语法解析通过。Linux Swift 6 严格类型检查仅验证保护适配器非 SwiftUI 部分。合成测试用固定字节回调验证调用和保护边界，真实加密算法、用途隔离及宿主注入需由总控单独验证。未运行 Xcode 构建、原生 UI、锁屏、文件提供器、真机跨端和后台调度验收。
+
+## V12.7 · 2026-12-24 · 已配对自建书库的自动增量交换
+
+源码 `d9da5fc27c16a1819f6e5036fd001bebf66eec2a`，工作目录 `ios/Modules/BookLog`，Swift 6.1.2、Linux x86_64，全部使用合成档案。没有访问真实账号。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogCore/*.swift Sources/BookLogUI/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift Tests/BookLogUITests/*.swift
+swift test --scratch-path /tmp/r7books -j 3 --filter BookCloudTests
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r7books -j 3 --skip LiveDAVLoopbackTests
+python3 -B Tools/verify_reeden_check.py /tmp/r7books/debug/booklog-reeden-check
+swiftc -typecheck -swift-version 6 -I /tmp/r7books/debug/Modules -Xcc -fmodule-map-file=Sources/BookLogSQLite/module.modulemap -Xcc -fmodule-map-file=Sources/CZlib/module.modulemap Sources/BookLogUI/BookLogCloud.swift
+for i in {1..4}; do
+  /tmp/r7books/debug/BookLogPackageTests.xctest BookLogUITests.BookCloudTests || exit 1
+done
+git diff --check 684b285..HEAD
+```
+
+- 183 项 XCTest，0 失败。云同步新增 13 项双端回归，额外 4 轮共 52 项均通过。独立签收及状态保存在双方各自的临时 SQLite 文件中。每次适配器调用重新打开现有档案。
+- 覆盖缺失档案、未配对、只有首轮、绑定错配、双向增量和空包、丢失 PUT、重复读回、前驱被替换、待发笔记被删除、并行笔记手动保留两份、双方删除、提交前撤权、合并后回复前取消、重新配对、切换档案、隐私保护、重新授权及授权摘要失效。
+- CLI 13 项通过，5 项合法、8 项拒绝。规模回归导入 10,000 本书、100,000 条日记录、50,000 条笔记，含检查与重复导入共 21.194 秒，当时有并行测试。该值不代表真机性能或网络速度。
+- iOS 语法解析通过，Swift 6 严格类型检查仅覆盖 BookLogCloud 的 Linux 可用分支。增加独立宿主不出现云入口的原生用例，17 项原生界面用例均未运行。无 Apple SDK 类型检查、后台真机、文件服务和长期存储实测。HTTPS 回环、真实加密和云端条件写由总控单独验证。

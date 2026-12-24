@@ -1,3 +1,26 @@
+## V12.7 · 2026-12-24 · 已配对自建书库的自动增量交换
+
+分支 `feat/book-prototype`。业务实现 `cd73b2c501a23fc88f9f5443e0b7f56d05ed0325`，授权及重试加固 `d9da5fc27c16a1819f6e5036fd001bebf66eec2a`。保留现有根构造参数、SQLite V9、手动收发格式及 BOOKLOG1。既有 Reeden WebDAV 连接无写入权限，也不会自动用于自建书库。
+
+### 给宿主
+
+宿主通过 `.environment(\.bookLogCloudSupported, true)` 显示配置提示。独立 DevHost 默认隐藏。BookLogUI 的 `BookLogCloud` 提供四个主执行器异步方法，传入的 `databaseURL` 始终指向 `BookLog/Database/reeden-staging.sqlite`，模块自行解析活动档案。摘要位于 `BookLog/Automation`。
+
+| 方法 | 宿主使用方式 |
+| --- | --- |
+| `binding(databaseURL:)` | 用户首次设置时只读校验，要求两端已完成一轮手工往返。将返回的 Data 与授权 UUID 和连接信息一同保存于宿主的受保护凭据项。后续检查复用同一份绑定。 |
+| `validate(databaseURL:binding:)` | 轮询前检查档案、来源隐私、配对、人工轮次。返回 false 时暂停旧配置。 |
+| `step(databaseURL:binding:incoming:authorize:)` | GET 成功并解密后传入原始数据，只有确认远端不存在才传 nil。结果 nil 表示等待，返回 Data 时应在内存加密。传入可同步抛错的实时授权检查，确认连接仍相同且未过期、未撤权。检查可能在非主线程和 SQLite 事务内执行。 |
+| `validateOutgoing(databaseURL:binding:data:)` | 加密完成后，条件 PUT 之前，传入同一份明文。若返回 false 则丢弃待发结果。宿主仍须检查最新授权、任务取消和云版本条件。 |
+
+每次最多一次 GET 与一次条件 PUT。禁止将下载失败当作空文件。冲突、删除、无法确认的前驱或档案变化时，宿主冻结并允许用户取回密文。手动收发新轮次后重新授权。授权变更不可触发后台重绑。读取已送达的包与新授权重发旧内容的差别见[协议说明](RESEARCH.md)。[模块 README](../../ios/Modules/BookLog/README.md)列出恢复操作和磁盘空间注意事项。
+
+### 尚待验收
+
+宿主单独记录实际加密、HTTPS、条件写、调度和撤权检查。模块未测试私人云服务。Apple SDK、真机后台任务、系统文件提供器、低磁盘、两端锁屏与大档案长期同步仍待验证。见[测试报告](TEST_REPORT.md)。
+
+---
+
 ## V12.6.1 · 2026-12-24 · 同步文件的可选密码保护
 
 `feat/book-prototype` 源码 `55367fdc305e8ca2df8e7848834d05350748c414`。保留 BookLogRoot 根签名、SQLite V9、BOOKLOG1 和自建书库的内部交换协议。以下 V12.6 明文说明适用于旧文件与无保护能力的独立宿主。
