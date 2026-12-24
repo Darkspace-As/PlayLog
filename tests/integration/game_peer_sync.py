@@ -136,6 +136,43 @@ rejects {try pendingStore.complete(stale)}
 check(try pendingStore.read()?.through == .journal)
 try pendingStore.complete(cursor)
 print("PASS: same-length change in a later chunk and stale progress cannot advance or discard a receipt")
+
+let tx=UUID()
+let waiting=PendingReception(packet:third,folderID:nil,paired:false,transaction:tx)
+var claim=try pendingStore.begin(waiting)
+let attempt=pendingStore.url.appendingPathExtension(tx.uuidString+".writing")
+let step=pendingStore.url.appendingPathExtension(tx.uuidString+".step")
+var calls=0
+try FileManager.default.createDirectory(at:attempt,withIntermediateDirectories:true)
+rejects {try pendingStore.perform(&claim,step:.accounts) {calls+=1}}
+check(calls==0)
+try FileManager.default.removeItem(at:attempt)
+try pendingStore.perform(&claim,step:.accounts) {
+    let bytes=try Data(contentsOf:attempt)
+    check(bytes.count<512 && !String(decoding:bytes,as:UTF8.self).contains("private-"))
+    calls+=1
+}
+let firstStep=try Data(contentsOf:step)
+check(calls==1 && claim.operation.through == .accounts)
+do {
+    try pendingStore.perform(&claim,step:.journal) {throw CocoaError(.fileWriteOutOfSpace)}
+    fatalError("disk failure was swallowed")
+} catch let error as CocoaError {check(error.code == .fileWriteOutOfSpace)}
+check(try Data(contentsOf:step)==firstStep)
+check(!FileManager.default.fileExists(atPath:attempt.path))
+check(try pendingStore.read()?.uncertain==nil)
+try pendingStore.perform(&claim,step:.journal) {calls+=1}
+check(calls==2 && claim.operation.through == .journal)
+print("PASS: unavailable reservation blocks writes, simulated ENOSPC preserves prior progress, retry promotes a small private marker")
+let priorClaim=claim
+rejects {try pendingStore.perform(&claim,step:.personal) {throw SyncProblem.rejected}}
+let uncertain=try pendingStore.read()!
+check(uncertain.uncertain == .personal && uncertain.through == .journal)
+rejects {try pendingStore.complete(priorClaim)}
+rejects {try pendingStore.perform(&claim,step:.personal) {fatalError("unknown step replayed")}}
+try pendingStore.complete(expected:uncertain)
+check(!FileManager.default.fileExists(atPath:step.path) && !FileManager.default.fileExists(atPath:attempt.path))
+print("PASS: ambiguous cache readback failure requires review and blocks stale dismissal or replay")
 """,
     ]
     subprocess.run(["swift", "-"], input="\n".join(parts), text=True,

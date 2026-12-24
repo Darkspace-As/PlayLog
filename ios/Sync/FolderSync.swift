@@ -690,20 +690,32 @@ struct PendingReception:Codable {
     var relayDigest:Data?
     enum Step:Int,Codable {
         case accounts=1,journal=2,personal=3
+        var caution:String {
+            let store:String
+            switch self {
+            case .accounts:store="账号"
+            case .journal:store="游戏库"
+            case .personal:store="个人资料"
+            }
+            return store+"写入时中断，结果尚未确认。继续将保留本机"+store+"，跳过该项。建议先另存原接收文件。"
+        }
         var label:String {
             switch self {
-            case .accounts:return "账号已写入，继续核对游戏库和个人资料。"
-            case .journal:return "游戏库已写入，继续核对个人资料。"
-            case .personal:return "个人资料已写入，继续核对接收回执。"
+            case .accounts:return "账号已核对，继续核对游戏库和个人资料。"
+            case .journal:return "游戏库已核对，继续核对个人资料。"
+            case .personal:return "个人资料已核对，继续核对接收回执。"
             }
         }
     }
     var through:Step?
+    // Derived only from the separate local intent, never accepted in a packet.
+    var uncertain:Step?
+    var caution:String? {uncertain?.caution}
     func finished(_ step:Step)->Bool {(through?.rawValue ?? 0)>=step.rawValue}
 
     func matches(_ other:Self) throws -> Bool {
         guard transaction==other.transaction,authorization==other.authorization,
-              folderID==other.folderID,paired==other.paired,through==other.through,relay==other.relay,
+              folderID==other.folderID,paired==other.paired,through==other.through,uncertain==other.uncertain,relay==other.relay,
               keepExisting==other.keepExisting,relayDigest==other.relayDigest else {return false}
         return try packet.encode()==other.packet.encode()
     }
@@ -716,14 +728,16 @@ struct ReceptionStore {
     var url:URL = URL.applicationSupportDirectory.appendingPathComponent("mobile-reception.v1.json")
     private struct Progress:Codable {let transaction:UUID;let through:PendingReception.Step}
     private func marker(_ id:UUID)->URL {url.appendingPathExtension(id.uuidString+".step")}
+    private func intent(_ id:UUID)->URL {url.appendingPathExtension(id.uuidString+".writing")}
     // The cursor is private to one ordered receive. Its in-memory bytes
     // represent the exact durable source, including legacy JSON formatting.
     struct Cursor:Sendable {
         fileprivate let bytes:Data
         fileprivate(set) var operation:PendingReception
     }
-    private func progress(_ id:UUID,cancellable:Bool=true) throws -> PendingReception.Step? {
-        guard let data=try TransferDisk.readIfPresent(marker(id),limit:512,cancellable:cancellable) else {return nil}
+    private func progress(_ id:UUID,writing:Bool=false,cancellable:Bool=true) throws -> PendingReception.Step? {
+        let file=writing ? intent(id):marker(id)
+        guard let data=try TransferDisk.readIfPresent(file,limit:512,cancellable:cancellable) else {return nil}
         let stored=try JSONDecoder().decode(Progress.self,from:data)
         guard stored.transaction==id else {throw TransferFailure.invalid}
         return stored.through
@@ -732,14 +746,18 @@ struct ReceptionStore {
         guard let bytes=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit+2048) else {return nil}
         var item=try JSONDecoder().decode(PendingReception.self,from:bytes)
         try item.packet.validateLocal()
-        guard item.through==nil,!item.paired || item.folderID != nil,
+        guard item.through==nil,item.uncertain==nil,!item.paired || item.folderID != nil,
               item.relay==nil || (!item.paired && item.folderID==nil && item.transaction != nil) else {throw TransferFailure.invalid}
-        if let id=item.transaction {item.through=try progress(id)}
+        if let id=item.transaction {
+            item.through=try progress(id)
+            item.uncertain=try progress(id,writing:true)
+            if let step=item.uncertain,item.finished(step) {throw TransferFailure.invalid}
+        }
         return Cursor(bytes:bytes,operation:item)
     }
     func read() throws -> PendingReception? {try existing()?.operation}
     static func prepare(_ item:PendingReception) throws -> Cursor {
-        guard item.through==nil else {throw TransferFailure.stalePreview}
+        guard item.through==nil,item.uncertain==nil else {throw TransferFailure.stalePreview}
         try item.packet.validateLocal()
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
@@ -750,7 +768,9 @@ struct ReceptionStore {
     func start(_ cursor:Cursor) throws {
         try Task.checkCancellation()
         guard cursor.operation.through==nil,try read()==nil else {throw TransferFailure.unfinished}
-        if let id=cursor.operation.transaction,try progress(id) != nil {throw TransferFailure.stalePreview}
+        if let id=cursor.operation.transaction {
+            guard try progress(id)==nil,try progress(id,writing:true)==nil else {throw TransferFailure.stalePreview}
+        }
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try cursor.bytes.write(to:url,options:[.atomic,.completeFileProtection])
     }
@@ -767,15 +787,60 @@ struct ReceptionStore {
         do {try TransferDisk.verify(url,expected:cursor.bytes,cancellable:cancellable)}
         catch TransferFailure.changedFile {throw TransferFailure.stalePreview}
         catch TransferFailure.large {throw TransferFailure.stalePreview}
-        if let id=cursor.operation.transaction,try progress(id,cancellable:cancellable) != cursor.operation.through {
+        try verifyProgress(cursor,cancellable:cancellable)
+    }
+    private func verifyProgress(_ cursor:Cursor,cancellable:Bool) throws {
+        guard let id=cursor.operation.transaction else {return}
+        guard try progress(id,cancellable:cancellable)==cursor.operation.through,
+              try progress(id,writing:true,cancellable:cancellable)==cursor.operation.uncertain else {
             throw TransferFailure.stalePreview
         }
+    }
+    // Reserve the small protected step file before touching the actual store.
+    // Promotion uses a same-directory rename, so even a failed rename leaves
+    // the prior step and an explicit "outcome unknown" for manual review.
+    func perform(_ cursor:inout Cursor,step:PendingReception.Step,write:() throws -> Void) throws {
+        try Task.checkCancellation()
+        guard let id=cursor.operation.transaction else {try write();return}
+        guard cursor.operation.uncertain==nil,!cursor.operation.finished(step) else {throw TransferFailure.stalePreview}
+        try verifyProgress(cursor,cancellable:true)
+        let file=intent(id)
+        try JSONEncoder().encode(Progress(transaction:id,through:step))
+            .write(to:file,options:[.atomic,.completeFileProtection])
+        cursor.operation.uncertain=step
+        do {
+            try Task.checkCancellation()
+            try write()
+        } catch {
+            // The personal cache can fail verification *after* setting its
+            // defaults. That outcome is ambiguous, unlike a pre-write failure.
+            if step == .personal,(error as? SyncProblem) == .rejected {throw error}
+            // If cleanup fails, retain the conservative review path.
+            if (try? verifyProgress(cursor,cancellable:false)) != nil,
+               (try? FileManager.default.removeItem(at:file)) != nil {cursor.operation.uncertain=nil}
+            throw error
+        }
+        try promote(&cursor,cancellable:false)
+    }
+    func preserveReviewedStore(_ cursor:inout Cursor) throws {
+        try Task.checkCancellation()
+        try promote(&cursor,cancellable:true)
+    }
+    private func promote(_ cursor:inout Cursor,cancellable:Bool) throws {
+        guard let id=cursor.operation.transaction,let step=cursor.operation.uncertain else {throw TransferFailure.stalePreview}
+        try verify(cursor,cancellable:cancellable)
+        if cancellable {try Task.checkCancellation()}
+        guard rename(intent(id).path,marker(id).path)==0 else {
+            throw NSError(domain:NSPOSIXErrorDomain,code:Int(errno))
+        }
+        cursor.operation.through=step
+        cursor.operation.uncertain=nil
     }
     // A cancelled task must still mark an already durable store. Never
     // advance a replaced source, a different transaction or a newer step.
     func markCommitted(_ cursor:inout Cursor,through step:PendingReception.Step) throws {
         guard let id=cursor.operation.transaction else {return}
-        guard !cursor.operation.finished(step) else {throw TransferFailure.stalePreview}
+        guard cursor.operation.uncertain==nil,!cursor.operation.finished(step) else {throw TransferFailure.stalePreview}
         try verify(cursor,cancellable:false)
         try JSONEncoder().encode(Progress(transaction:id,through:step))
             .write(to:marker(id),options:[.atomic,.completeFileProtection])
@@ -800,7 +865,10 @@ struct ReceptionStore {
     private func remove(_ transaction:UUID?) throws {
         do {try FileManager.default.removeItem(at:url)}
         catch let error as CocoaError where error.code == .fileNoSuchFile {}
-        if let id=transaction {try? FileManager.default.removeItem(at:marker(id))}
+        if let id=transaction {
+            try? FileManager.default.removeItem(at:marker(id))
+            try? FileManager.default.removeItem(at:intent(id))
+        }
     }
 }
 
@@ -832,7 +900,7 @@ struct ReceptionStore {
     }
     fileprivate nonisolated static func pendingRelayDigest(_ item:PendingReception) throws -> Data {
         var original=item
-        original.relayDigest=nil;original.through=nil
+        original.relayDigest=nil;original.through=nil;original.uncertain=nil
         return TransferFolder.fingerprint(try GameRelay.bytes(original))
     }
     func recovery() throws -> PendingReception? {
@@ -844,7 +912,7 @@ struct ReceptionStore {
                 }
             }
             needsRecovery=item != nil
-            recoveryStatus=item?.through?.label ?? ""
+            recoveryStatus=item?.caution ?? item?.through?.label ?? ""
             return item
         } catch {
             needsRecovery=true
@@ -856,7 +924,7 @@ struct ReceptionStore {
     fileprivate func finishCommittedCloudReceipt(_ link:GameRelay.Link,incoming:Data?,
                                                   grant:GameRelay.CloudGrant) throws {
         guard let pending=try reception.read() else {return}
-        guard !working,!link.waiting,let receipt=link.cloud,receipt.matches(grant.binding),
+        guard !working,pending.uncertain==nil,!link.waiting,let receipt=link.cloud,receipt.matches(grant.binding),
               let transaction=receipt.acceptedTransaction,pending.transaction==transaction,
               pending.keepExisting==false,pending.authorization==nil,
               let header=pending.relay,let incoming,header.session==link.session,header.turn==link.turn,
@@ -1064,6 +1132,7 @@ struct ReceptionStore {
         let baseline:Data?
         let recovery:UUID?
         let through:PendingReception.Step?
+        let uncertain:PendingReception.Step?
         let interrupted:Bool
         let resumePaired:Bool
         let permission:UUID?
@@ -1144,18 +1213,23 @@ struct ReceptionStore {
             merge.profiles=book.accounts;merge.events=[];merge.personal=now.personal
             merge.changedAccounts=0;merge.changedPersonal=0;merge.conflicts=[]
         }
-        if let pending,pending.finished(.accounts) {
-            // An edit or removal made after a committed step wins on resume.
-            // Sessions cannot be linked to an account removed in the meantime.
-            merge.profiles=book.accounts;merge.changedAccounts=0
-            if pending.finished(.journal) {merge.events=[]}
-            else {
-                let missing=Set(peer.accounts.filter{source in
-                    !now.accounts.contains{$0.uid==source.uid && $0.key==source.key}
-                }.map(\.key))
-                merge.events.removeAll{missing.contains([$0.platform,$0.account ?? ""])}
+        if var pending {
+            // An unconfirmed write is never replayed. Continuing requires a
+            // fresh, explicit review which also binds the exact pending step.
+            if let step=pending.uncertain {pending.through=step}
+            if pending.finished(.accounts) {
+                // An edit or removal made after a committed step wins on resume.
+                // Sessions cannot be linked to an account removed in the meantime.
+                merge.profiles=book.accounts;merge.changedAccounts=0
+                if pending.finished(.journal) {merge.events=[]}
+                else {
+                    let missing=Set(peer.accounts.filter{source in
+                        !now.accounts.contains{$0.uid==source.uid && $0.key==source.key}
+                    }.map(\.key))
+                    merge.events.removeAll{missing.contains([$0.platform,$0.account ?? ""])}
+                }
+                if pending.finished(.personal) {merge.personal=now.personal;merge.changedPersonal=0}
             }
-            if pending.finished(.personal) {merge.personal=now.personal;merge.changedPersonal=0}
         }
         guard personal.validBundle(merge.personal) else {throw TransferFailure.invalid}
         let encoder=JSONEncoder()
@@ -1163,7 +1237,7 @@ struct ReceptionStore {
         let review=Review(generation:generation,revision:book.revision,
                           local:TransferFolder.fingerprint(try now.encode()),incoming:digest,
                           baseline:try prior.map{TransferFolder.fingerprint(try encoder.encode($0))},
-                          recovery:pending?.transaction,through:pending?.through,interrupted:pending != nil,
+                          recovery:pending?.transaction,through:pending?.through,uncertain:pending?.uncertain,interrupted:pending != nil,
                           resumePaired:pending != nil && useBaseline,permission:authorization(peer.device),
                           relay:relay,keepExisting:preserve,relayBase:relayBase)
         return Preparation(merge:merge,review:review,prior:prior,next:next,pending:pending,exchange:exchange)
@@ -1187,27 +1261,35 @@ struct ReceptionStore {
                              cursor:inout ReceptionStore.Cursor,grant:GameRelay.CloudGrant?,
                              journal:GameJournalUpdate?=nil) throws {
         try Task.checkCancellation()
-        func committed(_ step:PendingReception.Step) throws {
-            try reception.markCommitted(&cursor,through:step)
+        func commit(_ step:PendingReception.Step,_ write:() throws -> Void) throws {
+            do {
+                try reception.perform(&cursor,step:step,write:write)
+            } catch {
+                if let warning=cursor.operation.caution {recoveryStatus=warning}
+                throw error
+            }
             recoveryStatus=cursor.operation.through?.label ?? ""
             try Task.checkCancellation()
         }
         if merge.changedAccounts>0 {
-            try grant?.check()
-            _=try AccountLedger(scope:"local").commit(merge.profiles,at:revision)
-            try committed(.accounts)
+            try commit(.accounts) {
+                try grant?.check()
+                _=try AccountLedger(scope:"local").commit(merge.profiles,at:revision)
+            }
         }
         if !merge.events.isEmpty {
-            if let grant {
-                guard let journal else {throw TransferFailure.invalid}
-                try LocalJournal.publishCloud(journal,authorize:grant.check)
-            } else {_=try LocalJournal.save(merge.events)}
-            try committed(.journal)
+            try commit(.journal) {
+                if let grant {
+                    guard let journal else {throw TransferFailure.invalid}
+                    try LocalJournal.publishCloud(journal,authorize:grant.check)
+                } else {_=try LocalJournal.save(merge.events)}
+            }
         }
         if merge.changedPersonal>0 {
-            try grant?.check()
-            try personal.applyTransfer(merge.personal)
-            try committed(.personal)
+            try commit(.personal) {
+                try grant?.check()
+                try personal.applyTransfer(merge.personal)
+            }
         }
     }
 
@@ -1268,6 +1350,11 @@ struct ReceptionStore {
             operation.relayDigest=try Self.pendingRelayDigest(operation)
         }
         var cursor=try reception.begin(operation)
+        if let uncertain=cursor.operation.uncertain {
+            guard review?.uncertain==uncertain else {throw TransferFailure.stalePreview}
+            try reception.preserveReviewedStore(&cursor)
+            recoveryStatus=uncertain.label
+        }
         needsRecovery=true
         defer {changed+=1}
         try writeStores(merge,revision:current.revision,personal:personal,cursor:&cursor,grant:nil)

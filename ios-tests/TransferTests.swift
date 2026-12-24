@@ -160,6 +160,31 @@ final class TransferTests:XCTestCase {
         XCTAssertThrowsError(try GameJournalUpdate.prepare([added,added],source:input))
     }
 
+    func testReservationPreservesProgressWhenJournalRunsOutOfSpace() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=ReceptionStore(url:root.appendingPathComponent("receipt.json"))
+        let input=PendingReception(packet:packet(),folderID:nil,paired:false,transaction:UUID())
+        var cursor=try store.begin(input)
+        try store.perform(&cursor,step:.accounts) {}
+        XCTAssertThrowsError(try store.perform(&cursor,step:.journal) {throw CocoaError(.fileWriteOutOfSpace)})
+        XCTAssertEqual(try store.read()?.through,.accounts)
+        XCTAssertNil(try store.read()?.uncertain)
+        let original=try Data(contentsOf:store.url)
+        XCTAssertThrowsError(try store.perform(&cursor,step:.journal) {
+            try Data([0]).write(to:store.url,options:.atomic)
+        })
+        try original.write(to:store.url,options:.atomic)
+        let pending=try XCTUnwrap(store.read())
+        XCTAssertEqual(pending.uncertain,.journal)
+        XCTAssertEqual(pending.through,.accounts)
+        var reviewed=try store.begin(pending)
+        try store.preserveReviewedStore(&reviewed)
+        XCTAssertEqual(try store.read()?.through,.journal)
+        XCTAssertNil(try store.read()?.uncertain)
+        try store.complete(reviewed)
+    }
+
     func testPreparedReceiptRejectsLateChangesAndStaleProgress() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}
