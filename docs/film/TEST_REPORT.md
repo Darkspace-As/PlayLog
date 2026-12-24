@@ -1,5 +1,28 @@
 # 测试报告
 
+## 2026-12-24 · F8-26 开发宿主界面回归
+
+在 b4de17e4a3137b206266821a5808d0ccdfc0d495 对应代码上，Windows 主机临时 WSL、Swift 6.1.2、系统 SQLite。以下命令从 ios/Modules/FilmLog 执行。
+
+    swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/*.swift DevHost/App.swift DevHost/UITests/*.swift
+    swift test --scratch-path /tmp/film2 -j 3
+    git diff --cached --check
+
+语法解析通过，Linux 核心测试 57 项通过、0 失败。新增统计测试覆盖 UTC+9 跨年和跨月、多档案、未知日期与作品去重。开发宿主 YAML 可解析，测试引用的 14 个 film.* 标识均在源码找到。静态检查无法证明运行时可访问性或布局正确。
+
+本机缺少 Xcode，下面的三项原生测试待执行。macOS 下先设置已安装模拟器的 SIMULATOR_UDID 和尚不存在的 RESULT_BUNDLE 输出路径，再从 ios/Modules/FilmLog/DevHost 运行。
+
+    xcodegen generate
+    xcodebuild test -project FilmLogDev.xcodeproj -scheme FilmLogDev -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -only-testing:FilmLogDevUITests/FilmLogDevUITests -resultBundlePath "$RESULT_BUNDLE"
+
+| XCTest 用例 | 验证内容 | 预期截图名，统一加 FilmLog-synthetic- 前缀 |
+|---|---|---|
+| testEmptyLibrarySettingsBackupAndNativeBack | 空片库、档案、设置、备份操作状态、逐层原生返回 | library-empty、settings、backup-before-selection |
+| testManualFilmViewingAndReport | 离线录入 Synthetic Movie、保存一条观影记录、月报显示 1 | library-with-film、report-after-one-viewing |
+| testAccessibleDarkEmptyLibrary | 深色与辅助字号的空片库 | accessible-dark-empty |
+
+以上截图只在实际执行时生成。未操作系统文件选择器、执行真实用户数据导入或联网。仍需检查 iOS 17/26、iPhone 和 iPad、VoiceOver、大字号及实际导航层级。
+
 ## 2026-12-24 · F7-25 非空档案合并
 
 代码 07af16a369d1665407b84c97ed80d4c995359a84，Windows 主机临时 WSL、Swift 6.1.2、系统 SQLite。在 ios/Modules/FilmLog 中执行。

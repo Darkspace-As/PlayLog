@@ -1,5 +1,11 @@
 # 研究记录
 
+## 2026-12-24 · F8-26 开发宿主界面回归
+
+用独立的开发宿主运行 XCUIApplication，测试不调用真实资料查询，不预填用户身份。通过元素状态等待异步存储和页面退出，避免在动画期间按固定时间抓图。成功和失败都保留 [XCTest 截图附件](https://developer.apple.com/documentation/xctest/xctattachment/init(screenshot:))。为兼容较早的 Xcode，弹窗消失使用 XCTNSPredicateExpectation 和 XCTWaiter 等待 exists 变为 false。
+
+统计按传入日历计算左闭右开的范围，避免 UTC 年界附近的记录被归到错误月份。未知日期仅进入全部时间的合计和明细，年份分组的合计可能低于全部时间。作品数按目标作品 ID 去重，多集和重看仍分别计入观看记录。
+
 ## 2026-12-24 · F7-25 非空档案合并
 
 SQLite [PRAGMA data_version](https://www.sqlite.org/pragma.html#pragma_data_version) 只能在同一连接比较，针对其他连接的写入。[累计修改计数](https://www.sqlite.org/c3ref/total_changes.html) 用于本连接的变更。预览绑定连接 UUID、档案和两个计数。提交在 BEGIN IMMEDIATE 获取写锁之后重查，拒绝过期预览。预览只在内存中保留，无新增外部依赖。

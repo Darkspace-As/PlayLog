@@ -1,5 +1,9 @@
 # FilmLog 交接
 
+## 2026-12-24 · F8-26 开发宿主界面回归
+
+开发宿主入口在 ios/Modules/FilmLog/DevHost，使用 FilmLogDev 方案、FilmLogDevUITests 目标和同名测试类。文件 UITests/FilmLogDevUITests.swift 只进入测试包。宿主启动参数 --film-ui-test 创建带新 UUID 的临时目录和偏好套件，--film-ui-accessible 同时启用深色和辅助字号。测试不会指定现有档案路径，主应用无需识别这些参数。请按 TEST_REPORT.md 留存 .xcresult，记录实际运行的 SHA、平台、型号和失败用例。当前没有原生截图或测试结果。
+
 ## 2026-12-24 · F7-25 非空档案合并
 
 本轮承接 617d1a328ac52f43d48cad091861eb627aece00a，源码 07af16a369d1665407b84c97ed80d4c995359a84。仅更改 FilmLog 独立包及本目录。公开根、原库路径和 v5 结构未变。
