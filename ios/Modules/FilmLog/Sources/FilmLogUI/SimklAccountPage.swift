@@ -1,0 +1,144 @@
+#if os(iOS)
+import SwiftUI
+import FilmLogCore
+
+@MainActor struct SimklReviewLink: View {
+    @ObservedObject var model: LibraryModel
+    let connection: SimklConnection
+    var body: some View {
+        if let pending = connection.pending {
+            NavigationLink {
+                SimklAccountPage(model: model, connection: connection)
+            } label: {
+                Label("Simkl 待核对 · \(pending.batch.received) 项", systemImage: "tray.and.arrow.down")
+            }
+        }
+    }
+}
+
+@MainActor struct SimklAccountPage: View {
+    @ObservedObject var model: LibraryModel
+    let connection: SimklConnection
+    @Environment(\.filmLogAutomaticRefreshAllowed) private var automaticAllowed
+    @State private var clientID = ""
+    @State private var task: Task<Void, Never>?
+    @State private var confirmDisconnect = false
+    @State private var changes = Set<UUID>()
+    @State private var skip = false
+
+    var body: some View {
+        Form {
+            if !automaticAllowed {
+                Section { Label("宿主已暂停 Simkl 授权和同步", systemImage: "pause.circle") }
+            }
+            if connection.connected { account } else { setup }
+            if connection.busy {
+                if let device = connection.device {
+                    Section("等待 Simkl 批准") {
+                        Text(device.userCode).font(.title2.monospaced().bold())
+                            .privacySensitive()
+                            .accessibilityLabel("授权码 " + device.userCode.map(String.init).joined(separator: " "))
+                        Link("前往 Simkl 批准", destination: device.approval)
+                        LabeledContent("授权码到期", value: device.expires.formatted(date: .omitted, time: .standard))
+                    }
+                }
+                Section {
+                    ProgressView("正在处理…")
+                    if task != nil { Button("停止", role: .cancel) { task?.cancel() } }
+                }
+            }
+            if let preview = connection.pending { review(preview) }
+            if let message = connection.message { Section("结果") { Text(message) } }
+            if connection.connected {
+                Section {
+                    Button("断开连接", role: .destructive) { confirmDisconnect = true }
+                        .disabled(connection.busy)
+                        .confirmationDialog("断开 Simkl 连接？", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                            Button("请求撤销授权并移除本机连接", role: .destructive) {
+                                task = Task { await connection.disconnect(remote: true) }
+                            }
+                            Button("仅移除本机连接", role: .destructive) {
+                                task = Task { await connection.disconnect(remote: false) }
+                            }
+                        } message: { Text("保留已导入的作品和观看记录。") }
+                }
+            }
+        }.navigationTitle("Simkl").toolbar(.hidden, for: .tabBar)
+            .onAppear { connection.load() }
+            .onDisappear { task?.cancel() }
+            .onChange(of: connection.pending == nil) { _, _ in changes = []; skip = false }
+    }
+
+    @ViewBuilder private var setup: some View {
+        Section {
+            TextField("AUTH V2 Client ID", text: $clientID)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityIdentifier("film.simkl.client")
+            Button("申请只读授权") {
+                task = Task { await connection.connect(clientID: clientID) }
+            }.disabled(!SimklOAuth.validClient(clientID))
+                .accessibilityIdentifier("film.simkl.authorize")
+        } header: { Text("Simkl OAuth 2.0") } footer: {
+            Text("仅请求读取权限。批准后，访问令牌和刷新令牌保存在本机钥匙串。")
+        }.disabled(connection.busy || !connection.available)
+        Section {
+            NavigationLink("已有令牌 · 仅预览数量") { OtherProviderPage(provider: .simkl) }
+                .disabled(connection.busy || !connection.available)
+        }
+    }
+
+    @ViewBuilder private var account: some View {
+        Section {
+            Label("已连接 · 只读", systemImage: "checkmark.shield")
+            if connection.hasCursor {
+                Toggle("回到影视时检查变化", isOn: Binding(
+                    get: { connection.automatic }, set: { connection.setAutomatic($0) }))
+            }
+            if connection.pending == nil {
+                Button(connection.needsRestart ? "从头读取并预览" : "读取并预览") {
+                    task = Task { await connection.read(model, restart: connection.needsRestart) }
+                }.disabled(model.busy || !model.ready)
+            }
+        }.disabled(connection.busy || !connection.available)
+    }
+
+    @ViewBuilder private func review(_ preview: SimklPreview) -> some View {
+        Section("本次变化") {
+            LabeledContent("收到", value: "\(preview.batch.received) 项")
+            LabeledContent("片库已有", value: "\(preview.existing) 部")
+            if preview.batch.removals {
+                Label("远端有移除操作，本机作品保留。", systemImage: "info.circle")
+            }
+            if !preview.additions.isEmpty {
+                NavigationLink("新增作品 · \(preview.additions.count)") {
+                    List(preview.additions) { entry in
+                        FilmRow(item: entry.item, status: entry.status)
+                    }.navigationTitle("新增作品")
+                }
+            }
+            if !preview.changes.isEmpty {
+                NavigationLink("选择状态更新 · \(changes.count)/\(preview.changes.count)") {
+                    List(preview.changes) { row in
+                        Toggle(isOn: Binding(get: { changes.contains(row.id) }, set: { enabled in
+                            if enabled { changes.insert(row.id) } else { changes.remove(row.id) }
+                        })) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(row.item.title).font(.headline)
+                                let local = model.entries.first { $0.id == row.id }?.status.name ?? "未知"
+                                Text("\(local) → \(row.status.name)").foregroundStyle(.secondary)
+                            }
+                        }
+                    }.navigationTitle("状态更新")
+                }
+            }
+            if preview.batch.skipped > 0 {
+                Toggle("跳过 \(preview.batch.skipped) 个无法确定的项目", isOn: $skip)
+            }
+            Button("确认并更新同步位置") {
+                task = Task { await connection.apply(model, changes: changes, skip: skip) }
+            }.disabled(!connection.available || model.busy || !model.ready || (preview.batch.skipped > 0 && !skip))
+            Button("放弃预览", role: .cancel) { connection.discard() }
+        }.disabled(connection.busy)
+    }
+}
+#endif

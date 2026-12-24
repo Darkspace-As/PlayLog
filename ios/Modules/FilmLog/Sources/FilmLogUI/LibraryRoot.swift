@@ -63,6 +63,31 @@ struct DiagnosticEntry: Identifiable {
     }
     private let directory: URL?
     private var store: FilmStore?
+    let simkl: SimklConnection
+    func checkSimkl(_ cursor: SimklCursor, account: Int64) async throws {
+        guard let store, ready else { throw FilmError.invalid }
+        try await store.checkSimklCursor(cursor, account: account, profile: profile)
+    }
+    func previewSimkl(_ batch: SimklBatch) async throws -> SimklPreview {
+        guard let store, ready else { throw FilmError.invalid }
+        return try await store.previewSimkl(batch, profile: profile)
+    }
+    func commitSimkl(_ preview: SimklPreview, account: Int64, changes: Set<UUID>,
+                     skip: Bool) async throws -> SimklCursor {
+        guard let store, ready, !busy else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        let result = try await store.commitSimkl(preview, profile: profile, account: account,
+                                                selectedChanges: changes, allowSkipping: skip)
+        log(.importSaved)
+        do { try await refresh() }
+        catch {
+            log(.refreshFailed)
+            ready = false
+            errorMessage = "片库已更新，请重新读取档案。"
+        }
+        return result
+    }
     @Published private(set) var snapshots: [StateSnapshot] = []
     func previewSnapshots(_ batch: ServerSnapshotReader.Batch) async throws -> ServerSnapshotReader.Preview {
         guard ready, let store, batch.source.profile == profile else { throw FilmError.invalid }
@@ -200,7 +225,10 @@ struct DiagnosticEntry: Identifiable {
     }
     // Reserved local profile; cloud profile identity will require a separate migration contract.
     let profile = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
-    init(directory: URL?) { self.directory = directory }
+    init(directory: URL?) {
+        self.directory = directory
+        simkl = SimklConnection(profile: profile, directory: directory)
+    }
     func load() async {
         guard !busy else { return }; busy = true; defer { busy = false }
         do {
@@ -284,7 +312,7 @@ private extension FilmAppearance {
     var label: String { switch self { case .system: "跟随系统"; case .light: "浅色"; case .dark: "深色" } }
     var scheme: ColorScheme? { switch self { case .system: nil; case .light: .light; case .dark: .dark } }
 }
-private extension LibraryStatus {
+extension LibraryStatus {
     var name: String { switch self { case .planned: "想看"; case .watching: "在看"; case .completed: "已看"; case .paused: "搁置"; case .dropped: "弃看" } }
 }
 extension MediaKind {
@@ -301,6 +329,7 @@ extension MediaKind {
     @AppStorage("FilmLog.posterStyle") private var posterStyle = PosterLayout.gallery
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.scenePhase) private var phase
+    @Environment(\.filmLogAutomaticRefreshAllowed) private var allowAutomatic
     @Environment(\.colorScheme) private var systemScheme
     @SceneStorage("FilmLog.status") private var status = LibraryStatus.completed
     @AppStorage("FilmLog.order") private var order = LibraryOrder.updated
@@ -319,6 +348,15 @@ extension MediaKind {
     public var body: some View {
         nativeTabs.tint(theme.tint).environment(\.colorScheme, appearance.scheme ?? systemScheme)
             .task { await model.load() }
+            .onChange(of: phase == .active && allowAutomatic, initial: true) { _, allowed in
+                model.simkl.available = allowed
+            }
+            .onDisappear { model.simkl.available = false }
+            .onAppear { model.simkl.available = phase == .active && allowAutomatic }
+            .task(id: model.ready && phase == .active && allowAutomatic) {
+                guard model.ready, phase == .active, allowAutomatic else { return }
+                await model.simkl.foreground(model)
+            }
             .fullScreenCover(isPresented: $showSearch) { NavigationStack { SearchPage(model: model) }.tint(theme.tint).preferredColorScheme(appearance.scheme) }
             .sheet(isPresented: $showManual) { NavigationStack { ManualPage(model: model, defaultStatus: status) }.tint(theme.tint).preferredColorScheme(appearance.scheme) }
             .alert("FilmLog", isPresented: Binding(get: { phase == .active && model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) { Button("确定", role: .cancel) { model.errorMessage = nil } } message: { Text(model.errorMessage ?? "") }
@@ -447,6 +485,7 @@ extension MediaKind {
     }
     private var archivePage: some View {
         List {
+            SimklReviewLink(model: model, connection: model.simkl)
             Section("私人档案") {
                 LabeledContent("已看作品", value: "\(model.entries.filter { $0.status == .completed }.count) 部")
                 LabeledContent("已记录观影", value: "\(model.events.count) 次")
@@ -476,7 +515,7 @@ struct FilmPoster: View {
     }
     private var fallback: some View { Image(systemName: item.kind == .anime ? "sparkles.tv" : "film").font(.title2).foregroundStyle(.secondary) }
 }
-private struct FilmRow: View {
+struct FilmRow: View {
     let item: CatalogItem
     let status: LibraryStatus?
     var body: some View {
@@ -777,7 +816,8 @@ struct HistoryPage: View {
                         NavigationLink("Emby") { ServerSyncPage(model:model,provider:.emby) }
                         NavigationLink("Bangumi") { BangumiSyncPage() }
                         NavigationLink("Plex") { OtherProviderPage(provider:.plex) }
-                        NavigationLink("Simkl") { OtherProviderPage(provider:.simkl) }
+                        NavigationLink("Simkl") { SimklAccountPage(model: model, connection: model.simkl) }
+                            .accessibilityIdentifier("film.platform.simkl")
                     }.navigationTitle("平台连接").toolbar(.hidden, for: .tabBar)
                 }.accessibilityIdentifier("film.settings.platforms")
             }
@@ -809,10 +849,14 @@ private struct FilmHelpPage: View {
             Section("备份与合并") {
                 Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突逐项对比。选择计入统计的版本后，原版本保留为副本，可再次切换。其余未合并项目保留在来源文件。")
             }
+            Section("Simkl 授权") {
+                Text("使用 AUTH V2 应用的公开 Client ID，前往 Simkl 批准只读访问。令牌仅存于本机钥匙串。可选择回到影视时检查变化，导入须先确认。只按明确的 TMDB 标识添加作品，已有作品默认保留原状态。不会根据状态补写观看日期或删除本机作品。")
+                Text("换账号前请先撤销当前授权。仅移除本机连接不会撤销服务端权限。若无法连接，可在 Simkl 的连接应用中撤销授权。")
+            }
             Section("Jellyfin 连接") {
                 Text("需要可核对当前用户的个人令牌。原用户 ID 可留空，识别到多个历史来源时请填入以前使用的 ID。只读取本人的播放状态。令牌不写入本机档案。")
             }
-            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 每次读取 1–10 页。开启本机续读后，确认时保存此账号的分页位置、活动时间及上页核对信息。未匹配记录可明确跳过，补全片库后请从头重读。服务未提供分页或活动信息时可关闭续读并逐页预览。清空本页只移除输入和预览。可单独移除本机进度，撤销授权请在 Trakt 账号中管理已授权应用。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。两者续读位置仅在当前页面保留，服务器片库变化后请从头重读。其余平台只读预览。当前档案保存在本机。") }
+            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 每次读取 1–10 页。开启本机续读后，确认时保存此账号的分页位置、活动时间及上页核对信息。未匹配记录可明确跳过，补全片库后请从头重读。服务未提供分页或活动信息时可关闭续读并逐页预览。清空本页只移除输入和预览。可单独移除本机进度，撤销授权请在 Trakt 账号中管理已授权应用。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。两者续读位置仅在当前页面保留，服务器片库变化后请从头重读。Plex 与 Bangumi 只读预览。当前档案保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }
 }
