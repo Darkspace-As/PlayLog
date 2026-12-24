@@ -3,6 +3,12 @@ import CSQLite
 @testable import FilmLogCore
 import FilmLogUI
 
+private extension FilmStore {
+    func resolveCloud(_ conflict: FilmCloudConflict, acceptRemote: Bool) throws {
+        try resolveCloud(reviewCloud(conflict, acceptRemote: acceptRemote))
+    }
+}
+
 final class FilmCloudTests: XCTestCase {
     private let profile = FilmCloudShelf.profile
 
@@ -303,6 +309,53 @@ final class FilmCloudTests: XCTestCase {
         XCTAssertEqual(copied.first?.status, .completed)
     }
 
+    func testReviewDoesNotModifyEitherStoreAndGrantChangeInvalidatesChoice() async throws {
+        let (a, b) = try await pair()
+        let item = try CatalogItem.manual(title: "Review", kind: .movie)
+        try await a.store.save(item: item, status: .completed, profile: profile)
+        try await b.store.save(item: item, status: .planned, profile: profile)
+        let data = try await a.send()
+        let reply = try await b.send(data)
+        let pending = try await b.store.cloudStatus()
+        let conflict = try XCTUnwrap(pending?.conflicts.first)
+        XCTAssertEqual(pending?.pendingBytes, reply.count)
+        let before = try sidecar(b) { try value($0, "SELECT payload FROM pairing") }
+        let choice = try await b.store.reviewCloud(conflict, acceptRemote: true)
+        XCTAssertTrue(choice.retired.isEmpty)
+        XCTAssertEqual(try sidecar(b) { try value($0, "SELECT payload FROM pairing") }, before)
+        _ = try await FilmLogCloud.binding(databaseURL: b.url)
+        await rejected { try await b.store.resolveCloud(choice) }
+        let unchanged = try await b.store.library(profile: profile)
+        XCTAssertEqual(unchanged.first?.status, .planned)
+        let current = try await b.store.cloudStatus()
+        let updated = try await b.store.reviewCloud(XCTUnwrap(current?.conflicts.first), acceptRemote: false)
+        try await b.store.resolveCloud(updated)
+        let reviewed = try await b.store.cloudStatus()
+        XCTAssertEqual(reviewed?.recoveryCount, 1)
+        XCTAssertEqual(reviewed?.recoveryBytes, try FilmCloudState.data(conflict.remote).count)
+        XCTAssertEqual(reviewed?.previous?.remote, conflict.remote)
+        await rejected { try await b.store.resolveCloud(updated) }
+    }
+
+    func testChangedLocalValueAfterChoiceDoesNotLoseRemoteAlternative() async throws {
+        let (a, b) = try await pair()
+        let item = try CatalogItem.manual(title: "Review", kind: .movie)
+        try await a.store.save(item: item, status: .completed, profile: profile)
+        try await b.store.save(item: item, status: .planned, profile: profile)
+        let data = try await a.send()
+        _ = try await b.send(data)
+        let pending = try await b.store.cloudStatus()
+        let conflict = try XCTUnwrap(pending?.conflicts.first)
+        let review = try await b.store.reviewCloud(conflict, acceptRemote: true)
+        let writer = try FilmStore(url: b.url)
+        try await writer.save(item: item, status: .paused, profile: profile)
+        await rejected { try await b.store.resolveCloud(review) }
+        let current = try await b.store.cloudStatus()
+        XCTAssertEqual(current?.conflicts.first?.local, .work(item, .paused))
+        XCTAssertEqual(current?.conflicts.first?.remote, conflict.remote)
+        XCTAssertEqual(current?.recoveryCount, 0)
+    }
+
     func testRecoverDisplacedVersionAfterResolutionAndRepeatSync() async throws {
         let (a, b) = try await pair()
         let item = try CatalogItem.manual(title: "Demo", kind: .movie)
@@ -396,6 +449,42 @@ final class FilmCloudTests: XCTestCase {
         XCTAssertThrowsError(try FilmStore(cloudDatabaseURL: link))
         let valid = try await FilmLogCloud.validate(databaseURL: a.url, binding: a.grant)
         XCTAssertTrue(valid)
+    }
+
+    func testPacketByteLimitSplitsBeforeRowLimitAndLostReceiptResumesOnReopen() async throws {
+        let (a, b) = try await pair()
+        let item = try CatalogItem.manual(title: "Boundary", kind: .movie)
+        let entry = try await a.store.save(item: item, status: .planned, profile: profile)
+        let diary = String(repeating: "s", count: 32_768)
+        let watches = try (0..<255).map { i in
+            try WatchEvent(source: FilmCloudShelf.source, externalID: UUID().uuidString, target: Target(work: entry.id),
+                           watchedAt: nil, observedSeconds: i, diary: diary)
+        }
+        _ = try await a.store.ingest(watches)
+        let first = try await a.send()
+        let count = try FilmCloudFrame.read(first).rows.count
+        XCTAssertLessThan(count, FilmCloudFrame.maxRows)
+        XCTAssertGreaterThan(first.count, 7_950_000)
+        XCTAssertLessThanOrEqual(first.count, FilmCloudFrame.limit)
+        try await a.expectIdle(first)
+        try await a.expectIdle(first)
+        let lost = try await b.send(first)
+        let repeated = try await b.send(first)
+        XCTAssertEqual(repeated, lost)
+        let reopened = try FilmStore(cloudDatabaseURL: a.url)
+        let (part, _, _) = try await reopened.cloudStep(binding: a.grant, incoming: repeated, authorize: {})
+        let last = try XCTUnwrap(part)
+        let remainder = try FilmCloudFrame.read(last).rows.count
+        XCTAssertEqual(count + remainder, 256)
+        let confirmed = try await b.send(last)
+        try await a.expectIdle(confirmed)
+        let actual = try await b.store.events(profile: profile)
+        let durations = Dictionary(uniqueKeysWithValues: watches.map { ($0.externalID, $0.observedSeconds) })
+        XCTAssertTrue(actual.allSatisfy { (durations[$0.externalID] ?? nil) == $0.observedSeconds })
+        XCTAssertEqual(actual.count, watches.count)
+        XCTAssertEqual(Set(actual.map(\.externalID)), Set(watches.map(\.externalID)))
+        XCTAssertTrue(actual.allSatisfy { $0.diary == diary && $0.watchedAt == nil })
+        print("FilmCloud-byteLimit first=\(first.count) rows=\(count) remainder=\(remainder)")
     }
 
     func testLargeArchiveIdleAndRetry() async throws {
@@ -585,7 +674,15 @@ final class FilmCloudTests: XCTestCase {
         let pending = try await b.store.cloudStatus()
         let all = try XCTUnwrap(pending?.conflicts)
         XCTAssertEqual(all.count, 12)
-        for item in all { try await b.store.resolveCloud(item, acceptRemote: true) }
+        for (index, item) in all.enumerated() {
+            let latest = try await b.store.cloudStatus()
+            let candidate = try XCTUnwrap(latest?.conflicts.first(where: { $0.id == item.id }))
+            let choice = try await b.store.reviewCloud(candidate, acceptRemote: true)
+            XCTAssertEqual(choice.retired.count, index < 10 ? 0 : 1)
+            if index >= 10 { XCTAssertEqual(choice.retired.first, all[index-10].local) }
+            if index > 0 { await rejected { _ = try await b.store.reviewCloud(item, acceptRemote: true) } }
+            try await b.store.resolveCloud(choice)
+        }
         let reopened = try FilmStore(cloudDatabaseURL: b.url)
         let saved = try await reopened.cloudStatus()
         let state = try XCTUnwrap(saved)
@@ -834,6 +931,35 @@ final class FilmCloudTests: XCTestCase {
             XCTAssertEqual(Set(history.map(\.externalID)), ids)
             XCTAssertEqual(Set(history.map(\.target.work)).count, 2)
         }
+    }
+
+    func testSeasonReviewWarnsAboutSiblingsAndMatchingConflictDoesNotEvictRecovery() async throws {
+        let (a, b) = try await pair()
+        let work = try CatalogItem(source: .tmdbTV, externalID: "33", title: "Review", kind: .series)
+        let episodes = [1, 2, 3].map {
+            RemoteEpisode(id: Int64($0), number: $0, title: "Part \($0)", airDate: nil, runtimeMinutes: nil, special: false)
+        }
+        for (side, name) in [(a, "Incoming"), (b, "Original")] {
+            let entry = try await side.store.save(item: work, status: .watching, profile: profile)
+            let season = RemoteSeason(id: 7, number: 1, title: name, episodes: episodes)
+            try await side.store.cacheSeason(season, work: entry.id, profile: profile, seriesID: 33)
+        }
+        let packet = try await a.send()
+        _ = try await b.send(packet)
+        let before = try await b.store.cloudStatus()
+        let first = try await b.store.reviewCloud(XCTUnwrap(before?.conflicts.first), acceptRemote: true)
+        XCTAssertEqual(first.siblingCount, 2)
+        try await b.store.resolveCloud(first)
+        let after = try await b.store.cloudStatus()
+        let sibling = try XCTUnwrap(after?.conflicts.first)
+        XCTAssertEqual(sibling.remote, sibling.local)
+        let same = try await b.store.reviewCloud(sibling, acceptRemote: false)
+        XCTAssertTrue(same.retired.isEmpty)
+        try await b.store.resolveCloud(same)
+        let refreshed = try await b.store.cloudStatus()
+        XCTAssertEqual(refreshed?.recoveryCount, 1)
+        XCTAssertEqual(refreshed?.previous?.remote, first.item.local)
+        XCTAssertEqual(refreshed?.conflicts.count, 1)
     }
 
     func testSeasonTitleChangeInvalidatesCoveredSiblingRows() async throws {

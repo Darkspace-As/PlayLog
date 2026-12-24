@@ -1,5 +1,30 @@
 # 测试报告
 
+## 2026-12-24 · F7/F8-36 空闲开销、恢复窗口与容量边界
+
+在模块目录使用 Linux Swift 6.1.2、临时 SQLite 和合成记录。
+
+- swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift Tests/FilmLogCoreTests/*.swift DevHost/App.swift DevHost/UITests/*.swift 通过。
+- swift test --scratch-path /tmp/r11film -j 3 -Xswiftc -warnings-as-errors --filter 'FilmCloudTests|testRealNearLimitExport' 首阶段 30 项通过。总控 Simkl 同级严格回归 69 项通过，新增五项。
+- 最终代码 6ef1b631d0cf11bb67d3ca87bb8f75af008781d8 运行 swift test --scratch-path /tmp/r11film -j 3 -Xswiftc -warnings-as-errors 通过 201 项，零失败。
+
+testRealNearLimitExportRestoreAndOversizedMergeRollback 通过业务写入累计 1,896 条日记，每条 32,768 个 ASCII 字节。实际 SQLite 源库、备份、空库恢复、合并超过上限并回滚后的数据库均为 63,520,768 字节。超限合并没有添加作品或历史。在源库继续新增至 64,593,920 字节后，导出拒绝且目的文件不存在。未实际生成近上限加密备份。
+
+testPacketByteLimitSplitsBeforeRowLimitAndLostReceiptResumesOnReopen 在本地双库写入一部作品和 255 条日记，首包 244 行共 7,995,419 字节。回执丢失后返回相同回执，重新打开 SQLite 并发送余下 12 行。逐一核对外部标识、已知时长、未知日期和原日记。另覆盖待发/空闲复核撤权、符号链接、冲突选择过期、保留十项后告知被移出版本，以及季名变更导致其他冲突已一致时保留原可恢复版本。
+
+采用 testLargeArchiveIdleAndRetry，本机两个临时档案、2,048 条合成历史、每条 700 个 ASCII 字符。分别用上轮和本轮首阶段的调试测试程序交替运行五组，按旧新、新旧、旧新、新旧、旧新顺序。表内为中位毫秒数。
+
+| 阶段 | f4f72f5 | 980f9a4 |
+|---|---:|---:|
+| 准备首包 | 26.97 | 25.59 |
+| 两次等待 | 29.81 | 23.97 |
+| 主体传输 | 805.12 | 757.09 |
+| 三次空闲 | 19.93 | 3.03 |
+
+新版本两次等待的五组样本分布在 19.40 至 58.98 毫秒，三次空闲在 2.76 至 4.37 毫秒。结果受虚拟化、文件系统及并行构建影响，仅用于本机对照。没有网络、WebDAV 或加密耗时。
+
+FilmLogDevUITests 有 13 个方法，50 个标识均找到源码声明，14 处截图调用。Apple SDK、Xcode、原生编译和运行截图、真实账号和设备授权仍待验收。
+
 ## 2026-12-24 · F7/F8-35 分批续传与备份核对
 
 影视模块目录下使用 Swift 6.1.2、Linux SQLite 和临时合成档案。
