@@ -21,6 +21,16 @@ public extension EnvironmentValues {
 /// key storage and scheduling. The module handles only the local half-turn.
 @MainActor public enum BookLogCloud {
     public typealias StorageIssue = BookCloudStorageIssue
+    public nonisolated static let pairingRevoked = Notification.Name("BookLog.pairingRevoked")
+
+    /// Notify only after the local disconnection has committed. The URL
+    /// identifies the root, including when a recovered archive was selected.
+    static func disconnect(store: ReedenStore, account: String, location: BookArchiveLocation,
+                           expected: UUID) async throws {
+        try await store.disconnectExchange(account: account, expected: expected)
+        NotificationCenter.default.post(name: pairingRevoked, object: location.original)
+        NotificationCenter.default.post(name: .init("BookLog.exchangeChanged"), object: nil)
+    }
 
     private static func checkAvailable() throws {
         try Task.checkCancellation()

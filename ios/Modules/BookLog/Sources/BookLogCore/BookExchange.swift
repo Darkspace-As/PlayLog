@@ -99,6 +99,10 @@ public struct BookExchangeResult: Sendable {
 
 struct ExchangeCursor: Codable, Sendable {
     static let resource = "booklog:file-exchange:1"
+    static let retiredPrefix = "booklog:retired-pair:1:"
+    static func retired(_ pair: UUID) throws -> String {
+        retiredPrefix + (try BookExchangeFile.fingerprint(Data(pair.uuidString.utf8)))
+    }
     let pair: UUID
     let turn: Int
     let token: UUID

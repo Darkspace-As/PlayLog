@@ -665,7 +665,8 @@ private func importSummary(_ r: ReedenImportResult) -> String {
                 return result
             },
             reset: { token in
-                try await self.exchangeStore().disconnectExchange(account: self.account, expected: token)
+                try await BookLogCloud.disconnect(store: self.exchangeStore(), account: self.account,
+                                                  location: self.location, expected: token)
                 await self.reload()
             },
             recover: { id in try await self.switchArchive(id) }

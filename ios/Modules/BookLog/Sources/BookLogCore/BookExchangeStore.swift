@@ -113,7 +113,11 @@ extension ReedenStore {
 
     public func disconnectExchange(account: String, expected: UUID) throws {
         try withExchange(account, writing: true) {
-            guard try exchangeCursor(account)?.token == expected else { throw BookExchangeError.stale }
+            guard let current = try exchangeCursor(account), current.token == expected else { throw BookExchangeError.stale }
+            // Store only a local fingerprint of the retired random pair ID.
+            // Portable snapshots already remove every receipt before export.
+            try exec("INSERT OR IGNORE INTO sync_receipts(account,resource,etag) VALUES(?,?,?)",
+                     [account, try ExchangeCursor.retired(current.pair), "retired"])
             try exec("DELETE FROM sync_receipts WHERE account=? AND resource=?", [account, ExchangeCursor.resource])
             try exchangeEvent("EXCHANGE_RESET", account: account)
         }
@@ -231,7 +235,12 @@ extension ReedenStore {
                 guard origin.sent, packet.turn == origin.turn + 1, packet.replyTo == origin.token else {
                     throw BookExchangeError.unexpectedTurn
                 }
-            } else if packet.turn != 1 { throw BookExchangeError.wrongPair }
+            } else {
+                guard packet.turn == 1 else { throw BookExchangeError.wrongPair }
+                guard try receipt(account: account, resource: ExchangeCursor.retired(packet.pair)) == nil else {
+                    throw BookExchangeError.repeatedFile
+                }
+            }
             let checkpoint = try importCheckpoint(account: account)
             var local = try localExchangeRows(account)
             let base = origin?.stamps ?? [:]

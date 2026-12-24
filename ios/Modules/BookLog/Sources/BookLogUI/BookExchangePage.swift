@@ -39,7 +39,7 @@ private func exchangeMessage(_ error: Error) -> String {
     case .tooLarge: return "超出同步文件容量，请使用独立备份。"
     case .wrongPair: return "文件不属于当前配对。首次连接需使用第 1 轮文件。"
     case .unexpectedTurn: return "同步轮次不匹配，请先接收另一台设备的最新回传。"
-    case .repeatedFile: return "此文件已处理或已过期。"
+    case .repeatedFile: return "文件已处理、已过期或来自已断开的配对。请核对发送端的配对和轮次。"
     case .invalidFile: return "无法识别同步文件，请重新选择可信的原始文件。"
     case .invalidHistory: return "轮次或时长互相矛盾，无法合并。请核对两端历史。"
     case .unresolved: return "请逐项确认冲突和删除。"
@@ -134,7 +134,7 @@ private func exchangeMessage(_ error: Error) -> String {
                                     message = "已断开配对，现有记录保留。"
                                 }
                             }
-                        } message: { Text("旧回传不再适用。重新连接前，请在两台设备上分别断开。") }
+                        } message: { Text("仅断开本机。请在另一端也断开，并在服务器撤销访问权限。旧文件无法再次配对，已交出的文件无法收回。") }
                 }
             }
         }

@@ -24,6 +24,17 @@ extension ReedenStore {
     public func requireSourceAvailable(account: String) throws {
         guard try sourcePrivacyHold(account:account)==nil else {throw ReedenError.sourceHeld}
     }
+    private func clearHeldConnections(_ account: String) throws {
+        // An invalid live cursor must not prevent the source privacy hold.
+        if let cursor = try? exchangeCursor(account),
+           let retired = try? ExchangeCursor.retired(cursor.pair) {
+            try exec("INSERT OR IGNORE INTO sync_receipts(account,resource,etag) VALUES(?,?,?)",
+                     [account, retired, "retired"])
+        }
+        try exec("DELETE FROM sync_receipts WHERE account=? AND substr(resource,1,length(?))<>?",
+                 [account, ExchangeCursor.retiredPrefix, ExchangeCursor.retiredPrefix])
+    }
+
     // Commit the hold and invalidate conditional requests together, independent of
     // the bounded diagnostic log. Even a clean older snapshot cannot release it.
     func holdSource(account: String) throws {
@@ -31,7 +42,8 @@ extension ReedenStore {
         try exec("BEGIN IMMEDIATE")
         do {
             try exec("INSERT INTO source_holds_v8 VALUES(?,?) ON CONFLICT(account) DO UPDATE SET token=excluded.token",[account,UUID().uuidString])
-            try exec("DELETE FROM sync_receipts WHERE account=?",[account]);try exec("COMMIT")
+            try clearHeldConnections(account)
+            try exec("COMMIT")
         } catch {try? exec("ROLLBACK");throw error}
     }
     /// Explicit local review only. Does not certify visibility at the source.
@@ -40,7 +52,7 @@ extension ReedenStore {
         try exec("BEGIN IMMEDIATE")
         do {
             guard try sourcePrivacyHold(account: account) == expected else { throw ReedenError.stalePlan }
-            try exec("DELETE FROM sync_receipts WHERE account=?",[account])
+            try clearHeldConnections(account)
             try exec("DELETE FROM source_holds_v8 WHERE account=? AND token=?",[account,expected.token]);try exec("COMMIT")
         }catch{try? exec("ROLLBACK");throw error}
     }

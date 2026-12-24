@@ -109,5 +109,10 @@ public struct ForegroundSyncGate:Sendable {
     public mutating func forget(archive:String){attempts.removeValue(forKey:archive)}
 }
 extension ReedenStore {
-    public func forgetSyncReceipts(account:String)throws {try exec("DELETE FROM sync_receipts WHERE account=? AND resource<>?",[account, ExchangeCursor.resource])}
+    public func forgetSyncReceipts(account: String) throws {
+        try exec("""
+            DELETE FROM sync_receipts WHERE account=? AND resource<>?
+                AND substr(resource,1,length(?))<>?
+            """, [account, ExchangeCursor.resource, ExchangeCursor.retiredPrefix, ExchangeCursor.retiredPrefix])
+    }
 }
