@@ -59,6 +59,7 @@ import Foundation
 
     static func main() async throws {
         try await multiplexed()
+        try await pairedJobs()
         var combinations = 0
         for bits in 0..<128 {
             func set(_ bit: Int) -> Bool { (bits & (1 << bit)) != 0 }
@@ -241,11 +242,56 @@ import Foundation
 }
 
 @MainActor private extension CheckBookWake {
+    static func pairedJobs() async throws {
+        let h = Harness()
+        defer { h.clear() }
+        var starts = [WakeJob]()
+        var active = Set<ModuleID>()
+        var paused = Set<WakeJob>()
+        var held: WakeJob?
+        func makePool() -> WakePool {
+            WakePool(defaults: h.settings, now: { h.time }, gate: { paused.contains($0) ? .paused : .ready },
+                     background: { h.background }, submit: { h.requests.append($0) }, cancel: {}, operation: { job in
+                precondition(active.insert(job.module).inserted)
+                defer { active.remove(job.module) }
+                starts.append(job)
+                if held == job { await withCheckedContinuation { h.release = $0 } }
+                try? await Task.sleep(for: .milliseconds(5))
+                return .completed
+            })
+        }
+        for round in 0..<2 {
+            let pool = makePool()
+            pool.reconcile()
+            h.time = h.requests.last!
+            starts.removeAll()
+            pool.deliver { h.replies.append($0) }
+            try await until { h.replies.count == round + 1 }
+            precondition(h.replies.last == true && Set(starts) == Set(WakeJob.allCases))
+            precondition(starts.filter { $0.module == .film } == (round == 0 ? [.film, .filmCloud] : [.filmCloud, .film]))
+            precondition(starts.filter { $0.module == .books } == (round == 0 ? [.reading, .bookCloud] : [.bookCloud, .reading]))
+        }
+        let pool = makePool()
+        pool.reconcile()
+        starts.removeAll()
+        held = .film
+        h.time = h.requests.last!
+        pool.deliver { h.replies.append($0) }
+        try await until { h.release != nil && starts.contains(.bookCloud) }
+        precondition(!starts.contains(.filmCloud))
+        paused.insert(.filmCloud)
+        pool.reconcile()
+        h.release?.resume()
+        try await until { h.replies.count == 3 }
+        precondition(!starts.contains(.filmCloud) && h.settings.object(forKey: WakeJob.filmCloud.dueKey) == nil)
+        print("PASS: five jobs, same-database exclusion, cold-start rotation and withdrawal while queued")
+    }
+
     static func multiplexed() async throws {
         let h = Harness()
         defer { h.clear() }
         var jobs = [WakeJob]()
-        var gates: [WakeJob: BookWake.Gate] = [.film: .paused]
+        var gates: [WakeJob: BookWake.Gate] = [.film: .paused, .filmCloud: .paused]
         let pool = WakePool(defaults: h.settings, now: { h.time }, gate: { gates[$0] ?? .ready },
             background: { h.background }, submit: { date in
                 if h.refused { throw CocoaError(.fileWriteNoPermission) }
@@ -295,6 +341,6 @@ import Foundation
         pool.reconcile()
         precondition(h.cancelled > 0)
         precondition(WakeJob.allCases.allSatisfy { h.settings.data(forKey: $0.logKey) == nil })
-        print("PASS: one system refresh, four isolated gates, receipts and intervals, earliest request, expiry and retry")
+        print("PASS: one system refresh, isolated gates, receipts and intervals, earliest request, expiry and retry")
     }
 }

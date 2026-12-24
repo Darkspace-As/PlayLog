@@ -1,10 +1,36 @@
 import SwiftUI
+import FilmLogUI
 import UniformTypeIdentifiers
 
 private extension CloudLane {
-    var title: String { self == .games ? "PlayLog" : "BookLog" }
-    var icon: String { self == .games ? "gamecontroller" : "books.vertical" }
-    var workflow: String { self == .games ? "跨设备同步 → 双向增量交换" : "连接与导入 → 设备间同步" }
+    var title: String {
+        switch self {
+        case .games: "PlayLog"
+        case .books: "BookLog"
+        case .film: "FilmLog"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .games: "gamecontroller"
+        case .books: "books.vertical"
+        case .film: "film.stack"
+        }
+    }
+    var workflow: String {
+        switch self {
+        case .games: "跨设备同步 → 双向增量交换"
+        case .books: "连接与导入 → 设备间同步"
+        case .film: "档案 → 设置 → 设备配对与同步"
+        }
+    }
+    var preparation: String {
+        self == .film ? "请在两端的“\(workflow)”互填配对码。" : "先在“\(workflow)”完成一次手工往返。"
+    }
+    var recovery: String {
+        self == .film ? "请在 FilmLog 的“\(workflow)”核对分歧，处理后回到此处重试。取回的文件仅用于留存，无法作为整库备份导入。"
+            : "手动处理请前往“\(workflow)”，推进轮次后重新授权。"
+    }
 }
 
 private extension CloudFailure {
@@ -17,7 +43,7 @@ private extension CloudFailure {
         case .conflict: return "配对、档案或记录需要核对。请先保留备份，再手动检查本轮文件。"
         case .disappeared: return "云端文件已不在原处。请检查目录或从云端历史版本恢复。"
         case .stale: return "另一台设备更新了文件。下次会重新读取。"
-        case .storage: return "恢复副本所需空间不足或暂时无法确认空间。请检查设备容量，保留必要的副本后再试。"
+        case .storage: return "暂时无法安全写入档案或恢复副本。请检查存储空间和档案状态。"
         case .temporary: return "暂时无法连接，稍后自动重试。"
         }
     }
@@ -56,12 +82,12 @@ private extension CloudConsent {
                     }.accessibilityIdentifier("shell.cloud." + lane.rawValue)
                 }
             } footer: {
-                Text("每个应用独立授权，仅与已配对的另一台设备自动交换。FilmLog 的平台更新可在“自动检查”中查看。")
+                Text("每个应用独立授权，仅与已配对的另一台设备自动交换。云同步不会向第三方平台写入记录。")
             }
             NavigationLink("配对、安全与恢复") {
                 List {
                     Section("首次连接") {
-                        Text("先手动完成一次发送、回传与接收。在两台设备上为同一应用填写相同的专用 WebDAV 目录和加密密码。每对设备使用单独目录。")
+                        Text("游戏和书籍先手动完成一次发送、回传与接收。影视先在两端互填配对码。在两台设备上为同一应用填写相同的专用 WebDAV 目录和加密密码。每对设备使用单独目录。")
                         Text("目录须已存在，支持 HTTPS、Basic 认证、强 ETag 与条件 PUT。请使用只允许访问该目录的专用账号，并启用服务器版本历史。")
                     }
                     Section("自动交换") {
@@ -69,7 +95,7 @@ private extension CloudConsent {
                         Text("加密密码与服务器应用密码分开保管。两者保存在本机解锁后可访问的钥匙串，忘记加密密码无法找回。云端仍可见文件名、大小和访问时间。")
                     }
                     Section("遇到冲突") {
-                        Text("先暂停另一端，分别备份。取回加密文件后，在对应应用的设备间交换页打开、核对并选择处理方式。手动推进轮次后重新授权。")
+                        Text("先暂停另一端，分别备份。游戏或书籍可取回加密文件，在设备间交换页核对。手动推进轮次后重新授权。影视请到设备配对与同步中处理分歧，再回来重试。")
                         Text("撤销不会删除远端文件，也不能收回已经发出的请求。更换账号或设备前，请先核对上一轮是否送达。")
                     }
                 }.navigationTitle("配对与恢复").navigationBarTitleDisplayMode(.inline)
@@ -94,6 +120,19 @@ private extension CloudConsent {
     @State private var request: Task<Void, Never>?
     @State private var export: ExportFile?
     @State private var exporting = false
+    @State private var conflicts = 0
+
+    private struct ReviewKey: Equatable {
+        let active: Bool
+        let grant: UUID?
+        let date: Date?
+    }
+
+    private var reviewKey: ReviewKey {
+        let record = manager.records[lane]
+        return ReviewKey(active: lane == .film && !busy && scene == .active && manager.available(lane),
+                         grant: record?.grant, date: record?.last)
+    }
 
     private var busy: Bool { manager.busy.contains(lane) || request != nil }
     private var ready: Bool {
@@ -135,15 +174,23 @@ private extension CloudConsent {
             if let record = manager.records[lane] {
                 Section {
                     LabeledContent("状态", value: busy ? "检查中" : record.summary)
+                    LabeledContent("云端文件", value: lane.filename)
                     if let last = record.last {
                         LabeledContent("最近检查") { Text(last, format: .dateTime.month().day().hour().minute()) }
                     }
-                    if let frozen = record.frozen { Text(frozen.detail).foregroundStyle(.secondary) }
+                    if reviewKey.active && conflicts > 0 {
+                        Label("有 \(conflicts) 项分歧，请到 FilmLog 的“需核对的版本”处理。", systemImage: "list.bullet.clipboard")
+                            .accessibilityIdentifier("shell.cloud.film.conflicts")
+                    }
+                    if let frozen = record.frozen {
+                        Label(frozen.detail, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary).accessibilityIdentifier("shell.cloud.paused")
+                    }
                     Button(record.frozen == nil ? "立即同步" : "重新核对并尝试同步") { run(record.grant) }
                         .disabled(busy || !manager.available(lane))
                     Button("取回云端加密文件") { run(record.grant, recovery: true) }
                         .disabled(busy || !manager.available(lane))
-                } footer: { Text("手动处理请前往“\(lane.workflow)”，推进轮次后重新授权。") }
+                } footer: { Text(lane.recovery) }
                 BookWakeStatusSection(bridge: .shared, job: lane.job)
             } else {
                 Section {
@@ -151,7 +198,7 @@ private extension CloudConsent {
                     TextField("用户名", text: $username)
                     SecureField("服务器应用专用密码", text: $access)
                 } header: { Text("WebDAV 专用目录") }
-                footer: { Text("先在“\(lane.workflow)”完成一次手工往返。两端将在此目录读写 \(lane.filename)。") }
+                footer: { Text("\(lane.preparation)两端将在此目录读写 \(lane.filename)。") }
                 Section {
                     SecureField("加密密码，至少 12 个字符", text: $passphrase)
                     SecureField("再次输入加密密码", text: $confirmation)
@@ -177,6 +224,15 @@ private extension CloudConsent {
                 }.disabled(manager.records[lane] == nil && busy)
             }
         }
+        .task(id: reviewKey) {
+            let key = reviewKey
+            conflicts = 0
+            guard key.active, key.grant != nil else { return }
+            let count = try? await FilmLogCloud.conflictCount(databaseURL: BookWakeBridge.filmDatabase)
+            guard !Task.isCancelled, key == reviewKey else { return }
+            conflicts = count ?? 0
+        }
+        .privacySensitive()
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .navigationTitle(lane.title + " 云同步").navigationBarTitleDisplayMode(.inline)

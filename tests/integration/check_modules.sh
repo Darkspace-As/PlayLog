@@ -32,12 +32,17 @@ else
 fi
 python3 -m tests.integration.game_backup_source > "$joint/Sources/ModuleCheck/GameTransfer.swift"
 swift run --package-path "$joint" --scratch-path "$temp/modules" -j 4 -Xswiftc -DCHECK_HOST_BACKUP ModuleCheck "$PWD/ios/Modules/BookLog/DevHost/Fixtures/synthetic-ui.red"
+if [[ "${PLAYLOG_CLOUD_TLS:-}" == 1 ]]; then
+    test -n "${PLAYLOG_SWIFT_CRYPTO:-}"
+    bash tests/integration/cloud_https_linux.sh "$temp/modules/debug/ModuleCheck"
+fi
 swift test --package-path ios/Modules/FilmLog --scratch-path "$temp/film" -j 4
 BOOKLOG_SCALE=1 swift test --package-path ios/Modules/BookLog --scratch-path "$temp/book" -j 4 --skip LiveDAVLoopbackTests
 # Exercise both shipped CLIs with tracked synthetic fixtures only. The UI
 # sample has reading data and characters, but no user-defined shelf.
 (
     cd ios/Modules/BookLog
+    python3 -B Tools/verify_privacy_resources.py "$temp/book/debug"
     swift run --scratch-path "$temp/book" -j 4 booklog-demo > "$temp/demo.log"
     cat "$temp/demo.log"
     grep -Fxq 'Second import: duplicate, duplicate' "$temp/demo.log"

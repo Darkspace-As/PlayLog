@@ -216,6 +216,21 @@ enum BackupTests {
         #if CHECK_BACKUP_LOCK
         try checkEncryption(encoded, checks: checks)
         let secret = "Synthetic exchange password"
+        let bookFile = try BackupLock.seal(book, password: secret, for: .bookBackup)
+        precondition(BackupLock.Purpose.bookBackup.recognizes(bookFile))
+        precondition(!BackupLock.Purpose.bookExchange.recognizes(bookFile))
+        precondition(bookFile.count == book.count + 60 && bookFile.range(of: book) == nil)
+        precondition((try? BackupLock.open(bookFile, password: secret + "x", for: .bookBackup)) == nil)
+        let plain = try BackupLock.open(bookFile, password: secret, for: .bookBackup)
+        let bookReview = try BackupSet.reviewBook(plain, checks: checks)
+        precondition(bookReview.validIDs == [.books] && bookReview.identical(in: selected) == [.books])
+        precondition((try? bookReview.adding([.books], to: selected)) == nil)
+        let replacement = try bookReview.adding([.books], to: selected, replacing: [.books])
+        precondition(replacement.items.last?.bytes == book && selected.items.count == 3)
+        for invalid in [badCRC, film, game, encoded, bookFile] {
+            precondition((try? BackupSet.reviewBook(invalid, checks: checks)) == nil)
+        }
+        print("PASS: standalone authenticated BookLog archive, full validation and explicit replacement")
         let rawRelay = try GameRelay(header: .init(session: UUID(), turn: 1, recipient: nil, parent: nil),
                                      changes: packet).encode()
         let adapter = HostFileProtection.gameFiles
@@ -229,7 +244,7 @@ enum BackupTests {
         let decoded = try adapter.unlock(protected, with: secret)
         let checked = try decoded.changes.encode()
         precondition(checked == game)
-        for domain in [BackupLock.Purpose.bundle, .bookExchange] {
+        for domain in [BackupLock.Purpose.bundle, .bookExchange, .bookBackup, .filmExchange] {
             var swapped = protected
             swapped.replaceSubrange(0..<domain.magic.count, with: domain.magic)
             precondition(domain.recognizes(swapped))

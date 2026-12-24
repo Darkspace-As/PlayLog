@@ -1,7 +1,13 @@
 import Foundation
 
 extension CloudLane {
-    var purpose: BackupLock.Purpose { self == .games ? .gameRelay : .bookExchange }
+    var purpose: BackupLock.Purpose {
+        switch self {
+        case .games: .gameRelay
+        case .books: .bookExchange
+        case .film: .filmExchange
+        }
+    }
 }
 
 /// A cycle can send at most one reply. The module commits a replayable

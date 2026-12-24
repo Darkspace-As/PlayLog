@@ -12,6 +12,8 @@ FIXTURE = r"""
 import Foundation
 import FoundationNetworking
 import BookLogUI
+import FilmLogUI
+import FilmLogCore
 
 private let suiteName = "playlog.cloud.manager." + UUID().uuidString
 private let suite = UserDefaults(suiteName: suiteName)!
@@ -29,26 +31,38 @@ private protocol ObservableObject {}
 }
 @MainActor private final class BookWakeBridge {
     static let shared = BookWakeBridge()
+    static var filmDatabase: URL { suiteURL.appendingPathComponent("film.sqlite") }
+    static let suiteURL = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName)
     static var database: URL { fatalError("fixture must not open a real archive") }
     func refresh() {}
 }
 @MainActor private enum CloudVault {
-    static var item: CloudAccount?
+    static var items = [CloudLane: CloudAccount]()
     static func add(_ value: CloudAccount) throws {
-        guard item == nil else { throw Failure.wrongRecord }
-        item = value
+        guard items[value.lane] == nil else { throw Failure.wrongRecord }
+        items[value.lane] = value
     }
     static func read(_ lane: CloudLane, grant: UUID) throws -> CloudAccount {
-        guard let item, item.grant == grant, item.lane == lane else { throw Failure.wrongRecord }
+        guard let item = items[lane], item.grant == grant, item.lane == lane else { throw Failure.wrongRecord }
         return item
     }
-    static func clear(_ lane: CloudLane) throws { item = nil }
+    static func clear(_ lane: CloudLane) throws { items.removeValue(forKey: lane) }
 }
 
 private actor ScriptedTransport: CloudTransport {
     static let shared = ScriptedTransport()
     var requests = 0
+    var filmRequests = 0
     func send(_ request: URLRequest, limit: Int) async throws -> CloudResponse {
+        if request.url?.lastPathComponent == CloudLane.film.filename {
+            filmRequests += 1
+            if filmRequests == 1 && request.httpMethod == "GET" {
+                return .init(status: 404, tag: nil, bytes: Data())
+            }
+            guard filmRequests == 2, request.httpMethod == "PUT", let bytes = request.httpBody,
+                  BackupLock.Purpose.filmExchange.recognizes(bytes) else { throw Failure.wrongRecord }
+            return .init(status: 201, tag: nil, bytes: Data())
+        }
         requests += 1
         if requests == 1 { return .init(status: 404, tag: nil, bytes: Data()) }
         if requests == 2 {
@@ -93,9 +107,44 @@ TEST = r"""
               await manager.background(.games) == .skipped else { throw Failure.wrongRecord }
         do { try manager.disconnect(.games, seen: UUID()); throw Failure.wrongRecord }
         catch CloudFailure.configuration {}
-        guard CloudVault.item?.grant == id else { throw Failure.wrongRecord }
+        let directory = BookWakeBridge.suiteURL
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let film = BookWakeBridge.filmDatabase
+        let profile = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+        let db = try FilmStore(url: film)
+        try await db.save(item: .manual(title: "synthetic-manager", kind: .movie), status: .planned, profile: profile)
+        let local = try await FilmLogCloud.prepare(databaseURL: film)
+        let peer = "FFFFFFFF-FFFF-4FFF-BFFF-FFFFFFFFFFFF"
+        // Generate a valid peer on the other side of the lexicographic tie break.
+        let other = local < peer ? peer : "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"
+        try await FilmLogCloud.pair(databaseURL: film, peer: other)
+        let old = try await FilmLogCloud.binding(databaseURL: film)
+        do {
+            try await manager.connect(.film, directory: "http://example.invalid/", username: "fixture",
+                                      access: UUID().uuidString, passphrase: "Synthetic-Film-Setup")
+            throw Failure.wrongRecord
+        } catch CloudFailure.configuration {}
+        guard try await FilmLogCloud.validate(databaseURL: film, binding: old) else { throw Failure.wrongRecord }
+        try await manager.connect(.film, directory: "https://example.invalid/cloud/", username: "fixture",
+                                  access: UUID().uuidString, passphrase: "Synthetic-Film-Setup")
+        guard let filmID = manager.records[.film]?.grant, filmID != id, manager.authorized(.film),
+              !manager.authorized(.games), CloudVault.items[.games]?.grant == id,
+              CloudVault.items[.film]?.grant == filmID, !manager.authorized(.books),
+              await manager.background(.film) == .completed, manager.records[.film]?.outcome == .uploaded,
+              await manager.background(.film) == .skipped else { throw Failure.wrongRecord }
         try manager.disconnect(.games, seen: id)
-        guard CloudVault.item == nil, manager.records.isEmpty, manager.busy.isEmpty,
+        guard manager.authorized(.film), CloudVault.items.count == 1 else { throw Failure.wrongRecord }
+        try await FilmLogCloud.unpair(databaseURL: film, localID: local)
+        manager.filmPairingRevoked()
+        guard await manager.background(.film) == .skipped,
+              CloudConsent.read(.film, in: suite)?.frozen == .conflict else { throw Failure.wrongRecord }
+        do { _ = try await manager.run(.film, grant: filmID, automatic: false); throw Failure.wrongRecord }
+        catch CloudFailure.conflict {}
+        guard manager.records[.film]?.frozen == .conflict, !manager.authorized(.film),
+              await ScriptedTransport.shared.filmRequests == 2 else { throw Failure.wrongRecord }
+        try manager.disconnect(.film, seen: filmID)
+        guard CloudVault.items.isEmpty, manager.records.isEmpty, manager.busy.isEmpty,
               await ScriptedTransport.shared.requests == 3 else { throw Failure.wrongRecord }
         print("PASS: host cloud controller with test services, failed consent, interval, stale window and disconnect")
     }
@@ -121,6 +170,9 @@ def main():
         assert marker in source, marker
         source = source.replace(marker, replacement)
     assert ".standard" not in source and "CloudHTTPS" not in source
+    for line in source.splitlines():
+        if ".save(" in line or "CloudConsent.read(" in line:
+            assert "in: suite" in line, "Persistent receipt outside test suite"
     print(FIXTURE + source + TEST)
 
 

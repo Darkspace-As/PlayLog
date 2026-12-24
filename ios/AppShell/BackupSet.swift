@@ -180,6 +180,15 @@ struct BackupSet {
         }
     }
 
+    /// A standalone encrypted book archive has no bundle manifest. Check its
+    /// original portable format before offering the same replacement review.
+    static func reviewBook(_ input: Data, checks: Checks) throws -> Review {
+        guard input.starts(with: Data("BOOKLOG1\n".utf8)) else { throw Invalid.book }
+        var verified = Self()
+        try verified.append(input, checks: checks)
+        return Review(rows: [.init(id: .books, count: input.count, failure: nil)], verified: verified)
+    }
+
     /// The entire manifest and all boundaries must be trustworthy before presenting any rows.
     /// A member with a damaged checksum or incompatible content is never offered for export.
     static func review(_ input: Data, checks: Checks) throws -> Review {

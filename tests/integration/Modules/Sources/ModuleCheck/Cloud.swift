@@ -6,7 +6,9 @@ import BookLogUI
 
 /// Faults straddle the server commit point. No engine receives the
 /// counterpart's local archive or an unencrypted network fixture.
-private actor Server: CloudTransport {
+actor CloudTestServer: CloudTransport {
+    let lane: CloudLane
+    init(lane: CloudLane = .books) { self.lane = lane }
     private var packet: Data?
     private(set) var revision = 0
     private var failures = [412, 503]
@@ -15,7 +17,7 @@ private actor Server: CloudTransport {
     func tamper() { corrupt = true }
     func loseObject() { packet = nil }
     func send(_ request: URLRequest, limit: Int) throws -> CloudResponse {
-        guard request.url?.absoluteString == "https://example.invalid/test/BookLog.booklogsync" else {
+        guard request.url?.absoluteString == "https://example.invalid/test/" + lane.filename else {
             throw Failure.wrongRecord
         }
         let tag = "\"r\(revision)\""
@@ -27,7 +29,7 @@ private actor Server: CloudTransport {
         guard request.httpMethod == "PUT", let data = request.httpBody,
               request.value(forHTTPHeaderField: "If-Match") == (packet == nil ? nil : tag),
               request.value(forHTTPHeaderField: "If-None-Match") == (packet == nil ? "*" : nil),
-              BackupLock.Purpose.bookExchange.recognizes(data),
+              lane.purpose.recognizes(data),
               !BackupLock.Purpose.gameRelay.recognizes(data),
               data.range(of: Data("synthetic-".utf8)) == nil else { throw Failure.wrongRecord }
         if !failures.isEmpty { return .init(status: failures.removeFirst(), tag: nil, bytes: Data()) }
@@ -81,7 +83,7 @@ private actor Server: CloudTransport {
         precondition(settings.data(forKey: CloudLane.books.service)?.range(of: Data(secret.utf8)) == nil)
     }
 
-    @discardableResult func run(_ server: Server, recovery: Bool = false) async throws -> CloudCycle.Result {
+    @discardableResult func run(_ server: CloudTestServer, recovery: Bool = false) async throws -> CloudCycle.Result {
         let file = file, binding = authorization.binding
         let authorize: @Sendable () throws -> Void = { [permit = self.permit!] in try permit.check() }
         let request = CloudCycle(account: authorization, observed: CloudConsent.read(.books, in: settings)!.observed,
@@ -104,7 +106,7 @@ private actor Server: CloudTransport {
 
 enum CloudTest {
     @MainActor static func run(_ dir: URL) async throws {
-        let a = try BookDevice(dir), b = try BookDevice(dir), server = Server()
+        let a = try BookDevice(dir), b = try BookDevice(dir), server = CloudTestServer()
         defer { for device in [a, b] { device.settings.removePersistentDomain(forName: device.suite) } }
         try await a.send(to: b)
         try await b.send(to: a)

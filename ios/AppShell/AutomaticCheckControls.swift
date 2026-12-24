@@ -107,7 +107,7 @@ extension AutomaticChecks {
                 } header: {
                     Text(policy.pauseAll ? "已全部暂停 · 保留以下选择" : "允许应用按自身设置检查")
                 } footer: {
-                    Text("暂停 FilmLog 也会暂停 Simkl 和 Jellyfin 配对的授权、读取与确认保存。仍可退出连接，或手动使用个人令牌读取 Jellyfin。")
+                    Text("暂停某个应用也会暂停它的加密云同步。暂停 FilmLog 时，Simkl 和 Jellyfin 配对的授权、读取与确认保存都会暂停。仍可退出连接，或手动使用个人令牌读取 Jellyfin。")
                 }
             }
             BookWakeStatusSection(bridge: .shared, job: .reading)

@@ -21,8 +21,9 @@ private struct BackupPreview: Identifiable {
     let identical: Set<ModuleID>
     let unlocked: Bool
 
-    init(_ bytes: Data, current: BackupSet, unlocked: Bool) throws {
-        let checked = try BackupSet.review(bytes, checks: BackupCenter.checks)
+    init(_ bytes: Data, current: BackupSet, unlocked: Bool, bookOnly: Bool = false) throws {
+        let checked = try bookOnly ? BackupSet.reviewBook(bytes, checks: BackupCenter.checks)
+                                   : BackupSet.review(bytes, checks: BackupCenter.checks)
         self.report = checked
         self.identical = checked.identical(in: current)
         self.unlocked = unlocked
@@ -93,7 +94,7 @@ struct BackupCenter: View {
                 }
                 if let feedback { Text(feedback).foregroundStyle(.secondary) }
             } footer: {
-                Text("支持游戏原始互传 JSON、书籍便携备份、影视新版备份，每种一份，合计最多 64 MB。请只选择可信来源的文件。")
+                Text("支持游戏原始互传 JSON、书籍便携备份、影视新版备份，每种一份，合计最多 64 MB。加密的书籍备份请单独添加。")
             }
             if !selection.items.isEmpty {
                 Section {
@@ -257,13 +258,22 @@ struct BackupCenter: View {
         operation = Task { @MainActor in
             defer { if !Task.isCancelled { operation = nil } }
             let job = Task.detached(priority: .userInitiated) { () throws -> ImportResult in
-                if split {
-                    guard urls.count == 1, let url = urls.first else { throw BackupSet.Invalid.format }
+                if urls.count == 1, let url = urls.first {
                     let data = try StableBackupFile.coordinated(url, maximum: BackupLock.fileLimit)
-                    if BackupLock.recognizes(data) { return .encrypted(data) }
-                    guard url.pathExtension.lowercased() != "playloglock" else { throw BackupSet.Invalid.format }
-                    return .review(try BackupPreview(data, current: snapshot, unlocked: false))
+                    try Task.checkCancellation()
+                    if BackupLock.recognizes(data) || BackupLock.Purpose.bookBackup.recognizes(data) {
+                        return .encrypted(data)
+                    }
+                    guard !["bookloglock", "playloglock"].contains(url.pathExtension.lowercased()) else {
+                        throw BackupSet.Invalid.format
+                    }
+                    if split { return .review(try BackupPreview(data, current: snapshot, unlocked: false)) }
+                    var files = snapshot
+                    try files.append(data, checks: Self.checks)
+                    return .selection(files)
                 }
+                guard !split, !urls.contains(where: { ["bookloglock", "playloglock"].contains($0.pathExtension.lowercased()) })
+                else { throw BackupSet.Invalid.format }
                 return .selection(try snapshot.adding(urls, split: false, checks: Self.checks,
                                                       read: StableBackupFile.coordinated))
             }
@@ -398,7 +408,7 @@ private struct BackupReviewPage: View {
                 } header: {
                     Text("通过校验 \(report.validIDs.count) / \(report.rows.count)")
                 } footer: {
-                    Text(preview.unlocked ? "组合包已解密并通过认证。进入后台会关闭预览。" : "未加密的组合包。校验和不能证明文件来源。")
+                    Text(preview.unlocked ? "备份已解密并通过认证。进入后台会关闭预览。" : "未加密的组合包。校验和不能证明文件来源。")
                 }
                 if !eligible.isEmpty {
                     Section {
@@ -416,7 +426,7 @@ private struct BackupReviewPage: View {
                 }
                 if failed { Text("选择未保存，请重新检查文件。").foregroundStyle(.red) }
             }
-            .navigationTitle("核对组合备份").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("核对备份内容").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -468,7 +478,7 @@ private struct BackupPasswordPage: View {
                             .accessibilityIdentifier("shell.backup.repeat")
                     }
                 } header: {
-                    Label(request.saving ? "保护私人记录" : "验证组合备份", systemImage: "lock.shield")
+                    Label(request.saving ? "保护私人记录" : "验证加密备份", systemImage: "lock.shield")
                 } footer: {
                     if request.saving {
                         Text("请使用至少 12 个字符的独立长密码，并另行妥善保管。PlayLog 不保存密码，遗忘后无法恢复。")
@@ -527,8 +537,9 @@ private struct BackupPasswordPage: View {
                     let raw = try files.encode(digest: BackupCenter.digest)
                     return .encrypted(try BackupLock.seal(raw, password: secret))
                 case .unlock(let file, let snapshot):
-                    let raw = try BackupLock.open(file, password: secret)
-                    return .preview(try BackupPreview(raw, current: snapshot, unlocked: true))
+                    let book = BackupLock.Purpose.bookBackup.recognizes(file)
+                    let raw = try BackupLock.open(file, password: secret, for: book ? .bookBackup : .bundle)
+                    return .preview(try BackupPreview(raw, current: snapshot, unlocked: true, bookOnly: book))
                 }
             }
             do {

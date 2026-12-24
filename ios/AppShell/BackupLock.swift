@@ -14,11 +14,13 @@ import CryptoKit
 enum BackupLock {
     enum Failure: Error { case password, unavailable, invalid }
     enum Purpose: Sendable {
-        case bundle, gameRelay, bookExchange
+        case bundle, gameRelay, bookExchange, filmExchange, bookBackup
         var magic: Data {
             switch self {
             case .bundle: return Data("PlayLogLocked/1\n".utf8)
             case .gameRelay: return Data("GameLogLocked/1\n".utf8)
+            case .filmExchange: return Data("FilmLogLocked/1\n".utf8)
+            case .bookBackup: return Data("BookBakLocked/1\n".utf8)
             case .bookExchange: return Data("BookLogLocked/1\n".utf8)
             }
         }
@@ -27,6 +29,8 @@ enum BackupLock {
             case .bundle: return BackupSet.limit + 8192
             case .gameRelay: return MobileTransfer.limit
             case .bookExchange: return BookExchangeFile.maximumBytes
+            case .filmExchange: return 8_000_000
+            case .bookBackup: return 64_000_000
             }
         }
 

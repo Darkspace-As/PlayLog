@@ -1,6 +1,8 @@
 import SwiftUI
 import Security
 import BookLogUI
+import FilmLogUI
+import FilmLogCore
 import UIKit
 
 /// Credentials for each mailbox are separate from Reeden, platform
@@ -42,6 +44,7 @@ private enum CloudVault {
     static let shared = CloudManager()
     @Published private(set) var records = [CloudLane: CloudConsent]()
     @Published private(set) var busy = Set<CloudLane>()
+    private var filmPairingEpoch = UUID()
     private var running = [CloudLane: (CloudPermit, Task<CloudCycle.Result, Error>)]()
 
     private init() {
@@ -69,17 +72,29 @@ private enum CloudVault {
     func connect(_ lane: CloudLane, directory: String, username: String,
                  access: String, passphrase: String) async throws {
         guard available(lane), !busy.contains(lane), records[lane] == nil,
-              BackupLock.validPassword(passphrase) else { throw CloudFailure.configuration }
+              BackupLock.validPassword(passphrase), UIApplication.shared.applicationState == .active else {
+            throw CloudFailure.configuration
+        }
+        try Task.checkCancellation()
+        // Binding an archive rotates its grant. Reject invalid destination
+        // settings before touching a module's pending upload.
+        _ = try CloudAccount.endpoint(lane: lane, directory: directory, username: username,
+                                      access: access, passphrase: passphrase)
         busy.insert(lane)
         defer { busy.remove(lane) }
+        let epoch = filmPairingEpoch
         let binding: Data
         do {
             switch lane {
+            case .film: binding = try await FilmLogCloud.binding(databaseURL: BookWakeBridge.filmDatabase)
             case .books: binding = try await BookLogCloud.binding(databaseURL: BookWakeBridge.database)
             case .games: binding = try await GameRelayCloud.binding()
             }
-        } catch { throw CloudFailure.conflict }
+        } catch is CancellationError { throw CancellationError() }
+        catch FilmError.storage { throw CloudFailure.storage }
+        catch { throw CloudFailure.conflict }
         try Task.checkCancellation()
+        guard lane != .film || epoch == filmPairingEpoch else { throw CancellationError() }
         guard available(lane), UIApplication.shared.applicationState == .active,
               records[lane] == nil else { throw CloudFailure.configuration }
         let value = CloudAccount(lane: lane, grant: UUID(), binding: binding, directory: directory,
@@ -96,6 +111,21 @@ private enum CloudVault {
         }
         records[lane] = initial
         BookWakeBridge.shared.refresh()
+    }
+
+    /// Drop the in-flight lease immediately. Keep the vault item visible
+    /// for explicit removal if the device is locked or the archive is reset.
+    func filmPairingRevoked() {
+        filmPairingEpoch = UUID()
+        running[.film]?.0.cancel()
+        running[.film]?.1.cancel()
+        let lane = CloudLane.film
+        guard let prior = records[lane] else { return }
+        var frozen = prior
+        frozen.conclude(.failed, error: .conflict, now: Date())
+        // A failed persistence check must still close the in-memory gate.
+        try? frozen.save(lane, replacing: prior)
+        records[lane] = frozen
     }
 
     /// Invalidate locally first. Even a locked Keychain item can never
@@ -132,6 +162,12 @@ private enum CloudVault {
                 case .games:
                     if let outgoing { return try await GameRelayCloud.validateOutgoing(binding: binding, data: outgoing) }
                     return try await GameRelayCloud.validate(binding: binding)
+                case .film:
+                    if let outgoing {
+                        return try await FilmLogCloud.validateOutgoing(databaseURL: BookWakeBridge.filmDatabase,
+                                                                       binding: binding, data: outgoing)
+                    }
+                    return try await FilmLogCloud.validate(databaseURL: BookWakeBridge.filmDatabase, binding: binding)
                 case .books:
                     if let outgoing {
                         return try await BookLogCloud.validateOutgoing(databaseURL: BookWakeBridge.database, binding: binding, data: outgoing)
@@ -141,6 +177,11 @@ private enum CloudVault {
             }, step: { incoming in
                 switch lane {
                 case .games: return try await GameRelayCloud.step(binding: binding, incoming: incoming, authorize: authorize)
+                case .film:
+                    do {
+                        return try await FilmLogCloud.step(databaseURL: BookWakeBridge.filmDatabase, binding: binding,
+                                                           incoming: incoming, authorize: authorize)
+                    } catch FilmError.storage { throw CloudFailure.storage }
                 case .books:
                     do {
                         return try await BookLogCloud.step(databaseURL: BookWakeBridge.database, binding: binding,

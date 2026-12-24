@@ -4,8 +4,14 @@ import FoundationNetworking
 #endif
 
 enum CloudLane: String, CaseIterable, Codable, Sendable {
-    case games, books
-    var filename: String { self == .games ? "PlayLog.gamerelay" : "BookLog.booklogsync" }
+    case games, books, film
+    var filename: String {
+        switch self {
+        case .games: "PlayLog.gamerelay"
+        case .books: "BookLog.booklogsync"
+        case .film: "FilmLog.filmlogsync"
+        }
+    }
     var service: String { "app.darkspace.playlog.\(rawValue).mailbox.v1" }
 }
 

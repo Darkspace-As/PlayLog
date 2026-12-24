@@ -53,7 +53,13 @@ struct CloudConsent: Codable, Equatable, Sendable {
 }
 
 extension CloudLane {
-    var job: WakeJob { self == .games ? .gameCloud : .bookCloud }
+    var job: WakeJob {
+        switch self {
+        case .games: .gameCloud
+        case .books: .bookCloud
+        case .film: .filmCloud
+        }
+    }
     func permitted(in defaults: UserDefaults = .standard) -> Bool {
         guard let state = ShellPreferences.validated(defaults.data(forKey: ShellPreferences.storageKey)),
               state.enabled(job.module) else { return false }

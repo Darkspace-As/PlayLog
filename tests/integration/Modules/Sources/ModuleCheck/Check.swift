@@ -19,6 +19,14 @@ enum ModuleCheck {
         try fm.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: dir) }
 
+        #if CHECK_BACKUP_LOCK
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--film-loopback" {
+            let root = CommandLine.arguments[2]
+            guard root.hasPrefix("https://127.0.0.1:"), URL(string: root)?.host == "127.0.0.1" else { throw Failure.wrongRecord }
+            try await FilmCloudTest.run(dir, https: root + "paired/")
+            return
+        }
+        #endif
         let profile = UUID()
         let account = profile.uuidString
         let book = try ReedenStore(path: dir.appendingPathComponent("books.sqlite").path)
@@ -54,6 +62,7 @@ enum ModuleCheck {
         try await Incremental.run(dir: dir, fixture: fixture)
         #if CHECK_BACKUP_LOCK
         try await CloudTest.run(dir)
+        try await FilmCloudTest.run(dir)
         try await CloudManagerTest.run()
         #endif
         try BackupTests.run(dir: dir, portable: portable, filmData: filmBytes, bookData: bookBytes)

@@ -178,13 +178,46 @@ final class NavigationUITests: XCTestCase {
         expectRoot(app, "今天")
     }
 
+    @MainActor func testBookBackupRequiresMatchingPasswordsInHost() {
+        let app = launch()
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.open.books")
+        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["我的"].tap()
+        tap(app, "连接与导入")
+        tap(app, "备份与恢复")
+        tap(app, "book.backup.create")
+        let toggle = app.switches["book.backup.encrypt"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, "1")
+        let submit = app.buttons["book.backup.submit"].firstMatch
+        XCTAssertTrue(submit.waitForExistence(timeout: 8))
+        XCTAssertFalse(submit.isEnabled)
+        evidence(app, "shell-book-protected-backup")
+        let password = app.secureTextFields["book.backup.password"].firstMatch
+        let confirmation = app.secureTextFields["book.backup.confirm"].firstMatch
+        password.tap()
+        password.typeText("synthetic-archive")
+        confirmation.tap()
+        confirmation.typeText("synthetic-archiv")
+        XCTAssertFalse(submit.isEnabled)
+        confirmation.typeText("e")
+        XCTAssertTrue(submit.isEnabled)
+        back(app)
+        back(app)
+        tap(app, "shell.switch.books")
+        tap(app, "shell.open.games")
+        expectRoot(app, "今天")
+    }
+
     @MainActor func testCloudSetupRequiresExplicitPairedAuthorization() {
         let app = launch()
         expectRoot(app, "今天")
         tap(app, "shell.switch.games")
         tap(app, "shell.cloud")
         XCTAssertTrue(app.navigationBars["加密云同步"].waitForExistence(timeout: 10))
-        for (id, name) in [("games", "PlayLog"), ("books", "BookLog")] {
+        for (id, name) in [("games", "PlayLog"), ("books", "BookLog"), ("film", "FilmLog")] {
             tap(app, "shell.cloud." + id)
             XCTAssertTrue(app.navigationBars[name + " 云同步"].waitForExistence(timeout: 10))
             let authorize = app.buttons["shell.cloud.authorize"].firstMatch

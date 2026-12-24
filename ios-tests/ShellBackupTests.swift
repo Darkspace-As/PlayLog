@@ -22,12 +22,12 @@ final class ShellBackupTests: XCTestCase {
 
     func testExchangeFilesCannotBeRelabeledAcrossModules() throws {
         let secret = "Synthetic module isolation"
-        for source in [BackupLock.Purpose.gameRelay, .bookExchange, .bundle] {
+        for source in [BackupLock.Purpose.gameRelay, .bookExchange, .filmExchange, .bookBackup, .bundle] {
             let plain = Data("Synthetic round trip".utf8)
             let file = try BackupLock.seal(plain, password: secret, for: source)
             XCTAssertEqual(file.count, plain.count + 60)
             XCTAssertEqual(try BackupLock.open(file, password: secret, for: source), plain)
-            for target in [BackupLock.Purpose.bundle, .gameRelay, .bookExchange] where source != target {
+            for target in [BackupLock.Purpose.bundle, .gameRelay, .bookExchange, .filmExchange, .bookBackup] where source != target {
                 XCTAssertFalse(target.recognizes(file))
                 var renamed = file
                 renamed.replaceSubrange(0..<target.magic.count, with: target.magic)

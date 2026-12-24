@@ -32,6 +32,11 @@ enum HostFileProtection {
         open: { try BackupLock.open($0, password: $1, for: .gameRelay) },
         recognizes: { BackupLock.Purpose.gameRelay.recognizes($0) },
         validPassword: { BackupLock.validPassword($0) })
+    static let bookBackup = BookLogExchangeProtection(
+        seal: { try BackupLock.seal($0, password: $1, for: .bookBackup) },
+        open: { try BackupLock.open($0, password: $1, for: .bookBackup) },
+        recognizes: { BackupLock.Purpose.bookBackup.recognizes($0) },
+        validPassword: { BackupLock.validPassword($0) })
     static let bookFiles = BookLogExchangeProtection(
         seal: { try BackupLock.seal($0, password: $1, for: .bookExchange) },
         open: { try BackupLock.open($0, password: $1, for: .bookExchange) },
@@ -59,6 +64,7 @@ struct PlayLogHost: View {
                 )
                 .environment(\.bookLogAutomaticRefreshAllowed, permitted)
                 .environment(\.bookLogCloudSupported, true)
+                .environment(\.bookLogBackupProtection, HostFileProtection.bookBackup)
                 .task(id: permitted) {
                     if permitted { await CloudManager.shared.foreground(.books) }
                 }
@@ -67,6 +73,10 @@ struct PlayLogHost: View {
             case .film:
                 FilmLogRoot(presentSwitcher: present)
                     .environment(\.filmLogAutomaticRefreshAllowed, permitted)
+                    .environment(\.filmLogCloudSupported, true)
+                    .task(id: permitted) {
+                        if permitted { await CloudManager.shared.foreground(.film) }
+                    }
                     .environment(\.filmLogBackgroundRefreshSupported, BookWakeBridge.shared.registered)
                     .environment(\.filmLogInteractiveAuthorizationAllowed, interactive)
             case .music:

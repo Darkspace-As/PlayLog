@@ -15,6 +15,7 @@ SUITES = {
         "testModuleSwitchRestoresNavigationAndLastApplication",
         "testBackupCenterAndIndependentRoots",
         "testCloudSetupRequiresExplicitPairedAuthorization",
+        "testBookBackupRequiresMatchingPasswordsInHost",
         "testDiscardModuleManagementDraft",
         "testPauseChecksAndPreserveIndividualChoices",
         "testBackgroundStatusDoesNotGrantPermission",

@@ -19,6 +19,10 @@ import FilmLogUI
         URL.applicationSupportDirectory.appending(path: "BookLog/Database/reeden-staging.sqlite")
     }
 
+    static var filmDatabase: URL {
+        URL.applicationSupportDirectory.appending(path: "FilmLog/film.sqlite")
+    }
+
     @Published private(set) var states = [WakeJob: BookWake.Status]()
     private(set) var registered = false
     private var installed = false
@@ -54,6 +58,7 @@ import FilmLogUI
                     @unknown default: return .failed
                     }
                 case .gameCloud: return await CloudManager.shared.background(.games)
+                case .filmCloud: return await CloudManager.shared.background(.film)
                 case .bookCloud: return await CloudManager.shared.background(.books)
                 case .reading: break
                 }
@@ -90,6 +95,7 @@ import FilmLogUI
             case .reading: return BookLogBackgroundRefresh.authorization(databaseURL: Self.database)
             case .film: return FilmLogBackgroundRefresh.authorization()
             case .gameCloud: return CloudManager.shared.authorized(.games)
+            case .filmCloud: return CloudManager.shared.authorized(.film)
             case .bookCloud: return CloudManager.shared.authorized(.books)
             }
         }
@@ -115,6 +121,7 @@ import FilmLogUI
                      UIApplication.protectedDataWillBecomeUnavailableNotification,
                      UIApplication.protectedDataDidBecomeAvailableNotification,
                      FilmLogBackgroundRefresh.authorizationDidChange,
+                     FilmLogCloud.pairingRevoked,
                      BookLogBackgroundRefresh.authorizationDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)), name: name, object: nil)
         }
@@ -142,6 +149,11 @@ import FilmLogUI
         default: break
         }
         var invalidate = Set<WakeJob>()
+        if event.name == FilmLogCloud.pairingRevoked, let url = event.object as? URL,
+           url.standardizedFileURL == Self.filmDatabase.standardizedFileURL {
+            CloudManager.shared.filmPairingRevoked()
+            invalidate.insert(.filmCloud)
+        }
         if event.name == BookLogBackgroundRefresh.authorizationDidChange { invalidate.insert(.reading) }
         if event.name == FilmLogBackgroundRefresh.authorizationDidChange { invalidate.insert(.film) }
         CloudManager.shared.reconcile(stopping: locked || foregroundTransition ||
@@ -171,6 +183,7 @@ import FilmLogUI
         case .reading: return "BookLog · Reeden"
         case .film: return "FilmLog · Simkl"
         case .gameCloud: return "PlayLog · 云同步"
+        case .filmCloud: return "FilmLog · 云同步"
         case .bookCloud: return "BookLog · 云同步"
         }
     }
@@ -255,7 +268,7 @@ import FilmLogUI
             switch job {
             case .reading: Text("在 BookLog 的 WebDAV 设置中单独授权。系统决定实际运行时间，失败后会延长重试间隔。")
             case .film: Text("在 FilmLog 的 Simkl 连接中授权。后台只检查变化，确认后才会入库。")
-            case .bookCloud, .gameCloud: Text("此间隔也用于前台自动同步。锁屏、停用或暂停自动检查时不收发。")
+            case .bookCloud, .gameCloud, .filmCloud: Text("此间隔也用于前台自动同步。锁屏、停用或暂停自动检查时不收发。")
             }
         }
     }

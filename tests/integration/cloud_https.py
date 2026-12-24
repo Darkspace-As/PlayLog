@@ -1,6 +1,7 @@
 """Two synthetic WebDAV clients inside the temporary trust namespace only."""
 import base64
 import http.server
+from pathlib import Path
 import ssl
 import subprocess
 import threading
@@ -38,6 +39,22 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
             return self.respond(400)
         if self.path == "/ok/BookLog.booklogsync":
             return self.respond(404)
+        if self.path == "/paired/FilmLog.filmlogsync":
+            if self.command == "GET":
+                if server.film is None:
+                    return self.respond(404)
+                return self.respond(200, server.film, server.revision)
+            match, create = self.headers.get("If-Match"), self.headers.get("If-None-Match")
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            if (match != server.revision or create != ("*" if server.film is None else None)
+                    or not data.startswith(b"FilmLogLocked/1\n") or b"synthetic-" in data
+                    or self.headers.get("Content-Type") != "application/octet-stream"):
+                server.failed = True
+                return self.respond(412)
+            server.film = data
+            server.writes += 1
+            server.revision = f'"film-{server.writes}"'
+            return self.respond(201 if create else 204)
         assert self.path.endswith("/PlayLog.gamerelay")
         route = self.path.split("/")[1]
         if route == "redirect":
@@ -71,12 +88,19 @@ def main():
         context.load_cert_chain("cert.pem", "key.pem")
         server.socket = context.wrap_socket(server.socket, server_side=True)
         server.calls, server.failed, server.tag = [], False, None
+        server.writes, server.film, server.revision = 0, None, None
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
             subprocess.run(["./cloud", f"https://127.0.0.1:{server.server_port}/"], check=True, timeout=30)
             assert not server.failed and server.data == b"opaque-2" and len(server.calls) == 20, server.calls
             print("PASS: 20 local HTTPS requests, including rejected and cancelled calls")
+            if Path("ModuleCheck").is_file():
+                subprocess.run(["./ModuleCheck", "--film-loopback", f"https://127.0.0.1:{server.server_port}/"],
+                               check=True, timeout=90)
+                assert not server.failed and len(server.calls) == 35 and server.writes == 5, server.calls
+                assert server.data == b"opaque-2"
+                print("PASS: 15 additional FilmLog HTTPS requests, five authenticated conditional uploads")
         finally:
             server.shutdown()
             worker.join()

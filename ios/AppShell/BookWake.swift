@@ -257,12 +257,21 @@ enum BookWake {
 }
 
 enum WakeJob: String, CaseIterable, Sendable {
-    case reading, film, gameCloud, bookCloud
+    case reading, film, gameCloud, bookCloud, filmCloud
     var module: ModuleID {
         switch self {
         case .reading, .bookCloud: return .books
         case .gameCloud: return .games
-        case .film: return .film
+        case .film, .filmCloud: return .film
+        }
+    }
+    var sibling: WakeJob? {
+        switch self {
+        case .reading: .bookCloud
+        case .bookCloud: .reading
+        case .film: .filmCloud
+        case .filmCloud: .film
+        case .gameCloud: nil
         }
     }
     var dueKey: String { logKey + ".due" }
@@ -283,6 +292,7 @@ enum WakeJob: String, CaseIterable, Sendable {
     private var active = [WakeJob: UUID]()
     private var batch: UUID?
     private var remaining = Set<WakeJob>()
+    private var followers = Set<WakeJob>()
     private var success = true
     private var reply: ((Bool) -> Void)?
     private let submit: Submit
@@ -324,10 +334,11 @@ enum WakeJob: String, CaseIterable, Sendable {
                     defaults.removeObject(forKey: job.dueKey)
                 },
                 operation: { [weak self] in
-                    // The two BookLog operations may use the same active archive.
-                    if job == .bookCloud {
-                        while self?.drivers[.reading]?.status.running == true ||
-                              self?.drivers[.reading]?.status.draining == true {
+                    // A cancelled provider may still be closing a transaction from
+                    // an earlier batch. Never let its sibling enter that database.
+                    guard let self else { return .cancelled }
+                    if let other = job.sibling, let sibling = self.drivers[other] {
+                        while sibling.status.draining || (self.followers.contains(job) && sibling.status.running) {
                             do { try await Task.sleep(for: .milliseconds(40)) } catch { return .cancelled }
                         }
                     }
@@ -387,6 +398,16 @@ enum WakeJob: String, CaseIterable, Sendable {
             return false
         }
         remaining = Set(due)
+        followers.removeAll()
+        // Capture one order before any driver starts. Rotate on the next
+        // simultaneous wake, even after a cold start or an iOS expiration.
+        for first in [WakeJob.reading, .film] {
+            guard let second = first.sibling, remaining.contains(first), remaining.contains(second) else { continue }
+            let key = first.logKey + ".next"
+            let follower = defaults.string(forKey: key) == second.rawValue ? first : second
+            followers.insert(follower)
+            defaults.set(follower.rawValue, forKey: key)
+        }
         if due.isEmpty {
             batch = nil
             reconcile()
