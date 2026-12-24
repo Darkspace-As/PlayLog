@@ -992,7 +992,9 @@ private struct BookAppButton: View {
 private struct HeldArchivePage:View {
     @ObservedObject var model:BookModel
     let presentSwitcher: (() -> Void)?
-    @State private var confirm=false,newArchive=false,failed=false
+    @State private var confirm = false
+    @State private var newArchive = false
+    @State private var failed = false
     var body:some View {
         NavigationStack {
             List {
@@ -1321,7 +1323,8 @@ private struct ReadingCalendarPage: View {
     @State private var anchor: Date
     @State private var selected: String?
     @State private var month: ReadingCalendarMonth?
-    @State private var failed = false, retry = 0
+    @State private var failed = false
+    @State private var retry = 0
     private let calendar = Calendar(identifier: .gregorian)
     private var key: String { String(dayKey(anchor).prefix(7)) }
     private var firstWeekday: Int { Calendar.autoupdatingCurrent.firstWeekday }
@@ -1421,7 +1424,8 @@ private struct DailySourcePage: View {
     let day: String
     @ObservedObject var model: BookModel
     @State private var report: PeriodStatistics?
-    @State private var failed = false, retry = 0
+    @State private var failed = false
+    @State private var retry = 0
 
     var body: some View {
         List {
@@ -1617,9 +1621,16 @@ private struct SyncPage: View {
     @State private var showRecheck = false
     @State private var showBackground = false
     @State private var backgroundScope: UUID?
-    @State private var root = "", path = "", user = "", password = ""
-    @State private var confirm = false, save = false, auto = false
-    @State private var failed = false, showRevoke = false, showPicker = false
+    @State private var root = ""
+    @State private var path = ""
+    @State private var user = ""
+    @State private var password = ""
+    @State private var confirm = false
+    @State private var save = false
+    @State private var auto = false
+    @State private var failed = false
+    @State private var showRevoke = false
+    @State private var showPicker = false
     @State private var endpoint: String?
     @State private var file: String?
 
@@ -1839,7 +1850,11 @@ private struct DAVBackupPicker:View {
     @ObservedObject var model:BookModel
     let root:String,user:String,password:String,onSelect:(String)->Void
     @Environment(\.dismiss) private var dismiss
-    @State private var files:[DAVBackupFile]=[],loaded=false,failed=false,loading=false,attempt=0
+    @State private var files: [DAVBackupFile] = []
+    @State private var loaded = false
+    @State private var failed = false
+    @State private var loading = false
+    @State private var attempt = 0
     var body:some View {
         List {
             if loading{ProgressView("读取目录")}
@@ -1865,10 +1880,14 @@ private struct BackupShareSheet: UIViewControllerRepresentable {
     @Environment(\.scenePhase) private var phase
     @State private var export: TemporaryBookBackup?
     @State private var preview: RecoveryPreview?
-    @State private var sharing = false, select = false, confirmPlain = false
-    @State private var creating = false, encrypted = true
+    @State private var sharing = false
+    @State private var select = false
+    @State private var confirmPlain = false
+    @State private var creating = false
+    @State private var encrypted = true
     @State private var locked: Data?
-    @State private var password = "", confirmation = ""
+    @State private var password = ""
+    @State private var confirmation = ""
     @State private var message: String?
     @State private var work: Task<Void, Never>?
     private var busy: Bool { work != nil || model.busy }
@@ -2277,7 +2296,10 @@ private extension ConflictFilter {
 private struct ConflictPage: View {
     @ObservedObject var model: BookModel
     @State private var rows: [ImportConflict] = []
-    @State private var more = false, failed = false, loading = true, request = UUID()
+    @State private var more = false
+    @State private var failed = false
+    @State private var loading = true
+    @State private var request = UUID()
     @State private var filter = ConflictFilter.all
     @State private var search = ""
 
@@ -2332,7 +2354,10 @@ private struct ConflictPage: View {
 private func conflictKind(_ kind:String)->String {switch kind{case "book":return "书籍资料";case "read_record":return "每日阅读记录";case "read_record_hourly":return "小时阅读记录";case "book_notes":return "笔记";default:return "来源记录"}}
 private struct ConflictReviewPage:View {
     let id:String;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
-    @State private var review:ConflictReview?,choice:ConflictChoice?,failed=false,saving=false
+    @State private var review: ConflictReview?
+    @State private var choice: ConflictChoice?
+    @State private var failed = false
+    @State private var saving = false
     var body:some View {List{if let review{Section("记录类型"){Text(conflictKind(review.kind));if let title=review.bookTitle{LabeledContent("作品",value:title)}};Section("当前档案"){if let current=review.current{values(current)}else{Text("未匹配记录").foregroundStyle(.secondary)}};Section("新导入版本"){values(review.incoming)};if !review.changedFields.isEmpty{Section("变更字段"){Text(review.changedFields.map(fieldName).joined(separator:" · ")).font(.footnote).foregroundStyle(.secondary)}};if review.canKeepCurrent{Section{Button("保留当前版本"){choice = .keepCurrent};if review.canResolve{Button("采用导入版本",role:.destructive){choice = .acceptIncoming}}else{Text(review.editionMismatch ? "ISBN 指向不同版本，无法覆盖现有作品。" : "此冲突早于当前版本。").foregroundStyle(.secondary)}}.disabled(saving || model.busy)}else{Section{Label("需进一步核对，暂不覆盖",systemImage:"exclamationmark.shield").foregroundStyle(.secondary)}}}else if !failed{ProgressView()};if failed{Button("重新读取"){Task{await load()}}}}.navigationTitle("冲突详情").bookDetail().task{await load()}.confirmationDialog("确认处理此冲突？",isPresented:Binding(get:{choice != nil},set:{if !$0{choice=nil}}),titleVisibility:.visible,presenting:choice){selected in Button(selected == .keepCurrent ? "保留当前版本":"采用导入版本",role:selected == .acceptIncoming ? .destructive:nil){Task{guard let review else{return};saving=true;defer{saving=false};do{try await model.resolve(review,choice:selected);dismiss()}catch{failed=true;self.review=nil}}}}}
     private func fieldName(_ name: String) -> String {
         let titles = ["update_at":"更新时间", "read_seconds":"时长", "read_progress":"进度",
@@ -2406,7 +2431,9 @@ private struct FavoriteWorkButton: View {
 private struct FavoriteWorksPage: View {
     @ObservedObject var model: BookModel
     @State private var works: [LibraryWork] = []
-    @State private var more = false, loading = true, failed = false
+    @State private var more = false
+    @State private var loading = true
+    @State private var failed = false
     @State private var request = UUID()
     var body: some View {
         List {
@@ -2451,7 +2478,9 @@ private struct PositionSection: View {
     let round: PersonalRound
     @ObservedObject var model: BookModel
     @State private var position: ReadingPosition?
-    @State private var editing = false, loaded = false, failed = false
+    @State private var editing = false
+    @State private var loaded = false
+    @State private var failed = false
     var body: some View {
         Section("阅读位置") {
             if failed { Button("读取失败，重试") { Task { await reload() } } }
@@ -2484,8 +2513,11 @@ private struct PositionEditor: View {
     @ObservedObject var model: BookModel
     let runID: String, expected: ReadingPosition?
     @Environment(\.dismiss) private var dismiss
-    @State private var page: String, chapter: String
-    @State private var saving = false, failed = false, clearing = false
+    @State private var page: String
+    @State private var chapter: String
+    @State private var saving = false
+    @State private var failed = false
+    @State private var clearing = false
 
     init(model: BookModel, runID: String, expected: ReadingPosition?) {
         self.model = model
@@ -2535,17 +2567,30 @@ private struct PositionEditor: View {
 
 private struct PersonalWorksPage:View {
     @ObservedObject var model:BookModel
-    @State private var works:[LibraryWork]=[],query="",failed=false,loading=false,more=false,create=false,request=UUID()
+    @State private var works: [LibraryWork] = []
+    @State private var query = ""
+    @State private var failed = false
+    @State private var loading = false
+    @State private var more = false
+    @State private var create = false
+    @State private var request = UUID()
     var body:some View {List{ForEach(works){w in NavigationLink{WorkEditionsPage(work:w,model:model)}label:{VStack(alignment:.leading,spacing:4){Text(w.title).font(.headline);if let a=w.author{Text(a).font(.caption).foregroundStyle(.secondary)}}}};if more || failed{Button(failed ? "重试":"加载更多"){Task{await load(reset:failed)}}.disabled(loading)}}.overlay{if works.isEmpty && !loading && !failed{ContentUnavailableView("暂无自建书籍",systemImage:"books.vertical")}}.searchable(text:$query,prompt:"书名、作者、ISBN").navigationTitle("自建书籍").bookDetail().toolbar{ToolbarItem(placement:.topBarTrailing){Button{create=true}label:{Image(systemName:"plus").accessibilityLabel("新建书籍")}}}.sheet(isPresented:$create){NavigationStack{NewWorkPage(model:model)}}.task(id:"\(query)|\(model.generation)"){await load(reset:true)}}
     private func load(reset:Bool) async {if loading && !reset{return};let token=UUID();request=token;loading=true;failed=false;if reset{works=[];more=false};defer{if token==request{loading=false}};do{let next=try await model.localWorks(query:query,offset:works.count);try Task.checkCancellation();guard token==request else{return};works+=next;more=next.count==100}catch{if token==request && !Task.isCancelled{failed=true}}}
 }
 private struct NewWorkPage:View {
     @ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
     let expected:LibraryWork?
-    @State private var title:String,author:String,saving=false,error=false
+    @State private var title: String
+    @State private var author: String
+    @State private var saving = false
+    @State private var error = false
     init(model:BookModel,expected:LibraryWork?=nil){self.model=model;self.expected=expected;_title=State(initialValue:expected?.title ?? "");_author=State(initialValue:expected?.author ?? "")}
-    @State private var choosing = false, reading = false, fromEPUB = false
-    @State private var publisher = "", isbn = "", importError = false
+    @State private var choosing = false
+    @State private var reading = false
+    @State private var fromEPUB = false
+    @State private var publisher = ""
+    @State private var isbn = ""
+    @State private var importError = false
     var body: some View {
         Form {
             if expected == nil {
@@ -2619,12 +2664,17 @@ private struct NewWorkPage:View {
     }
 }
 private struct SourceWorkPage:View {
-    let sourceID:String;@ObservedObject var model:BookModel;@State private var work:LibraryWork?,failed=false
+    let sourceID:String;@ObservedObject var model:BookModel;@State private var work: LibraryWork?
+    @State private var failed = false
     var body:some View {Group{if let work{WorkEditionsPage(work:work,model:model)}else if failed{ContentUnavailableView("读取失败",systemImage:"exclamationmark.circle")}else{ProgressView()}}.task(id:model.generation){do{work=try await model.work(sourceID);failed=work==nil}catch{failed=true}}.bookDetail()}
 }
 private struct WorkEditionsPage:View {
     let work:LibraryWork;@ObservedObject var model:BookModel
-    @State private var items:[LibraryEdition]=[],failed=false,adding=false,editing=false,current:LibraryWork?
+    @State private var items: [LibraryEdition] = []
+    @State private var failed = false
+    @State private var adding = false
+    @State private var editing = false
+    @State private var current: LibraryWork?
     private var display:LibraryWork {current ?? work}
     var body:some View {List{Section{LabeledContent("作品",value:display.title);if let author=display.author{LabeledContent("作者",value:author)};if display.sourceBookID==nil{Button("编辑作品"){editing=true}.disabled(model.busy)}};Section{FavoriteWorkButton(workID:work.id,model:model);NavigationLink("编辑封面"){CoverEditorPage(workID:work.id,model:model)};NavigationLink("个人笔记"){PersonalNotesPage(model:model,workID:work.id)}};Section("版本"){ForEach(items){e in NavigationLink{EditionRoundsPage(edition:e,model:model)}label:{VStack(alignment:.leading,spacing:4){Text(e.label).font(.headline);Text([e.format,e.sourceBookID == nil ? "自建":"Reeden"].compactMap{$0}.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)}}};Button{adding=true}label:{Label("新增版本",systemImage:"plus")};if failed{Button("重试"){Task{await reload()}}}}}.navigationTitle("作品与版本").bookDetail().sheet(isPresented:$adding){NavigationStack{NewEditionPage(workID:work.id,model:model)}}.sheet(isPresented:$editing){NavigationStack{NewWorkPage(model:model,expected:display)}}.task(id:model.generation){await reload()}}
     private func reload() async {do{current=try await model.workByID(work.id);items=try await model.editions(work.id);failed=current==nil}catch{failed=true}}
@@ -2632,14 +2682,25 @@ private struct WorkEditionsPage:View {
 private struct NewEditionPage:View {
     let workID:String;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
     let expected:LibraryEdition?
-    @State private var label:String,format:String,isbn:String,publisher:String,saving=false,error=false
+    @State private var label: String
+    @State private var format: String
+    @State private var isbn: String
+    @State private var publisher: String
+    @State private var saving = false
+    @State private var error = false
     init(workID:String,model:BookModel,expected:LibraryEdition?=nil){self.workID=workID;self.model=model;self.expected=expected;_label=State(initialValue:expected?.label ?? "");_format=State(initialValue:expected?.format ?? "");_isbn=State(initialValue:expected?.isbn ?? "");_publisher=State(initialValue:expected?.publisher ?? "")}
     private var formats:[String] {let values=["","纸质书","EPUB","TXT","PDF","有声书","其他"];if let old=expected?.format,!values.contains(old){return values+[old]};return values}
     var body:some View {Form{TextField("版本名称",text:$label);Picker("格式",selection:$format){ForEach(formats,id:\.self){Text($0.isEmpty ? "未指定":$0).tag($0)}};TextField("ISBN（选填）",text:$isbn).keyboardType(.asciiCapable);TextField("出版社（选填）",text:$publisher);if error{Text("未保存，请重新检查。").foregroundStyle(.secondary)}}.navigationTitle(expected==nil ? "新增版本":"编辑版本").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{let title=label.trimmingCharacters(in:.whitespacesAndNewlines);if let expected{try await model.editEdition(expected,label:title,format:optionalField(format),isbn:optionalField(isbn),publisher:optionalField(publisher))}else{try await model.addEdition(work:workID,label:title,format:optionalField(format),isbn:optionalField(isbn),publisher:optionalField(publisher))};dismiss()}catch{error=true}}}.disabled(optionalField(label)==nil || saving || model.busy)}}.interactiveDismissDisabled(saving)}
 }
 private struct EditionRoundsPage:View {
     let edition:LibraryEdition;@ObservedObject var model:BookModel
-    @State private var rounds:[PersonalRound]=[],failed=false,starting=false,day=Date(),busy=false,editing=false,current:LibraryEdition?
+    @State private var rounds: [PersonalRound] = []
+    @State private var failed = false
+    @State private var starting = false
+    @State private var day = Date()
+    @State private var busy = false
+    @State private var editing = false
+    @State private var current: LibraryEdition?
     private var display:LibraryEdition {current ?? edition}
     var body:some View {List{Section{if let f=display.format{LabeledContent("格式",value:f)};if let i=display.isbn{LabeledContent("ISBN",value:i)};if let p=display.publisher{LabeledContent("出版社",value:p)};LabeledContent("来源",value:display.sourceBookID == nil ? "自建":"Reeden");if display.sourceBookID==nil{Button("编辑版本"){editing=true}.disabled(model.busy)}};Section("个人阅读轮次 · 手工") {ForEach(rounds){r in NavigationLink{RoundDetailPage(editionID:edition.id,runID:r.id,model:model)}label:{VStack(alignment:.leading,spacing:4){HStack{Text("第 \(r.number) 次").font(.headline);Spacer();Text(r.state.label).font(.caption).foregroundStyle(.secondary)};Text(r.started+" · "+duration(r.seconds)).font(.caption).foregroundStyle(.secondary)}}};if !rounds.contains(where:{$0.state == .active}){Button{starting=true}label:{Label(rounds.isEmpty ? "开始个人阅读":"开始重读",systemImage:"plus")}};if failed{Button("重试"){Task{await reload()}}}}}.navigationTitle(display.label).bookDetail().task(id:model.generation){await reload()}.sheet(isPresented:$editing){NavigationStack{NewEditionPage(workID:edition.workID,model:model,expected:display)}}.sheet(isPresented:$starting){NavigationStack{Form{DatePicker("开始日期",selection:$day,in:...Date(),displayedComponents:.date);if failed{Text("无法创建轮次，请检查日期。").foregroundStyle(.secondary)}}.navigationTitle("开始阅读").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){starting=false}.disabled(busy)};ToolbarItem(placement:.confirmationAction){Button("开始"){Task{busy=true;defer{busy=false};do{try await model.startRound(edition:edition.id,day:dayKey(day));starting=false;await reload()}catch{failed=true}}}.disabled(busy)}}.interactiveDismissDisabled(busy)}}}
     private func reload() async {do{current=try await model.editions(edition.workID).first{$0.id==edition.id};rounds=try await model.rounds(edition.id);failed=current==nil}catch{failed=true}}
@@ -2650,9 +2711,13 @@ private struct RoundDetailPage: View {
     @ObservedObject var model: BookModel
     @State private var round: PersonalRound?
     @State private var entries: [ManualReadingEntry] = []
-    @State private var adding = false, closing = false, canReopen = false
+    @State private var adding = false
+    @State private var closing = false
+    @State private var canReopen = false
     @State private var closeState = ReadingRoundState.finished
-    @State private var closeDay = Date(), busy = false, failed = false
+    @State private var closeDay = Date()
+    @State private var busy = false
+    @State private var failed = false
     @State private var reopenCandidate: PersonalRound?
     @State private var actionFailed = false
 
@@ -2764,19 +2829,35 @@ private struct RoundDetailPage: View {
 }
 private struct ManualEntryPage:View {
     let runID:String;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
-    @State private var date=Date(),minutes=30,words="",percent="",error=false,saving=false,id=UUID().uuidString
+    @State private var date = Date()
+    @State private var minutes = 30
+    @State private var words = ""
+    @State private var percent = ""
+    @State private var error = false
+    @State private var saving = false
+    @State private var id = UUID().uuidString
     private var valid:Bool {(words.isEmpty || (Int(words).map{(0...100_000_000).contains($0)} ?? false)) && (percent.isEmpty || (Double(percent).map{$0.isFinite && (0...100).contains($0)} ?? false))}
     var body:some View {Form{DatePicker("日期",selection:$date,in:...Date(),displayedComponents:.date);Stepper("阅读时长 · \(minutes) 分钟",value:$minutes,in:1...1440);TextField("阅读字数（选填）",text:$words).keyboardType(.numberPad);TextField("当前进度 %（选填）",text:$percent).keyboardType(.decimalPad);if error{Text("记录未保存，请检查轮次、日期和时长。").foregroundStyle(.secondary)}}.navigationTitle("补录阅读").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{try await model.addEntry(ManualReadingEntry(id:id,runID:runID,day:dayKey(date),zone:TimeZone.current.identifier,seconds:minutes*60,words:Int(words),progress:Double(percent).map{Int(($0*100).rounded())}));dismiss()}catch{error=true}}}.disabled(!valid || saving)}}.interactiveDismissDisabled(saving)}
 }
 private struct ManualRecordDetailPage:View {
     let entry:ManualReadingEntry;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
-    @State private var current:ManualReadingEntry?,editing=false,confirmDelete=false,saving=false,failed=false,loaded=false
+    @State private var current: ManualReadingEntry?
+    @State private var editing = false
+    @State private var confirmDelete = false
+    @State private var saving = false
+    @State private var failed = false
+    @State private var loaded = false
     var body:some View {List{if let value=current ?? (loaded ? nil:entry){Section{LabeledContent("日期",value:value.day);LabeledContent("时区",value:value.zone);LabeledContent("时长",value:duration(value.seconds));LabeledContent("字数",value:value.words.map{$0.formatted()} ?? "未提供");LabeledContent("进度",value:progress(value.progress))};Section{Button("编辑记录"){editing=true};Button("删除记录",role:.destructive){confirmDelete=true}}.disabled(saving || model.busy)}else{ContentUnavailableView("记录已移除",systemImage:"doc")};if failed{Button("重新读取"){Task{await reload()}}}}.navigationTitle("记录详情").bookDetail().task(id:model.generation){await reload()}.sheet(isPresented:$editing){if let value=current ?? (loaded ? nil:entry){NavigationStack{EditManualRecordPage(entry:value,model:model)}}}.confirmationDialog("删除这条手工记录？",isPresented:$confirmDelete,titleVisibility:.visible){Button("删除",role:.destructive){Task{guard let value=current ?? (loaded ? nil:entry) else{return};saving=true;defer{saving=false};do{try await model.deleteEntry(value);dismiss()}catch{failed=true}}}}}
     private func reload() async {do{current=try await model.entries(entry.runID).first{$0.id==entry.id};loaded=true;failed=false}catch{failed=true}}
 }
 private struct EditManualRecordPage:View {
     let entry:ManualReadingEntry;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
-    @State private var day:String,seconds:String,words:String,percent:String,failed=false,saving=false
+    @State private var day: String
+    @State private var seconds: String
+    @State private var words: String
+    @State private var percent: String
+    @State private var failed = false
+    @State private var saving = false
     init(entry:ManualReadingEntry,model:BookModel){self.entry=entry;self.model=model;_day=State(initialValue:entry.day);_seconds=State(initialValue:String(entry.seconds));_words=State(initialValue:entry.words.map(String.init) ?? "");_percent=State(initialValue:entry.progress.map{String(format:"%.2f",Double($0)/100)} ?? "")}
     private var valid:Bool {(Int(seconds).map{(1...86400).contains($0)} ?? false) && (words.isEmpty || (Int(words).map{(0...100_000_000).contains($0)} ?? false)) && (percent.isEmpty || (Double(percent).map{$0.isFinite && (0...100).contains($0)} ?? false))}
     var body:some View {Form{TextField("日期 YYYY-MM-DD",text:$day).keyboardType(.numbersAndPunctuation);LabeledContent("时区",value:entry.zone);TextField("阅读时长（秒）",text:$seconds).keyboardType(.numberPad);TextField("字数（选填）",text:$words).keyboardType(.numberPad);TextField("进度 %（选填）",text:$percent).keyboardType(.decimalPad);if failed{Text("未保存。请检查记录日期与时长，或重新打开记录。").foregroundStyle(.secondary)}}.navigationTitle("编辑记录").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{guard valid,let seconds=Int(seconds) else{return};saving=true;defer{saving=false};do{let replacement=ManualReadingEntry(id:entry.id,runID:entry.runID,day:day,zone:entry.zone,seconds:seconds,words:Int(words),progress:Double(percent).map{Int(($0*100).rounded())});try await model.editEntry(entry,replacement:replacement);dismiss()}catch{failed=true}}}.disabled(!valid || saving || model.busy)}}.interactiveDismissDisabled(saving)}
@@ -2784,19 +2865,34 @@ private struct EditManualRecordPage:View {
 private extension PersonalNoteKind {var label:String {switch self{case .note:return "笔记";case .quote:return "摘录";case .review:return "书评"}}}
 private struct PersonalNotesPage:View {
     @ObservedObject var model:BookModel;let workID:String?
-    @State private var items:[PersonalNote]=[],query="",loading=false,more=true,failed=false,adding=false,request=UUID()
+    @State private var items: [PersonalNote] = []
+    @State private var query = ""
+    @State private var loading = false
+    @State private var more = true
+    @State private var failed = false
+    @State private var adding = false
+    @State private var request = UUID()
     var body:some View {List{ForEach(items){note in NavigationLink{PersonalNoteDetailPage(initial:note,model:model)}label:{VStack(alignment:.leading,spacing:4){Text(note.title).font(.headline);Text(note.kind.label).font(.caption).foregroundStyle(.secondary);Text(note.body).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)}}};if more || failed{Button(failed ? "重试":"加载更多"){Task{await load(reset:failed)}}.disabled(loading)}}.overlay{if items.isEmpty && !loading && !more && !failed{ContentUnavailableView("暂无个人笔记",systemImage:"note.text")}}.searchable(text:$query,prompt:"标题、内容").navigationTitle("个人笔记").bookDetail().toolbar{if workID != nil{ToolbarItem(placement:.topBarTrailing){Button{adding=true}label:{Image(systemName:"square.and.pencil").accessibilityLabel("新建笔记")}.disabled(model.busy)}}}.sheet(isPresented:$adding){if let workID{NavigationStack{PersonalNoteEditor(workID:workID,model:model)}}}.task(id:"\(query)|\(model.generation)"){await load(reset:true)}}
     private func load(reset:Bool) async {if loading && !reset{return};let token=UUID();request=token;loading=true;failed=false;if reset{items=[];more=true};defer{if request==token{loading=false}};do{let next=try await model.personalNotes(workID:workID,query:query,offset:items.count);try Task.checkCancellation();guard request==token else{return};items+=next;more=next.count==100}catch{if request==token && !Task.isCancelled{failed=true}}}
 }
 private struct PersonalNoteDetailPage:View {
     let initial:PersonalNote;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
-    @State private var current:PersonalNote?,loaded=false,editing=false,remove=false,saving=false,failed=false
+    @State private var current: PersonalNote?
+    @State private var loaded = false
+    @State private var editing = false
+    @State private var remove = false
+    @State private var saving = false
+    @State private var failed = false
     var body:some View {List{if let note=current ?? (loaded ? nil:initial){Section{Text(note.title).font(.title2.bold());LabeledContent("类型",value:note.kind.label);LabeledContent("更新日期",value:String(note.modified.prefix(10)));Text(note.body).textSelection(.enabled)};Section{Button("编辑"){editing=true};Button("删除",role:.destructive){remove=true}}.disabled(saving || model.busy)}else{ContentUnavailableView("笔记已移除",systemImage:"note.text")};if failed{Button("重新读取"){Task{await reload()}}}}.navigationTitle("笔记详情").bookDetail().task(id:model.generation){await reload()}.sheet(isPresented:$editing){if let note=current ?? (loaded ? nil:initial){NavigationStack{PersonalNoteEditor(workID:note.workID,model:model,expected:note)}}}.confirmationDialog("删除此笔记？",isPresented:$remove,titleVisibility:.visible){Button("删除",role:.destructive){Task{guard let note=current ?? (loaded ? nil:initial) else{return};saving=true;defer{saving=false};do{try await model.deletePersonalNote(note);dismiss()}catch{failed=true}}}}}
     private func reload() async {do{current=try await model.personalNote(initial.id);loaded=true;failed=false}catch{failed=true}}
 }
 private struct PersonalNoteEditor:View {
     let workID:String,expected:PersonalNote?;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
-    @State private var kind:PersonalNoteKind,title:String,content:String,saving=false,failed=false
+    @State private var kind: PersonalNoteKind
+    @State private var title: String
+    @State private var content: String
+    @State private var saving = false
+    @State private var failed = false
     init(workID:String,model:BookModel,expected:PersonalNote?=nil){self.workID=workID;self.model=model;self.expected=expected;_kind=State(initialValue:expected?.kind ?? .note);_title=State(initialValue:expected?.title ?? "");_content=State(initialValue:expected?.body ?? "")}
     private var valid:Bool {optionalField(title) != nil && optionalField(content) != nil && title.utf8.count<=512 && content.utf8.count<=128*1024}
     var body:some View {Form{Picker("类型",selection:$kind){ForEach(PersonalNoteKind.allCases,id:\.self){Text($0.label).tag($0)}};TextField("标题",text:$title);Section("内容"){TextEditor(text:$content).frame(minHeight:220)};if failed{Text("未保存，请检查输入或重新打开笔记。").foregroundStyle(.secondary)}}.navigationTitle(expected==nil ? "新建笔记":"编辑笔记").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{if let expected{try await model.editPersonalNote(expected,kind:kind,title:title,body:content)}else{try await model.addPersonalNote(workID:workID,kind:kind,title:title,body:content)};dismiss()}catch{failed=true}}}.disabled(!valid || saving || model.busy)}}.interactiveDismissDisabled(saving)}
@@ -2873,7 +2969,8 @@ private struct AnnualReviewPage: View {
     @ObservedObject var model: BookModel
     @State private var year = Calendar(identifier: .gregorian).component(.year, from: Date())
     @State private var review: AnnualReview?
-    @State private var failed = false, retry = 0
+    @State private var failed = false
+    @State private var retry = 0
     @State private var manual = false
     private var currentYear: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
 
@@ -3006,7 +3103,10 @@ private struct BookThumbnail:View {
 }
 private struct CoverEditorPage:View {
     let workID:String;@ObservedObject var model:BookModel
-    @State private var choosing=false,busy=false,failed=false,remove=false
+    @State private var choosing = false
+    @State private var busy = false
+    @State private var failed = false
+    @State private var remove = false
     var body:some View {List{Section{HStack{Spacer();BookThumbnail(workID:workID,model:model,width:148,height:210);Spacer()}.padding(.vertical,12)};Section{Button{choosing=true}label:{Label("选择封面图片",systemImage:"photo")}.disabled(busy || model.busy);Button("移除自定义封面",role:.destructive){remove=true}.disabled(busy || model.busy);if failed{Text("封面未更新，请选择有效图片后重试。") .foregroundStyle(.secondary)}}}.navigationTitle("书籍封面").bookDetail().fileImporter(isPresented:$choosing,allowedContentTypes:[.image],allowsMultipleSelection:false){result in if case .success(let urls)=result,let url=urls.first{Task{busy=true;defer{busy=false};do{try await model.setCover(workID,url:url);failed=false}catch{failed=true}}}}.confirmationDialog("移除自定义封面？",isPresented:$remove,titleVisibility:.visible){Button("移除",role:.destructive){Task{do{try await model.removeCover(workID);failed=false}catch{failed=true}}}}}
 }
 
@@ -3025,7 +3125,12 @@ private struct StatisticsFilterPage:View {
 private struct StatisticsOptionPage:View {
     @ObservedObject var model:BookModel;let facet:StatisticsFacet;@Binding var filter:ReadingStatisticsFilter
     @Environment(\.dismiss) private var dismiss
-    @State private var query="",items:[StatisticsOption]=[],more=false,failed=false,loading=false,token=UUID()
+    @State private var query = ""
+    @State private var items: [StatisticsOption] = []
+    @State private var more = false
+    @State private var failed = false
+    @State private var loading = false
+    @State private var token = UUID()
     private var selected:String? {switch facet{case .author:return filter.author;case .format:return filter.format;case .category:return filter.categoryID;case .tag:return filter.tagID}}
     var body:some View {List {
         Button{choose(nil)}label:{label("全部",selected==nil)}
@@ -3037,7 +3142,11 @@ private struct StatisticsOptionPage:View {
     private func load(reset:Bool) async {if !reset && loading{return};let request=UUID();token=request;loading=true;failed=false;if reset{items=[];more=false};defer{if token==request{loading=false}};do{let page=try await model.statisticsOptions(facet,query:query,offset:items.count);try Task.checkCancellation();guard token==request else{return};items+=page;more=page.count==100}catch{if token==request && !Task.isCancelled{failed=true}}}
 }
 private struct SmartShelfPage:View {
-    @ObservedObject var model:BookModel;@State private var shelves:[SmartShelf]=[],editing:SmartShelf?,deleting:SmartShelf?,create=false,failed=false
+    @ObservedObject var model:BookModel;@State private var shelves: [SmartShelf] = []
+    @State private var editing: SmartShelf?
+    @State private var deleting: SmartShelf?
+    @State private var create = false
+    @State private var failed = false
     var body:some View {List {
         ForEach(shelves){shelf in NavigationLink{ShelfResults(model:model,heading:shelf.name,category:shelf.categoryID,initialFilter:shelf.filter,initialSort:shelf.sort,initialQuery:shelf.query)}label:{Label(shelf.name,systemImage:"square.stack")}.swipeActions(edge:.trailing,allowsFullSwipe:false){Button("删除",role:.destructive){deleting=shelf};Button("编辑"){editing=shelf}.tint(.indigo)}}
         if failed{Button("重试"){Task{await reload()}}}
@@ -3047,7 +3156,13 @@ private struct SmartShelfPage:View {
 private struct SmartShelfEditor:View {
     @ObservedObject var model:BookModel;let expected:SmartShelf?
     @Environment(\.dismiss) private var dismiss
-    @State private var name:String,query:String,filter:ShelfFilter,sort:ShelfSort,category:String?,saving=false,failed=false
+    @State private var name: String
+    @State private var query: String
+    @State private var filter: ShelfFilter
+    @State private var sort: ShelfSort
+    @State private var category: String?
+    @State private var saving = false
+    @State private var failed = false
     init(model:BookModel,expected:SmartShelf?){self.model=model;self.expected=expected;_name=State(initialValue:expected?.name ?? "");_query=State(initialValue:expected?.query ?? "");_filter=State(initialValue:expected?.filter ?? .all);_sort=State(initialValue:expected?.sort ?? .title);_category=State(initialValue:expected?.categoryID)}
     var body:some View {Form {
         Section{TextField("书架名称",text:$name);TextField("书名、作者、ISBN 或标签",text:$query)}
