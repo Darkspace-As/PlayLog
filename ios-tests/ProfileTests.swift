@@ -91,4 +91,45 @@ final class ProfileTests:XCTestCase {
         XCTAssertFalse(LibrarySite.gog.accepts(URL(string:"https://www.gog.com/")))
         XCTAssertFalse(LibrarySite.gog.accepts(URL(string:"https://www.gog.com/account/settings")))
     }
+
+    func testRunHistoryLegacyFormatAndSafeMutations() throws {
+        struct LegacyRun:Codable {var id=UUID();var started:Date;var finished:Date?;var goal:String;var hint:String}
+        let now=Date(timeIntervalSince1970:1000)
+        let legacy=LegacyRun(started:now,finished:nil,goal:"旧目标",hint:"旧提示")
+        let old=try JSONEncoder().encode([legacy])
+        let restored=try GameRunHistory.decode(old)
+        XCTAssertEqual(restored.first?.id,legacy.id)
+        XCTAssertEqual(restored.first?.goal,legacy.goal)
+        XCTAssertThrowsError(try GameRunHistory.start(restored,goal:"重复开始",hint:"",now:now))
+        let edited=try GameRunHistory.edit(restored,id:legacy.id,goal:" 新目标 ",hint:" 下一章 ")
+        XCTAssertEqual(edited.first?.goal,"新目标")
+        XCTAssertEqual(edited.first?.hint,"下一章")
+        XCTAssertEqual(edited.first?.started,now)
+        XCTAssertThrowsError(try GameRunHistory.finish(edited,id:legacy.id,now:now.addingTimeInterval(-1)))
+        let finished=try GameRunHistory.finish(edited,id:legacy.id,now:now.addingTimeInterval(60))
+        XCTAssertThrowsError(try GameRunHistory.edit(finished,id:legacy.id,goal:"改历史",hint:""))
+        XCTAssertEqual(try GameRunHistory.decode(GameRunHistory.encode(finished)),finished)
+        XCTAssertEqual(try GameRunHistory.start(finished,goal:"第二轮",hint:"",now:now.addingTimeInterval(80)).count,2)
+        XCTAssertThrowsError(try GameRunHistory.decode(Data("bad json".utf8)))
+        XCTAssertThrowsError(try GameRunHistory.validated(finished+finished))
+    }
+
+    func testRunBackupIdempotencyAndConflictPreservation() throws {
+        let row=Session(id:"run",title:"Game",platform:"Steam",device:"PC",start:1,end:2,rev:1,appId:"123")
+        let identity=PersonalIdentity(row)
+        let now=Date(timeIntervalSince1970:1000)
+        let first=GameRun(started:now,finished:now.addingTimeInterval(10),goal:"One",hint:"")
+        let second=GameRun(started:now.addingTimeInterval(20),goal:"Two",hint:"")
+        let data=try GameRunBackup(identity:identity,runs:[first,second]).encode()
+        let packet=try GameRunBackup.decode(data,identity:identity)
+        XCTAssertEqual(try GameRunHistory.merged([first],incoming:packet.runs),[first,second])
+        XCTAssertEqual(try GameRunHistory.merged(packet.runs,incoming:packet.runs),packet.runs)
+        var conflict=first;conflict.goal="Different"
+        XCTAssertThrowsError(try GameRunHistory.merged([first],incoming:[conflict]))
+        XCTAssertThrowsError(try GameRunHistory.merged([second],incoming:[GameRun(started:now,goal:"Other",hint:"")]))
+        var other=row;other.appId="124"
+        XCTAssertThrowsError(try GameRunBackup.decode(data,identity:PersonalIdentity(other)))
+        XCTAssertThrowsError(try GameRunBackup.decode(Data(repeating:0,count:GameRunHistory.backupLimit+1),identity:identity))
+    }
+
 }
