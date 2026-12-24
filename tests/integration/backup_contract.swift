@@ -29,7 +29,10 @@ enum BackupTests {
         let game = Data(#"{"format":"playlog-mobile","version":1,"device":"00000000-0000-4000-8000-000000000111","accounts":[],"rows":[],"personal":{}}"#.utf8)
         let filmData = Data("SQLite format 3\0synthetic".utf8)
         let film = Data("FilmLog/1\n".utf8) + hash(filmData) + filmData
-        let book = Data("BOOKLOG1\nsynthetic".utf8)
+        let header = Data(#"{"format":"booklog.portable","version":1,"bytes":\#(filmData.count),"crc32":0}"#.utf8)
+        let book = Data("BOOKLOG1\n".utf8) + Data([UInt8(header.count),0,0,0]) + header + filmData
+        var invalid = BackupSet()
+        precondition((try? invalid.append(Data("BOOKLOG1\nbad-input".utf8), digest: hash)) == nil)
         var set = BackupSet()
         precondition((try? set.encode(digest: hash)) == nil)
         for bytes in [game, book, film] { try set.append(bytes, digest: hash) }

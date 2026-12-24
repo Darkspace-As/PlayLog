@@ -7,6 +7,8 @@ if [[ $(uname -s) != Darwin ]]; then
     exit 2
 fi
 for tool in xcodebuild xcodegen xcrun python3; do command -v "$tool" >/dev/null; done
+version=$(xcodebuild -version | head -n 1)
+[[ "$version" =~ ^Xcode\ ([0-9]+) ]] && [[ "${BASH_REMATCH[1]}" -ge 26 ]] || { echo 'Xcode 26 or newer required' >&2; exit 2; }
 if [[ $# -ne 2 ]]; then echo 'Usage: check_native.sh <simulator-UUID> <new-results-directory>' >&2; exit 2; fi
 sim=$1
 xcrun simctl list devices available -j | python3 -c '

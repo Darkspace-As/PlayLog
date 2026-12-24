@@ -32,6 +32,15 @@ struct BackupSet {
         let device: UUID
     }
 
+    private struct BookHeader: Decodable {
+        let format: String
+        let version: Int
+        let bytes: Int
+        let crc32: UInt32
+    }
+
+    private static let sqlite = Data("SQLite format 3\0".utf8)
+
     mutating func append(_ data: Data, digest: Digest) throws {
         guard !data.isEmpty, data.count <= Self.limit - items.reduce(0, { $0 + $1.bytes.count }) else {
             throw Invalid.size
@@ -40,13 +49,24 @@ struct BackupSet {
         let book = Data("BOOKLOG1\n".utf8)
         let film = Data("FilmLog/1\n".utf8)
         if data.starts(with: book), data.count > book.count + 4 {
+            let payload = data.dropFirst(book.count)
+            let length = payload.prefix(4).enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
+            guard (1...4096).contains(length), length <= payload.count - 4 else { throw Invalid.size }
+            let manifest = try JSONDecoder().decode(BookHeader.self, from: Data(payload.dropFirst(4).prefix(length)))
+            let snapshot = payload.dropFirst(4 + length)
+            guard manifest.format == "booklog.portable", manifest.version == 1,
+                  manifest.bytes == snapshot.count, snapshot.starts(with: Self.sqlite) else { throw Invalid.format }
             id = .books
         } else if data.starts(with: film), data.count > film.count + 32 {
             let body = data.dropFirst(film.count)
-            guard Data(body.prefix(32)) == digest(Data(body.dropFirst(32))) else { throw Invalid.checksum }
+            guard body.dropFirst(32).starts(with: Self.sqlite), Data(body.prefix(32)) == digest(Data(body.dropFirst(32))) else { throw Invalid.checksum }
             id = .film
         } else if data.count <= 24_000_000, let header = try? JSONDecoder().decode(Header.self, from: data),
                   header.format == "playlog-mobile", header.version == 1 {
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  Set(object.keys) == ["format", "version", "device", "accounts", "rows", "personal"],
+                  object["rows"] is [Any], object["accounts"] is [Any], object["personal"] is [String: Any]
+            else { throw Invalid.format }
             id = .games
         } else { throw Invalid.format }
         guard !items.contains(where: { $0.id == id }) else { throw Invalid.duplicate }
