@@ -301,4 +301,68 @@ final class FilmCloudTests: XCTestCase {
         let copied = try await b.store.library(profile: profile)
         XCTAssertEqual(copied.first?.status, .completed)
     }
+
+    func testRecoverDisplacedVersionAfterResolutionAndRepeatSync() async throws {
+        let (a, b) = try await pair()
+        let item = try CatalogItem.manual(title: "Demo", kind: .movie)
+        try await a.store.save(item: item, status: .planned, profile: profile)
+        try await b.store.save(item: item, status: .completed, profile: profile)
+        let first = try await a.send()
+        let receipt = try await b.send(first)
+        try await a.expectIdle(receipt)
+        let preview = try await b.store.cloudStatus()
+        try await b.store.resolveCloud(XCTUnwrap(preview?.conflicts.first), acceptRemote: true)
+        let selected = try await b.store.cloudStatus()
+        let previous = try XCTUnwrap(selected?.previous)
+        XCTAssertEqual(previous.remote, .work(item, .completed))
+        XCTAssertEqual(previous.local, .work(item, .planned))
+        try await b.store.resolveCloud(previous, acceptRemote: true)
+        await rejected { try await b.store.resolveCloud(previous, acceptRemote: true) }
+        let change = try await b.send(receipt)
+        let ack = try await a.send(change)
+        try await b.expectIdle(ack)
+        let updated = try await a.store.library(profile: profile)
+        XCTAssertEqual(updated.first?.status, .completed)
+    }
+
+    func testStaleResetCannotRemoveAnotherPairAndSuccessfulRevocationNotifies() async throws {
+        let (a, b) = try await pair()
+        let state = try await b.store.cloudStatus()
+        let expected = try XCTUnwrap(state)
+        let first = try await a.send()
+        _ = try await b.send(first)
+        await rejected { try await b.store.unpairCloud(localID: expected.local, expected: expected) }
+        let revoked = expectation(description: "committed local revocation")
+        let name = await FilmLogCloud.pairingRevoked
+        let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+            if note.object as? URL == b.url { revoked.fulfill() }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        try await FilmLogCloud.unpair(databaseURL: b.url, localID: b.local)
+        await fulfillment(of: [revoked], timeout: 1)
+        try await FilmLogCloud.pair(databaseURL: b.url, peer: a.local)
+        await rejected { try await FilmLogCloud.unpair(databaseURL: b.url, localID: b.local) }
+        let updated = try await b.store.cloudStatus()
+        XCTAssertEqual(updated?.peer?.uuidString, a.local)
+    }
+
+    func testEmptyInterruptedSidecarAndMissingArchiveNeverAuthorizeSilently() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sidecar = file.appendingPathExtension("cloud.sqlite")
+        defer {
+            try? FileManager.default.removeItem(at: sidecar)
+            try? FileManager.default.removeItem(at: file)
+        }
+        await rejected { _ = try await FilmLogCloud.prepare(databaseURL: file) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let store = try FilmStore(url: file)
+        try Data().write(to: sidecar)
+        let empty = try await store.cloudStatus()
+        XCTAssertNil(empty)
+        await rejected { _ = try await FilmLogCloud.binding(databaseURL: file) }
+        let code = try await FilmLogCloud.prepare(databaseURL: file)
+        let ready = try await store.cloudStatus()
+        XCTAssertEqual(ready?.local.uuidString, code)
+        XCTAssertNil(ready?.peer)
+    }
 }

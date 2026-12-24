@@ -878,6 +878,9 @@ extension FilmStore {
     }
 
     private func readCloud() throws -> FilmCloudState? {
+        // Interruption between exclusive file creation and schema commit
+        // can leave an empty sidecar. It has no pairing authority.
+        if try scalar("SELECT count(*) FROM filmcloud.sqlite_master") == 0 { return nil }
         var result: FilmCloudState?
         try statement("SELECT payload FROM filmcloud.pairing WHERE k=1") { stmt in
             let rc = sqlite3_step(stmt)
@@ -976,9 +979,17 @@ extension FilmStore {
         }
     }
 
-    package func unpairCloud(localID: UUID) throws {
+    package func unpairCloud(localID: UUID, expected: FilmCloudStatus? = nil) throws {
         try cloudTransaction { state in
             guard state.local == localID else { throw FilmError.conflict }
+            if let expected {
+                guard expected.local == localID, expected.peer == state.peer,
+                      expected.sent == state.sent, expected.received == state.received,
+                      expected.waiting == (state.pending != nil),
+                      expected.conflicts.count == state.conflicts.count,
+                      expected.conflicts.allSatisfy({ state.conflicts[$0.id] == $0.remote })
+                else { throw FilmError.conflict }
+            }
             state = FilmCloudState(archive: state.archive)
         }
     }
@@ -998,34 +1009,56 @@ extension FilmStore {
         }
     }
 
+    private func hasCloudFile() throws -> Bool {
+        guard FileManager.default.fileExists(atPath: cloudURL.path) else { return false }
+        let attrs = try FileManager.default.attributesOfItem(atPath: cloudURL.path)
+        guard attrs[.type] as? FileAttributeType == .typeRegular, let size = attrs[.size] as? NSNumber else {
+            throw FilmError.invalid
+        }
+        return size.uint64Value > 0
+    }
+
     package func cloudConflictCount() throws -> Int {
-        guard FileManager.default.fileExists(atPath: cloudURL.path) else { return 0 }
+        guard try hasCloudFile() else { return 0 }
         return try cloudTransaction(save: false) { state in
             state.peer == nil ? 0 : state.conflicts.count
         }
     }
 
     package func cloudStatus() throws -> FilmCloudStatus? {
-        guard FileManager.default.fileExists(atPath: cloudURL.path) else { return nil }
+        guard try hasCloudFile() else { return nil }
         return try cloudTransaction(save: false) { state in
-            let rows = state.conflicts.isEmpty ? [:] : try cloudShelf().rows
+            let shelf = state.conflicts.isEmpty && state.previous == nil ? nil : try cloudShelf()
+            let rows = shelf?.rows ?? [:]
+            let titles = shelf?.works.mapValues { $0.item.title } ?? [:]
+            var previous: FilmCloudConflict?
+            if let row = state.previous, let current = rows[row.key], current != row, state.conflicts[row.key] == nil {
+                previous = FilmCloudConflict(id: row.key, localID: state.local, local: current, remote: row, previous: true)
+            }
             let conflicts = state.conflicts.values.sorted { $0.key < $1.key }.map {
                 FilmCloudConflict(id: $0.key, localID: state.local, local: rows[$0.key], remote: $0)
             }
             return FilmCloudStatus(local: state.local, peer: state.peer, conflicts: conflicts,
-                                   sent: state.sent, received: state.received, waiting: state.pending != nil)
+                                   previous: previous, titles: titles, sent: state.sent,
+                                   received: state.received, waiting: state.pending != nil)
         }
     }
 
     package func resolveCloud(_ conflict: FilmCloudConflict, acceptRemote: Bool) throws {
         try cloudTransaction { state in
             var shelf = try cloudShelf()
-            guard state.local == conflict.localID, state.conflicts[conflict.id] == conflict.remote,
-                  shelf.rows[conflict.id] == conflict.local else { throw FilmError.conflict }
+            guard state.local == conflict.localID, shelf.rows[conflict.id] == conflict.local else { throw FilmError.conflict }
+            if conflict.previous {
+                guard acceptRemote, state.previous == conflict.remote,
+                      state.conflicts[conflict.id] == nil else { throw FilmError.conflict }
+            } else {
+                guard state.conflicts[conflict.id] == conflict.remote else { throw FilmError.conflict }
+            }
             if acceptRemote {
                 try shelf.apply(conflict.remote)
                 try writeCloudShelf(shelf)
             }
+            state.previous = acceptRemote ? conflict.local : conflict.remote
             state.conflicts[conflict.id] = nil
         }
     }

@@ -9,6 +9,8 @@ import FilmLogCore
     @State private var busy = false
     @State private var loaded = false
     @State private var message: String?
+    @State private var pairTarget: (local: UUID, remote: UUID)?
+    @State private var resetTarget: FilmCloudStatus?
     @State private var confirmingPair = false
     @State private var confirmingReset = false
     @State private var selected: FilmCloudConflict?
@@ -41,9 +43,16 @@ import FilmLogCore
                             Button { selected = item } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(item.remote.label).font(.headline)
-                                    Text(item.remote.details).lineLimit(2).foregroundStyle(.secondary)
+                                    Text(item.remote.details(status.titles)).lineLimit(2).foregroundStyle(.secondary)
                                 }
                             }
+                        }
+                    }
+                    if let previous = status.previous {
+                        Section {
+                            Button("比较最近保留的另一版本") { selected = previous }
+                        } footer: {
+                            Text("仅在本机保留最近一次核对时未采用的版本。下一次核对或解除配对后清除。")
                         }
                     }
                 } else {
@@ -51,7 +60,11 @@ import FilmLogCore
                         TextField("另一台设备的配对码", text: $input)
                             .textInputAutocapitalization(.characters).autocorrectionDisabled()
                             .accessibilityIdentifier("film.cloud.peer")
-                        Button("核对并配对") { confirmingPair = true }
+                        Button("核对并配对") {
+                            guard let peer else { return }
+                            pairTarget = (status.local, peer)
+                            confirmingPair = true
+                        }
                             .disabled(peer == nil || peer == status.local)
                             .accessibilityIdentifier("film.cloud.pair")
                     } footer: {
@@ -59,6 +72,7 @@ import FilmLogCore
                     }
                 }
                 Button(status.peer == nil ? "更换配对码" : "解除本机配对", role: .destructive) {
+                    resetTarget = status
                     confirmingReset = true
                 }.accessibilityIdentifier("film.cloud.reset")
             } else if loaded {
@@ -85,30 +99,36 @@ import FilmLogCore
         .onReceive(NotificationCenter.default.publisher(for: FilmLogCloud.statusChanged)) { note in
             if let url = note.object as? URL, url.standardizedFileURL == databaseURL.standardizedFileURL { update() }
         }
-        .confirmationDialog("核对另一台设备", isPresented: $confirmingPair, titleVisibility: .visible) {
+        .confirmationDialog("核对另一台设备", isPresented: $confirmingPair, titleVisibility: .visible, presenting: pairTarget) { target in
             Button("确认配对") {
-                guard let local = status?.local, let peer else { return }
-                update { try await $0.pairCloud(peer: peer, expected: local) }
+                update { try await $0.pairCloud(peer: target.remote, expected: target.local) }
             }
             Button("取消", role: .cancel) {}
-        } message: { Text(peer?.uuidString ?? "") }
-        .confirmationDialog("废弃当前配对码？", isPresented: $confirmingReset, titleVisibility: .visible) {
+        } message: { target in Text(target.remote.uuidString) }
+        .confirmationDialog("废弃当前配对码？", isPresented: $confirmingReset, titleVisibility: .visible, presenting: resetTarget) { target in
             Button("确认重置", role: .destructive) {
-                guard let local = status?.local else { return }
-                update { try await $0.unpairCloud(localID: local) }
+                update { try await FilmLogCloud.revoke($0, databaseURL: databaseURL, local: target.local, expected: target) }
             }
             Button("取消", role: .cancel) {}
-        } message: {
-            Text("保留本机片库。清除本机同步进度、未确认包和未采纳的对方版本。远端文件不会被删除。请同时停用宿主的影视云同步，重新配对双方后使用新的空目录。")
+        } message: { target in
+            Text("本机 \(target.local.uuidString)\n保留本机片库。清除本机同步进度、未确认包和其他版本。远端文件不会被删除。请另行清理宿主云凭据，重新配对双方后使用新的空目录。")
         }
         .sheet(item: $selected) { conflict in
             NavigationStack {
                 List {
-                    Section("本机版本") { Text(conflict.local?.details ?? "本机没有此项").textSelection(.enabled) }
-                    Section("另一台设备") { Text(conflict.remote.details).textSelection(.enabled) }
+                    Section("本机版本") {
+                        Text(conflict.local?.details(status?.titles ?? [:]) ?? "本机没有此项").textSelection(.enabled)
+                    }
+                    Section(conflict.previous ? "保留的另一版本" : "另一台设备") {
+                        Text(conflict.remote.details(status?.titles ?? [:])).textSelection(.enabled)
+                    }
                     Section {
-                        Button("保留本机版本") { resolve(conflict, remote: false) }
-                        Button("采用对方版本", role: .destructive) { resolve(conflict, remote: true) }
+                        if !conflict.previous {
+                            Button("保留本机版本") { resolve(conflict, remote: false) }
+                        }
+                        Button(conflict.previous ? "切换到保留版本" : "采用对方版本", role: .destructive) {
+                            resolve(conflict, remote: true)
+                        }
                     } footer: {
                         Text("所选版本将用于后续同步。若云同步已暂停，请在应用切换器中恢复。")
                     }
@@ -167,23 +187,24 @@ private extension FilmCloudRow {
         }
     }
 
-    var details: String {
+    func details(_ titles: [String: String]) -> String {
+        func titleFor(_ work: String) -> String { titles[work] ?? work }
         switch self {
         case let .work(item, status):
             return [item.title, item.id, item.kind.name, status.name, item.originalTitle, item.year,
                     item.overview, item.posterPath].compactMap { $0 }.joined(separator: "\n")
         case let .episode(work, season, _, title, item, active):
-            return [work, title, "S\(season) E\(item.number) · \(item.title)", item.airDate,
+            return [titleFor(work), title, "S\(season) E\(item.number) · \(item.title)", item.airDate,
                     item.runtimeMinutes.map { "\($0) 分钟" }, active ? "当前剧集" : "已归档"]
                 .compactMap { $0 }.joined(separator: "\n")
         case let .note(work, value):
-            return [work, value.favorite == true ? "已收藏" : "未收藏",
+            return [titleFor(work), value.favorite == true ? "已收藏" : "未收藏",
                     value.rating.map { "\($0) 分" }, value.tags.joined(separator: " · "), value.review]
                 .compactMap { $0 }.joined(separator: "\n")
         case let .watch(_, work, episode, date, seconds, diary):
-            return [work, episode.map { "剧集 ID \($0)" }, date?.formatted() ?? "观看日期未知",
+            return [titleFor(work), episode.map { "剧集 ID \($0)" }, date?.formatted() ?? "观看日期未知",
                     seconds.map { "\($0) 秒" }, diary].compactMap { $0 }.joined(separator: "\n")
-        case let .collection(_, name, works): return ([name] + works).joined(separator: "\n")
+        case let .collection(_, name, works): return ([name] + works.map(titleFor)).joined(separator: "\n")
         }
     }
 }

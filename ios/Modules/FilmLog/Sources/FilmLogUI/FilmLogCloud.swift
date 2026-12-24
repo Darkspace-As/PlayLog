@@ -18,6 +18,7 @@ public extension EnvironmentValues {
 /// The shell owns the encrypted transport and Keychain. Only this module
 /// knows the film schema or the contents of the plaintext record stream.
 @MainActor public enum FilmLogCloud {
+    public static let pairingRevoked = Notification.Name("app.darkspace.filmlog.cloud.revoked")
     static let changed = Notification.Name("app.darkspace.filmlog.cloud.changed")
 
     static let statusChanged = Notification.Name("app.darkspace.filmlog.cloud.statusChanged")
@@ -50,7 +51,16 @@ public extension EnvironmentValues {
 
     public static func unpair(databaseURL: URL, localID: String) async throws {
         guard let id = UUID(uuidString: localID) else { throw FilmError.invalid }
-        try await store(databaseURL).unpairCloud(localID: id)
+        try await revoke(store(databaseURL), databaseURL: databaseURL, local: id)
+    }
+
+    static func revoke(_ archive: FilmStore, databaseURL: URL, local: UUID,
+                       expected: FilmCloudStatus? = nil) async throws {
+        try await archive.unpairCloud(localID: local, expected: expected)
+        // Post on the main actor immediately after COMMIT, including if
+        // cancellation raced the committed write.
+        NotificationCenter.default.post(name: pairingRevoked, object: databaseURL)
+        NotificationCenter.default.post(name: statusChanged, object: databaseURL)
     }
 
     public static func binding(databaseURL: URL) async throws -> Data {

@@ -25,12 +25,15 @@ package struct FilmCloudConflict: Equatable, Identifiable {
     package let localID: UUID
     package let local: FilmCloudRow?
     package let remote: FilmCloudRow
+    package var previous = false
 }
 
 package struct FilmCloudStatus {
     package let local: UUID
     package let peer: UUID?
     package let conflicts: [FilmCloudConflict]
+    package let previous: FilmCloudConflict?
+    package let titles: [String: String]
     package let sent: Int
     package let received: Int
     package let waiting: Bool
@@ -95,6 +98,9 @@ struct FilmCloudState: Codable {
     var lastReceived: UUID?
     var agreed: [String: FilmCloudRow] = [:]
     var conflicts: [String: FilmCloudRow] = [:]
+    // Keep the most recent displaced version locally. No choice history,
+    // conflict metadata or device identity is part of a business row.
+    var previous: FilmCloudRow?
 
     static func data<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
@@ -165,6 +171,13 @@ struct FilmCloudState: Codable {
                         // Do not replace a still unreviewed alternative. The newer
                         // packet remains in the mailbox until review and retry.
                         guard conflicts[key] == nil || conflicts[key] == row else { throw FilmError.conflict }
+                        // Validate the candidate even if the user has not yet
+                        // chosen it. Never ACK a malformed conflicting version.
+                        var candidate = shelf
+                        try candidate.apply(row)
+                        if candidate.dirtyPersonal {
+                            try candidate.personal.validate(works: Set(candidate.works.values.map(\.id)))
+                        }
                         conflicts[key] = row
                     }
                     agreed[key] = row
