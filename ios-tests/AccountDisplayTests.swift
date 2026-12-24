@@ -164,4 +164,27 @@ final class AccountDisplayTests: XCTestCase {
         XCTAssertTrue(ids("全部","absent").isEmpty)
     }
 
+
+    func testAccountLibraryQueryPreservesPreviewAndFullLibrarySemantics() {
+        let games=[
+            Candidate(title:"Orbit",appId:"b",cover:"",minutes:60,earned:3,total:10),
+            Candidate(title:"Orbit",appId:"a",cover:"",minutes:60,earned:5,total:10),
+            Candidate(title:"Forest",appId:"f",cover:"",minutes:0),
+            Candidate(title:"Sky",appId:"s",cover:""),
+            Candidate(title:"Orbit DLC",appId:"d",cover:"",minutes:120,productKind:"dlc"),
+            Candidate(title:"Other",appId:"o",cover:"",productKind:"other")
+        ]
+        func ids(_ search:String="",_ time:AccountLibraryOverview.TimeFilter = .all,_ order:String="时长")->[String] {
+            AccountLibraryQuery.ordered(AccountLibraryQuery.filtered(games,search:search,time:time),by:order).map(\.id)
+        }
+        XCTAssertEqual(ids(),["a","b","f","s"])
+        XCTAssertEqual(ids(" Orbit "),["a","b"])
+        XCTAssertEqual(ids("",.played),["a","b"])
+        XCTAssertEqual(ids("",.unplayed),["f"])
+        XCTAssertEqual(ids("",.unknown),["s"])
+        XCTAssertEqual(ids("",.all,"成就"),["a","b","f","s"])
+        XCTAssertEqual(ids("",.all,"名称"),["f","a","b","s"])
+        XCTAssertTrue(ids("Orbit",.unplayed).isEmpty)
+    }
+
 }

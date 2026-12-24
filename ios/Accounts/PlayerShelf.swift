@@ -58,7 +58,7 @@ extension Candidate {
         GameCover(title:displayTitle,source:cover,steam:artworkSteamID(site,source:cover),shape:shape,resolution:resolution)
     }
     var timeLabel:String {
-        guard let minutes else {return "未提供"}
+        guard let minutes,minutes>=0 else {return "未提供"}
         if minutes<60 {return "\(minutes) 分"}
         return (Double(minutes)/60).formatted(.number.precision(.fractionLength(0...1)))+" h"
     }
@@ -464,12 +464,137 @@ struct AccountDeck:View {
     }
 }
 
+/// Both the account preview and the complete library use the same identity,
+/// filtering and deterministic ordering; DLC and other products stay separate.
+enum AccountLibraryQuery {
+    static func filtered(_ source:[Candidate],search:String,time:AccountLibraryOverview.TimeFilter)->[Candidate] {
+        let term=search.trimmingCharacters(in:.whitespacesAndNewlines)
+        return source.filter {
+            AccountLibraryOverview.included($0) && time.accepts($0) &&
+            (term.isEmpty || StoreSearch.score($0.title,query:term)>0 || StoreSearch.score($0.displayTitle,query:term)>0)
+        }
+    }
+    static func ordered(_ games:[Candidate],by order:String)->[Candidate] {
+        games.sorted {
+            if order != "名称" {
+                let a=order == "成就" ? ($0.earned ?? -1):($0.minutes ?? -1)
+                let b=order == "成就" ? ($1.earned ?? -1):($1.minutes ?? -1)
+                if a != b {return a>b}
+            }
+            let name=$0.displayTitle.localizedStandardCompare($1.displayTitle)
+            return name == .orderedSame ? $0.id<$1.id:name == .orderedAscending
+        }
+    }
+}
+
+struct AccountLibraryToolbar: View {
+    let count:Int
+    let total:Int
+    @Binding var search:String
+    @Binding var timeFilter:AccountLibraryOverview.TimeFilter
+    @Binding var ordering:String
+    @Binding var grid:Bool
+    @Environment(\.dynamicTypeSize) private var type
+    private var filtering:Bool { !search.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || timeFilter != .all }
+    private var showingGrid:Bool { grid && !type.isAccessibilitySize }
+
+    var body:some View {
+        VStack(spacing:PlayLogUI.small) {
+            HStack {
+                Text("我的游戏").font(.headline).accessibilityAddTraits(.isHeader)
+                Text(filtering ? "\(count) / \(total)":"\(count)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer(minLength:PlayLogUI.tiny)
+                Menu {
+                    Picker("排序",selection:$ordering) {
+                        ForEach(["时长","成就","名称"],id:\.self){Text($0).tag($0)}
+                    }
+                } label:{Label(ordering,systemImage:"arrow.up.arrow.down").font(.subheadline)}
+                if !type.isAccessibilitySize {
+                    Button {grid.toggle()} label:{
+                        Image(systemName:showingGrid ? "list.bullet":"square.grid.2x2")
+                            .frame(width:PlayLogUI.touchTarget,height:PlayLogUI.touchTarget)
+                            .background(.quaternary,in:.rect(cornerRadius:PlayLogUI.compactRadius))
+                    }.accessibilityLabel(showingGrid ? "切换列表":"切换封面墙")
+                }
+            }
+            HStack(spacing:PlayLogUI.tight) {
+                Image(systemName:"magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("搜索这个账号的游戏",text:$search).autocorrectionDisabled()
+                    .accessibilityIdentifier("account.library.search")
+                if !search.isEmpty {
+                    Button {search=""} label:{Image(systemName:"xmark.circle.fill").frame(minWidth:PlayLogUI.touchTarget,minHeight:PlayLogUI.touchTarget)}
+                        .accessibilityLabel("清除搜索")
+                }
+            }.padding(.horizontal,PlayLogUI.small).frame(minHeight:PlayLogUI.touchTarget)
+                .background(.quaternary,in:.rect(cornerRadius:PlayLogUI.compactRadius))
+            HStack {
+                Menu {
+                    Picker("游玩状态",selection:$timeFilter) {
+                        ForEach(AccountLibraryOverview.TimeFilter.allCases){value in Text(value.rawValue).tag(value)}
+                    }
+                } label:{
+                    Label(timeFilter == .all ? "全部时长":timeFilter.rawValue,systemImage:"line.3.horizontal.decrease.circle")
+                        .font(.subheadline).frame(minHeight:PlayLogUI.touchTarget)
+                }.accessibilityIdentifier("account.timeFilter")
+                Spacer()
+                if filtering {
+                    Button("清除筛选"){search="";timeFilter = .all}.font(.caption)
+                        .frame(minHeight:PlayLogUI.touchTarget)
+                }
+            }
+        }.buttonStyle(.borderless)
+    }
+}
+
+/// Browsing is a native pushed page; the account overview retains import and
+/// batch editing controls. The shared grid preference and profile stay live.
+struct AccountFullLibraryPage: View {
+    @Binding var profile:BrowserProfile
+    @Binding var grid:Bool
+    let local:Bool
+    let update:(Candidate)->Bool
+    @State private var search=""
+    @State private var ordering="时长"
+    @State private var timeFilter:AccountLibraryOverview.TimeFilter = .all
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    var body:some View {
+        let games=profile.library.filter(AccountLibraryOverview.included)
+        let items=AccountLibraryQuery.ordered(AccountLibraryQuery.filtered(games,search:search,time:timeFilter),by:ordering)
+        let showingGrid=grid && !type.isAccessibilitySize
+        let columns=GameShelfDensity.columns(grid:showingGrid,portrait:true,regular:widthClass == .regular,accessibility:type.isAccessibilitySize)
+        let longest=games.compactMap(\.minutes).max() ?? 0
+        return ScrollView {
+            VStack(alignment:.leading,spacing:PlayLogUI.standard) {
+                AccountLibraryToolbar(count:items.count,total:games.count,search:$search,timeFilter:$timeFilter,ordering:$ordering,grid:$grid)
+                if items.isEmpty {
+                    ContentUnavailableView("没有匹配的游戏",systemImage:"magnifyingglass")
+                } else {
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:columns),spacing:showingGrid ? PlayLogUI.tight:PlayLogUI.standard) {
+                        ForEach(items){game in
+                            NavigationLink {
+                                PlayerGamePage(profile:profile,game:game,local:local,update:update)
+                            } label:{
+                                AccountGameTile(game:game,site:profile.site,grid:showingGrid,maxMinutes:longest)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }.padding(PlayLogUI.pageMargin)
+        }.modifier(PlayLogPageSurface()).modifier(PlayLogPageChrome(title:"全部游戏"))
+            .accessibilityIdentifier("account.library.full")
+    }
+}
+
 struct AccountGameTile:View {
     let game:Candidate
     let site:LibrarySite
     let grid:Bool
     let maxMinutes:Int
     var showAchievementBadge = true
+    @Environment(\.playlogAccent) private var accent
     var body:some View {
         if grid {
             Color.clear.aspectRatio(0.72,contentMode:.fit).overlay {game.artwork(site,.poster)}
@@ -507,8 +632,8 @@ struct AccountGameTile:View {
         }
     }
     @ViewBuilder private var bar:some View {
-        if let minutes=game.minutes,maxMinutes>0 {
-            ProgressView(value:Double(minutes),total:Double(maxMinutes)).tint(.orange)
+        if let minutes=game.minutes,minutes>=0,maxMinutes>0,minutes<=maxMinutes {
+            ProgressView(value:Double(minutes),total:Double(maxMinutes)).tint(accent)
                 .accessibilityLabel("相对本账号最长游戏时长")
         }
     }
@@ -518,13 +643,17 @@ struct PlayerGamePage:View {
     let profile:BrowserProfile
     let game:Candidate
     let rows:[Session]
+    let recordsAvailable:Bool
     let update:(Candidate)->Bool
+    @Environment(\.playlogAccent) private var accent
     @State private var art:String
     @State private var picker=false
     init(profile:BrowserProfile,game:Candidate,local:Bool,update:@escaping (Candidate)->Bool) {
         self.profile=profile;self.game=game;self.update=update
         _art=State(initialValue:game.cover)
-        rows=(local ? ((try? LocalJournal.read()) ?? []):[]).filter{
+        let source=local ? (try? LocalJournal.read()):nil
+        recordsAvailable=source != nil
+        rows=(source ?? []).filter{
             $0.countsAsPlay && $0.platform==profile.site.rawValue && $0.account==profile.alias &&
             ($0.appId?.isEmpty != false ? StoreSearch.normalize($0.title)==StoreSearch.normalize(game.title):$0.appId==game.id)
         }.sorted{$0.end>$1.end}
@@ -535,11 +664,15 @@ struct PlayerGamePage:View {
                 GameCover(title:game.displayTitle,source:art,steam:game.artworkSteamID(profile.site,source:art),shape:.hero)
                     .aspectRatio(1.78,contentMode:.fit)
                     .modifier(PlayLogDetailArtwork(title:game.displayTitle,subtitle:profile.display+" · "+profile.alias))
-                PlayLogDetailMetrics(values:[(game.timeLabel,"平台时长"),(duration(rows),"本机记录"),("\(rows.count)","游玩场次")])
-                if let earned=game.earned {
-                    Label(profile.site == .psn ? "奖杯进度":"成就进度",systemImage:"trophy.fill").font(.headline)
-                    Text(game.trophyLabel).font(.title2.bold())
-                    if let total=game.total,total>0 {ProgressView(value:Double(earned),total:Double(total)).tint(.orange)}
+                PlayLogDetailMetrics(values:[(game.timeLabel,"平台时长"),(recordsAvailable ? duration(rows):"—","本机记录"),(recordsAvailable ? "\(rows.count)":"—","游玩场次")])
+                if game.earned != nil || game.total != nil {
+                    VStack(alignment:.leading,spacing:PlayLogUI.tight) {
+                        PlayLogSectionHeading(title:profile.site == .psn ? "奖杯进度":"成就进度")
+                        Text(game.trophyLabel).font(.title2.bold()).monospacedDigit()
+                        if let earned=game.earned,let total=game.total,total>0,earned>=0,earned<=total {
+                            ProgressView(value:Double(earned),total:Double(total)).tint(accent)
+                        }
+                    }.modifier(PlayLogCard(inset:PlayLogUI.small))
                 }
                 if profile.site == .epic,let value=game.epicStoreURL,let url=Candidate.epicProductURL(value) {
                     Link(destination:url) {
@@ -565,7 +698,7 @@ struct PlayerGamePage:View {
                     NavigationLink {
                         SteamPublicAchievementsPage(appID:id)
                     } label:{
-                        Label("Steam 公共成就目录",systemImage:"trophy").modifier(PlayLogCard(inset:PlayLogUI.small))
+                        PlayLogDisclosureRow(title:"Steam 公共成就目录",symbol:"trophy")
                     }.buttonStyle(.plain)
                 } else {
                     Button {picker=true} label:{Label("从 Steam 匹配封面",systemImage:"photo.badge.plus")}.buttonStyle(.bordered)
@@ -573,7 +706,8 @@ struct PlayerGamePage:View {
                 }
                 Divider()
                 PlayLogSectionHeading(title:"最近游玩")
-                if rows.isEmpty { Text("这个账号还没有记录本机场次。").foregroundStyle(.secondary) }
+                if !recordsAvailable { Text("本机场次未读取").foregroundStyle(.secondary) }
+                else if rows.isEmpty { Text("这个账号还没有记录本机场次。").foregroundStyle(.secondary) }
                 ForEach(rows.prefix(RecentPlayPreview.limit)) { row in
                     LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
                 }
@@ -582,7 +716,7 @@ struct PlayerGamePage:View {
                         List(rows) {row in
                             LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
                         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"全部游玩记录"))
-                    } label:{Label("全部游玩记录 · \(rows.count)",systemImage:"clock.arrow.circlepath")}
+                    } label:{PlayLogDisclosureRow(title:"全部游玩记录",symbol:"clock.arrow.circlepath",detail:"\(rows.count) 场")}.buttonStyle(.plain)
                 }
             }.padding(PlayLogUI.pageMargin)
         }.modifier(PlayLogPageSurface()).modifier(PlayLogPageChrome(title:"游戏详情"))

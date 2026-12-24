@@ -35,10 +35,7 @@ struct AccountPanel:View {
     }
     private var needsID:Bool {profile.site == .psn || profile.site == .xbox}
     private var filtered:[Candidate] {
-        let games=profile.library.filter { AccountLibraryOverview.included($0) && timeFilter.accepts($0) }
-        let term=searchTerm
-        if term.isEmpty {return games}
-        return games.filter{StoreSearch.score($0.title,query:term)>0 || StoreSearch.score($0.displayTitle,query:term)>0}
+        AccountLibraryQuery.filtered(profile.library,search:search,time:timeFilter)
     }
     @discardableResult private func accept(_ value:BrowserProfile,compare:Bool=true) -> Bool {
         guard value.id == profile.id,save(value) else {message="保存失败，请重新进入账号页。";return false}
@@ -233,22 +230,11 @@ struct AccountPanel:View {
         artMessage="本次已匹配 \(solved) 款；待补资料可稍后重试。"
     }
     @State private var selectingGames=false
-    @State private var showAllGames=false
     @State private var selectedGame:Candidate?
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var widthClass
     private var showingGrid:Bool {grid && !textSize.isAccessibilitySize}
-    private var results:[Candidate] {
-        filtered.sorted {
-            if ordering != "名称" {
-                let a = ordering == "成就" ? ($0.earned ?? -1) : ($0.minutes ?? -1)
-                let b = ordering == "成就" ? ($1.earned ?? -1) : ($1.minutes ?? -1)
-                if a != b { return a > b }
-            }
-            let name = $0.displayTitle.localizedStandardCompare($1.displayTitle)
-            return name == .orderedSame ? $0.id < $1.id : name == .orderedAscending
-        }
-    }
+    private var results:[Candidate] {AccountLibraryQuery.ordered(filtered,by:ordering)}
     private func choose(_ game:Candidate) {
         var copy=profile;var ids=copy.checked
         if !ids.insert(game.id).inserted {ids.remove(game.id)}
@@ -256,42 +242,8 @@ struct AccountPanel:View {
     }
     private var libraryControls:some View {
         VStack(spacing:PlayLogUI.small) {
-            HStack {
-                Text("我的游戏").font(.headline)
-                Text(filtering ? "\(filtered.count) / \(profile.library.filter(AccountLibraryOverview.included).count)" : "\(filtered.count)")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Spacer()
-                Menu {
-                    Picker("排序",selection:$ordering) {
-                        ForEach(["时长","成就","名称"],id:\.self){Text($0)}
-                    }
-                } label:{Label(ordering,systemImage:"arrow.up.arrow.down").font(.subheadline)}
-                Button {grid.toggle()} label:{
-                    Image(systemName:showingGrid ? "list.bullet":"square.grid.2x2")
-                        .frame(width:PlayLogUI.touchTarget,height:PlayLogUI.touchTarget).background(.quaternary,in:.rect(cornerRadius:PlayLogUI.compactRadius))
-                }.accessibilityLabel(showingGrid ? "切换列表":"切换封面墙")
-            }
-            HStack {
-                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索这个账号的游戏",text:$search).autocorrectionDisabled()
-                if !search.isEmpty {Button {search=""} label:{Image(systemName:"xmark.circle.fill")}}
-            }.padding(PlayLogUI.small).background(.quaternary,in:.rect(cornerRadius:PlayLogUI.compactRadius))
-            HStack {
-                Menu {
-                    Picker("游玩状态", selection: $timeFilter) {
-                        ForEach(AccountLibraryOverview.TimeFilter.allCases) { value in
-                            Text(value.rawValue).tag(value)
-                        }
-                    }
-                } label: {
-                    Label(timeFilter == .all ? "全部时长" : timeFilter.rawValue, systemImage:"line.3.horizontal.decrease.circle")
-                        .font(.subheadline)
-                }.accessibilityIdentifier("account.timeFilter")
-                Spacer()
-                if filtering {
-                    Button("清除筛选") { search="";timeFilter = .all }.font(.caption)
-                }
-            }
+            AccountLibraryToolbar(count:filtered.count,total:profile.library.filter(AccountLibraryOverview.included).count,
+                                  search:$search,timeFilter:$timeFilter,ordering:$ordering,grid:$grid)
             HStack {
                 Button(selectingGames ? "完成选择":"选择入库 · \(profile.checked.count)") {selectingGames.toggle()}
                 Spacer()
@@ -310,9 +262,10 @@ struct AccountPanel:View {
     private var collection:some View {
         let items=results
         let longest=profile.library.filter(AccountLibraryOverview.included).compactMap(\.minutes).max() ?? 0
-        let expanded=showAllGames || selectingGames || filtering
-        let visible=expanded ? items : Array(items.prefix(showingGrid ? 6 : 5))
-        let columns=Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:GameShelfDensity.columns(grid:showingGrid,portrait:true,regular:widthClass == .regular,accessibility:textSize.isAccessibilitySize))
+        let expanded=selectingGames || filtering
+        let columnCount=GameShelfDensity.columns(grid:showingGrid,portrait:true,regular:widthClass == .regular,accessibility:textSize.isAccessibilitySize)
+        let visible=expanded ? items : Array(items.prefix(showingGrid ? 2*columnCount : 5))
+        let columns=Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:columnCount)
         return LazyVGrid(columns:columns,spacing:showingGrid ? PlayLogUI.tight:PlayLogUI.standard){
             ForEach(visible) { game in
                 Button {
@@ -393,9 +346,8 @@ struct AccountPanel:View {
                 if base == nil { importSummary }
                 if !profile.library.isEmpty {
                     NavigationLink {dataCoverage} label:{
-                        Label("资料覆盖与缺失项",systemImage:"chart.bar.xaxis")
-                            .font(.subheadline).frame(maxWidth:.infinity,alignment:.leading)
-                    }
+                        PlayLogDisclosureRow(title:"资料覆盖与缺失项",symbol:"chart.bar.xaxis")
+                    }.buttonStyle(.plain)
                 }
                 HStack {
                     Text(profile.readStatus).font(.caption.bold()).foregroundStyle(profile.issue==nil ? Color.secondary : .orange)
@@ -436,7 +388,11 @@ struct AccountPanel:View {
                 if !extras.isEmpty {
                     NavigationLink {
                         List(extras) { game in
-                            Button {selectedGame=game} label:{
+                            NavigationLink {
+                                PlayerGamePage(profile:profile,game:game,local:base==nil) {candidate in
+                                    match([candidate.id:candidate.cover])
+                                }
+                            } label:{
                                 HStack {
                                     game.artwork(profile.site).frame(width:80,height:45).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
                                     Text(game.displayTitle)
@@ -444,16 +400,18 @@ struct AccountPanel:View {
                                     Text(game.productKind=="dlc" ? "DLC":"其他").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                        }.navigationTitle("扩展与其他商品").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-                    } label:{Label("扩展与其他商品 · \(extras.count) 项",systemImage:"square.on.square")}
+                        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"扩展与其他商品"))
+                    } label:{PlayLogDisclosureRow(title:"扩展与其他商品",symbol:"square.on.square",detail:"\(extras.count) 项")}.buttonStyle(.plain)
                 }
                 libraryControls
                 collection
-                if !filtering && !selectingGames && overview.games.count > (showingGrid ? 6 : 5) {
-                    Button { showAllGames.toggle() } label: {
-                        Label(showAllGames ? "收起为游戏预览" : "全部游戏 · \(overview.games.count)", systemImage: showAllGames ? "chevron.up" : "chevron.down")
-                            .frame(maxWidth: .infinity, minHeight: PlayLogUI.touchTarget)
-                            .modifier(PlayLogCard(inset: PlayLogUI.tiny))
+                if !filtering && !selectingGames && !overview.games.isEmpty {
+                    NavigationLink {
+                        AccountFullLibraryPage(profile:$profile,grid:$grid,local:base==nil,update:{candidate in
+                            match([candidate.id:candidate.cover])
+                        })
+                    } label:{
+                        PlayLogDisclosureRow(title:"全部游戏",symbol:"square.grid.2x2",detail:"\(overview.games.count) 款")
                     }.buttonStyle(.plain).accessibilityIdentifier("account.games.expand")
                 }
                 if !overview.games.isEmpty && !filtering && !selectingGames {
@@ -466,9 +424,7 @@ struct AccountPanel:View {
                             match([candidate.id:candidate.cover])
                         })
                     } label: {
-                        Label(profile.site == .psn ? "全部游戏奖杯进度":"全部游戏成就进度",systemImage:"chevron.right")
-                            .frame(maxWidth:.infinity,minHeight:PlayLogUI.touchTarget)
-                            .modifier(PlayLogCard(inset:PlayLogUI.tiny))
+                        PlayLogDisclosureRow(title:profile.site == .psn ? "全部游戏奖杯进度":"全部游戏成就进度",symbol:"trophy")
                     }.buttonStyle(.plain).accessibilityIdentifier("account.achievements.all")
                 }
             }.padding(.horizontal,PlayLogUI.pageMargin).padding(.bottom,PlayLogUI.section)

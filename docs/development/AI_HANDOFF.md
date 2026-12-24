@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## Games · 第五批（2026-12-24）
+从 1d9d8ac 接续。产品长期约束：UI统一、原生液态悬浮栏、多级页面、保留全部既有业务与六布局八配色/小程序，不因重构减少功能。账号完整库改为独立 push 页面，账号预览和全库共用 AccountLibraryQuery/AccountLibraryToolbar，PlayLogDisclosureRow 用于下级入口，保留原有批量选择/补图/入库。Linux Swift 合成查询12/12通过；新增 XCTest 与扩展现有 UI 测试未运行。下一步以 N1 原生门槛、真实 Steam/Epic、详情/足迹及 PC vault 为主。未经授权不触发远端 CI、构建、签名或发布；不改总控宿主及其他模块。
+
+
 ## Games · 第四批（2026-12-24）
 从 c4fa8d9 接续 N0–N8。账号库时长筛选和宽屏、逐项成就搜索/排序/分批、账号统计与成就中心隔离均为源码候选。Linux Swift 隔离18/18断言通过；新增3个XCTest待运行，原生编译/真机/全仓未验证。N1保留P0，继续原生问题诊断、Steam/Epic账号、详情、足迹及游戏侧PC vault；总控合同未确认，不改宿主入口、公共工程、Agent或其他模块，不擅自远端CI/发行。
 
