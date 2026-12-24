@@ -1,5 +1,5 @@
 import Foundation
-import CSQLite
+import BookLogSQLite
 
 // This is BookLog's synthetic exchange format, NOT a Reeden schema.
 public struct DailySnapshot: Codable, Equatable, Sendable {

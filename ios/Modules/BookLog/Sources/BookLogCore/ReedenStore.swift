@@ -1,5 +1,5 @@
 import Foundation
-import CSQLite
+import BookLogSQLite
 
 public struct ReedenImportResult: Sendable, Equatable {
     public var inserted=0, updated=0, duplicate=0, stale=0, conflicts=0, previouslyResolved=0

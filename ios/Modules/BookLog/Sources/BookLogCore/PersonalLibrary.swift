@@ -1,5 +1,5 @@
 import Foundation
-import CSQLite
+import BookLogSQLite
 
 // Imported history remains authoritative. Manual entries are never added to source totals.
 enum PersonalLibrarySchema {

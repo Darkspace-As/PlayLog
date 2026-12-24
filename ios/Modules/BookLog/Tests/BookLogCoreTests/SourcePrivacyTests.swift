@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import CSQLite
+import BookLogSQLite
 @testable import BookLogCore
 
 final class SourcePrivacyTests: XCTestCase {

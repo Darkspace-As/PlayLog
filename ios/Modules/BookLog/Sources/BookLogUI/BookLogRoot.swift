@@ -5,36 +5,43 @@ import UniformTypeIdentifiers
 import Charts
 import BookLogCore
 
-// Independently owned root; production shell adapter is deliberately absent pending contract.
+// The development host can omit the switch action.
 @MainActor public struct BookLogRoot: View {
     @StateObject private var model: BookModel
     @AppStorage("booklog.theme") private var theme="system"
     @AppStorage("booklog.palette") private var palette="pine"
     @Environment(\.scenePhase) private var scenePhase
-    @State private var tab=0
+    @Environment(\.colorScheme) private var systemScheme
+    @SceneStorage("booklog.tab") private var tab=0
+    private let presentSwitcher: (() -> Void)?
     @State private var importFile=false
-    public init(databaseURL:URL,allowExternalConnections:Bool=true,readingDigestChannel:ReadingDigestChannel?=nil,onReadingDigestChange:@escaping @MainActor ()->Void={}) {
+    public init(databaseURL:URL,allowExternalConnections:Bool=true,readingDigestChannel:ReadingDigestChannel?=nil,onReadingDigestChange:@escaping @MainActor ()->Void={},presentSwitcher:(() -> Void)?=nil) {
+        self.presentSwitcher = presentSwitcher
         _model=StateObject(wrappedValue:BookModel(url:databaseURL,allowExternalConnections:allowExternalConnections,digestChannel:readingDigestChannel,onDigestChange:onReadingDigestChange))
     }
     public var body:some View {
         Group {
             if model.visibility == .checking { ProgressView() }
-            else if model.visibility == .held { HeldArchivePage(model:model) }
+            else if model.visibility == .held { HeldArchivePage(model:model,presentSwitcher:presentSwitcher) }
             else if model.visibility == .unavailable {
-                VStack { ContentUnavailableView("无法读取档案",systemImage:"exclamationmark.triangle"); Button("重试"){Task{await model.reload()}} }
+                VStack { ContentUnavailableView("无法读取档案",systemImage:"exclamationmark.triangle"); Button("重试"){Task{await model.reload()}}; BookAppButton(action: presentSwitcher) }
             } else { TabView(selection:$tab) {
-            NavigationStack {ReadingHome(model:model,importFile:{importFile=true})}.tabItem{Label("阅读",systemImage:"house")}.tag(0)
+            NavigationStack {ReadingHome(model:model,importFile:{importFile=true},presentSwitcher:presentSwitcher)}.tabItem{Label("阅读",systemImage:"house")}.tag(0)
             NavigationStack {LibraryPage(model:model)}.tabItem{Label("书架",systemImage:"books.vertical")}.tag(1)
             NavigationStack {ArchivePage(model:model)}.tabItem{Label("档案",systemImage:"chart.bar.xaxis")}.tag(2)
-            NavigationStack {SettingsPage(model:model,theme:$theme,importFile:{importFile=true})}.tabItem{Label("我的",systemImage:"person.crop.circle")}.tag(3)
+            NavigationStack {SettingsPage(model:model,theme:$theme,importFile:{importFile=true},presentSwitcher:presentSwitcher)}.tabItem{Label("我的",systemImage:"person.crop.circle")}.tag(3)
         }
             } // available tab navigation
         }
         .id(model.archiveGeneration)
         .tint(BookPalette.color(palette)).accentColor(BookPalette.color(palette))
-        .preferredColorScheme(theme=="dark" ? .dark:theme=="light" ? .light:nil)
-        .task {await model.reload();if scenePhase == .active{await model.foregroundRefresh()}}
-        .onChange(of:scenePhase){_,phase in if phase == .active{Task{await model.reload();await model.foregroundRefresh()}}}
+        .environment(\.colorScheme, theme=="dark" ? .dark:theme=="light" ? .light:systemScheme)
+        .task(id: scenePhase) {
+            guard scenePhase == .active, !Task.isCancelled else { return }
+            await model.reload()
+            guard !Task.isCancelled else { return }
+            await model.foregroundRefresh()
+        }
         .fileImporter(isPresented:$importFile,allowedContentTypes:[UTType(filenameExtension:"red") ?? .data,.zip],allowsMultipleSelection:false){result in
             switch result{case .success(let urls):if let url=urls.first{Task{await model.prepare(url)}};case .failure:Task{await model.fail("IMPORT_READ_FAILED")}}
         }
@@ -46,7 +53,7 @@ import BookLogCore
                 }.navigationTitle("Reeden 备份").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){model.pending=nil}}}
             }
         }
-        .alert("BookLog",isPresented:Binding(get:{model.message != nil},set:{if !$0{model.message=nil}})){Button("好",role:.cancel){model.message=nil}} message:{Text(model.message ?? "")}
+        .alert("BookLog",isPresented:Binding(get:{scenePhase == .active && model.message != nil},set:{if !$0{model.message=nil}})){Button("好",role:.cancel){model.message=nil}} message:{Text(model.message ?? "")}
     }
 }
 private enum Design {
@@ -284,7 +291,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         try ConnectionKeychain.save(cfg,archive:activeArchive);savedConnection=true;automaticRefresh=cfg.autoRefresh;foregroundGate.forget(archive:activeArchive);return cfg
     }
     func revokeConnection() async throws {guard allowExternalConnections else{throw BackupSyncError.unsupportedResource};guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};let s=try database();try ConnectionKeychain.remove(archive:activeArchive);savedConnection=false;automaticRefresh=false;foregroundGate.forget(archive:activeArchive);try await s.forgetSyncReceipts(account:account)}
-    func foregroundRefresh() async {guard visibility == .available,allowExternalConnections,!busy,let cfg=try? currentConnection(),foregroundGate.begin(archive:activeArchive,enabled:cfg.autoRefresh) else{return};await synchronize(root:cfg.root,path:cfg.path,user:cfg.user,password:cfg.password,quiet:true,receiptScope:cfg.receiptScope)}
+    func foregroundRefresh() async {guard !Task.isCancelled,pending == nil,visibility == .available,allowExternalConnections,!busy,let cfg=try? currentConnection(),foregroundGate.begin(archive:activeArchive,enabled:cfg.autoRefresh) else{return};await synchronize(root:cfg.root,path:cfg.path,user:cfg.user,password:cfg.password,quiet:true,receiptScope:cfg.receiptScope)}
     func synchronize(root:String,path:String,user:String,password:String,quiet:Bool=false,receiptScope:UUID?=nil) async {
         guard visibility == .available,allowExternalConnections,!busy else{return};busy=true;defer{busy=false}
         do {guard let url=URL(string:root) else{throw DAVError.invalidEndpoint};let dav=try WebDAVReadOnly(root:url),s=try database(),sync=BackupSynchronizer(store:s),credentials=user.isEmpty && password.isEmpty ? nil:try DAVCredentials(username:user,password:password)
@@ -302,8 +309,19 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         }
     }
 }
+private struct BookAppButton: View {
+    let action: (() -> Void)?
+    var body: some View {
+        if let action {
+            Button(action: action) { Label("切换应用", systemImage: "square.grid.2x2") }
+                .accessibilityIdentifier("shell.switch.books")
+        }
+    }
+}
+
 private struct HeldArchivePage:View {
     @ObservedObject var model:BookModel
+    let presentSwitcher: (() -> Void)?
     @State private var confirm=false,newArchive=false,failed=false
     var body:some View {
         NavigationStack {
@@ -312,6 +330,7 @@ private struct HeldArchivePage:View {
                 Section { NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("切换本机档案"){ArchiveChoicesPage(model:model)} }
                 Section { Button("新建独立档案"){newArchive=true}.disabled(model.busy);Button("查看保留的旧档案"){confirm=true}.disabled(model.busy) }
             }.navigationTitle("档案保护")
+            .toolbar { ToolbarItem(placement: .topBarLeading) { BookAppButton(action: presentSwitcher) } }
             .confirmationDialog("仅查看本机旧档案？",isPresented:$confirm,titleVisibility:.visible){
                 Button("撤销连接并查看旧档案",role:.destructive){Task{do{try await model.acknowledgeHold()}catch{failed=true}}}
                 Button("取消",role:.cancel){}
@@ -328,6 +347,7 @@ private struct BookRow:View {
 private struct ReadingHome:View {
     @ObservedObject var model: BookModel
     let importFile: () -> Void
+    let presentSwitcher: (() -> Void)?
     @AppStorage("booklog.home.layout") private var layout = "balanced"
     @State private var continuing: [SourceBook] = []
     var body: some View {
@@ -344,7 +364,8 @@ private struct ReadingHome:View {
             do { let books = try await model.continuingBooks(); try Task.checkCancellation(); continuing = books }
             catch { if !Task.isCancelled { continuing = [] } }
         }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) {
+        .toolbar { ToolbarItem(placement: .topBarLeading) { BookAppButton(action: presentSwitcher) }
+            ToolbarItem(placement: .topBarTrailing) {
             Button(action: importFile) { Image(systemName: "square.and.arrow.down") }.accessibilityLabel("导入备份").disabled(model.busy)
         } }
     }
@@ -436,7 +457,8 @@ private struct NotePage:View {
 }
 private struct SettingsPage:View {
     @ObservedObject var model:BookModel;@Binding var theme:String;let importFile:()->Void
-    var body:some View {List {Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("独立宿主支持授权生成近期汇总，摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden；切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("不确定的新旧版本会保留待处理，日志显示冲突数量。在帮助与诊断中比较记录；只有身份明确且受支持的冲突才能确认处理。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
+    let presentSwitcher: (() -> Void)?
+    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("独立宿主支持授权生成近期汇总，摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden；切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("不确定的新旧版本会保留待处理，日志显示冲突数量。在帮助与诊断中比较记录；只有身份明确且受支持的冲突才能确认处理。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
 }
 private struct ReadingAutomationPage:View {
     @ObservedObject var model:BookModel

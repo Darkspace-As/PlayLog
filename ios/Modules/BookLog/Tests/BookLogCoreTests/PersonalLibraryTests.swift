@@ -1,6 +1,6 @@
 import XCTest
 @testable import BookLogCore
-import CSQLite
+import BookLogSQLite
 
 final class PersonalLibraryTests:XCTestCase {
     func testWorkEditionRoundHistoryAndIndependentTotals() async throws {

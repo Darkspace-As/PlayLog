@@ -1,7 +1,7 @@
 import XCTest
 import Foundation
 import CZlib
-import CSQLite
+import BookLogSQLite
 @testable import BookLogCore
 
 final class ReedenTests:XCTestCase {

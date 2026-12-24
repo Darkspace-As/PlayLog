@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 @testable import BookLogCore
-import CSQLite
+import BookLogSQLite
 
 final class RecordEditingTests:XCTestCase {
     func testClosedRoundCorrectionStaleAndDeletion() async throws {
