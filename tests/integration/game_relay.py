@@ -128,6 +128,38 @@ check(confirmation.changes.rows.isEmpty && confirmation.header.turn==4)
 _=try next.advancing(confirmation,owner:a,sending:false)
 print("PASS: four alternating turns, explicitly returned local edit and convergence without a revision echo")
 
+var title=first;title.kind="library";title.appId="123";title.minutes=500
+var progress=profile;progress.status="通关";progress.completedAt=200
+let tracked=MobileTransfer(device:a,accounts:[],rows:[title],
+    personal:PersonalBundle(profiles:[progress],shelves:[]))
+let initial=try none.draft(tracked)
+let active=try none.advancing(initial,owner:a,sending:true)
+var alteredProgress=MobileTransfer(device:b,accounts:[],rows:tracked.rows,personal:tracked.personal)
+alteredProgress.rows[0].minutes=420
+alteredProgress.personal.profiles[0].completedAt=100
+func examine(_ update:MobileTransfer) throws -> TransferMerge {
+    let (base,protected)=try active.comparison(update,current:tracked)
+    return try TransferMerge(update,current:tracked,book:AccountLedger.Book(version:1,revision:0,accounts:[]),
+                             previous:base,reappeared:protected,independentRevisions:true)
+}
+let protectedHistory=try examine(alteredProgress)
+check(protectedHistory.conflicts.count==2 && protectedHistory.events.isEmpty && protectedHistory.changedPersonal==0)
+alteredProgress.rows[0].minutes=nil
+check(try examine(alteredProgress).events.isEmpty)
+alteredProgress.rows[0].minutes=700
+alteredProgress.personal.profiles[0].pastCompletions=[200]
+let more=try examine(alteredProgress)
+check(more.changedPersonal==1 && more.events.first?.minutes==700 && more.events.first?.kind=="library")
+check(more.personal.profiles[0].revision != profile.revision)
+var newOwner=source;newOwner.transferID=String(repeating:"b",count:64)
+var replaced=reply.changes;replaced.accounts=[PortableAccount(newOwner)]
+var missing=alice;missing.accounts=[]
+let (matching,occupied)=try start.comparison(replaced,current:missing)
+let aliasAttempt=try TransferMerge(replaced,current:missing,book:AccountLedger.Book(version:1,revision:0,accounts:[]),
+                                   previous:matching,reappeared:occupied,independentRevisions:true)
+check(aliasAttempt.changedAccounts==0 && !aliasAttempt.events.contains{$0.id==third.id})
+print("PASS: no cumulative regression, synthetic sessions, lost completion dates or silently reused aliases")
+
 func forged(_ source:UUID,_ target:UUID,_ turn:Int,_ head:Data)->GameRelay {
     let header=GameRelayHeader(session:offer.header.session,turn:turn,recipient:target,parent:head)
     let packet=MobileTransfer(device:source,accounts:[],rows:[],personal:empty)
