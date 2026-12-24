@@ -984,7 +984,7 @@ fn association(db: &Database, s: &Source, i: &Item) -> Result<archive::Associati
     }
     Ok(a)
 }
-fn thumbnail(db: &Database, managed: &Path, asset: &archive::Asset) -> Result<bool> {
+pub fn thumbnail(db: &Database, managed: &Path, asset: &archive::Asset) -> Result<bool> {
     if db.connection().query_row(
         "SELECT COUNT(*) FROM capture_thumbnails WHERE game_id=?1 AND sha256=?2",
         params![asset.game_id, asset.sha256],

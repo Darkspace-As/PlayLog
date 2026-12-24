@@ -225,13 +225,58 @@ impl Database {
         now: i64,
         existing: Option<&str>,
     ) -> Result<GameKey> {
+        self.edit_desktop_binding(scan, now, existing, None)
+    }
+
+    /// Only an explicit desktop correction may retire one rule. Preserve both
+    /// installation rows and historical facts. No path enters the exchange log.
+    pub fn edit_desktop_binding(
+        &mut self,
+        scan: &crate::discovery::catalog::Discovery,
+        now: i64,
+        existing: Option<&str>,
+        replace: Option<(&str, &str)>,
+    ) -> Result<GameKey> {
         ensure!(scan.candidates.len() == 1, "select exactly one executable");
         let c = &scan.candidates[0];
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some((owner, path)) = replace {
+            ensure!(
+                c.provider == "Local" && existing.is_some(),
+                "choose a destination work for this rule"
+            );
+            let key =
+                crate::process::executable_key(Path::new(path)).context("invalid old path")?;
+            let install:String=tx.query_row("SELECT i.id FROM installations i JOIN rules r ON r.installation_id=i.id WHERE i.game_id=?1 AND r.executable_key=?2",params![owner,key],|r|r.get(0)).context("previous binding changed")?;
+            ensure!(
+                existing == Some(owner) || key == c.exe,
+                "move a path or correct ownership separately"
+            );
+            ensure!(
+                existing != Some(owner) || key != c.exe,
+                "same executable path"
+            );
+            ensure!(
+                tx.execute(
+                    "DELETE FROM rules WHERE executable_key=?1 AND installation_id=?2",
+                    params![key, install]
+                )? == 1,
+                "rule missing"
+            );
+            tx.execute("UPDATE candidates SET confirmed_installation=NULL WHERE confirmed_installation=?1 AND exe_key=?2",params![install,key])?;
+            let correction = serde_json::json!({"date":now,"game":owner,"installation":install,"old":key,"new":c.exe,"target":existing});
+            tx.execute(
+                "INSERT INTO meta(key,value) VALUES(?1,?2)",
+                params![
+                    format!("desktop.edit.{}", Uuid::new_v4()),
+                    correction.to_string()
+                ],
+            )?;
+        }
         crate::identity::ingest(&tx, scan, now)?;
-        let id:String=tx.query_row("SELECT id FROM candidates WHERE provider=?1 AND product_id=?2 AND scope=?3 AND root_key=?4 AND exe_key=?5",params![c.provider,c.product_id,c.scope,c.root,c.exe],|r|r.get(0))?;
+        let id:String=tx.query_row("SELECT id FROM candidates WHERE provider=?1 AND product_id=?2 AND scope=?3 AND root_key=?4 AND exe_key=?5",params![c.provider,c.product_id.as_deref().unwrap_or(""),c.scope,c.root,c.exe],|r|r.get(0))?;
         let result = crate::identity::confirm(&tx, &id, existing, None, false)?;
         tx.commit()?;
         Ok(result)
@@ -536,6 +581,11 @@ impl Database {
                 && item.foreground_known_ms <= item.observed_run_ms,
             "invalid counters"
         );
+        let first: bool = tx.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sessions WHERE id=?1)",
+            [&item.id],
+            |r| r.get(0),
+        )?;
         let changed = tx.execute(
             "INSERT INTO sessions(id,game_id,installation_id,device_id,start_ms,end_ms,run_ms,foreground_ms,foreground_known_ms,end_reason)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
@@ -555,6 +605,25 @@ impl Database {
             changed == 1,
             "conflicting or already finalized session; transaction rolled back"
         );
+        if first {
+            // A cached Steam build is only evidence for this exact installation.
+            // Do not substitute the current game-level value when reading old sessions.
+            let mut q=tx.prepare("SELECT d.root_key,s.install_key,s.build_id,s.observed_at_unix FROM install_details d JOIN identities i ON i.game_id=d.game_id AND i.provider='Steam' AND i.scope='' JOIN steam_installations s ON CAST(s.app_id AS TEXT)=i.product_id WHERE d.installation_id=?1 AND s.directory_present=1 AND s.build_id IS NOT NULL ORDER BY s.observed_at_unix DESC")?;
+            let mut rows = q.query([&item.game.installation_id])?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(1)?;
+                if crate::process::executable_key(Path::new(&path)).as_deref()
+                    == Some(row.get::<_, String>(0)?.as_str())
+                {
+                    let value = format!("{}@{}", row.get::<_, i64>(2)?, row.get::<_, i64>(3)?);
+                    tx.execute(
+                        "INSERT OR IGNORE INTO meta VALUES(?1,?2)",
+                        params![format!("desktop.build.{}", item.id), value],
+                    )?;
+                    break;
+                }
+            }
+        }
         Ok(())
     }
 

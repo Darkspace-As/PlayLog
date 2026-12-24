@@ -68,3 +68,51 @@ fn additive_media_sources_reuse_same_config_and_refuse_cross_game_overlap() {
     assert!(add(&two.game_id).is_err());
     assert_eq!(capture::list_sources(&db).unwrap().len(), 1);
 }
+
+#[test]
+fn desktop_correction_preserves_observation_and_rolls_back_conflicts() {
+    let t = tempdir().unwrap();
+    let mut db = Database::open(&t.path().join("agent.db")).unwrap();
+    let bind = |name: &str| {
+        let root = t.path().join(name);
+        fs::create_dir_all(&root).unwrap();
+        let exe = root.join("Play.exe");
+        fs::write(&exe, b"fixture").unwrap();
+        let scan = catalog::desktop_target("Local", "local", name, &root, &exe, "").unwrap();
+        (scan, exe.canonicalize().unwrap())
+    };
+    let (a, old) = bind("旧文件");
+    let (b, other) = bind("Other");
+    let (moved, new_path) = bind("迁移 后");
+    let one = db.bind_desktop(&a, 101, None).unwrap();
+    let two = db.bind_desktop(&b, 102, None).unwrap();
+    db.rename_game(&one.game_id, "用户标题").unwrap();
+    let target = Some(one.game_id.as_str());
+    let replace = Some((one.game_id.as_str(), old.to_str().unwrap()));
+    assert!(db.edit_desktop_binding(&b, 103, target, replace).is_err());
+    assert_eq!(db.rules().unwrap().len(), 2);
+    let relocated = db
+        .edit_desktop_binding(&moved, 104, target, replace)
+        .unwrap();
+    assert_eq!(relocated.game_id, one.game_id);
+    assert_ne!(relocated.installation_id, one.installation_id);
+    assert!(db
+        .edit_desktop_binding(&moved, 105, target, replace)
+        .is_err());
+    assert_eq!(db.bind_desktop(&moved, 106, target).unwrap(), relocated);
+    assert!(db.games().unwrap().iter().any(|g| g.title == "用户标题"));
+    let fix = db
+        .edit_desktop_binding(
+            &b,
+            107,
+            target,
+            Some((&two.game_id, other.to_str().unwrap())),
+        )
+        .unwrap();
+    assert_eq!(fix.game_id, one.game_id);
+    assert_eq!(db.rules().unwrap().len(), 2);
+    assert!(db
+        .rules()
+        .unwrap()
+        .contains_key(&playlog_agent::process::registered_executable(&new_path).unwrap()));
+}

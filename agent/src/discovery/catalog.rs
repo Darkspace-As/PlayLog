@@ -364,7 +364,7 @@ pub fn desktop_target(
     ensure!(
         matches!(
             provider,
-            "Steam" | "SteamShortcut" | "Epic" | "GOG" | "Amazon" | "Xbox"
+            "Steam" | "SteamShortcut" | "Epic" | "GOG" | "Amazon" | "Xbox" | "Local"
         ),
         "unknown desktop provider"
     );
@@ -391,7 +391,7 @@ pub fn desktop_target(
         &mut result,
         Game {
             provider,
-            product: Some(product.into()),
+            product: (provider != "Local").then(|| product.into()),
             title: title.into(),
             source: "desktop_library",
             scope: scope.into(),

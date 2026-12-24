@@ -64,7 +64,7 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   sync-now --target UUID | sync-now-all | sync-verify-ready --file READY_JSON
   webdav-credential --target UUID --username NAME | webdav-forget --target UUID
   desktop-steam --root PATH --local-paths yes [--account all|ID] (private desktop paths)
-  desktop-bind --platform NAME --product ID --root DIR --exe PATH --title NAME [--account ID] [--game-id UUID]
+  desktop-bind --platform NAME --product ID --root DIR --exe PATH --title NAME [--account ID] [--game-id UUID] [--old-owner UUID --replace PATH]
   desktop-watch --kind screenshot|recording|save|steam --root DIR [--game-id UUID] [--account ID] [--file MEDIA_FILENAME]
   tray | autostart-status | autostart-enable | autostart-disable
   enable UUID | disable UUID
@@ -98,7 +98,11 @@ fn print_json<T: Serialize>(value: &T) -> Result<()> {
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
-    args.windows(2).find(|p| p[0] == name).map(|p| p[1].clone())
+    args.as_chunks::<2>()
+        .0
+        .iter()
+        .find(|p| p[0] == name)
+        .map(|p| p[1].clone())
 }
 
 fn check_flags(args: &[String], valid: &[&str]) -> Result<()> {
@@ -641,6 +645,8 @@ fn main_impl() -> Result<()> {
                     "--title",
                     "--account",
                     "--game-id",
+                    "--old-owner",
+                    "--replace",
                 ],
             )?;
             let get = |key| flag(&args, key).context("missing desktop binding field");
@@ -652,7 +658,21 @@ fn main_impl() -> Result<()> {
                 Path::new(&get("--exe")?),
                 &flag(&args, "--account").unwrap_or_default(),
             )?;
-            let bound = db.bind_desktop(&scan, unix_now()?, flag(&args, "--game-id").as_deref())?;
+            let target = flag(&args, "--game-id");
+            let bound = match (flag(&args, "--old-owner"), flag(&args, "--replace")) {
+                (None, None) => db.bind_desktop(&scan, unix_now()?, target.as_deref())?,
+                (Some(owner), Some(path)) => {
+                    let _paused =
+                        RecorderLock::open(&dir).context("pause before replacing a rule")?;
+                    db.edit_desktop_binding(
+                        &scan,
+                        unix_now()?,
+                        target.as_deref(),
+                        Some((&owner, &path)),
+                    )?
+                }
+                _ => bail!("both previous owner and path required"),
+            };
             print_json(&bound)
         }
         "desktop-watch" => {
@@ -1070,6 +1090,12 @@ fn main_impl() -> Result<()> {
                     session_id: flag(&args, "--session-id"),
                 },
             )?;
+            if kind == "screenshot"
+                && result.session_id.is_some()
+                && capture::thumbnail(&db, &dir, &result).is_err()
+            {
+                event(&dir, "thumbnail_unavailable");
+            }
             event(&dir, "archive_add");
             print_json(&result)
         }
