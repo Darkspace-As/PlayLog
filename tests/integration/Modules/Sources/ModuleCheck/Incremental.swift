@@ -62,6 +62,35 @@ enum Incremental {
               try await films.importTraktHistory(history, profile: profile, connection: connection) == [.repeated]
         else { throw Failure.wrongRecord }
 
+        // Personal records travel independently of the same profile's DAV and Trakt identities.
+        let created = try await db.createWork(account: alias, title: "Synthetic Novel")
+        let peerDir = dir.appendingPathComponent("SecondDevice", isDirectory: true)
+        try FileManager.default.createDirectory(at: peerDir, withIntermediateDirectories: false)
+        let peerLocation = BookArchiveLocation(original: peerDir.appendingPathComponent("books.sqlite"))
+        let peer = try ReedenStore(path: peerLocation.original.path)
+        let draft = try await db.prepareExchangeExport(account: alias)
+        guard draft.count == 1 else { throw Failure.wrongRecord }
+        try await db.confirmExchangeExport(draft, account: alias)
+        let preview = try await peer.previewExchange(draft.data, account: alias)
+        let applied = try await peer.commitExchange(preview, account: alias, location: peerLocation,
+                                                     choices: [:], trustNewPair: true)
+        guard applied.applied == 1, applied.recoveryID != nil else { throw Failure.wrongRecord }
+        try await peer.setFavorite(account: alias, workID: created.id, enabled: true)
+        let reply = try await peer.prepareExchangeExport(account: alias)
+        try await peer.confirmExchangeExport(reply, account: alias)
+        let replyPreview = try await db.previewExchange(reply.data, account: alias)
+        let local = BookArchiveLocation(original: dir.appendingPathComponent("sync-books.sqlite"))
+        async let duplicate = films.importTraktHistory(history, profile: profile, connection: connection)
+        let result = try await db.commitExchange(replyPreview, account: alias, location: local, choices: [:])
+        guard try await duplicate == [.repeated], reply.count == 1, result.applied == 1,
+              try await db.favorites(account: alias).map(\.id) == [created.id],
+              try await db.prepareExchangeExport(account: alias).count == 0 else { throw Failure.wrongRecord }
+        for packet in [draft.data, reply.data] {
+            for sentinel in [alias, password, tag, connection.uuidString] {
+                guard packet.range(of: Data(sentinel.utf8)) == nil else { throw Failure.modifiedSnapshot }
+            }
+        }
+
         let backup = try await db.exportPortableBackup(directory: dir)
         let raw = try PortableBackup.unpack(backup, directory: dir)
         let stage = try await db.stageRecovery(from: raw, directory: dir)
@@ -71,10 +100,16 @@ enum Incremental {
         try await films.backup(to: filmBackup)
         for url in [backup, raw, filmBackup] {
             let bytes = try Data(contentsOf: url)
-            for sentinel in [tag, password, "example.invalid/synthetic/test.red"] {
+            for sentinel in [tag, password, draft.id.uuidString, reply.id.uuidString, "example.invalid/synthetic/test.red"] {
                 guard bytes.range(of: Data(sentinel.utf8)) == nil else { throw Failure.modifiedSnapshot }
             }
         }
+        guard try await restored.exchangeStatus(account: alias) == nil,
+              try await db.exchangeStatus(account: alias)?.token == reply.id,
+              try await restored.favorites(account: alias).map(\.id) == [created.id] else {
+            throw Failure.modifiedSnapshot
+        }
+        print("PASS: BookLog return delta alongside Trakt replay, recovery retains favorites without pairing identity")
         // The restored archive keeps data but must not inherit a conditional request.
         guard case .imported(let repeated) = try await read(restoredSync, scope: connection),
               repeated.duplicate == 5,
