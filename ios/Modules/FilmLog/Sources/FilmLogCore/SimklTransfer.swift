@@ -20,6 +20,7 @@ extension SimklSync {
            let problem = try? JSONDecoder().decode(Problem.self, from: reply.data), problem.error == "max_items" {
             throw SimklFailure.tooLarge
         }
+        if reply.http.statusCode == 403 { throw SimklFailure.scope }
         try SyncTransport.validate(reply.http)
         return reply.data
     }
@@ -31,6 +32,8 @@ extension SimklSync {
         var work: [Endpoint] = [.items]
         var collected = [Category:[SimklReader.Item]]()
         var usedBytes = 0, rows = 0, count = 0
+        var split = Set<Category>()
+        var seen = Set<Int64>()
         while !work.isEmpty {
             try Task.checkCancellation()
             let next = work.removeFirst()
@@ -42,6 +45,7 @@ extension SimklSync {
             } catch SimklFailure.tooLarge {
                 let children = next.subdivisions
                 guard !children.isEmpty else { throw SimklFailure.tooLarge }
+                if case .category(let category) = next { split.insert(category) }
                 work.insert(contentsOf: children, at: 0)
                 continue
             }
@@ -66,6 +70,13 @@ extension SimklSync {
                 case .items: break
                 default: throw FilmError.invalid
                 }
+                for entry in entries {
+                    guard (kind == .movies ? entry.show == nil : entry.movie == nil) else { throw FilmError.conflict }
+                    let title = kind == .movies ? entry.movie : entry.show
+                    if let identity = title?.ids?.simkl, identity > 0, !seen.insert(identity).inserted {
+                        throw FilmError.conflict
+                    }
+                }
                 pageCount += entries.count
                 rows += entries.count
                 guard pageCount <= 20_000, rows <= 80_000 else { throw SimklFailure.tooLarge }
@@ -75,6 +86,11 @@ extension SimklSync {
         }
         try Task.checkCancellation()
         if count > 1 {
+            // {} is the documented empty response for an individual leaf.
+            // An oversized parent cannot consistently resolve to no rows.
+            guard rows > 0, split.allSatisfy({ collected[$0]?.isEmpty == false }) else {
+                throw FilmError.conflict
+            }
             guard try await decodeActivity(fetch(.activity, nil)) == activity else { throw FilmError.conflict }
             try Task.checkCancellation()
         }

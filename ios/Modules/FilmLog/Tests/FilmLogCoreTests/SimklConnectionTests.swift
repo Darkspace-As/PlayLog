@@ -185,6 +185,29 @@ final class SimklConnectionTests: XCTestCase {
         XCTAssertNil(vault.data)
     }
 
+    @MainActor func testForbiddenVerificationStopsFutureAutomaticReadsWithoutCommitting() async throws {
+        let vault = MemoryVault(), model = try archive()
+        var api = service()
+        var refreshed = false
+        api.verify = { _,_,_ in throw SimklFailure.scope }
+        api.refresh = { grant in refreshed = true; return grant }
+        let client = SimklConnection(vault: vault, service: api)
+        client.available = true
+        await client.connect(clientID: "synthetic")
+        await client.read(model, restart: false)
+        XCTAssertNotNil(client.pending)
+        await client.apply(model, changes: [], skip: false)
+        XCTAssertNil(client.pending)
+        XCTAssertTrue(client.suspended)
+        XCTAssertFalse(refreshed)
+        let local = try await model.store.library(profile: model.profile)
+        XCTAssertTrue(local.isEmpty)
+        let next = SimklConnection(vault: vault, service: api)
+        next.load()
+        XCTAssertTrue(next.suspended)
+        XCTAssertFalse(next.hasCursor)
+    }
+
     @MainActor func testRenewalCannotChangeAccountOrReenterFromAnotherWindow() async throws {
         let vault = MemoryVault(), model = try archive()
         let other = SimklConnection(vault: vault, service: service())

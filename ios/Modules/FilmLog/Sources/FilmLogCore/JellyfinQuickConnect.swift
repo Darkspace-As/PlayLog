@@ -54,6 +54,10 @@ public enum JellyfinQuickConnect {
         }
     }
 
+    public static func validExpectedAccount(_ expected: String) -> Bool {
+        expected.isEmpty || (try? JellyfinAccount.compactID(expected)) != nil
+    }
+
     public static func validBase(_ url: URL) -> Bool {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme == "https", let host = parts.host, !host.isEmpty, parts.user == nil,
@@ -137,20 +141,32 @@ public enum JellyfinQuickConnect {
     }
 
     public static func signIn(_ challenge: Challenge, expected: String) async throws -> Session {
-        let reply = try await FilmHTTP.send(exchange(challenge, now: Date()), maximum: 512_000)
-        if [400, 401, 404].contains(reply.http.statusCode) { throw Failure.notApproved }
+        try await complete(challenge, expected: expected, now: Date.init, send: {
+            try await FilmHTTP.send($0, maximum: 512_000)
+        }, cleanup: { session in
+            let task = Task { try await session.logout() }
+            try await task.value
+        })
+    }
+
+    static func complete(_ challenge: Challenge, expected: String, now: () -> Date,
+                         send: (URLRequest) async throws -> FilmHTTP.Reply,
+                         cleanup: (Session) async throws -> Void) async throws -> Session {
+        try Task.checkCancellation()
+        guard validExpectedAccount(expected) else { throw FilmError.invalid }
+        let reply = try await send(exchange(challenge, now: now()))
+        if [400, 401, 403, 404].contains(reply.http.statusCode) { throw Failure.notApproved }
         try SyncTransport.validate(reply.http)
         let session = try session(reply.data, challenge: challenge)
         do {
             try Task.checkCancellation()
-            guard Date() < challenge.expires else { throw Failure.expired }
+            guard now() < challenge.expires else { throw Failure.expired }
             if !expected.isEmpty {
                 guard try JellyfinAccount.compactID(expected) == session.account else { throw SyncReadError.unauthorized }
             }
             return session
         } catch {
-            let cleanup = Task { try await session.logout() }
-            do { try await cleanup.value }
+            do { try await cleanup(session) }
             catch { throw Failure.logoutUnconfirmed }
             throw error
         }

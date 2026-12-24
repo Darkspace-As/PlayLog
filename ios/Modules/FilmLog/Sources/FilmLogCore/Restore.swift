@@ -19,7 +19,7 @@ public struct FilmRestorePlan {
     }
 
     public init(bytes: Data, profile: UUID) throws {
-        guard !bytes.isEmpty, bytes.count <= 64_000_000 else { throw FilmError.invalid }
+        guard !bytes.isEmpty, bytes.count <= FilmBackupInspector.maximumBytes else { throw FilmError.invalid }
         self.profile = profile
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("FilmLog-\(UUID()).sqlite")
         try bytes.write(to: file, options: .withoutOverwriting)

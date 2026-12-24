@@ -39,6 +39,7 @@ import FilmLogCore
                             .privacySensitive()
                             .accessibilityLabel("授权码 " + device.userCode.map(String.init).joined(separator: " "))
                         Link("前往 Simkl 批准", destination: device.approval)
+                            .disabled(!connection.available)
                         LabeledContent("授权码到期", value: device.expires.formatted(date: .omitted, time: .standard))
                     }
                 }

@@ -355,7 +355,8 @@ extension MediaKind {
             .onDisappear { model.simkl.available = false }
             .onAppear { model.simkl.available = phase == .active && allowAutomatic }
             .task(id: model.ready && phase == .active && allowAutomatic) {
-                guard model.ready, phase == .active, allowAutomatic else { return }
+                guard !Task.isCancelled, model.ready, phase == .active, allowAutomatic else { return }
+                model.simkl.available = true
                 await model.simkl.foreground(model)
             }
             .fullScreenCover(isPresented: $showSearch) { NavigationStack { SearchPage(model: model) }.tint(theme.tint).preferredColorScheme(appearance.scheme) }

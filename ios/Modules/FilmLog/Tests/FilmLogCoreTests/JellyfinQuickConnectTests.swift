@@ -86,6 +86,61 @@ final class JellyfinQuickConnectTests: XCTestCase {
         XCTAssertThrowsError(try value.verified(me, expected: UUID().uuidString))
     }
 
+    func testServerRefusalAndExpiredCodeCannotCreateALocalSession() async throws {
+        let code = try challenge()
+        for status in [400, 401, 403, 404] {
+            do {
+                _ = try await Pair.complete(code, expected: "", now: { self.date }, send: { request in
+                    let response = HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: status, httpVersion: nil, headerFields: nil)!
+                    return (Data(self.login.utf8), response)
+                }, cleanup: { _ in XCTFail("refused credentials were never trusted") })
+                XCTFail("server refusal")
+            } catch Pair.Failure.notApproved {}
+        }
+        do {
+            _ = try await Pair.complete(code, expected: "", now: { code.expires },
+                send: { _ in XCTFail("expired"); throw FilmError.invalid },
+                cleanup: { _ in XCTFail("no session") })
+            XCTFail("expired code")
+        } catch Pair.Failure.expired {}
+    }
+
+    func testMalformedLegacyUserIDRejectedWithoutAuthentication() async throws {
+        XCTAssertTrue(Pair.validExpectedAccount(""))
+        XCTAssertTrue(Pair.validExpectedAccount(account))
+        XCTAssertFalse(Pair.validExpectedAccount("some user"))
+        let code = try challenge()
+        do {
+            _ = try await Pair.complete(code, expected: "some user", now: { self.date },
+                send: { _ in XCTFail("invalid account must never reach exchange"); throw FilmError.invalid },
+                cleanup: { _ in XCTFail("no session") })
+            XCTFail("malformed account")
+        } catch FilmError.invalid {}
+    }
+
+    func testLateOrWrongAccountTriggersLogoutAndReportsCleanupFailure() async throws {
+        let code = try challenge()
+        for variant in 0...2 {
+            var now = date, logoutCount = 0
+            do {
+                _ = try await Pair.complete(code, expected: variant == 0 ? "" : UUID().uuidString,
+                    now: { now }, send: { request in
+                        if variant == 0 { now = code.expires }
+                        let response = HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)!
+                        return (Data(self.login.utf8), response)
+                    }, cleanup: { value in
+                        logoutCount += 1
+                        XCTAssertEqual(try value.logoutRequest().url?.path, "/prefix/Sessions/Logout")
+                        if variant == 2 { throw SyncReadError.unauthorized }
+                    })
+                XCTFail("cannot authorize")
+            } catch Pair.Failure.expired { XCTAssertEqual(variant, 0) }
+            catch SyncReadError.unauthorized { XCTAssertEqual(variant, 1) }
+            catch Pair.Failure.logoutUnconfirmed { XCTAssertEqual(variant, 2) }
+            XCTAssertEqual(logoutCount, 1)
+        }
+    }
+
     func testRefuseCrossServerOrProviderReuseBeforeIssuingRequest() async throws {
         let value = try Pair.session(Data(login.utf8), challenge: challenge())
         let foreign = URL(string: "https://other.invalid")!
