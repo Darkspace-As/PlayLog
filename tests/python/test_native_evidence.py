@@ -55,6 +55,11 @@ class NativeEvidenceTests(unittest.TestCase):
         first, second = [f"Test Case '-[{method}]' passed (0.1 seconds)." for method in sorted(names)]
         done = "** TEST SUCCEEDED **"
         verify(names, "\n".join([first, second, done]))
+        execute = "** TEST EXECUTE SUCCEEDED **"
+        verify(names, first + second + execute, without_building=True)
+        for partial in [first + execute, first + second + done, first + first + second + execute]:
+            with self.assertRaises(ValueError):
+                verify(names, partial, without_building=True)
         for missing in [first, first + second, first + done, first * 2 + second + done,
                         first + second.replace("passed", "skipped") + done,
                         first + second.replace("passed", "failed") + done,

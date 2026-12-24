@@ -108,6 +108,116 @@ final class NavigationUITests: XCTestCase {
         }
     }
 
+    /// This lane has its own disposable simulator. No seed data, test database
+    /// redirection, platform credentials or process-local DevHost defaults.
+    @MainActor func testThreeLibrariesSurviveRelaunch() {
+        let app = launch()
+        let suffix = UUID().uuidString.prefix(6)
+        let game = "Game \(suffix)", book = "Book \(suffix)", film = "Film \(suffix)"
+        func wait(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 20), "Missing \(element)")
+        }
+        func close(_ element: XCUIElement) {
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 20), .completed)
+        }
+        func write(_ field: XCUIElement, _ value: String) {
+            wait(field)
+            field.tap()
+            field.typeText(value)
+        }
+        func openBooks() {
+            let shelf = app.tabBars.buttons["书架"]
+            wait(shelf)
+            shelf.tap()
+            let local = app.staticTexts["自建书籍与版本"].firstMatch
+            wait(local)
+            local.tap()
+        }
+        func startGame() {
+            expectRoot(app, "今天")
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"),
+                                                   object: app.buttons["today.record"].firstMatch)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
+            tap(app, "today.record")
+            wait(app.navigationBars["记录游玩"])
+        }
+
+        expectRoot(app, "今天")
+        evidence(app, "delivery-launch")
+        startGame()
+        if !app.textFields["record.title"].exists { tap(app, "record.manual") }
+        write(app.textFields["record.title"], game)
+        tap(app, "record.save")
+        close(app.navigationBars["记录游玩"])
+        expectRoot(app, "今天")
+        evidence(app, "delivery-games-added")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.open.books")
+        openBooks()
+        wait(app.buttons["新建书籍"])
+        app.buttons["新建书籍"].tap()
+        write(app.textFields["书名"], book)
+        app.buttons["保存"].tap()
+        wait(app.staticTexts[book].firstMatch)
+        evidence(app, "delivery-books-added")
+        back(app)
+        wait(app.tabBars.buttons["书架"])
+        tap(app, "shell.switch.books")
+        tap(app, "shell.open.film")
+        wait(app.tabBars.buttons["片库"])
+        tap(app, "film.library.options")
+        tap(app, "film.library.offline")
+        write(app.textFields["film.manual.title"], film)
+        tap(app, "film.manual.save")
+        let movie = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", film)).firstMatch
+        wait(movie)
+        movie.tap()
+        tap(app, "film.work.record")
+        wait(app.navigationBars["新增观影记录"])
+        tap(app, "film.watch.save")
+        close(app.navigationBars["新增观影记录"])
+        wait(app.navigationBars["作品详情"])
+        evidence(app, "delivery-film-added")
+        app.terminate()
+        app.launch()
+
+        wait(app.tabBars.buttons["片库"])
+        app.tabBars.buttons["片库"].tap()
+        wait(movie)
+        evidence(app, "delivery-film-reopened")
+        app.tabBars.buttons["档案"].tap()
+        tap(app, "film.archive.report")
+        let count = app.staticTexts["film.report.count"]
+        wait(count)
+        XCTAssertEqual(count.label, "1")
+        evidence(app, "delivery-film-history")
+        back(app)
+        wait(app.tabBars.buttons["片库"])
+        tap(app, "shell.switch.film")
+        tap(app, "shell.open.books")
+        openBooks()
+        wait(app.staticTexts[book].firstMatch)
+        evidence(app, "delivery-books-reopened")
+        back(app)
+        wait(app.tabBars.buttons["书架"])
+        tap(app, "shell.switch.books")
+        tap(app, "shell.open.games")
+        startGame()
+        tap(app, "record.library")
+        wait(app.navigationBars["选择游戏"])
+        let recorded = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                                       "record.choice", game)).firstMatch
+        wait(recorded)
+        evidence(app, "delivery-game-reopened")
+        recorded.tap()
+        wait(app.navigationBars["记录游玩"])
+        tap(app, "record.manual")
+        let title = app.textFields["record.title"]
+        wait(title)
+        XCTAssertEqual(title.value as? String, game)
+    }
+
     @MainActor func testModuleSwitchRestoresNavigationAndLastApplication() {
         let app = launch()
         selectRoot(app, "我的")
@@ -578,8 +688,11 @@ final class NavigationUITests: XCTestCase {
         // Keep the original assertion: a screenshot is diagnostic evidence,
         // not a substitute for the native back gesture or hidden-tab check.
         expectPage(app,"设置")
+        XCTAssertFalse(app.navigationBars["帮助与常见问题"].exists)
+        evidence(app,"native-back-swipe-settled")
         back(app)
         expectRoot(app,"我的")
+        evidence(app,"native-back-profile")
     }
 
     @MainActor private func tapNativeSwitch(_ toggle:XCUIElement) {

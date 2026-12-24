@@ -248,8 +248,13 @@ jobs:
           test -d "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.xcresult"
           if [[ "$PLAYLOG_SCHEME" == PlayLog ]]; then
             python3 tests/integration/ios_validation_plan.py --verify-log "$PLAYLOG_SUITE" --log "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
+            if [[ "$PLAYLOG_SUITE" == unit ]]; then
+              python3 tests/integration/native_evidence.py --scheme PlayLog --ci-lane unit \
+                --manifest "$RUNNER_TEMP/p4/Build/Products/Debug-iphonesimulator/PlayLog.app/Info.plist" \
+                --log "$RUNNER_TEMP/P4-unit.log"
+            fi
           else
-            python3 tests/integration/native_evidence.py --scheme "$PLAYLOG_SCHEME" --log "$RUNNER_TEMP/P4-$PLAYLOG_SUITE.log"
+            python3 tests/integration/native_evidence.py --scheme "$PLAYLOG_SCHEME" --ci-lane devhost --log "$RUNNER_TEMP/P4-$PLAYLOG_SUITE.log"
           fi
 
   device:

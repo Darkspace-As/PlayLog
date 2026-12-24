@@ -35,13 +35,14 @@ def discover(root, scheme):
     return names
 
 
-def verify(expected, log):
+def verify(expected, log, *, without_building=False):
     outcomes = {}
     for suite, method, result in CASE.findall(log):
         outcomes.setdefault(f"{suite} {method}", []).append(result)
     incomplete = {case: outcomes.get(case, []) for case in sorted(expected)
                   if outcomes.get(case) != ["passed"]}
-    if not expected or incomplete or "** TEST SUCCEEDED **" not in log:
+    success = "** TEST EXECUTE SUCCEEDED **" if without_building else "** TEST SUCCEEDED **"
+    if not expected or incomplete or success not in log:
         raise ValueError(f"Missing, skipped, repeated or failed cases ({len(incomplete)}): {incomplete}")
     if any("failed" in results for results in outcomes.values()):
         raise ValueError("A failing test was reported")
@@ -87,8 +88,15 @@ def main():
     parser.add_argument("--scheme", choices=TARGETS, required=True)
     parser.add_argument("--log", type=Path)
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--ci-lane", choices=["unit", "devhost"],
+                        help="Verify test-without-building output for one complete CI target")
     args = parser.parse_args()
     names = discover(args.root, args.scheme)
+    if args.ci_lane:
+        if not args.log or (args.ci_lane == "unit") != (args.scheme == "PlayLog"):
+            parser.error("Expected the full unit target for PlayLog or all tests of a development host")
+        if args.ci_lane == "unit":
+            names = {name for name in names if name.startswith("PlayLogTests.")}
     if args.log is None:
         print(f"{args.scheme}: {len(names)} expected XCTest methods (inventory only)")
         return
@@ -97,7 +105,8 @@ def main():
             parser.error("PlayLog evidence requires the built app's Info.plist")
         verify_manifest(plistlib.loads(args.manifest.read_bytes()))
         verify_privacy(args.manifest.parent)
-    verify(names, args.log.read_text(encoding="utf-8", errors="replace"))
+    verify(names, args.log.read_text(encoding="utf-8", errors="replace"),
+           without_building=args.ci_lane is not None)
     print(f"{args.scheme}: {len(names)} passing XCTest methods verified")
 
 
