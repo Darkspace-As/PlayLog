@@ -232,6 +232,12 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     func bookDays(_ id:String) async throws->[DayTotal] {try await database().days(account:account,bookID:id)}
     func notes(_ id:String?,query:String="",offset:Int) async throws->[SourceNote] {try await database().notes(account:account,bookID:id,query:query,limit:100,offset:offset)}
     func search(_ query:String,filter:ShelfFilter,sort:ShelfSort,category:String?,offset:Int) async throws->[SourceBook] {try await database().searchBooks(account:account,query:query,filter:filter,sort:sort,category:category,limit:100,offset:offset)}
+    func activeReadings(limit: Int = 100, offset: Int = 0) async throws -> [ActiveReading] {
+        try await database().activeReadings(account: account, limit: limit, offset: offset)
+    }
+    func history(search: String, month: String?, offset: Int) async throws -> [ManualHistoryItem] {
+        try await database().manualHistory(account: account, query: search, month: month, offset: offset)
+    }
     func continuingBooks() async throws->[SourceBook] {try await database().searchBooks(account:account,filter:.reading,sort:.recent,limit:3)}
     func stats(from:String?,to:String?,filter:ReadingStatisticsFilter = .all) async throws->PeriodStatistics {try await database().statistics(account:account,from:from,to:to,filter:filter)}
     func statisticsOptions(_ facet:StatisticsFacet,query:String,offset:Int) async throws->[StatisticsOption] {try await database().statisticsOptions(account:account,facet:facet,query:query,limit:100,offset:offset)}
@@ -482,6 +488,7 @@ private struct ReadingHome:View {
     let presentSwitcher: (() -> Void)?
     @AppStorage("booklog.home.layout") private var layout = "balanced"
     @State private var continuing: [SourceBook] = []
+    @State private var readings: [ActiveReading] = []
     var body: some View {
         ScrollView { VStack(alignment: .leading, spacing: 20) {
             ForEach(ReadingHomeLayout.resolved(layout).sections, id: \.self) { section in homeSection(section) }
@@ -493,6 +500,14 @@ private struct ReadingHome:View {
         }.padding(Design.spacing) }
         .background(Color(uiColor: .systemGroupedBackground)).navigationTitle("阅读")
         .task(id: model.generation) {
+            do {
+                let active = try await model.activeReadings(limit: 3)
+                try Task.checkCancellation()
+                readings = active
+            } catch {
+                if Task.isCancelled { return }
+                readings = []
+            }
             do { let books = try await model.continuingBooks(); try Task.checkCancellation(); continuing = books }
             catch { if !Task.isCancelled { continuing = [] } }
         }
@@ -514,7 +529,18 @@ private struct ReadingHome:View {
                 NavigationLink { PersonalWorksPage(model: model) } label: {
                     LabeledContent("自建书籍与版本", value: "\(model.localCount) 本")
                 }
-                if let manual = model.manualTotal { LabeledContent("手工阅读记录", value: duration(manual)) }
+                if let manual = model.manualTotal {
+                    NavigationLink { ReadingActivityPage(model: model, mode: .history(month: nil)) } label: {
+                        LabeledContent("手工阅读记录", value: duration(manual))
+                    }
+                }
+            }
+            if !readings.isEmpty {
+                Surface {
+                    Text("正在阅读").font(.title3.bold())
+                    ForEach(readings) { entry in ActiveReadingLink(item: entry, model: model) }
+                    NavigationLink("全部在读轮次") { ReadingActivityPage(model: model, mode: .active) }
+                }
             }
         case .goal:
             if !model.books.isEmpty { Surface { GoalSummary(days: model.days); NavigationLink("阅读目标") { GoalPage() } } }
@@ -555,6 +581,8 @@ private struct LibraryPage:View {
         Surface {
             NavigationLink("自建书籍与版本") { PersonalWorksPage(model: model) }
             Divider()
+            NavigationLink("在读轮次") { ReadingActivityPage(model: model, mode: .active) }
+            Divider()
             NavigationLink { FavoriteWorksPage(model: model) } label: {
                 Label("我的收藏", systemImage: "heart")
             }
@@ -593,9 +621,126 @@ private struct ReadingChart:View {
     let days:[DayTotal]
     var body:some View {if days.isEmpty{Text("暂无阅读记录").foregroundStyle(.secondary)}else{Chart(Array(days.reversed())){d in BarMark(x:.value("日期",d.day),y:.value("分钟",Double(d.seconds)/60)).foregroundStyle(Design.accent).cornerRadius(4)}.frame(height:146).accessibilityLabel("近期有记录日期的阅读时长")}}
 }
+private struct ActiveReadingLink: View {
+    let item: ActiveReading
+    @ObservedObject var model: BookModel
+    var body: some View {
+        NavigationLink {
+            RoundDetailPage(editionID: item.editionID, runID: item.id, model: model)
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.title).font(.headline)
+                Text("\(item.edition) · 第 \(item.round) 次阅读").foregroundStyle(.secondary)
+                if let position = item.position {
+                    if let chapter = position.chapter { Text(chapter) }
+                    if let page = position.page { Label("第 \(page) 页", systemImage: "bookmark") }
+                }
+                Text(item.lastEntryDay.map { "最近记录 · \($0)" } ?? "开始于 \(item.started)")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct ReadingActivityPage: View {
+    enum Mode: Equatable {
+        case active
+        case history(month: String?)
+    }
+    @ObservedObject var model: BookModel
+    let mode: Mode
+    @State private var reading: [ActiveReading] = []
+    @State private var records: [ManualHistoryItem] = []
+    @State private var search = ""
+    @State private var loading = true
+    @State private var failed = false
+    @State private var more = false
+    @State private var request = UUID()
+
+    var body: some View {
+        Group {
+            switch mode {
+            case .active:
+                content.navigationTitle("在读轮次")
+            case .history(let month):
+                content.navigationTitle(month.map { "\($0) 手工记录" } ?? "手工阅读历史")
+                    .searchable(text: $search, prompt: "书名、版本或日期")
+            }
+        }
+        .bookDetail()
+        .task(id: "\(model.generation)|\(search)") { await load(reset: true) }
+    }
+
+    private var content: some View {
+        List {
+            ForEach(reading) { item in ActiveReadingLink(item: item, model: model) }
+            ForEach(records) { item in
+                NavigationLink {
+                    ManualRecordDetailPage(entry: item.entry, model: model)
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item.title).font(.headline)
+                        Text("\(item.edition) · 第 \(item.round) 次阅读").foregroundStyle(.secondary)
+                        Text("\(item.entry.day) · \(duration(item.entry.seconds))")
+                            .font(.subheadline).monospacedDigit()
+                        if let value = item.entry.progress {
+                            ProgressView(value: Double(value), total: 10_000)
+                                .accessibilityLabel("阅读进度").accessibilityValue(progress(value))
+                        }
+                    }
+                }
+            }
+            if loading { ProgressView("读取中…") }
+            else if failed { Button("读取失败，重试") { Task { await load(reset: false) } } }
+            else if more { Button("加载更多") { Task { await load(reset: false) } } }
+        }
+        .overlay {
+            if !failed && !loading && reading.isEmpty && records.isEmpty {
+                if !search.isEmpty {
+                    ContentUnavailableView.search(text: search)
+                } else if mode == .active {
+                    ContentUnavailableView("暂无在读轮次", systemImage: "book")
+                } else {
+                    ContentUnavailableView("暂无手工记录", systemImage: "calendar")
+                }
+            }
+        }
+    }
+
+    @MainActor private func load(reset: Bool) async {
+        guard reset || !loading else { return }
+        let token = UUID()
+        request = token
+        loading = true
+        failed = false
+        if reset { reading = []; records = []; more = false }
+        defer { if token == request { loading = false } }
+        do {
+            switch mode {
+            case .active:
+                let page = try await model.activeReadings(offset: reading.count)
+                try Task.checkCancellation()
+                guard request == token else { return }
+                reading += page
+                more = page.count == 100
+            case .history(let month):
+                if reset && !search.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+                let page = try await model.history(search: search, month: month, offset: records.count)
+                try Task.checkCancellation()
+                guard request == token else { return }
+                records += page
+                more = page.count == 100
+            }
+        } catch { if token == request && !Task.isCancelled { failed = true } }
+    }
+}
+
 private struct ArchivePage:View {
     @ObservedObject var model:BookModel
-    var body:some View {List {Section("阅读统计"){NavigationLink("完整统计"){StatisticsPage(model:model)};NavigationLink("月度回顾"){MonthlyReviewPage(model:model)};NavigationLink("年度回顾"){AnnualReviewPage(model:model)};NavigationLink("阅读热力图"){HeatmapPage(model:model)};LabeledContent("Reeden 阅读时长",value:duration(model.summary?.seconds));if let manual=model.manualTotal{LabeledContent("手工记录（独立）",value:duration(manual))};LabeledContent("阅读天数",value:String(model.summary?.days ?? 0));LabeledContent("累计读过",value:String(model.summary?.readBooks ?? 0));LabeledContent("有完成日期的书籍",value:String(model.summary?.finished ?? 0));LabeledContent("阅读字数",value:model.summary?.words.map{String($0)} ?? "未提供");ReadingChart(days:Array(model.days.prefix(14)))};Section{NavigationLink("阅读记录"){DayList(days:model.days)};NavigationLink{NotePage(model:model,bookID:nil)}label:{LabeledContent("来源笔记与摘录",value:String(model.summary?.notes ?? 0))};NavigationLink("个人笔记与书评"){PersonalNotesPage(model:model,workID:nil)}}}.navigationTitle("档案")}
+    var body:some View {List {Section("阅读统计"){NavigationLink("完整统计"){StatisticsPage(model:model)};NavigationLink("月度回顾"){MonthlyReviewPage(model:model)};NavigationLink("年度回顾"){AnnualReviewPage(model:model)};NavigationLink("阅读热力图"){HeatmapPage(model:model)};LabeledContent("Reeden 阅读时长",value:duration(model.summary?.seconds));if let manual=model.manualTotal{LabeledContent("手工记录（独立）",value:duration(manual))};LabeledContent("阅读天数",value:String(model.summary?.days ?? 0));LabeledContent("累计读过",value:String(model.summary?.readBooks ?? 0));LabeledContent("有完成日期的书籍",value:String(model.summary?.finished ?? 0));LabeledContent("阅读字数",value:model.summary?.words.map{String($0)} ?? "未提供");ReadingChart(days:Array(model.days.prefix(14)))};Section{NavigationLink("阅读记录"){DayList(days:model.days)};NavigationLink("手工阅读历史"){ReadingActivityPage(model:model,mode:.history(month:nil))};NavigationLink{NotePage(model:model,bookID:nil)}label:{LabeledContent("来源笔记与摘录",value:String(model.summary?.notes ?? 0))};NavigationLink("个人笔记与书评"){PersonalNotesPage(model:model,workID:nil)}}}.navigationTitle("档案")}
 }
 private struct DayList:View {
     let days:[DayTotal]
@@ -1273,6 +1418,11 @@ private struct MonthlyReviewPage: View {
                     LabeledContent("作品数", value: String(report.manualWorks))
                     LabeledContent("完成轮次", value: String(report.completedRounds))
                     LabeledContent("其中重读", value: String(report.completedRereads))
+                    if report.manualDays > 0 {
+                        NavigationLink("查看当月记录") {
+                            ReadingActivityPage(model: model, mode: .history(month: report.month))
+                        }
+                    }
                 }
             } else if failed {
                 Button("读取失败，重试") { retry += 1 }
