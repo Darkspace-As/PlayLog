@@ -205,12 +205,16 @@ final class FilmLogDevUITests: XCTestCase {
         tap(app, "film.settings.platforms")
         tap(app, "film.platform.simkl")
         expect(app, page: "Simkl")
+        let browser = element(app, "film.simkl.browser")
+        XCTAssertTrue(browser.waitForExistence(timeout: 10))
+        XCTAssertFalse(browser.isEnabled)
         let button = element(app, "film.simkl.authorize")
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         XCTAssertFalse(button.isEnabled)
         tap(app, "film.simkl.client")
         app.textFields["film.simkl.client"].typeText("synthetic")
         XCTAssertTrue(button.isEnabled)
+        XCTAssertTrue(browser.isEnabled)
         // Never submit the synthetic client identifier.
         back(app, from: "Simkl", to: "平台连接")
     }
@@ -222,7 +226,7 @@ final class FilmLogDevUITests: XCTestCase {
         tap(app, "film.settings.platforms")
         tap(app, "film.platform.simkl")
         expect(app, page: "Simkl")
-        for id in ["film.simkl.client", "film.simkl.authorize"] {
+        for id in ["film.simkl.client", "film.simkl.authorize", "film.simkl.browser"] {
             let control = element(app, id)
             XCTAssertTrue(control.waitForExistence(timeout: 10))
             XCTAssertFalse(control.isEnabled)

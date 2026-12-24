@@ -20,6 +20,11 @@ import FilmLogCore
     @ObservedObject var model: LibraryModel
     let connection: SimklConnection
     @Environment(\.filmLogAutomaticRefreshAllowed) private var automaticAllowed
+    @Environment(\.filmLogInteractiveAuthorizationAllowed) private var interactive
+    @Environment(\.scenePhase) private var phase
+    @State private var browser = SimklBrowser()
+    @State private var webActive = false
+    private var permitted: Bool { phase != .background && (interactive ?? automaticAllowed) }
     @State private var clientID = ""
     @State private var task: Task<Void, Never>?
     @State private var confirmDisconnect = false
@@ -28,7 +33,7 @@ import FilmLogCore
 
     var body: some View {
         Form {
-            if !automaticAllowed {
+            if !automaticAllowed && !(webActive && permitted) {
                 Section { Label("宿主已暂停 Simkl 授权和同步", systemImage: "pause.circle") }
             }
             if connection.connected { account } else { setup }
@@ -65,10 +70,12 @@ import FilmLogCore
                 }
             }
         }.navigationTitle("Simkl").toolbar(.hidden, for: .tabBar)
+            .background(SimklWindowAnchor(browser: browser).frame(width: 0, height: 0))
             .onAppear { connection.load() }
+            .onChange(of: permitted) { _, allowed in if webActive && !allowed { task?.cancel() } }
             .onDisappear { task?.cancel() }
             .onChange(of: connection.available) { _, allowed in
-                if !allowed && connection.device == nil && !connection.suspended { task?.cancel() }
+                if !webActive && !allowed && connection.device == nil && !connection.suspended { task?.cancel() }
             }
             .onChange(of: connection.pending == nil) { _, _ in changes = []; skip = false }
     }
@@ -78,7 +85,30 @@ import FilmLogCore
             TextField("AUTH V2 Client ID", text: $clientID)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier("film.simkl.client")
-            Button("申请只读授权") {
+            Button("使用 Simkl 登录") {
+                guard phase == .active, permitted, !webActive else { return }
+                webActive = true
+                task = Task {
+                    defer { webActive = false }
+                    await connection.connectBrowser {
+                        try await SimklOAuth.web(clientID: clientID) { url in
+                            guard permitted && connection.available else { throw CancellationError() }
+                            let callback = try await browser.open(url)
+                            // AuthenticationServices can deliver the callback
+                            // just before the scene becomes active again.
+                            for _ in 0..<100 {
+                                try Task.checkCancellation()
+                                guard permitted else { throw CancellationError() }
+                                if phase == .active && connection.available { return callback }
+                                try await Task.sleep(nanoseconds: 100_000_000)
+                            }
+                            throw CancellationError()
+                        }
+                    }
+                }
+            }.disabled(!SimklOAuth.validClient(clientID) || !permitted || phase != .active)
+                .accessibilityIdentifier("film.simkl.browser")
+            Button("使用设备码授权") {
                 task = Task { await connection.connect(clientID: clientID) }
             }.disabled(!SimklOAuth.validClient(clientID))
                 .accessibilityIdentifier("film.simkl.authorize")

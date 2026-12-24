@@ -7,7 +7,16 @@ private struct FilmAutomaticRefreshKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct FilmInteractiveAuthorizationKey: EnvironmentKey {
+    static let defaultValue: Bool? = nil
+}
+
 public extension EnvironmentValues {
+    var filmLogInteractiveAuthorizationAllowed: Bool? {
+        get { self[FilmInteractiveAuthorizationKey.self] }
+        set { self[FilmInteractiveAuthorizationKey.self] = newValue }
+    }
+
     var filmLogAutomaticRefreshAllowed: Bool {
         get { self[FilmAutomaticRefreshKey.self] }
         set { self[FilmAutomaticRefreshKey.self] = newValue }

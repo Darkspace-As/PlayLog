@@ -1,5 +1,9 @@
 # 研究记录
 
+## 2026-12-24 · F3/F8-31 Simkl 系统登录与 PKCE
+
+采用 [Simkl V2 浏览器流程](https://api.simkl.org/api-reference/oauth2-authorization-code) 和 [Apple ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession)。使用系统随机源分别生成两组 32 字节随机值，CryptoKit SHA256 计算 S256。回调必须匹配固定地址，严格核对 state 和解码后的 iss 等于 https://simkl.com。错误回调也需核对这些字段。仅向固定 HTTPS 令牌端点发送一次授权码和验证值。应用从发起起保守限制整个流程十分钟。迟到、超范围或无法绑定的有效令牌尽力撤销，不能据此证明服务端已删除授权。
+
 ## 2026-12-24 · F3/F8-30 Simkl 分段增量与 Jellyfin 临时配对
 
 [Simkl 同步指南](https://api.simkl.org/guides/sync)与[片库接口](https://api.simkl.org/api-reference/simkl/get-all-items)规定，遇到 HTTP 400 且 error 为 max_items 时，先分 movies、shows、anime，再仅对超限类型按状态拆开。电影没有 watching 和 hold。每个子请求沿用已确认的 date_from，单个空分段可以返回空对象。超限父请求下的所有分段均为空、响应类别或状态错误、标识重复、活动变化时拒绝合并。最多尝试 17 个片库请求，其中最多 13 份有效分段。单状态仍超限时不循环重试。
