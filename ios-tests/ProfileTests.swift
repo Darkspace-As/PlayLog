@@ -72,6 +72,19 @@ final class ProfileTests:XCTestCase {
         XCTAssertEqual(try Data(contentsOf:PendingJournal.url),before)
     }
 
+    func testTransferBundlePreflightNeedsNoLiveArchive() {
+        let row=Session(id:"fixture",title:"Synthetic",platform:"Steam",device:"test",start:1,end:5,rev:1)
+        let profile=PersonalProfile(identity:PersonalIdentity(row))
+        let shelf=SmartShelf(name:"Weekend",platform:"Steam",progress:"",collection:"",search:"")
+        var bundle=PersonalBundle(profiles:[profile],shelves:[shelf])
+        XCTAssertTrue(PlayerJournalModel.validTransferBundle(bundle))
+        bundle.shelves[0].progress="unsupported"
+        XCTAssertFalse(PlayerJournalModel.validTransferBundle(bundle))
+        bundle.shelves=[]
+        bundle.profiles.append(profile)
+        XCTAssertFalse(PlayerJournalModel.validTransferBundle(bundle))
+    }
+
     @MainActor func testConcurrentLocalJournalEditsKeepNewestProfileAndLists() async throws {
         let suite=UUID().uuidString
         let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))

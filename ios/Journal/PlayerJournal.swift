@@ -357,7 +357,7 @@ struct CachedAchievement: Decodable, Identifiable {
             return false
         } catch { if generation == token { self.error = "保存未确认，草稿仍保留。" }; return false }
     }
-    private func validShelves(_ items:[SmartShelf]) -> Bool {
+    nonisolated private static func validShelves(_ items:[SmartShelf]) -> Bool {
         guard items.count<=50,Set(items.map(\.id)).count==items.count,Set(items.map{PersonalIdentity.normalized($0.name)}).count==items.count else {return false}
         return items.allSatisfy { s in
             [s.name,s.platform,s.collection,s.search].allSatisfy{!$0.contains("\u{0}")} && s.id.range(of:"^[a-zA-Z0-9-]{1,80}$",options:.regularExpression) != nil &&
@@ -367,7 +367,7 @@ struct CachedAchievement: Decodable, Identifiable {
         }
     }
     func saveShelves(_ items:[SmartShelf],revision:Int) async -> Bool {
-        guard cacheReadable,!busy,revision==shelves.revision,validShelves(items) else {error="列表名称重复、内容过长或档案已更新。";return false}
+        guard cacheReadable,!busy,revision==shelves.revision,Self.validShelves(items) else {error="列表名称重复、内容过长或档案已更新。";return false}
         let token=generation;busy=true
         defer {if generation==token {busy=false}}
         do {
@@ -389,7 +389,11 @@ struct CachedAchievement: Decodable, Identifiable {
             return false
         } catch {if generation==token {self.error="未确认保存，原列表已保留。"};return false}
     }
-    func validBundle(_ b:PersonalBundle) -> Bool {
+    func validBundle(_ b:PersonalBundle) -> Bool { Self.validTransferBundle(b) }
+
+    // The host can preflight a decoded transfer without opening a model, a
+    // live archive or any preferences. Keep the v1 validation rules shared.
+    nonisolated static func validTransferBundle(_ b:PersonalBundle) -> Bool {
         guard b.format=="playlog-personal",b.version==1,b.profiles.count<=10000,Set(b.profiles.map(\.identity)).count==b.profiles.count,validShelves(b.shelves) else {return false}
         let limit=Int(Date.now.timeIntervalSince1970)+300
         func dateOK(_ d:Int?) -> Bool { d.map{$0>0 && $0<=limit} ?? true }

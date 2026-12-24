@@ -43,6 +43,30 @@ enum Archive {
 """,
         model,
         """
+func validateWithoutModel() {
+    let row=Session(id:"fixture",title:"Synthetic",platform:"Steam",device:"test",start:1,end:5,rev:1)
+    let profile=PersonalProfile(identity:PersonalIdentity(row))
+    let shelf=SmartShelf(name:"Weekend",platform:"Steam",progress:"",collection:"",search:"")
+    let valid=PersonalBundle(profiles:[profile],shelves:[shelf])
+    precondition(PlayerJournalModel.validTransferBundle(valid))
+    var bad=valid
+    bad.profiles.append(profile)
+    precondition(!PlayerJournalModel.validTransferBundle(bad))
+    bad=valid
+    bad.shelves.append(SmartShelf(name:" ＷＥＥＫＥＮＤ ",platform:"",progress:"",collection:"",search:""))
+    precondition(!PlayerJournalModel.validTransferBundle(bad))
+    bad=valid
+    bad.profiles[0].rating=11
+    precondition(!PlayerJournalModel.validTransferBundle(bad))
+    bad=valid
+    bad.profiles[0].completedAt=Int.max
+    precondition(!PlayerJournalModel.validTransferBundle(bad))
+    bad=valid
+    bad.version=2
+    precondition(!PlayerJournalModel.validTransferBundle(bad))
+    print("PASS: model-free personal preflight, invalid version, duplicate profiles/lists and invalid fields")
+}
+validateWithoutModel()
 @MainActor func verify() async throws {
     let suite=UUID().uuidString
     let defaults=UserDefaults(suiteName:suite)!

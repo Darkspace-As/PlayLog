@@ -1,5 +1,11 @@
 # PlayLog · AI 接手说明
 
+## Games · 第十二批（2026-12-24）
+
+游戏业务从 0df32e3 接续至 bfcef51，保留 Home()、原始存储键和全部主题。备份中心可在后台调用 PlayerJournalModel.validTransferBundle 校验已解码的个人部分，不创建读写模型。宿主继续传递活动阶段，隐藏游戏时使用 inactive。各窗口独立持有连接编辑和导航，游戏窗口共享文件夹同步对象。服务器地址仍记在原 host 键，仅在成功记住已验证连接时修改。切回本机仅移除匹配的凭据，保留待同步队列。
+
+合并后执行 [本轮回归](GAMES_TEST_REPORT.md) 和 [风险核查](../research/GAMES_RESEARCH.md)。新增的 game_journal 与 game_recovery 是可独立执行的 Swift 合成合同。还需在 Apple 环境检查同一设备两个窗口、真实 Keychain 与云盘、不同账户及原有侧滑返回。N1、N3、N5 保持开放；未授权 CI、签名、发行、main 或独立 Agent。
+
 ## Games · 第十一批（2026-12-24）
 
 游戏独立工作树从 f4eaa07 接续至 4229cdb。总控接入 Home()，隐藏游戏时传入非活动 scenePhase。切换保留编辑和导航，不再重复初始化账号或立即重发轮询。同一业务域内仍需按档案身份核对回执。游戏日志只在内存保留固定事件，不包含账号、URL 或游戏内容。目录写入恢复用当前文件夹 UUID 下的本地摘要，手机和 PC 仍分别备份。
