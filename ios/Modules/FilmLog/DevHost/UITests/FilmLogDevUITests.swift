@@ -257,7 +257,19 @@ final class FilmLogDevUITests: XCTestCase {
             if !paused { capture(app, "jellyfin-before-pairing") }
             tap(app, "film.server.base")
             let address = app.textFields["film.server.base"]
-            address.typeText("https://fixture.invalid")
+            let fixture = "https://fixture.invalid"
+            address.typeText(fixture)
+            // XCUITest can return from typeText before SwiftUI has applied the
+            // last keystrokes. Verify the actual URL before checking policy.
+            let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", fixture),
+                                                  object: address)
+            XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 10), .completed)
+            XCTAssertEqual(address.value as? String, fixture)
+            if !paused {
+                let active = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"),
+                                                       object: connect)
+                XCTAssertEqual(XCTWaiter.wait(for: [active], timeout: 10), .completed)
+            }
             XCTAssertEqual(connect.isEnabled, !paused)
             XCTAssertFalse(element(app, "film.server.preview").isEnabled)
             // Do not submit the address or initiate a network request.
