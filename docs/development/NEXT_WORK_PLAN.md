@@ -1,5 +1,9 @@
 # PlayLog 下一阶段全方位工作计划（v2）
 
+## Games · 当前游戏专属分支（2026-12-24）
+用户指定大小写敏感的 `Games` 为后续游戏业务唯一活动分支，从 work/ios-recovery 97c9937 创建，继承 main d0a4bc0 与前两批工作。旧分支仅作历史保留。继续 N0–N8，N1 原生阻塞 P0，N2 账号/成就/发现/游戏库按小黑盒参考推进，N3 真实账号，N5 游戏侧交换与备份。遵循 [多应用总规划](https://github.com/Darkspace-As/PlayLog/blob/integration/multi-app/docs/integration/MASTER_PLAN.md)：游戏独立导航、数据和业务；总控独占宿主、公共合同及工程配置，其他模块不得在 Games 开发。Agent 独立；未来按总控合同协调 PR 到 integration/multi-app。未经授权不启动 CI、签名、候选、发行或合并 main。下文旧分支记录为历史。
+
+
 ## N0–N8 · 恢复路线（2026-12-24）
 用户授权按新计划继续，截图为主要 UI 参考，开源为辅。基线 main d0a4bc0，独立 work/ios-recovery；不直接改 main，不触发远端 CI、签名、候选或发行。
 

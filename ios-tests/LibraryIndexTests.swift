@@ -95,4 +95,13 @@ final class LibraryIndexTests: XCTestCase {
         XCTAssertEqual(index.matching("").count,10_000)
         print("VERSION_INDEX_10000 seconds",Date().timeIntervalSince(start))
     }
+    func testGameShelfDensityKeepsPortraitAndWideLayoutsReadable() {
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:true,regular:false,accessibility:false),3)
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:false,regular:false,accessibility:false),2)
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:true,regular:true,accessibility:false),4)
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:false,regular:true,accessibility:false),3)
+        XCTAssertEqual(GameShelfDensity.columns(grid:false,portrait:true,regular:true,accessibility:false),1)
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:true,regular:true,accessibility:true),1)
+    }
+
 }

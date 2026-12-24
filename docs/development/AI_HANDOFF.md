@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## Games · 当前交接（2026-12-24）
+用户指定 Games 为游戏专属分支，继承 97c9937；旧 work/ios-recovery 停止写入。先核对实际 Games/main/integration/multi-app、PR、CI、本地状态。遵循总控文件归属，合同未确认不改宿主入口/工程。第三批改游戏库密度与搜索：Linux Swift 隔离函数 16/16 组合通过，XCTest、Xcode、真机及全仓未执行。N1 仍 P0 阻塞，后续按 N0–N8 推进；Agent 独立，禁止擅自 CI、签名、发行。
+
+
 ## N1/N2 第二批
 以 e6ff987 为父提交，继续独立 work/ios-recovery；账号与成就中心共用 AccountLibraryOverview/AccountAchievementList，Steam 已同步数据、账号导入计数、公共目录三者独立。Discover/SteamDetail 价格行、详情范围、图片列表已改源码；新增 XCTest 未运行。N1 增加返回手势前后截图以区分应用与 runner 问题，仍须同 SHA 九组验证。不要扩大为 Agent、其他端、CI、签名或发布；先修复原生阻塞并验收。
 
