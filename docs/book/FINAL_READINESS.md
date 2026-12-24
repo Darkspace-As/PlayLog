@@ -1,3 +1,13 @@
+# BookLog V12 · 宿主源码接入检查点
+
+2026-12-24，实际分支 `feat/book-prototype`。在 V11 源码转交提交 `d2a036c5008076beb4feddcfbc84dc01b4323c16` 上增量开发。以下 V11 归档仅作历史证据。总控合同基线为 `663a19e09f001c22f4b0e5a4c9026f57d798c628`，代码通过回调接入，无需导入宿主业务。
+
+- 已具备总控源码联编、合并审查条件。功能检查点 `cfbae821b948b5d705f7f3cc6148bbc60d2452b0`。Linux 95 项核心用例通过，独立 TLS 回环由总控记录。iOS 仅语法解析，9 项 DevHost UI 测试尚未运行。
+- 上线条件未满足。必须通过同一提交的 Apple SDK 编译、原生交互和实际授权的来源验收。目录、账号、迁移与发布限制见 [交接](HANDOFF.md)，精确命令见 [测试报告](TEST_REPORT.md)。仅用户授权的导出文件和指定 WebDAV 对象可进入同步流程。
+- V9 数据库新增作品收藏和轮次位置。V3–8 旧 BookLog 数据库先预检，兼容 V4–8 快照。便携归档格式仍为 BOOKLOG1。旧客户端无法打开 V9，升级前保留独立旧备份。未接触用户真实数据。
+
+---
+
 # V11 readiness / controller handoff (2026-12-24)
 
 ## Decision: isolated source candidate for controller review; NOT merge-ready

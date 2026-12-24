@@ -60,3 +60,18 @@ Environment: Swift 6.2.1, Linux x86_64, no Xcode/Apple SDK. `BOOKLOG_SCALE=1 swi
 
 ## V11 — current checkpoint
 V11 final regression BOOKLOG_SCALE=1 swift test --skip-build -j 4 --skip LiveDAVLoopbackTests: 87 executed / 0 failures. Separate actual TLS loopback: 1 executed / 0 failures, six read-only requests. Initial untrusted failure and intermediate 302 classification failure were diagnosed and not counted as passes; disposable trust bundle restored. Actual backup in-memory check passed, only redacted PASS markers shipped. iOS syntax check passed, seven native UI cases unrun. Native script Linux preflight blocked as intended. See FINAL_READINESS.md.
+
+## V12 · 2026-12-24 · cfbae821b948b5d705f7f3cc6148bbc60d2452b0
+
+Swift 6.1.2，Linux x86_64，SQLite 及 zlib 开发库，工作目录 `ios/Modules/BookLog`。只使用合成数据。
+
+```sh
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/booksagent -j 4 --skip LiveDAVLoopbackTests
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogUI/*.swift Sources/BookLogCore/*.swift DevHost/*.swift DevHost/UITests/*.swift
+git diff --check origin/feat/book-prototype..HEAD
+```
+
+- 首项实际执行 95 项 XCTest，0 失败。独立真实 HTTPS 回环需要受信任的临时合成证书，因此不计在 95 项中，单独由总控执行。此次未测试真实 Reeden 或私人数据库。
+- 16 万行合成规模回归包含 1 万本书、10 万条日记录、5 万条笔记。最终一次导入 6.898 秒，查询和完整性检查 0.384 秒，重复导入 0.996 秒。这是 Linux 测量，不能推断手机性能。
+- 新增核心用例覆盖同号错库拒绝与文件字节保持、未知触发器、符号链接、活跃 WAL 重开、EPUB 解析及回滚、手工和来源月报隔离、闰日、重读位置、旧编辑冲突、收藏和旧快照恢复。
+- iOS 目标 Swift 解析及 Git 空白检查通过。无 Xcode、模拟器或真机，未运行 9 项 DevHost UI 测试、Apple SDK 类型检查、原生导航、玻璃效果、Keychain 或文件提供器。Mac 上继续使用 Tools/verify_native.sh。

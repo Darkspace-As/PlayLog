@@ -1,3 +1,9 @@
+# V12 接管记录
+
+继续使用 `feat/book-prototype`，已落实下列 V11 交接中未归档的三项工作。SQLite 包模块现为 BookLogSQLite，数据库先做只读结构核验，DevHost 仅在显式 UI 测试启动参数下提供模拟切换器。参见 [最新状态](FINAL_READINESS.md) 与 [开发日志](DEVELOPMENT_LOG.md)。V11 原始证据保留。
+
+---
+
 # BookLog — Codex source transfer
 
 This branch is an independent, source-only checkpoint for Codex. The user's explicit request authorizes publication to `feat/book-prototype` without merging main, launching CI, signing, or release. The source baseline is `integration/multi-app` commit `17c6eaa2786b09fcf62d55198266b401e663dd28`. All 74 files from the latest recoverable complete `BookLog-V11-handoff.zip` (SHA-256 `5e84960b5b10c29264d60be2575283141bd518b46695871456f01aa0528006b0`) are transferred without source changes. Source, standalone development host, tools, synthetic fixtures, tests, evidence and module README are in `ios/Modules/BookLog/`; the seven original development and handoff documents are in `docs/book/`. A forwarding document preserves the original README link. Original documents describe historical checkpoints, including the earlier planned `feat/book` name; this actual transfer uses `feat/book-prototype`.

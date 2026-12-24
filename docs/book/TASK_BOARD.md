@@ -127,3 +127,13 @@ V9 final review: 75/75 core XCTest, no schema change. Fixed missing standalone c
 
 ## V11 — current checkpoint
 V11: B01/B02-A/B03/B04/B05/B06 core regression passed (87 + 1 actual HTTPS). B02-B selected backup transport verified local TLS, real authorized provider pending. B06 V8 privacy hold, recovery preview and empty archive passed. B05 native intent/widget/background and all iOS UI remain unverified/host-dependent. B07 blocked by unpublished contract. See FINAL_READINESS.md.
+
+## V12 · 当前任务
+
+| 编号 | 已实施并验到的范围 | 仍需验证 |
+|---|---|---|
+| B01 / B07 | 命名隔离、双次结构预检、可选切换回调、局部配色、前台任务与分页 | 真机切换、包联编、深层导航和内存 |
+| B02 | 保留只读 .red 选择、授权范围和 15 分钟节流。手动同步后避免立即重复自动下载 | 真实 DAV 权限、文件提供器、来源变化 |
+| B03 | 未加密 EPUB 资料预览、ISBN 本地搜索、轮次位置、收藏，保留历史来源记录 | 多种真实 EPUB、跨来源匹配、在线书目 |
+| B04 / B05 | 月报按来源与手工分栏，书架空状态修正、原生测试源码 | 海报分享、iPhone/iPad、系统快捷方式、小组件 |
+| B06 | schema V9，V3–8 预检升级，V4–9 快照恢复，95 项核心回归 | 设备迁移、文件权限、故障断电及实际大库 |

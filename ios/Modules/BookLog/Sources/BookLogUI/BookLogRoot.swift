@@ -45,7 +45,10 @@ import BookLogCore
         .fileImporter(isPresented:$importFile,allowedContentTypes:[UTType(filenameExtension:"red") ?? .data,.zip],allowsMultipleSelection:false){result in
             switch result{case .success(let urls):if let url=urls.first{Task{await model.prepare(url)}};case .failure:Task{await model.fail("IMPORT_READ_FAILED")}}
         }
-        .sheet(item:$model.pending){preview in
+        .sheet(item:Binding<PendingImport?>(
+            get: { scenePhase == .active ? model.pending : nil },
+            set: { if scenePhase == .active { model.pending = $0 } }
+        )){preview in
             NavigationStack {
                 List {
                     Section("导入预览") {LabeledContent("书籍",value:String(preview.value.counts["book",default:0]));LabeledContent("笔记",value:String(preview.value.counts["book_notes",default:0]));LabeledContent("阅读记录",value:String(preview.value.counts["read_record",default:0]));LabeledContent("元数据",value:String(preview.value.rows.count))}
@@ -53,7 +56,7 @@ import BookLogCore
                 }.navigationTitle("Reeden 备份").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){model.pending=nil}}}
             }
         }
-        .alert("BookLog",isPresented:Binding(get:{scenePhase == .active && model.message != nil},set:{if !$0{model.message=nil}})){Button("好",role:.cancel){model.message=nil}} message:{Text(model.message ?? "")}
+        .alert("BookLog",isPresented:Binding(get:{scenePhase == .active && model.message != nil},set:{if !$0 && scenePhase == .active {model.message=nil}})){Button("好",role:.cancel){model.message=nil}} message:{Text(model.message ?? "")}
     }
 }
 private enum Design {
@@ -168,6 +171,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     }
     func prepare(_ url:URL) async {
         guard visibility == .available,!busy else{return};busy=true;defer{busy=false}
+        guard pending == nil else { return }
         do {let value=try await Task.detached(priority:.userInitiated){()throws->ReedenPreview in
             let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}}
             return try ReedenBackup.read(BoundedLocalFile.read(url,maxBytes:100*1024*1024))
@@ -328,6 +332,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     func foregroundRefresh() async {guard !Task.isCancelled,pending == nil,visibility == .available,allowExternalConnections,!busy,let cfg=try? currentConnection(),foregroundGate.begin(archive:activeArchive,enabled:cfg.autoRefresh) else{return};await synchronize(root:cfg.root,path:cfg.path,user:cfg.user,password:cfg.password,quiet:true,receiptScope:cfg.receiptScope)}
     func synchronize(root:String,path:String,user:String,password:String,quiet:Bool=false,receiptScope:UUID?=nil) async {
         guard visibility == .available,allowExternalConnections,!busy else{return};busy=true;defer{busy=false}
+        if !quiet, receiptScope != nil { _ = foregroundGate.begin(archive: activeArchive, enabled: true) }
         do {guard let url=URL(string:root) else{throw DAVError.invalidEndpoint};let dav=try WebDAVReadOnly(root:url),s=try database(),sync=BackupSynchronizer(store:s),credentials=user.isEmpty && password.isEmpty ? nil:try DAVCredentials(username:user,password:password)
             let result=try await sync.synchronize(dav:dav,segments:path.components(separatedBy:"/"),account:account,credentials:credentials,receiptScope:receiptScope);await reload()
             if !quiet{switch result{case .notModified:message="已是最新备份";case .imported(let r):message="新增 \(r.inserted) · 更新 \(r.updated) · 冲突 \(r.conflicts)"}}

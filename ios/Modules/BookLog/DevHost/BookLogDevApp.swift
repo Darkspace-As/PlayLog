@@ -10,6 +10,7 @@ import BookLogCore
     private let testDefaults:UserDefaults?
     private let testAutomation:Bool
     private let testHeld:Bool
+    @State private var requestedSwitch = false
     init() {
         let testing=ProcessInfo.processInfo.arguments.contains("--booklog-ui-test")
         testMode=testing
@@ -36,7 +37,14 @@ import BookLogCore
             Group {
                 if let rootURL {
                     if seedFixture { SeededBookLogHost(databaseURL:rootURL,channel:channel(rootURL),held:testHeld) }
-                    else { BookLogRoot(databaseURL:rootURL,allowExternalConnections:!testMode,readingDigestChannel:channel(rootURL)) }
+                    else if testMode && ProcessInfo.processInfo.arguments.contains("--booklog-ui-switch") {
+                        BookLogRoot(databaseURL: rootURL, allowExternalConnections: false, presentSwitcher: {
+                            requestedSwitch = true
+                        })
+                        .sheet(isPresented: $requestedSwitch) {
+                            Button("关闭测试切换器") { requestedSwitch = false }
+                        }
+                    } else { BookLogRoot(databaseURL:rootURL,allowExternalConnections:!testMode,readingDigestChannel:channel(rootURL)) }
                 } else { ContentUnavailableView("无法打开本地存储",systemImage:"exclamationmark.triangle") }
             }.defaultAppStorage(testDefaults ?? .standard)
         }
