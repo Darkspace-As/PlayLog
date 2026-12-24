@@ -58,11 +58,13 @@ private struct FilmBackupDocument: FileDocument {
             Section {
                 Button { Task { await prepare() } } label: { Label("创建并导出备份", systemImage: "externaldrive.badge.plus") }
                     .disabled(busy || !model.ready)
+                    .accessibilityIdentifier("film.backup.export")
             } footer: {
                 Text("备份含私人影视记录，未加密，不含访问令牌。请保存在可信位置。")
             }
             Section("从文件恢复") {
                 Button("选择并检查备份") { inspecting = true }.disabled(busy || !model.ready)
+                    .accessibilityIdentifier("film.backup.inspect")
                 if staging { ProgressView("正在处理档案…") }
                 if let plan {
                     LabeledContent("备份片库", value: "\(plan.inspection.libraryRows) 部")
