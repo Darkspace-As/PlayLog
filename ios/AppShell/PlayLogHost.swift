@@ -27,10 +27,11 @@ struct GameSwitcherButton: View {
 @MainActor
 struct PlayLogHost: View {
     var body: some View {
-        MultiAppShell(automatic: .shared) { id, _, present in
+        MultiAppShell(automatic: .shared) { id, permitted, present in
             switch id {
             case .games:
                 Home().environment(\.gameSwitcher, present)
+                    .environment(\.gameAutomaticRefreshAllowed, permitted)
             case .books:
                 BookLogRoot(
                     databaseURL: URL.applicationSupportDirectory
@@ -40,6 +41,7 @@ struct PlayLogHost: View {
                 )
             case .film:
                 FilmLogRoot(presentSwitcher: present)
+                    .environment(\.filmLogAutomaticRefreshAllowed, permitted)
             case .music:
                 // Not registered. Keep a recovery path if a future entry has no factory.
                 VStack(spacing: 16) {
