@@ -41,11 +41,13 @@ enum SHA256 {
     }
 }
 enum LocalJournal {
+    static var url:URL {Fixture.root.appendingPathComponent("journal.fixture")}
     static var rows=[Session]()
     static var fail=false
     static var writes=0
     static var reads=0
-    static func read() throws -> [Session] {reads+=1;return rows}
+    static var onRead:(()->Void)?
+    static func read() throws -> [Session] {onRead?();reads+=1;return rows}
     static func save(_ input:[Session]) throws -> [Session] {
         if fail {throw TransferFailure.busy}
         for var row in input {
@@ -83,7 +85,9 @@ struct GameDiagnostics {
     func record(_ item:Diagnostics) {}
 }
 enum TransferFolder {
+    private static let lock=NSLock()
     static func fingerprint(_ input:Data)->Data {
+        lock.lock();defer {lock.unlock()}
         if let result=Fixture.fingerprints[input] {return result}
         var output=Data(repeating:0,count:24)
         withUnsafeBytes(of:UInt64(Fixture.fingerprints.count+1).bigEndian) {output.append(contentsOf:$0)}
