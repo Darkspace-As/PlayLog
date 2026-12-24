@@ -65,7 +65,7 @@ enum ModuleCheck {
         try await FilmCloudTest.run(dir)
         try await CloudManagerTest.run()
         #endif
-        try BackupTests.run(dir: dir, portable: portable, filmData: filmBytes, bookData: bookBytes)
+        try await BackupTests.run(dir: dir, portable: portable, filmData: filmBytes, bookData: bookBytes)
         #endif
         let unpacked = try PortableBackup.unpack(portable, directory: dir)
         let staged = try await book.stageRecovery(from: unpacked, directory: dir)

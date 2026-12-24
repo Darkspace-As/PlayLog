@@ -88,7 +88,11 @@ private actor TransportLog: CloudTransport {
 @MainActor private enum GameRelayCloud {
     struct RetryableChange: Error, Sendable {}
     static func binding() async throws -> Data { Data([1]) }
-    static func validate(binding: Data) async throws -> Bool { binding == Data([1]) }
+    static var transient = false
+    static func validate(binding: Data) async throws -> Bool {
+        if transient { throw RetryableChange() }
+        return binding == Data([1])
+    }
     static func validateOutgoing(binding: Data, data: Data) async throws -> Bool { data == Data([7]) }
     static func step(binding: Data, incoming: Data?, authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
         try authorize()
@@ -111,6 +115,12 @@ TEST = r"""
               await manager.background(.games) == .completed,
               manager.records[.games]?.outcome == .uploaded,
               manager.records[.games]?.observed == true,
+              await manager.background(.games) == .skipped else { throw Failure.wrongRecord }
+        GameRelayCloud.transient = true
+        do { _ = try await manager.run(.games, grant: id, automatic: false); throw Failure.wrongRecord }
+        catch CloudFailure.localChange {}
+        GameRelayCloud.transient = false
+        guard manager.authorized(.games), manager.records[.games]?.frozen == nil,
               await manager.background(.games) == .skipped else { throw Failure.wrongRecord }
         do { _ = try await manager.run(.games, grant: id, automatic: false); throw Failure.wrongRecord }
         catch CloudFailure.authentication {}

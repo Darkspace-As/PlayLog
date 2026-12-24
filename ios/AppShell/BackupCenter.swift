@@ -21,12 +21,17 @@ private struct BackupPreview: Identifiable {
     let identical: Set<ModuleID>
     let unlocked: Bool
 
-    init(_ bytes: Data, current: BackupSet, unlocked: Bool, bookOnly: Bool = false) throws {
-        let checked = try bookOnly ? BackupSet.reviewBook(bytes, checks: BackupCenter.checks)
-                                   : BackupSet.review(bytes, checks: BackupCenter.checks)
+    init(_ bytes: Data, current: BackupSet, purpose: BackupLock.Purpose? = nil) throws {
+        let checked: BackupSet.Review
+        switch purpose {
+        case .bookBackup: checked = try BackupSet.reviewBook(bytes, checks: BackupCenter.checks)
+        case .filmBackup: checked = try BackupSet.reviewFilm(bytes, checks: BackupCenter.checks)
+        case .bundle, nil: checked = try BackupSet.review(bytes, checks: BackupCenter.checks)
+        default: throw BackupSet.Invalid.format
+        }
         self.report = checked
         self.identical = checked.identical(in: current)
-        self.unlocked = unlocked
+        self.unlocked = purpose != nil
     }
 }
 
@@ -94,7 +99,7 @@ struct BackupCenter: View {
                 }
                 if let feedback { Text(feedback).foregroundStyle(.secondary) }
             } footer: {
-                Text("支持游戏原始互传 JSON、书籍便携备份、影视新版备份，每种一份，合计最多 64 MB。加密的书籍备份请单独添加。")
+                Text("支持游戏原始互传 JSON、书籍便携备份、影视新版备份，每种一份，合计最多 64 MB。书籍或影视的独立加密备份请逐个添加。")
             }
             if !selection.items.isEmpty {
                 Section {
@@ -261,18 +266,19 @@ struct BackupCenter: View {
                 if urls.count == 1, let url = urls.first {
                     let data = try StableBackupFile.coordinated(url, maximum: BackupLock.fileLimit)
                     try Task.checkCancellation()
-                    if BackupLock.recognizes(data) || BackupLock.Purpose.bookBackup.recognizes(data) {
+                    if let purpose = BackupLock.backupPurpose(data) {
+                        if purpose != .bundle && data.count > BackupSet.limit + 60 { throw BackupSet.Invalid.size }
                         return .encrypted(data)
                     }
-                    guard !["bookloglock", "playloglock"].contains(url.pathExtension.lowercased()) else {
+                    guard !["bookloglock", "filmloglock", "playloglock"].contains(url.pathExtension.lowercased()) else {
                         throw BackupSet.Invalid.format
                     }
-                    if split { return .review(try BackupPreview(data, current: snapshot, unlocked: false)) }
+                    if split { return .review(try BackupPreview(data, current: snapshot)) }
                     var files = snapshot
                     try files.append(data, checks: Self.checks)
                     return .selection(files)
                 }
-                guard !split, !urls.contains(where: { ["bookloglock", "playloglock"].contains($0.pathExtension.lowercased()) })
+                guard !split, !urls.contains(where: { ["bookloglock", "filmloglock", "playloglock"].contains($0.pathExtension.lowercased()) })
                 else { throw BackupSet.Invalid.format }
                 return .selection(try snapshot.adding(urls, split: false, checks: Self.checks,
                                                       read: StableBackupFile.coordinated))
@@ -296,7 +302,7 @@ struct BackupCenter: View {
                 let reason: String
                 switch error as? BackupSet.Invalid {
                 case .duplicate: reason = "同一应用只能保留一份，请先左滑移除旧选择。"
-                case .size: reason = "文件大小异常或超出剩余容量。"
+                case .size: reason = "文件大小异常或超出剩余容量。超过 64 MB 的单份备份请在原应用中核对。"
                 case .checksum: reason = "文件校验失败，请重新导出。"
                 case .book: reason = "书籍备份损坏或不兼容，请在 BookLog 中检查。"
                 case .film: reason = "影视快照不兼容或已损坏。"
@@ -537,9 +543,9 @@ private struct BackupPasswordPage: View {
                     let raw = try files.encode(digest: BackupCenter.digest)
                     return .encrypted(try BackupLock.seal(raw, password: secret))
                 case .unlock(let file, let snapshot):
-                    let book = BackupLock.Purpose.bookBackup.recognizes(file)
-                    let raw = try BackupLock.open(file, password: secret, for: book ? .bookBackup : .bundle)
-                    return .preview(try BackupPreview(raw, current: snapshot, unlocked: true, bookOnly: book))
+                    guard let purpose = BackupLock.backupPurpose(file) else { throw BackupSet.Invalid.format }
+                    let raw = try BackupLock.open(file, password: secret, for: purpose)
+                    return .preview(try BackupPreview(raw, current: snapshot, purpose: purpose))
                 }
             }
             do {

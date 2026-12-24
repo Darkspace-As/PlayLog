@@ -16,6 +16,7 @@ SUITES = {
         "testBackupCenterAndIndependentRoots",
         "testCloudSetupRequiresExplicitPairedAuthorization",
         "testBookBackupRequiresMatchingPasswordsInHost",
+        "testFilmBackupRequiresMatchingPasswordsInHost",
         "testDiscardModuleManagementDraft",
         "testPauseChecksAndPreserveIndividualChoices",
         "testBackgroundStatusDoesNotGrantPermission",

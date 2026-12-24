@@ -32,6 +32,11 @@ enum HostFileProtection {
         open: { try BackupLock.open($0, password: $1, for: .gameRelay) },
         recognizes: { BackupLock.Purpose.gameRelay.recognizes($0) },
         validPassword: { BackupLock.validPassword($0) })
+    static let filmBackup = FilmLogBackupProtection(
+        seal: { try BackupLock.seal($0, password: $1, for: .filmBackup) },
+        open: { try BackupLock.open($0, password: $1, for: .filmBackup) },
+        recognizes: { BackupLock.Purpose.filmBackup.recognizes($0) },
+        validPassword: { BackupLock.validPassword($0) })
     static let bookBackup = BookLogExchangeProtection(
         seal: { try BackupLock.seal($0, password: $1, for: .bookBackup) },
         open: { try BackupLock.open($0, password: $1, for: .bookBackup) },
@@ -74,6 +79,7 @@ struct PlayLogHost: View {
                 FilmLogRoot(presentSwitcher: present)
                     .environment(\.filmLogAutomaticRefreshAllowed, permitted)
                     .environment(\.filmLogCloudSupported, true)
+                    .environment(\.filmLogBackupProtection, HostFileProtection.filmBackup)
                     .task(id: permitted) {
                         if permitted { await CloudManager.shared.foreground(.film) }
                     }

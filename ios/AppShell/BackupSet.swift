@@ -189,6 +189,13 @@ struct BackupSet {
         return Review(rows: [.init(id: .books, count: input.count, failure: nil)], verified: verified)
     }
 
+    static func reviewFilm(_ input: Data, checks: Checks) throws -> Review {
+        guard input.starts(with: Data("FilmLog/1\n".utf8)) else { throw Invalid.film }
+        var verified = Self()
+        try verified.append(input, checks: checks)
+        return Review(rows: [.init(id: .film, count: input.count, failure: nil)], verified: verified)
+    }
+
     /// The entire manifest and all boundaries must be trustworthy before presenting any rows.
     /// A member with a damaged checksum or incompatible content is never offered for export.
     static func review(_ input: Data, checks: Checks) throws -> Review {

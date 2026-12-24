@@ -211,6 +211,40 @@ final class NavigationUITests: XCTestCase {
         expectRoot(app, "今天")
     }
 
+    @MainActor func testFilmBackupRequiresMatchingPasswordsInHost() {
+        let app = launch()
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.open.film")
+        XCTAssertTrue(app.tabBars.buttons["档案"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["档案"].tap()
+        tap(app, "film.archive.settings")
+        tap(app, "film.settings.backup")
+        XCTAssertTrue(app.buttons["film.backup.plain"].waitForExistence(timeout: 10))
+        tap(app, "film.backup.export")
+        let submit = app.buttons["film.backup.submitPassword"].firstMatch
+        XCTAssertTrue(submit.waitForExistence(timeout: 10))
+        XCTAssertFalse(submit.isEnabled)
+        evidence(app, "shell-film-protected-backup")
+        let password = app.secureTextFields["film.backup.password"].firstMatch
+        let confirmation = app.secureTextFields["film.backup.confirmPassword"].firstMatch
+        password.tap()
+        password.typeText("synthetic-archive")
+        confirmation.tap()
+        confirmation.typeText("synthetic-archiv")
+        XCTAssertFalse(submit.isEnabled)
+        confirmation.typeText("e")
+        XCTAssertTrue(submit.isEnabled)
+        tap(app, "film.backup.cancelPassword")
+        XCTAssertTrue(app.buttons["film.backup.export"].waitForExistence(timeout: 10))
+        back(app)
+        back(app)
+        app.tabBars.buttons["片库"].tap()
+        tap(app, "shell.switch.film")
+        tap(app, "shell.open.games")
+        expectRoot(app, "今天")
+    }
+
     @MainActor func testCloudSetupRequiresExplicitPairedAuthorization() {
         let app = launch()
         expectRoot(app, "今天")

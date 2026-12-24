@@ -122,7 +122,7 @@ enum BackupTests {
     }
     #endif
 
-    static func run(dir: URL, portable: URL, filmData: Data, bookData: Data) throws {
+    static func run(dir: URL, portable: URL, filmData: Data, bookData: Data) async throws {
         try checkDigest(in: dir)
         let item = Candidate(title: "Synthetic", appId: "12", cover: "", minutes: 30)
         let account = PortableAccount(uid: String(repeating: "a", count: 64), site: .steam,
@@ -231,6 +231,36 @@ enum BackupTests {
             precondition((try? BackupSet.reviewBook(invalid, checks: checks)) == nil)
         }
         print("PASS: standalone authenticated BookLog archive, full validation and explicit replacement")
+        let protector = HostFileProtection.filmBackup
+        let locked = try await protector.protectBackup(film, password: secret, confirmation: secret)
+        precondition(BackupLock.backupPurpose(locked) == .filmBackup && locked.count == film.count + 60)
+        precondition(BackupLock.backupPurpose(bookFile) == .bookBackup && BackupLock.backupPurpose(film) == nil)
+        precondition(BackupLock.Purpose.filmBackup.maximum == 64_000_042)
+        precondition(locked.range(of: film) == nil)
+        let wrong = try? await protector.unlockBackup(locked, password: secret + "x")
+        precondition(wrong == nil)
+        var tampered = locked
+        tampered[tampered.count - 1] ^= 1
+        let corrupt = try? await protector.unlockBackup(tampered, password: secret)
+        precondition(corrupt == nil)
+        let filmPlain = try await protector.unlockBackup(locked, password: secret)
+        let filmReview = try BackupSet.reviewFilm(filmPlain, checks: checks)
+        precondition(filmReview.validIDs == [.film] && filmReview.identical(in: selected) == [.film])
+        precondition((try? filmReview.adding([.film], to: selected)) == nil)
+        let resolved = try filmReview.adding([.film], to: selected, replacing: [.film])
+        precondition(resolved.items.map(\.bytes) == [game, book, film] && filmPlain == film)
+        var badFilm = film
+        badFilm[10] ^= 1
+        for invalid in [badFilm, filmData, foreign, locked, book, game, encoded, bookFile] {
+            precondition((try? BackupSet.reviewFilm(invalid, checks: checks)) == nil)
+        }
+        for domain in [BackupLock.Purpose.filmExchange, .bookExchange, .gameRelay] {
+            var swapped = locked
+            swapped.replaceSubrange(0..<domain.magic.count, with: domain.magic)
+            precondition(BackupLock.backupPurpose(swapped) == nil)
+            precondition((try? BackupLock.open(swapped, password: secret, for: domain)) == nil)
+        }
+        print("PASS: standalone FilmLog encryption, tamper rejection, read-only inspection and explicit replacement")
         let rawRelay = try GameRelay(header: .init(session: UUID(), turn: 1, recipient: nil, parent: nil),
                                      changes: packet).encode()
         let adapter = HostFileProtection.gameFiles
@@ -244,7 +274,7 @@ enum BackupTests {
         let decoded = try adapter.unlock(protected, with: secret)
         let checked = try decoded.changes.encode()
         precondition(checked == game)
-        for domain in [BackupLock.Purpose.bundle, .bookExchange, .bookBackup, .filmExchange] {
+        for domain in [BackupLock.Purpose.bundle, .bookExchange, .bookBackup, .filmBackup, .filmExchange] {
             var swapped = protected
             swapped.replaceSubrange(0..<domain.magic.count, with: domain.magic)
             precondition(domain.recognizes(swapped))

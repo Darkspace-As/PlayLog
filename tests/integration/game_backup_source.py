@@ -39,6 +39,7 @@ def source():
         relay,
         "#if CHECK_BACKUP_LOCK",
         "import BookLogUI",
+        "import FilmLogUI",
         declaration("Sync/MobileSyncPanel.swift", "struct GameRelayProtection:"),
         declaration("AppShell/PlayLogHost.swift", "enum HostFileProtection"),
         "#endif",
