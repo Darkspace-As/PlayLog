@@ -821,3 +821,105 @@ extension BookCloudTests {
         XCTAssertEqual(after?.token, draft.id)
     }
 }
+
+private extension ReedenStore {
+    /// Over 32 MiB of structural text. Every field fits its normal byte limit.
+    func fillLargeCatalog(_ count: Int) throws -> (work: String, edition: String) {
+        let field = String(repeating: "w", count: 2040)
+        try exec("BEGIN IMMEDIATE")
+        do {
+            try exec("""
+                WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<CAST(? AS INTEGER))
+                INSERT INTO works_v5(account,id,title,author)
+                SELECT ?,printf('local:10000000-0000-0000-0000-%012d',i),?,? FROM ids
+                """, [String(count), local, field, field])
+            try exec("""
+                INSERT INTO editions_v5(account,id,work_id,label,format,publisher)
+                SELECT account,replace(id,'local:1','local:2'),id,?,'Print',? FROM works_v5 WHERE account=?
+                """, [field, field, local])
+            try exec("COMMIT")
+            let suffix = String(format: "%012d", count)
+            return ("local:10000000-0000-0000-0000-" + suffix, "local:20000000-0000-0000-0000-" + suffix)
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
+}
+
+extension BookCloudTests {
+    func testStructuralBatchRestartsWithCompleteDependenciesAndNoEarlyReceiptForDeferredRows() async throws {
+        guard ProcessInfo.processInfo.environment["BOOKLOG_SCALE"] == "1" else {
+            throw XCTSkip("Set BOOKLOG_SCALE=1 to exercise a large structural library")
+        }
+        let a = try Device(), b = try Device()
+        let started = Date(), count = 4200
+        let last = try await a.store.fillLargeCatalog(count)
+        let firstRound = try await a.store.startRound(account: local, editionID: last.edition, day: "2026-01-01")
+        try await a.store.addManualEntry(account: local, entry: .init(runID: firstRound.id, day: "2026-01-02",
+                                                                      zone: "UTC", seconds: 120))
+        try await a.store.closeRound(account: local, runID: firstRound.id, day: "2026-01-03", state: .finished)
+        let secondRound = try await a.store.startRound(account: local, editionID: last.edition, day: "2026-01-04")
+        try await a.store.setPosition(account: local, runID: secondRound.id, expected: nil, value: .init(page: 20, chapter: nil))
+        try await a.store.setFavorite(account: local, workID: last.work, enabled: true)
+        _ = try await a.store.createPersonalNote(account: local, workID: last.work, kind: .note, title: "Test", body: "合成")
+        var delivered = Set<String>(), sizes: [Int] = []
+        func inspect(_ data: Data) throws {
+            let rows = try BookExchangeFile.unpack(data).changes
+            XCTAssertLessThanOrEqual(data.count, BookExchangeFile.maximumBytes)
+            let current = Set(rows.map(\.key))
+            XCTAssertTrue(current.isDisjoint(with: delivered))
+            delivered.formUnion(current)
+            for row in rows {
+                if let parent = row.parent { XCTAssertTrue(delivered.contains(parent)) }
+            }
+            let history = rows.filter { [.round, .position, .entry].contains($0.kind) }
+            if !history.isEmpty { XCTAssertEqual(history.count, 4) }
+            sizes.append(data.count)
+        }
+        let first = try await a.store.prepareExchangeExport(account: local)
+        XCTAssertGreaterThan(first.deferredRecords, 0)
+        XCTAssertEqual(first.deferredNotes, 1)
+        XCTAssertFalse(first.cursor.stamps.keys.contains("edition|" + last.edition))
+        try inspect(first.data)
+        _ = try await a.store.stageExchangeExport(first, file: first.data, account: local)
+        let restarted = try ReedenStore(path: a.file.path, existingOnly: true)
+        let restored = try await restarted.reviewPendingExchange(file: first.data, plaintext: first.data,
+                                                                  expected: first.id, account: local)
+        XCTAssertEqual(restored.deferredRecords, first.deferredRecords)
+        try await restarted.confirmExchangeExport(restored, account: local)
+        try await b.receive(first.data)
+        try await a.receive(b.send())
+        let left = try await a.bind(), right = try await b.bind()
+        let middle = try await a.packet(left)
+        try inspect(middle)
+        let midStatus = try await a.status()
+        XCTAssertGreaterThan(midStatus?.deferredRecords ?? 0, 0)
+        let editionList = try await a.store.editions(account: local, workID: last.work)
+        try await a.store.editEdition(account: local, expected: XCTUnwrap(editionList.first),
+                                      label: "修订版本", format: "Print", isbn: nil, publisher: nil)
+        let retry = try await a.packet(left)
+        XCTAssertEqual(retry, middle)
+        let valid = try await a.valid(left, outgoing: middle)
+        XCTAssertTrue(valid)
+        let response = try await b.packet(right, middle)
+        let final = try await a.packet(left, response)
+        try inspect(final)
+        let paired = try await a.status()
+        XCTAssertEqual(paired?.deferredRecords, 0)
+        XCTAssertEqual(paired?.deferredNotes, 0)
+        let end = try await b.packet(right, final)
+        let empty = try await a.packet(left, end)
+        XCTAssertTrue(try BookExchangeFile.unpack(empty).changes.isEmpty)
+        let titles = try await b.count()
+        XCTAssertEqual(titles, count)
+        XCTAssertEqual(delivered.count, count * 2 + 6)
+        let versions = try await b.store.editions(account: local, workID: last.work)
+        XCTAssertEqual(versions.first?.label, "修订版本")
+        let history = try await b.store.rounds(account: local, editionID: last.edition)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(history.last?.seconds, 120)
+        XCTAssertEqual(try b.location.choices().count, 4)
+        print("BOOK-STRUCTURAL \(count) works+editions, bytes=\(sizes), seconds=\(Date().timeIntervalSince(started))")
+    }
+}
