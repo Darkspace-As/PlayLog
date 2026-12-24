@@ -46,16 +46,24 @@ final class StableBackupFile {
     }
 
     func read() throws -> Data {
+        try Task.checkCancellation()
+        var bytes = Data()
+        bytes.reserveCapacity(Int(original.st_size))
+        try consume { bytes.append($0) }
+        return bytes
+    }
+
+    // Success is only valid after rechecking both the handle and directory entry.
+    func consume(_ body: (Data) throws -> Void) throws {
         defer { try? handle.close() }
         let size = Int(original.st_size)
-        var bytes = Data()
-        try Task.checkCancellation()
-        bytes.reserveCapacity(size)
-        while bytes.count < size {
+        var count = 0
+        while count < size {
             try Task.checkCancellation()
-            guard let chunk = try handle.read(upToCount: min(size - bytes.count, 1_048_576)),
+            guard let chunk = try handle.read(upToCount: min(size - count, 1_048_576)),
                   !chunk.isEmpty else { throw BackupSet.Invalid.changed }
-            bytes.append(chunk)
+            try body(chunk)
+            count += chunk.count
         }
         var current = stat(), entry = stat()
         let status = url.withUnsafeFileSystemRepresentation { path -> Int32 in
@@ -66,20 +74,23 @@ final class StableBackupFile {
               fstat(handle.fileDescriptor, &current) == 0, unchanged(current),
               status == 0, unchanged(entry) else { throw BackupSet.Invalid.changed }
         try Task.checkCancellation()
-        return bytes
     }
 
     #if os(iOS)
     /// Call off the main actor. The provider may supply a different URL for this read.
     static func coordinated(_ url: URL, maximum: Int) throws -> Data {
+        try coordinatedRead(url, maximum: maximum) { try $0.read() }
+    }
+
+    static func coordinatedRead<T>(_ url: URL, maximum: Int, body: (StableBackupFile) throws -> T) throws -> T {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         try Task.checkCancellation()
         let coordinator = NSFileCoordinator(filePresenter: nil)
         var failure: NSError?
-        var result: Result<Data, Error>?
+        var result: Result<T, Error>?
         coordinator.coordinate(readingItemAt: url, options: [], error: &failure) { resolved in
-            result = Result { try StableBackupFile(resolved, maximum: maximum).read() }
+            result = Result { try body(StableBackupFile(resolved, maximum: maximum)) }
         }
         try Task.checkCancellation()
         if let failure { throw failure }

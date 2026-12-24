@@ -71,6 +71,34 @@ enum BackupLock {
         }
     }
 
+    /// In-memory comparison against the ciphertext generated in this session.
+    /// It carries no password, pathname, member list or decrypted bytes.
+    struct ExportCheck: Sendable {
+        let count: Int
+        private let expected: Data
+
+        init(_ sealed: Data) throws {
+            guard let purpose = BackupLock.backupPurpose(sealed),
+                  sealed.count > BackupLock.overhead, sealed.count <= purpose.maximum + BackupLock.overhead
+            else { throw Failure.invalid }
+            try Task.checkCancellation()
+            count = sealed.count
+            expected = Data(SHA256.hash(data: sealed))
+            try Task.checkCancellation()
+        }
+
+        func verify(_ file: StableBackupFile) throws {
+            var hash = SHA256()
+            var length = 0
+            try file.consume { chunk in
+                length += chunk.count
+                guard length <= count else { throw BackupSet.Invalid.checksum }
+                hash.update(data: chunk)
+            }
+            guard length == count, Data(hash.finalize()) == expected else { throw BackupSet.Invalid.checksum }
+        }
+    }
+
     static func validPassword(_ value: String) -> Bool {
         let normalized = value.precomposedStringWithCanonicalMapping
         return normalized.utf8.count <= 1024 && normalized.count >= 12 &&

@@ -160,6 +160,7 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["备份与恢复"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["shell.backup.add"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["shell.backup.split"].exists)
+        XCTAssertFalse(app.buttons["shell.backup.verifyCopy"].exists)
         evidence(app, "shell-backup-empty")
         tap(app, "shell.backup.open.books")
         XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 15))

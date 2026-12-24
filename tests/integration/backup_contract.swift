@@ -267,6 +267,19 @@ enum BackupTests {
                                         (.film, .filmBackup, "FilmLog-backup.filmloglock")] {
             let member = try BackupLock.sealMember(module, in: restored, password: rotated, digest: hash)
             precondition(member.filename == name && BackupLock.backupPurpose(member.bytes) == target)
+            let receipt = try BackupLock.ExportCheck(member.bytes)
+            let savedCopy = dir.appendingPathComponent("copy-" + name)
+            try member.bytes.write(to: savedCopy)
+            try receipt.verify(StableBackupFile(savedCopy, maximum: receipt.count))
+            var altered = member.bytes
+            altered[altered.count - 1] ^= 1
+            for other in [altered, Data(member.bytes.dropLast()), member.bytes + Data([0])] {
+                try other.write(to: savedCopy)
+                do {
+                    try receipt.verify(StableBackupFile(savedCopy, maximum: receipt.count))
+                    throw Failure.wrongRecord
+                } catch BackupSet.Invalid.checksum {} catch BackupSet.Invalid.size {}
+            }
             precondition((try? BackupLock.open(member.bytes, password: secret, for: target)) == nil)
             let body = try BackupLock.open(member.bytes, password: rotated, for: target)
             switch module {
@@ -286,6 +299,21 @@ enum BackupTests {
         precondition((try? BackupLock.sealMember(.film, in: saved, password: rotated, digest: hash)) == nil)
         precondition((try? BackupLock.sealMember(.books, in: restored, password: "short", digest: hash)) == nil)
         precondition(restored.items.map(\.bytes) == [game, book, film])
+        precondition((try? BackupLock.ExportCheck(encoded)) == nil)
+        let large = try BackupLock.seal(Data(repeating: 9, count: 2_097_157), password: rotated)
+        let proof = try BackupLock.ExportCheck(large)
+        let copy = dir.appendingPathComponent("large-encrypted")
+        try large.write(to: copy)
+        let prior = try StableBackupFile(copy, maximum: proof.count)
+        try large.write(to: copy, options: .atomic)
+        do { try proof.verify(prior); throw Failure.wrongRecord } catch BackupSet.Invalid.changed {}
+        try proof.verify(StableBackupFile(copy, maximum: proof.count))
+        var changed = large
+        changed[1_048_576] ^= 1
+        try changed.write(to: copy)
+        do { try proof.verify(StableBackupFile(copy, maximum: proof.count)); throw Failure.wrongRecord }
+        catch BackupSet.Invalid.checksum {}
+        print("PASS: encrypted export reread for each app, truncation, changes, growth and stable multichunk identity")
         print("PASS: re-encrypted single members, password rotation, native formats and original selection isolation")
         let rawRelay = try GameRelay(header: .init(session: UUID(), turn: 1, recipient: nil, parent: nil),
                                      changes: packet).encode()

@@ -20,6 +20,29 @@ final class ShellBackupTests: XCTestCase {
         XCTAssertThrowsError(try BackupLock.seal(plain, password: "short"))
     }
 
+    func testExportCheckComparesCoordinatedCiphertextWithoutRestoring() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let secret = "Synthetic export confirmation"
+        let body = Data(repeating: 4, count: 1_048_590)
+        let encrypted = try BackupLock.seal(body, password: secret)
+        let receipt = try BackupLock.ExportCheck(encrypted)
+        XCTAssertThrowsError(try BackupLock.ExportCheck(body))
+        XCTAssertThrowsError(try BackupLock.ExportCheck(BackupLock.seal(body, password: secret, for: .filmExchange)))
+        func verify() throws {
+            try StableBackupFile.coordinatedRead(url, maximum: receipt.count) { try receipt.verify($0) }
+        }
+        try encrypted.write(to: url, options: .atomic)
+        try verify()
+        var changed = encrypted
+        changed[1_048_576] ^= 1
+        for data in [changed, Data(encrypted.dropLast()), encrypted + Data([0])] {
+            try data.write(to: url, options: .atomic)
+            XCTAssertThrowsError(try verify())
+            XCTAssertEqual(try Data(contentsOf: url), data)
+        }
+    }
+
     func testExchangeFilesCannotBeRelabeledAcrossModules() throws {
         let secret = "Synthetic module isolation"
         for source in [BackupLock.Purpose.gameRelay, .bookExchange, .filmExchange, .filmBackup, .bookBackup, .bundle] {

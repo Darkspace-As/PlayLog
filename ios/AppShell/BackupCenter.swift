@@ -52,6 +52,9 @@ struct BackupCenter: View {
     let open: (ModuleID) -> Void
     @State private var importing = false
     @State private var unpacking = false
+    @State private var verifying = false
+    @State private var pendingCheck: BackupLock.ExportCheck?
+    @State private var savedCheck: BackupLock.ExportCheck?
     @State private var export: ExportFile?
     @State private var filename = ""
     @State private var exporting = false
@@ -90,7 +93,12 @@ struct BackupCenter: View {
                 Button { choose(true) } label: {
                     Label("检查并拆分组合备份", systemImage: "archivebox")
                 }.accessibilityIdentifier("shell.backup.split")
-                if busy { ProgressView("正在处理文件") }
+                if savedCheck != nil {
+                    Button { choose(false, verify: true) } label: {
+                        Label("核对已保存的加密副本", systemImage: "checkmark.shield")
+                    }.accessibilityIdentifier("shell.backup.verifyCopy")
+                }
+                if busy { ProgressView(verifying ? "正在核对副本" : "正在处理文件") }
                 if !selection.items.isEmpty {
                     ProgressView(value: Double(selection.byteCount), total: Double(BackupSet.limit)) {
                         Text("已选容量").font(.subheadline)
@@ -191,6 +199,7 @@ struct BackupCenter: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             reset()
+            importing = false
             prompt = nil
             protectedResult = nil
             plaintext = nil
@@ -207,7 +216,15 @@ struct BackupCenter: View {
             protectedResult = nil
             plaintext = nil
             review = nil
-            if includesUnlockedData { reset() }
+            importing = false
+            pendingCheck = nil
+            savedCheck = nil
+            if includesUnlockedData {
+                reset()
+                exporting = false
+                export = nil
+                filename = ""
+            }
         }
         .navigationTitle("备份与恢复").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -245,20 +262,33 @@ struct BackupCenter: View {
                 feedback = "已添加选中的文件。尚未写入任何应用。"
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: !unpacking) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: !unpacking && !verifying) { result in
+            guard phase != .background, UIApplication.shared.isProtectedDataAvailable, !busy else { return }
             guard let urls = try? result.get() else {
                 feedback = "未能打开所选文件。已有选择保持不变。"
                 return
             }
-            load(urls, split: unpacking)
+            if verifying {
+                guard let savedCheck, urls.count == 1, let url = urls.first else { return }
+                checkCopy(url, against: savedCheck)
+            } else {
+                load(urls, split: unpacking)
+            }
         }
         .fileExporter(isPresented: $exporting, document: export,
                       contentType: filename.hasSuffix(".json") ? .json : .data, defaultFilename: filename) { result in
             export = nil
             switch result {
-            case .success: feedback = "文件已导出。"
+            case .success:
+                if let check = pendingCheck, phase != .background, UIApplication.shared.isProtectedDataAvailable {
+                    savedCheck = check
+                    feedback = "已导出。可重新选择刚保存的文件，核对加密副本。"
+                } else {
+                    feedback = "文件已导出。"
+                }
             case .failure: feedback = "导出未完成，请重试。"
             }
+            pendingCheck = nil
         }
     }
 
@@ -266,6 +296,8 @@ struct BackupCenter: View {
         operation?.cancel()
         operation = nil
         selection = BackupSet()
+        pendingCheck = nil
+        savedCheck = nil
         includesUnlockedData = false
         feedback = nil
     }
@@ -274,12 +306,43 @@ struct BackupCenter: View {
         defer { protectedResult = nil }
         guard phase != .background, let result = protectedResult else { return }
         switch result {
-        case .encrypted(let file, let name): offer(file, as: name)
+        case .encrypted(let file, let name, let check): offer(file, as: name, check: check)
         case .preview(let page): review = page
         }
     }
 
-    private func choose(_ split: Bool) {
+    private func checkCopy(_ url: URL, against check: BackupLock.ExportCheck) {
+        operation = Task { @MainActor in
+            defer {
+                if !Task.isCancelled {
+                    operation = nil
+                    verifying = false
+                }
+            }
+            let job = Task.detached(priority: .userInitiated) {
+                try StableBackupFile.coordinatedRead(url, maximum: check.count) { try check.verify($0) }
+            }
+            do {
+                try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+                try Task.checkCancellation()
+                guard savedCheck != nil, phase != .background else { return }
+                feedback = "加密副本与本次导出的文件完全一致。"
+            } catch {
+                guard !Task.isCancelled else { return }
+                switch error as? BackupSet.Invalid {
+                case .checksum, .size:
+                    feedback = "与本次导出不一致。请核对文件，暂时保留原件。"
+                case .changed:
+                    feedback = "核对时文件发生了变化，请等同步完成后重试。"
+                default:
+                    feedback = "暂时无法核对。请确认文件可用后重试。"
+                }
+            }
+        }
+    }
+
+    private func choose(_ split: Bool, verify: Bool = false) {
+        verifying = verify
         feedback = nil
         unpacking = split
         importing = true
@@ -362,7 +425,9 @@ struct BackupCenter: View {
         }
     }
 
-    private func offer(_ data: Data, as name: String) {
+    private func offer(_ data: Data, as name: String, check: BackupLock.ExportCheck? = nil) {
+        pendingCheck = check
+        savedCheck = nil
         filename = name
         export = ExportFile(data)
         exporting = true
@@ -490,7 +555,7 @@ private struct BackupPasswordPage: View {
             return true
         }
     }
-    enum Output { case encrypted(Data, String), preview(BackupPreview) }
+    enum Output { case encrypted(Data, String, BackupLock.ExportCheck), preview(BackupPreview) }
     let request: Request
     let finish: (Output?) -> Void
     @State private var password = ""
@@ -579,10 +644,11 @@ private struct BackupPasswordPage: View {
                 switch action {
                 case .protect(let files):
                     let raw = try files.encode(digest: BackupCenter.digest)
-                    return .encrypted(try BackupLock.seal(raw, password: secret), "PlayLog.playloglock")
+                    let sealed = try BackupLock.seal(raw, password: secret)
+                    return .encrypted(sealed, "PlayLog.playloglock", try BackupLock.ExportCheck(sealed))
                 case .member(let files, let id):
                     let output = try BackupLock.sealMember(id, in: files, password: secret, digest: BackupCenter.digest)
-                    return .encrypted(output.bytes, output.filename)
+                    return .encrypted(output.bytes, output.filename, try BackupLock.ExportCheck(output.bytes))
                 case .unlock(let file, let snapshot):
                     guard let purpose = BackupLock.backupPurpose(file) else { throw BackupSet.Invalid.format }
                     let raw = try BackupLock.open(file, password: secret, for: purpose)
