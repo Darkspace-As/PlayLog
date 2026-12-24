@@ -31,7 +31,7 @@ public partial class Dashboard {
             bool hadGames=data.Library.Any(g=>g.Enabled);
             var local=prefs.Copy();
             var result=await Task.Run(()=>Organizer.Run(local,true));
-            prefs=local;prefs.Save();catalog=result;scannedAt=DateTime.Now;
+            prefs=local;prefs.Save();catalog=result;covers.Clear();images.Clear();scannedAt=DateTime.Now;
             data=await Task.Run(()=>Agent.Read());
             if((first||!hadGames)&&(prefs.Approved||prefs.Resume)&&!prefs.Paused&&data.Library.Any(g=>g.Enabled)&&!Agent.Recording&&!Agent.Held("tray.lock")){
                 await Agent.SetRecording(true);
@@ -70,15 +70,15 @@ public partial class Dashboard {
         Label(panel,tip);
         var box=new TextBox{Background=B(Card),Foreground=B(Ink),CaretBrush=B(Mint),Height=44,FontSize=15,VerticalContentAlignment=VerticalAlignment.Center,Padding=new Thickness(11,2,10,2),BorderBrush=B("#455067")};
         panel.Children.Add(box);
-        var warning=Label(panel,"只读取所选本地目录及平台清单指向的游戏库。",13,Dim);
+        var warning=Label(panel,exeAllowed?"只读取所选本地目录及平台清单指向的游戏库。":"请选择独立的本地目录。盘符根目录、受保护或重定向目录不可用。",13,Dim);
         string value=null;
         Action accept=()=>{
             string p=Libraries.Folder(box.Text);
-            if(p==""||!exeAllowed&&File.Exists(Libraries.Clean(box.Text))){warning.Text="目录不存在、过于宽泛或有重定向。请指定具体的本地游戏库。";warning.Foreground=B("#FFCC91");return;}
+            if(p==""||!exeAllowed&&File.Exists(Libraries.Clean(box.Text))){warning.Text="目录不存在、过于宽泛或有重定向。请指定具体的本地文件夹。";warning.Foreground=B("#FFCC91");return;}
             value=p;w.DialogResult=true;
         };
         Actions(panel,Act("使用此目录",accept),Act("选择文件夹",()=>{
-            using(var dialog=new Forms.FolderBrowserDialog{Description=title,ShowNewFolderButton=false})if(dialog.ShowDialog()==Forms.DialogResult.OK)box.Text=dialog.SelectedPath;
+            using(var dialog=new Forms.FolderBrowserDialog{Description=title,ShowNewFolderButton=!exeAllowed})if(dialog.ShowDialog()==Forms.DialogResult.OK)box.Text=dialog.SelectedPath;
         }),Act("取消",()=>w.Close()));
         box.KeyDown+=(o,e)=>{if(e.Key==System.Windows.Input.Key.Enter)accept();};
         w.Loaded+=(o,e)=>box.Focus();w.ShowDialog();return value;
@@ -173,6 +173,15 @@ public partial class Dashboard {
                     if(prefs.Media){await Task.Run(()=>Organizer.Media(catalog,prefs,true));prefs.Save();}
                     await Agent.SetRecording(true);Tell("游戏已登记，照常启动即可。");
                 });
+            }),Act("关联已有作品",()=>{
+                var chosen=ChooseWork();if(chosen==null)return;
+                if(!Ask("把这个程序关联到「"+chosen.Title+"」？\\n"+target+"\\n旧场次和已有作品资料保持不变。"))return;
+                w.Close();Job(async delegate{
+                    await Agent.Bind(game,target,chosen.Id);
+                    prefs.Paused=false;prefs.Resume=true;prefs.Save();
+                    if(prefs.Media){await Task.Run(()=>Organizer.Media(catalog,prefs,true));prefs.Save();}
+                    await Agent.SetRecording(true);Tell("程序已关联到该作品。");
+                });
             }));
         }
         if(game.Choices.Count==0){Label(p,"未发现可读取的程序，可选择解锁访问权限后重扫，或手动选游戏本体。");Actions(p,Act("单独选择 EXE",()=>{w.Close();Choose();}));}
@@ -210,12 +219,12 @@ public partial class Dashboard {
             Btn(surface,X+835,305,81,37,"下一页",null,()=>{discoveryPage=Math.Min((shown.Count-1)/60,start/60+1);offset=0;list=null;Draw();});
         }
         list=new ScrollViewer{Width=CW-10,Height=392,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-        var canvas=new Canvas{Width=CW-34,Height=Math.Min(60,shown.Count-start)*78};
+        var canvas=new Canvas{Width=CW-34,VerticalAlignment=VerticalAlignment.Top,Height=Math.Min(60,shown.Count-start)*78};
         int n=0;
         foreach(var entry in shown.Skip(start).Take(60)){
             var g=entry;int y=78*n;
             if(n>0)Box(canvas,24,y,885,1,Line);
-            Art(canvas,23,y+16,46,n%5);
+            Tile(canvas,23,y+16,46,n%5,data.Library.FirstOrDefault(x=>x.Id==g.GameId),g.Provider=="Steam"?g.Product:"");
             Txt(canvas,g.Title,84,y+13,15,Ink,true,294).ToolTip=g.Title;
             Txt(canvas,g.Target==""?"本体不可用":Path.GetFileName(g.Target),84,y+41,12,Dim,false,293).ToolTip=g.Target;
             Txt(canvas,g.Name,393,y+14,14,Ink,true,224);

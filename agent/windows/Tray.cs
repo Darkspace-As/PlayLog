@@ -59,6 +59,18 @@ public partial class Dashboard {
             tray.Icon=new G.Icon(stream,32,32);
         tray.DoubleClick+=(o,e)=>RestoreWindow();
         var menu=new Forms.ContextMenuStrip();
+        var summary=menu.Items.Add("读取状态…");
+        summary.Enabled=false;
+        menu.Opening+=async(o,e)=>{
+            summary.Text="读取状态…";
+            try{
+                var snap=await Task.Run(()=>Agent.Read());
+                if(menu.IsDisposed)return;
+                string info=!snap.Running?"已暂停":snap.Active.Count==0?"正在等待游戏":"记录中 · "+snap.Active[0].Game.Title+"  "+TimeCode(snap.Active[0].Ms)+(snap.Active.Count>1?" 等 "+snap.Active.Count+" 款":"");
+                summary.Text=info.Length>58?info.Substring(0,55)+"…":info.Replace("&","&&");
+            }catch{if(!menu.IsDisposed)summary.Text="档案暂不可读，打开窗口查看";}
+        };
+        menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("打开 PlayLog",null,(o,e)=>RestoreWindow());
         menu.Items.Add("开始 / 暂停记录",null,(o,e)=>{RestoreWindow();Toggle();});
         menu.Items.Add("完全退出",null,(o,e)=>ExitAll());
@@ -101,7 +113,8 @@ public partial class Dashboard {
             string exe;
             using(var proc=Process.GetProcessById(pid))exe=proc.MainModule.FileName;
             var snap=Agent.Read();
-            var game=snap.Active.Select(a=>a.Game).SingleOrDefault(a=>a.Enabled&&a.Paths.Contains(exe,StringComparer.OrdinalIgnoreCase));
+            var round=snap.Active.SingleOrDefault(a=>a.Game.Enabled&&a.Game.ObservedBy.ContainsKey(exe)&&a.Game.ObservedBy[exe]==a.Install);
+            var game=round==null?null:round.Game;
             if(game==null)throw new Exception("当前窗口没有已确认的活动游戏场次。请等记录开始再试。");
             G.Rectangle r;var pos=new G.Point();
             if(!GetClientRect(w,out r)||!ClientToScreen(w,ref pos)||r.Width<1||r.Height<1||
@@ -118,8 +131,8 @@ public partial class Dashboard {
                 using(var output=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                     bmp.Save(output,G.Imaging.ImageFormat.Png);
             }
-            Hint("已保存到 图片\\PlayLog\\"+game.Id);
-            await Agent.Track("screenshot",folder,game.Id);
+            Hint("已保存到 图片\\PlayLog\\Highlights\\"+game.Id);
+            await Agent.Cli("archive-add","--kind","screenshot","--game-id",game.Id,"--session-id",round.Id,"--file",dest);
         }catch(Exception e){Hint(e.Message);}
         finally{taking=false;}
     }

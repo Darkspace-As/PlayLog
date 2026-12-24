@@ -165,7 +165,7 @@ public partial class Dashboard : Window {
             Txt(surface,date,X+145,54,14,Dim);
         }
         if(page==1)Txt(surface,"共 "+data.Library.Count+" 款",X+106,56,14,Dim);
-        if(page==2)Txt(surface,data.Total>250?"显示最近 250 场":"共 "+data.Total+" 场",X+127,56,14,Dim);
+        if(page==2)Txt(surface,"共 "+data.Total+" 场",X+127,56,14,Dim);
         if(page==5){
             Btn(surface,X+CW-407,44,126,41,"重新扫描","scan",()=>ScanNow(),true);
             Btn(surface,X+CW-269,44,138,41,"添加目录","folder",AddFolder);
@@ -228,10 +228,13 @@ public partial class Dashboard : Window {
         foreach(var r in data.Recent.Take(4)) {
             double ry=y+66+71*i;
             if(i>0) Box(surface,x+24,ry-8,w-48,1,Line);
-            Art(surface,x+24,ry+4,47,data.Library.IndexOf(r.Game));
+            Tile(surface,x+24,ry+4,47,i,r.Game);
             Txt(surface,r.Game.Title,x+86,ry+3,15,Ink,true,267).ToolTip=r.Game.Title;
             Txt(surface,DateFor(r.Start)+"   ·   "+(r.Game.Source=="Local"?"本地":r.Game.Source),x+86,ry+30,13,Dim,false,274);
             Txt(surface,Duration(r.Ms),x+w-171,ry+15,14,Ink,true,146,TextAlignment.Right).ToolTip=TimeCode(r.Ms);
+            var row=r;
+            var hit=Click(surface,x+12,ry-6,w-24,65,"查看 "+r.Game.Title+" 本次回顾","Transparent","#135DE9C8",()=>Review(row),9);
+            hit.ToolTip="点击查看本次回顾";
             i++;
         }
     }
@@ -245,15 +248,23 @@ public partial class Dashboard : Window {
         Box(surface,x,y,w,361,Card,17,Line);
         Txt(surface,"游玩趋势",x+24,y+21,18,Ink,true);
         Icon(surface,"calendar",x+w-96,y+26,17,Dim);Txt(surface,"近 7 天",x+w-71,y+24,13,Dim);
-        long total=data.Days.Sum();var span=TimeSpan.FromMilliseconds(total);
+        var days=(long[])data.Days.Clone();
+        int excluded=0;
+        if(book.Entries.Any(v=>v.Value.Excluded)){
+            foreach(var r in data.ThisWeek.Where(v=>book.Note(v.Id).Excluded)){
+                int day=6-(DateTime.Today-r.Start.Date).Days;
+                if(day>=0&&day<7){days[day]-=r.Ms;excluded++;}
+            }
+        }
+        long total=days.Sum();var span=TimeSpan.FromMilliseconds(total);
         var t=Txt(surface,((int)span.TotalHours).ToString(),x+24,y+58,35,Ink,true);t.Measure(new Size(300,60));
         double start=x+30+t.DesiredSize.Width;
         Txt(surface,"小时",start,y+78,14,Dim);
         var m=Txt(surface,span.Minutes.ToString("00"),start+40,y+58,35,Ink,true);m.Measure(new Size(300,60));
         Txt(surface,"分",start+47+m.DesiredSize.Width,y+78,14,Dim);
-        Txt(surface,data.Week+" 场",x+w-110,y+76,14,Mint,true,85,TextAlignment.Right);
+        Txt(surface,(data.Week-excluded)+" 场",x+w-110,y+76,14,Mint,true,85,TextAlignment.Right);
         double bottom=y+279,gh=143;
-        double step=Math.Max(1,Math.Ceiling(data.Days.Max()/3600000.0/3.0));
+        double step=Math.Max(1,Math.Ceiling(days.Max()/3600000.0/3.0));
         for(int i=0;i<4;i++) {
             double ty=bottom-i*gh/3;
             Txt(surface,(step*i)+"h",x+15,ty-10,12,Muted,false,30,TextAlignment.Right);
@@ -263,37 +274,14 @@ public partial class Dashboard : Window {
         }
         for(int i=0;i<7;i++){
             var day=DateTime.Today.AddDays(i-6);
-            double bx=x+69+i*48, height=Math.Max(2,gh*data.Days[i]/3600000.0/(step*3));
+            double bx=x+69+i*48, height=Math.Max(2,gh*days[i]/3600000.0/(step*3));
             var bar=Box(surface,bx,bottom-height,26,height,"#323C4D",0);
             bar.CornerRadius=new CornerRadius(6,6,2,2);
-            if(data.Days[i]>0)bar.Background=i==6?Grad("#71F3D2","#37BDAE",true):Grad("#8398FF","#5164BF",true);
-            bar.ToolTip=day.ToString("M 月 d 日")+"   "+TimeCode(data.Days[i]);
+            if(days[i]>0)bar.Background=i==6?Grad("#71F3D2","#37BDAE",true):Grad("#8398FF","#5164BF",true);
+            bar.ToolTip=day.ToString("M 月 d 日")+"   "+TimeCode(days[i]);
             Txt(surface,i==6?"今天":"周"+"日一二三四五六"[(int)day.DayOfWeek],bx-9,bottom+11,12,i==6?Mint:Dim,false,44,TextAlignment.Center);
         }
-        Txt(surface,"仅统计已结束场次，按开始日期归入当天",x+24,y+323,12,Muted);
-    }
-    void Items(bool games){
-        Box(surface,X,111,CW,653,Card,17,Line);
-        string[] cols=games?new[]{"游戏名称  /  平台及版本","观察时长","已结束场次","详情与归档"}:new[]{"游戏名称","开始时间","观察时长","来源"};
-        int[] pos={26,395,624,812};
-        for(int i=0;i<4;i++)Txt(surface,cols[i],X+pos[i],132,13,Dim,true);
-        Box(surface,X+23,169,CW-46,1,Line);
-        int count=games?data.Library.Count:data.Recent.Count;
-        if(count==0){Empty(surface,X,303,CW,games?"game":"clock",games?"还没有添加游戏":"还没有已结束的场次",games?"在「发现游戏」确认平台游戏，或添加游戏目录。":"游戏退出后，观察到的时长会保存在这里。");return;}
-        list=new ScrollViewer{Width=CW-14,Height=575,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-        var p=new Canvas{Height=count*73,Width=CW-35};
-        for(int i=0;i<count;i++){
-            var row=games?null:data.Recent[i];var g=games?data.Library[i]:row.Game;int y=i*73;
-            if(i>0)Box(p,23,y,892,1,Line);
-            Art(p,25,y+14,44,data.Library.IndexOf(g));
-            Txt(p,g.Title,83,y+(games?11:23),15,Ink,true,289).ToolTip=g.Title;
-            if(games)Txt(p,SourceName(g)+"    "+BuildLabel(g),83,y+38,12,Dim,false,292);
-            Txt(p,games?Duration(g.Total):row.Start.ToString("yyyy-MM-dd   HH:mm:ss"),pos[1],y+24,14,Dim);
-            Txt(p,games?g.Count+" 场":TimeCode(row.Ms),pos[2],y+24,14,Ink,true);
-            if(games)Btn(p,pos[3]-4,y+17,93,38,g.Enabled?"查看":"已停用",null,()=>GameInfo(g));
-            else Txt(p,g.Source=="Local"?"本地":g.Source,pos[3],y+24,14,Dim,false,107);
-        }
-        list.Content=p;Add(surface,list,X,175);if(offset>0)list.ScrollToVerticalOffset(offset);
+        Txt(surface,"按开始日期归日，不含标记排除的场次",x+24,y+323,12,Muted);
     }
     void ExportPage(){
         Box(surface,X,111,CW,284,Card,17,Line);
@@ -306,14 +294,8 @@ public partial class Dashboard : Window {
         Txt(surface,"ZIP 未加密。请保存到新文件，仅传给自己的设备。",X+31,263,14,Dim);
         Btn(surface,X+31,315,158,44,"导出档案 ZIP","out",()=>Export("none"),true);
         Btn(surface,X+205,315,199,44,"附带媒体与存档原件",null,()=>Export("all"));
-        Txt(surface,"在 iPhone 上导入",X,438,20,Ink,true);
-        string[] steps={"将导出的 ZIP 保存到 iPhone 的「文件」中，保留原包。","打开 PlayLog，进入「我的 → 同步与备份 → PC 游戏档案」。","选择 ZIP，核对来源与时长，确认后导入独立 PC 档案。"};
-        for(int i=0;i<3;i++){
-            Box(surface,X,494+65*i,35,35,"#203E3F",18);
-            Txt(surface,(i+1).ToString(),X,500+i*65,15,Mint,true,35,TextAlignment.Center);
-            Txt(surface,steps[i],X+54,499+i*65,16,Ink);
-        }
-        Txt(surface,"需要包含 PC 游戏档案入口的 PlayLog。手机上的个人记录和 PC 档案请分别备份。",X,721,14,Muted);
+        Btn(surface,X+421,315,173,44,"带截图缩略图",null,()=>Export("thumbnails"));
+        try{ExchangePanel();}catch(Exception e){Txt(surface,"无法读取交换状态 · "+e.Message,X,438,15,Dim,false,CW);}
     }
     void Setting(double y,string title,string info,string button,Action action){
         Box(surface,X,y,CW,101,Card,14,Line);
@@ -327,7 +309,8 @@ public partial class Dashboard : Window {
         Setting(343,"本地档案",Agent.Root,"打开目录",Folder);
         Setting(459,"自动扫描与归档","管理自动确认、Steam 本地历史、截图快捷键和媒体归档范围。","管理自动化",Configure);
         Setting(575,"检查本地档案","校验本地索引与归档内容。若发现异常，请先备份整个数据目录。","开始检查",Doctor);
-        Txt(surface,"PlayLog   /   自动发现预览版     ·     Windows x64     ·     单文件便携版",X,720,14,Muted);
+        Txt(surface,"PlayLog    /    档案体验版  0.2    ·    x64    ·    构建 "+BuildIdentity.Revision,X,720,14,Muted);
+        Btn(surface,X+CW-318,704,144,41,"备份与迁移",null,BackupArchive);
         Btn(surface,X+CW-162,704,136,41,"完全退出",null,ExitAll);
     }
     void Go(int index){if(working)return;page=index;offset=0;list=null;Draw();if(index==4)Refresh();}
@@ -365,6 +348,17 @@ public partial class Dashboard : Window {
         var d=new OpenFileDialog{Title="选择游戏本体 EXE",Filter="Windows 程序 (*.exe)|*.exe",CheckFileExists=true,Multiselect=false,RestoreDirectory=true};
         if(d.ShowDialog(this)!=true)return;
         string path=d.FileName;
+        if(data.Library.Count>0&&Ask("这是已有作品的另一个安装或快捷方式吗？\n\n选择「是」查找已有作品，「否」继续新建。")){
+            var chosen=ChooseWork();if(chosen==null)return;
+            Job(async delegate{
+                var match=catalog.Games.Where(x=>x.Choices.Contains(path,StringComparer.OrdinalIgnoreCase)).ToList();
+                if(match.Count==1)await Agent.Bind(match[0],match[0].Choices.First(x=>x.Equals(path,StringComparison.OrdinalIgnoreCase)),chosen.Id);
+                else await Agent.Link(chosen,path);
+                prefs.Paused=false;prefs.Resume=true;prefs.Save();
+                if(prefs.Media){await Task.Run(()=>Organizer.Media(catalog,prefs,true));prefs.Save();}
+                await Agent.SetRecording(true);Tell("已关联，原有记录继续保留。");page=1;
+            });return;
+        }
         if(!Ask("将此程序登记为本地游戏？\n\n"+path+"\n\n请选择实际的游戏程序，避免选择启动器。"+(!data.Running?"\n确认后会同时开始后台记录。":"")))return;
         Job(async delegate{
             var known=catalog.Games.Where(g=>g.Choices.Contains(path,StringComparer.OrdinalIgnoreCase)).ToList();
@@ -411,6 +405,8 @@ public partial class Dashboard : Window {
             await Task.Run(()=>Agent.Verify());
             await Agent.Cli("status");
             prefs=Preferences.Load();
+            try{book=DeskBook.Load();}
+            catch(Exception){MessageBox.Show(this,"个人备注文件无法读取。原文件会保留，自动记录仍可用。请先退出并备份数据目录，检查 desktop-journal.json 和 .previous 副本。","PlayLog");}
             data=await Task.Run(()=>Agent.Read());ready=true;
             if(data.Library.Count==0||(!prefs.Approved&&!prefs.Resume&&prefs.Auto))page=5;
             Hook();initialized=true;
@@ -419,15 +415,16 @@ public partial class Dashboard : Window {
         finally{working=false;Draw();if(initialized){if(prefs.Auto)ScanNow(true);Refresh();}}
     }
     async void Refresh(){
-        if(working||reading||preview||!initialized||scanning)return;
+        if(working||reading||preview||!initialized||scanning||!IsEnabled)return;
         reading=true;
         try{
             var next=await Task.Run(()=>Agent.Read());
             if(working)return;
+            bool previousLogin=login;
             if(page==4)login=LoginStatus()||(bool)new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(await Agent.Cli("autostart-status"))["enabled"];
             if(working)return;
-            bool changed=!ready||error!=""||data.Total!=next.Total||data.Library.Count!=next.Library.Count||data.Running!=next.Running||(page==0&&(next.Active.Count>0||data.Active.Count>0))||page==4||message!=""||
-                next.Library.Where((g,i)=>data.Library[i].Title!=g.Title||data.Library[i].Enabled!=g.Enabled||data.Library[i].Shots!=g.Shots||data.Library[i].Saves!=g.Saves||data.Library[i].Videos!=g.Videos).Any();
+            bool changed=!ready||error!=""||data.Total!=next.Total||data.Library.Count!=next.Library.Count||data.Running!=next.Running||(page==0&&(next.Active.Count>0||data.Active.Count>0))||login!=previousLogin||page==3||message!=""||
+                next.Library.Where((g,i)=>data.Library[i].Title!=g.Title||data.Library[i].Enabled!=g.Enabled||data.Library[i].Shots!=g.Shots||data.Library[i].Saves!=g.Saves||data.Library[i].Videos!=g.Videos||data.Library[i].Protected!=g.Protected).Any();
             data=next;ready=true;error="";
             if(changed){Draw();if(DateTime.Now>=reset)message="";}
         }catch(Exception e){error=e.Message;Draw();}

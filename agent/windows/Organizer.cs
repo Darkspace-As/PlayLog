@@ -9,7 +9,7 @@ using Microsoft.Win32;
 public static class Organizer {
     static readonly StringComparer IC=StringComparer.OrdinalIgnoreCase;
     public static readonly string Pictures=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"PlayLog");
-    public static string PictureFolder(string id){return Path.Combine(Pictures,Guid.Parse(id).ToString());}
+    public static string PictureFolder(string id){return Path.Combine(Pictures,"Highlights",Guid.Parse(id).ToString());}
     public static string Captures(){
         string saved=Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders","{EDC0FE71-98D8-4F4A-B920-C8DC133CB165}",null) as string;
         string videos=Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);

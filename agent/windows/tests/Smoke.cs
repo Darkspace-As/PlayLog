@@ -37,11 +37,53 @@ class Smoke {
                     Agent.Cli("restore-copy","--version",save.Id,"--destination",args[2]).GetAwaiter().GetResult();
                     break;
                 case "export":Agent.Export(args[1],args[2]).GetAwaiter().GetResult();break;
+                case "profile":
+                    var library=Agent.Read().Library;
+                    var item=library.Single(a=>a.Source=="Steam");
+                    var personal=DeskBook.Load();
+                    var card=new WorkCard{Aliases="花果山",Original=item.Title,Cover=Covers.Save(args[1]),Star=true};
+                    personal.Cards[item.Id]=card;personal.Save();
+                    if(Dashboard.SortGames(library,DeskBook.Load(),2,"花果",true).Single().Id!=item.Id)throw new Exception("search");
+                    if(Covers.Read(Covers.Locate(card,item.SteamId,new string[0]),128).PixelWidth==0)throw new Exception("cover");
+                    var latest=Agent.HistoryPage(library,null,null,"",0,1).Single();
+                    if(latest.Id==""||latest.Ms<1||latest.Front>latest.Known||latest.Known>latest.Ms||!latest.CachedBuild.StartsWith("123456@"))throw new Exception("session metadata "+latest.CachedBuild);
+                    var picture=Agent.Related(item.Id,latest.Id,personal).Single();
+                    if(picture.Kind!="screenshot"||picture.Installation!=latest.Install||Agent.Thumbnail(picture).PixelWidth==0)throw new Exception("session screenshot");
+                    if(Agent.Archive(item.Id,"pending",0,10,"",personal).Count!=3)throw new Exception("unproven media");
+                    var version=Agent.Archive(item.Id,"save").First();
+                    var changes=Agent.Preview(version).GetAwaiter().GetResult();
+                    if(!changes.Any(a=>a.Change=="修改")||!changes.Any(a=>a.Change=="新增"))throw new Exception("save changes");
+                    personal.Entries[version.Id]=new EntryNote{Star=true,Text="更新前",RoundId=latest.Id};
+                    personal.Entries[latest.Id]=new EntryNote{Text="测试回顾",Excluded=true};
+                    personal.Save();
+                    if(Agent.Related(item.Id,latest.Id,DeskBook.Load()).Count!=2)throw new Exception("manual link");
+                    var id=Agent.SetupFolder(args[2],"thumbnails").GetAwaiter().GetResult();
+                    Agent.Cli("sync-now","--target",id).GetAwaiter().GetResult();
+                    if(Agent.Transfers().Single().State!="published")throw new Exception("publish");
+                    Agent.Cli("rename","--game-id",item.Id,"--title","个人标题").GetAwaiter().GetResult();
+                    Agent.Cli("sync-now","--target",id).GetAwaiter().GetResult();
+                    if(Agent.Transfers().Single().Pending!=0)throw new Exception("publish delta");
+                    try{
+                        Agent.Backup(System.IO.Path.Combine(args[2],"forbidden")).GetAwaiter().GetResult();
+                        throw new Exception("database in exchange");
+                    }catch(System.IO.IOException e){if(!e.Message.Contains("交换目录"))throw;}
+                    Agent.Backup(args[3]).GetAwaiter().GetResult();
+                    break;
+                case "link":
+                    var before=Agent.Read().Library.Single(x=>x.Id==args[1]);
+                    Agent.Link(before,args[2],args[3],args[1]).GetAwaiter().GetResult();
+                    if(Agent.Corrections(before.Id).Count==0)throw new Exception("audit");
+                    break;
+                case "old":
+                    var page=Agent.HistoryPage(Agent.Read().Library,null,null,"",250,30);
+                    if(page.Count==0)throw new Exception("pagination");
+                    Console.WriteLine(page.Count);return 0;
                 case "draw":
                     var snapshot=Agent.Read();
                     var settings=Preferences.Load();
                     var fixture=Organizer.Run(settings,false).GetAwaiter().GetResult();
                     var app=new Application();var d=new Dashboard(true);
+                    typeof(Dashboard).GetField("book",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,DeskBook.Load());
                     typeof(Dashboard).GetField("catalog",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,fixture);
                     typeof(Dashboard).GetField("prefs",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,settings);
                     for(int i=0;i<8;i++){

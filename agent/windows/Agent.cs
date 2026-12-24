@@ -11,22 +11,29 @@ using System.Security.Cryptography;
 public sealed class Item {
     public string Id,Title,Source;
     public bool Enabled;
+    public Dictionary<string,string> ObservedBy=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     public List<string> Paths=new List<string>(),Products=new List<string>();
     public List<long> History=new List<long>();
-    public string Build="";
+    public string Build="", Original="", SteamId="", Store="";
+    public List<string> Accounts=new List<string>();
+    public long Space;
+    public DateTime? LastSave;
+    public int Protected;
     public int Shots,Videos,Saves;
     public int Count;
     public long Total;
 }
 public sealed class Round {
     public Item Game;
-    public DateTime Start;
+    public DateTime Start,End;
+    public string Id="",Install="",Device="",Reason="",CachedBuild="";
+    public long Front,Known;
     public long Ms;
     public bool Open;
 }
 public sealed class Snapshot {
     public List<Item> Library = new List<Item>();
-    public List<Round> Recent = new List<Round>();
+    public List<Round> Recent = new List<Round>(),ThisWeek=new List<Round>();
     public List<Round> Active = new List<Round>();
     public long[] Days = new long[7];
     public int Total, Week;
@@ -132,19 +139,19 @@ public static partial class Agent {
             });
             Extras(db,games,data);
             var today=DateTime.Today;
-            var epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
+
             Action<IntPtr> add=s=>{
                 Item g;if(!games.TryGetValue(Text(s,0),out g))return;
-                var r=new Round{Game=g,Start=epoch.AddMilliseconds(sqlite3_column_int64(s,1)).ToLocalTime(),Ms=sqlite3_column_int64(s,2),Open=sqlite3_column_int64(s,3)!=0};
+                var r=DecodeRound(s,g);
                 if(r.Open){if(data.Running)data.Active.Add(r);else data.Stale=true;return;}
                 if(data.Recent.Count<250)data.Recent.Add(r);
                 int day=6-(today-r.Start.Date).Days;
-                if(day>=0 && day<7){data.Days[day]+=r.Ms;data.Week++;}
+                if(day>=0 && day<7){data.Days[day]+=r.Ms;data.Week++;data.ThisWeek.Add(r);}
             };
-            Query(db,"SELECT game_id,start_ms,run_ms,1 FROM sessions WHERE end_reason IS NULL ORDER BY start_ms DESC",add);
-            long weekStart=(today.AddDays(-6).ToUniversalTime().Ticks-epoch.Ticks)/10000;
-            Query(db,"SELECT game_id,start_ms,run_ms,0 FROM sessions WHERE end_reason IS NOT NULL AND start_ms>="+weekStart+" ORDER BY start_ms DESC,id",add);
-            if(data.Recent.Count<250) Query(db,"SELECT game_id,start_ms,run_ms,0 FROM sessions WHERE end_reason IS NOT NULL AND start_ms<"+weekStart+" ORDER BY start_ms DESC,id LIMIT "+(250-data.Recent.Count),add);
+            Query(db,RoundColumns+"WHERE end_reason IS NULL ORDER BY start_ms DESC",add);
+            long weekStart=(today.AddDays(-6).ToUniversalTime().Ticks-Epoch.Ticks)/10000;
+            Query(db,RoundColumns+"WHERE end_reason IS NOT NULL AND start_ms>="+weekStart+" ORDER BY start_ms DESC,id",add);
+            if(data.Recent.Count<250) Query(db,RoundColumns+"WHERE end_reason IS NOT NULL AND start_ms<"+weekStart+" ORDER BY start_ms DESC,id LIMIT "+(250-data.Recent.Count),add);
             Query(db,"COMMIT",delegate{});
             return data;
         } finally {if(db!=IntPtr.Zero)sqlite3_close(db);}

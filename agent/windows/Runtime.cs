@@ -16,7 +16,7 @@ public sealed class Watch {
     public string Label{get{return Kind=="screenshot"?"截图":Kind=="recording"?"录像":Kind=="steam"?"Steam 截图":Kind=="save"?"存档":"配置";}}
 }
 public sealed class SavedObject {
-    public string Id,Game,Hash,Ext,Kind;
+    public string Id,Game,Hash,Ext,Kind,Session="",Installation="",Source="",Evidence="";
     public DateTime When;
     public int Count;
     public long Bytes;
@@ -71,13 +71,16 @@ public static partial class Agent {
     public static void Inspect(Catalog cat){
         var rules=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         var products=new Dictionary<string,string>();
+        var retired=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         ReadOnly(Path.Combine(Root,"agent.db"),db=>{
             Query(db,"SELECT r.executable_key,i.game_id FROM rules r JOIN installations i ON r.installation_id=i.id",q=>rules[Normal(Text(q,0))]=Text(q,1));
+            Query(db,"SELECT value FROM meta WHERE key GLOB 'desktop.edit.*'",q=>retired.Add((string)Preferences.Serializer().Deserialize<Dictionary<string,object>>(Text(q,0))["old"]));
             Query(db,"SELECT provider,product_id,game_id FROM identities WHERE scope=''",q=>products[Text(q,0)+"|"+Text(q,1)]=Text(q,2));
         });
         foreach(var g in cat.Games){
             string id;
             var found=g.Choices.Where(rules.ContainsKey).ToList();
+            if(g.Choices.Any(retired.Contains)){g.Reliable=false;g.Reason="程序曾被纠正，请核对后再登记。";}
             if(found.Count==1){
                 var selected=found[0];
                 g.GameId=rules[selected];g.Bound=true;
@@ -87,13 +90,15 @@ public static partial class Agent {
             else if(g.Product!=""&&products.TryGetValue(g.Provider+"|"+g.Product,out id)){g.GameId=id;}
         }
     }
-    public static async Task Bind(Detection g,string path){
+    public static async Task Bind(Detection g,string path,string existing=""){
         if(!g.Choices.Contains(path)||Libraries.Clean(path)==""||!Libraries.Under(path,g.Root))throw new Exception("文件已经移动或超出安装目录，请重新扫描。");
         string reply;
         if(g.Product==""||g.Provider=="Local"){
-            reply=await Cli("register","--title",g.Title,"--platform",g.Provider,"--exe",path).ConfigureAwait(false);
+            if(existing=="")reply=await Cli("register","--title",g.Title,"--platform",g.Provider,"--exe",path).ConfigureAwait(false);
+            else reply=await Cli("desktop-bind","--platform","Local","--product","local","--root",g.Root,"--title",g.Title,"--exe",path,"--game-id",existing).ConfigureAwait(false);
         }else{
             var args=new List<string>{"desktop-bind","--platform",g.Provider,"--product",g.Product,"--title",g.Title,"--root",g.Root,"--exe",path};
+            if(existing!="")args.AddRange(new[]{"--game-id",existing});
             if(g.Account!="")args.AddRange(new[]{"--account",g.Account});
             reply=await Cli(args.ToArray()).ConfigureAwait(false);
         }
@@ -117,22 +122,56 @@ public static partial class Agent {
     }
     static void Extras(IntPtr db,Dictionary<string,Item> games,Snapshot snap){
         Action<string,Action<Item>> apply=(id,change)=>{Item g;if(games.TryGetValue(id,out g))change(g);};
-        Query(db,"SELECT DISTINCT r.executable_key,i.game_id FROM rules r JOIN installations i ON i.id=r.installation_id",q=>apply(Text(q,1),g=>g.Paths.Add(Normal(Text(q,0)))));
-        Query(db,"SELECT game_id,provider,product_id FROM identities",q=>apply(Text(q,0),g=>g.Products.Add(Text(q,1)+" · "+Text(q,2))));
-        Query(db,"SELECT i.game_id,s.build_id FROM steam_installations s JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' WHERE s.build_id IS NOT NULL ORDER BY observed_at_unix",q=>apply(Text(q,0),g=>g.Build="Build "+Text(q,1)));
-        Query(db,"SELECT i.game_id,s.cumulative_minutes FROM steam_history s JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' WHERE s.cumulative_minutes IS NOT NULL ORDER BY s.profile_id",q=>apply(Text(q,0),g=>g.History.Add(sqlite3_column_int64(q,1))));
+        Query(db,"SELECT r.executable_key,i.game_id,i.id FROM rules r JOIN installations i ON i.id=r.installation_id",q=>apply(Text(q,1),g=>{var exe=Normal(Text(q,0));g.Paths.Add(exe);g.ObservedBy[exe]=Text(q,2);}));
+        Query(db,"SELECT game_id,provider,product_id,scope FROM identities",q=>apply(Text(q,0),g=>{
+            g.Products.Add(Text(q,1)+" · "+Text(q,2));
+            if(Text(q,1)=="Steam"&&Text(q,3)=="")g.SteamId=Text(q,2);
+        }));
+        Query(db,"SELECT i.game_id,s.build_id,s.title,i.product_id FROM steam_installations s JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' ORDER BY observed_at_unix",q=>apply(Text(q,0),g=>{if(Text(q,1)!="")g.Build="Build "+Text(q,1);g.Original=Text(q,2);g.SteamId=Text(q,3);}));
+        Query(db,"SELECT i.game_id,d.details_json FROM steam_details d JOIN identities i ON i.product_id=CAST(d.app_id AS TEXT) AND i.provider='Steam' AND i.scope=''",q=>apply(Text(q,0),g=>g.Store=Text(q,1)));
+        Query(db,"SELECT i.game_id,s.cumulative_minutes,s.profile_id,p.label FROM steam_history s LEFT JOIN profiles p ON p.id=s.profile_id JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' WHERE s.cumulative_minutes IS NOT NULL ORDER BY s.profile_id",q=>apply(Text(q,0),g=>{g.History.Add(Number(q,1));var label=Text(q,3);g.Accounts.Add((label==""||label=="Steam local profile"?"Steam 本地档案":label)+" · "+Text(q,2).Substring(0,8));}));
         Query(db,"SELECT game_id,kind,count(*) FROM media GROUP BY game_id,kind",q=>apply(Text(q,0),g=>{if(Text(q,1)=="screenshot")g.Shots=(int)sqlite3_column_int64(q,2);if(Text(q,1)=="recording")g.Videos=(int)sqlite3_column_int64(q,2);}));
-        Query(db,"SELECT game_id,count(*) FROM capture_versions GROUP BY game_id",q=>apply(Text(q,0),g=>g.Saves=(int)sqlite3_column_int64(q,1)));
+        Query(db,"SELECT game_id,count(*),MAX(created_at) FROM capture_versions GROUP BY game_id",q=>apply(Text(q,0),g=>{g.Saves=(int)Number(q,1);g.LastSave=LocalTime(Number(q,2));}));
+        Query(db,"SELECT game_id,count(*) FROM capture_sources WHERE enabled=1 AND kind='save' GROUP BY game_id",q=>apply(Text(q,0),g=>g.Protected=(int)Number(q,1)));
+        Query(db,"SELECT game_id,sum(bytes) FROM objects GROUP BY game_id",q=>apply(Text(q,0),g=>g.Space=Number(q,1)));
     }
-    public static List<SavedObject> Archive(string game){
+    public static List<SavedObject> Related(string game,string session,DeskBook book){
+        return Archive(game,"",0,10000,session,book);
+    }
+    static string IdSet(IEnumerable<string> ids){
+        return "('"+string.Join("','",ids.Select(x=>Guid.Parse(x).ToString()))+"')";
+    }
+    public static List<SavedObject> Archive(string game,string kind="",int offset=0,int count=300,string session="",DeskBook personal=null,DateTime? day=null){
         string id=Guid.Parse(game).ToString();var rows=new List<SavedObject>();
-        ReadOnly(Path.Combine(Root,"agent.db"),db=>{
-            Query(db,"SELECT m.id,m.kind,m.sha256,m.file_ext,m.created_at,o.bytes,1 FROM media m JOIN objects o ON m.game_id=o.game_id AND m.sha256=o.sha256 WHERE m.game_id='"+id+"' UNION ALL SELECT id,'save','','',created_at,total_bytes,file_count FROM capture_versions WHERE game_id='"+id+"' ORDER BY 5 DESC LIMIT 300",q=>rows.Add(new SavedObject{Id=Text(q,0),Kind=Text(q,1),Game=id,Hash=Text(q,2),Ext=Text(q,3),When=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(sqlite3_column_int64(q,4)).ToLocalTime(),Bytes=sqlite3_column_int64(q,5),Count=(int)sqlite3_column_int64(q,6)}));
-        });return rows;
+        var book=personal??new DeskBook();
+        string condition=" WHERE 1=1";
+        if(kind=="save")condition+=" AND kind='save'";
+        if(kind=="media")condition+=" AND kind!='save'";
+        if(kind=="star")condition+=" AND id IN "+IdSet(book.Entries.Where(x=>x.Value.Star).Select(x=>x.Key));
+        if(kind=="pending")condition+=" AND kind!='save' AND COALESCE(session_id,'')='' AND id NOT IN "+IdSet(book.Entries.Where(x=>x.Value.RoundId!="").Select(x=>x.Key));
+        else if(session!=""){
+            string sid=Guid.Parse(session).ToString();
+            condition+=" AND (session_id='"+sid+"' OR (COALESCE(session_id,'')='' AND id IN "+IdSet(book.Entries.Where(x=>x.Value.RoundId==sid).Select(x=>x.Key))+"))";
+        }
+        if(day.HasValue){
+            condition+=" AND created_at>="+(long)(day.Value.Date.ToUniversalTime()-Epoch).TotalSeconds+" AND created_at<"+(long)(day.Value.Date.AddDays(1).ToUniversalTime()-Epoch).TotalSeconds;
+        }
+        string sql="SELECT * FROM (SELECT m.id,m.kind,m.sha256,m.file_ext,m.created_at,o.bytes,1,m.session_id,m.installation_id,NULL FROM media m JOIN objects o ON m.game_id=o.game_id AND m.sha256=o.sha256 WHERE m.game_id='"+id+"' UNION ALL SELECT id,'save','','',created_at,total_bytes,file_count,'',installation_id,source_id FROM capture_versions WHERE game_id='"+id+"')"+condition+" ORDER BY created_at DESC,id LIMIT "+Math.Max(1,count)+" OFFSET "+Math.Max(0,offset);
+        Index(db=>Query(db,sql,q=>rows.Add(new SavedObject{Id=Text(q,0),Kind=Text(q,1),Game=id,Hash=Text(q,2),Ext=Text(q,3),When=LocalTime(Number(q,4)),Bytes=Number(q,5),Count=(int)Number(q,6),Session=Text(q,7),Installation=Text(q,8),Source=Text(q,9)})));
+        return rows;
+    }
+    public static string ObjectFile(SavedObject entry){
+        if(!Regex.IsMatch(entry.Hash,"^[0-9a-f]{64}$"))throw new InvalidDataException("文件摘要异常。");
+        var path=Path.Combine(Root,"games",Guid.Parse(entry.Game).ToString(),"objects",entry.Hash);
+        for(var p=path;p!=Root;p=Path.GetDirectoryName(p))if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("对象路径重定向。");
+        return path;
+    }
+    public static void CheckOriginal(SavedObject entry){
+        using(var f=File.OpenRead(ObjectFile(entry)))if(f.Length!=entry.Bytes||Digest(f)!=entry.Hash.ToUpperInvariant())throw new InvalidDataException("原件校验失败，请保留档案并从备份中检查。");
     }
     public static void CopyAsset(SavedObject entry,string destination){
         if(!Regex.IsMatch(entry.Hash,"^[0-9a-f]{64}$")||!Regex.IsMatch(entry.Ext,"^(jpg|jpeg|webp|png|bmp|mp4|mkv|webm|mov)$")||!destination.EndsWith("."+entry.Ext,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("文件类型不支持。");
-        var path=Path.Combine(Root,"games",Guid.Parse(entry.Game).ToString(),"objects",entry.Hash);
+        var path=ObjectFile(entry);
         using(var src=File.OpenRead(path)){
             if(!string.Equals(entry.Hash,Digest(src),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("对象校验失败，请保留现有档案。");
             src.Position=0;using(var dest=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None))src.CopyTo(dest);

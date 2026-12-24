@@ -42,6 +42,35 @@ def check_core(z):
     sp.run(["node","-e",js], cwd=repo, input=json.dumps(packet).encode(),check=True)
     return json.loads(records)
 
+def replay_folder(markers):
+    packets=[]
+    for marker in markers:
+        meta=json.loads(marker.read_text(encoding="utf8"))
+        path=marker.parent/meta["filename"]
+        digest=hashlib.sha256(path.read_bytes()).hexdigest()
+        assert digest==meta["sha256"]
+        with zipfile.ZipFile(path) as z:
+            packets.append([meta["through_cursor"],z.read("manifest.json").decode(),z.read("records.json").decode(),digest])
+    js="""
+    const packets=JSON.parse(require("fs").readFileSync(0,"utf8"));
+    const sha=x=>require("crypto").createHash("sha256").update(x).digest("hex");
+    const core=require("./ios/AgentExchangeCore.js"),assert=require("node:assert/strict");
+    let ledger="";
+    for(const [cursor,manifest,records,hash] of packets){
+      const a=core.plan(ledger,manifest,records,hash,sha);
+      assert.equal(a.preview.duplicate,false);
+      ledger=JSON.stringify(a.ledger);
+      const replay=core.plan(ledger,manifest,records,hash,sha);
+      assert.equal(replay.preview.duplicate,true);
+      const dev=Object.values(replay.ledger.devices)[0];
+      assert.equal(Object.keys(dev.sessions).length,1);
+      assert.equal(Object.keys(dev.save_versions).length,2);
+      assert.ok(Object.values(dev.assets).some(a=>a.row.thumbnail));
+    }
+    assert.ok(Object.values(Object.values(JSON.parse(ledger).devices)[0].games).some(g=>g.row.title==="个人标题"));
+    """
+    sp.run(["node","-e",js],cwd=repo,input=json.dumps(sorted(packets)).encode(),check=True)
+
 def run(t):
     put(t/"synthetic-test","")
     app=t/"PlayLog.exe"
@@ -152,7 +181,9 @@ def run(t):
         check("start")
         check("scan","yes",*roots)
         child=sp.Popen([target,"/q","/d","/c","set /p test="],creationflags=hidden,stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
-        until(lambda s:len(s["Active"])==1 and s["Active"][0]["Ms"]>=1000)
+        active=until(lambda s:len(s["Active"])==1 and s["Active"][0]["Ms"]>=1000)
+        shot=put(t/"gameplay.png",png)
+        check("archive-add","--game-id",g["Id"],"--session-id",active["Active"][0]["Id"],"--kind","screenshot","--file",shot)
         child.communicate(b"end\r\n", timeout=5)
         until(lambda s:len(s["Active"])==0 and s["Total"]==1)
     finally:
@@ -165,7 +196,62 @@ def run(t):
         rec=check_core(z)
         assert rec["sessions"][0]["observed_run_ms"]==result["Recent"][0]["Ms"]
         assert rec["steam_history"][0]["cumulative_minutes"]==73
+    put(root/"b1/Saved/SaveGames/1/test.sav",b"next version")
+    put(root/"b1/Saved/SaveGames/1/other.sav",b"another file")
+    check("capture-scan")
+    folder=t/"share";folder.mkdir()
+    backup=t/"backup"/"complete";backup.parent.mkdir()
+    check("profile",shot,folder,backup)
+    assert (backup/"desktop-journal.json").read_bytes()==(t/"PlayLogAgent/desktop-journal.json").read_bytes()
+    assert len(list((backup/"desktop-covers").glob("*.png")))==1
+    with closing(sqlite3.connect(backup/"agent.db")) as db:
+        assert db.execute("SELECT enabled FROM sync_targets").fetchone()==(0,)
+    markers=list(folder.glob("*/*.ready.json"))
+    assert len(markers)==2
+    for marker in markers:
+        check("sync-verify-ready","--file",marker)
+    assert not list(folder.rglob("*.db"))
+    replay_folder(markers)
+    check("scan","yes",*roots)
+    current=check("read")
+    assert any(row["Title"]=="个人标题" for row in current["Library"])
     check("draw",*sys.argv[2:])
+    local=fake(t/"Unlisted/Story.exe")
+    key=check("register","--title","独立游戏","--exe",local)
+    def observe(path,previous):
+        child=None
+        try:
+            check("start")
+            child=sp.Popen([path,"/q","/d","/c","set /p test="],creationflags=hidden,stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+            live=until(lambda s:len(s["Active"])==1 and s["Active"][0]["Ms"]>=500)
+            assert live["Active"][0]["Game"]["Id"]==key["game_id"]
+            child.communicate(b"end\r\n",timeout=5)
+            closed=until(lambda s:not s["Active"] and s["Total"]==previous+1)
+            return closed["Recent"][0]
+        finally:
+            if child and child.poll() is None:child.communicate(b"end\r\n",timeout=5)
+            check("stop")
+    before=observe(local,1)
+    moved=t/"新位置/Story.exe"
+    moved.parent.mkdir()
+    local.rename(moved)
+    linked=check("link",key["game_id"],moved,local)
+    found=next(row for row in linked["Library"] if row["Id"]==key["game_id"])
+    assert len(found["Paths"])==1 and moved.samefile(found["Paths"][0])
+    check("scan","yes",*roots,moved.parent)
+    after=observe(moved,2)
+    assert before["Id"]!=after["Id"] and before["Install"]!=after["Install"]
+    work=[r for r in check("read")["Library"] if r["Id"]==key["game_id"]]
+    assert len(work)==1 and work[0]["Count"]==2 and work[0]["Total"]==before["Ms"]+after["Ms"]
+    print("local EXE before/after move and rescan: %d + %d ms, one work, two installations PASS"%(before["Ms"],after["Ms"]),flush=True)
+    # Synthetic historical rows test paged access beyond the dashboard cache.
+    import uuid
+    with closing(sqlite3.connect(t/"PlayLogAgent/agent.db")) as db,db:
+        device=db.execute("SELECT value FROM meta WHERE key='device_id'").fetchone()[0]
+        for n in range(270):
+            db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)",(str(uuid.uuid4()),key["game_id"],key["installation_id"],device,10000*n,10000*n+1000,1000,500,900,"process_exited"))
+    assert check("old")==23
+    print("cover, alias, history >250, move, review, verified screenshot, save diff, sync, offline backup PASS")
     print("Windows independent process, %d ms, verified media, restore copy, ZIP -> iOS JS core and replay, 8 views PASS"%result["Recent"][0]["Ms"])
 
 if __name__=="__main__":
