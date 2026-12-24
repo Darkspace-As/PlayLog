@@ -106,7 +106,7 @@ class Smoke {
                         for(int i=0;i<n;i++)cases.Games.Add(new Detection{Title="测试游戏 · 长中文名称与重复候选 "+i,Provider="Steam",Product=(123+i).ToString(),Reliable=i%2==0});
                         typeof(Dashboard).GetField("catalog",flags).SetValue(d,cases);
                         typeof(Dashboard).GetField("filter",flags).SetValue(d,"待确认");
-                        var page=d.RenderPreview(snapshot,5);
+                        var scanNode=d.RenderPreview(snapshot,5);
                         var list=(System.Windows.Controls.ListBox)typeof(Dashboard).GetField("results",flags).GetValue(d);
                         if(list.Items.Count!=n)throw new Exception("missing unconfirmed game");
                         if(n>0){
@@ -114,7 +114,7 @@ class Smoke {
                             if(first==null||first.TranslatePoint(new Point(),list).Y>5)throw new Exception("discovery rows not top aligned");
                         }
                         foreach(double dpi in new double[]{96,120,144,192})
-                            new RenderTargetBitmap((int)(1240*dpi/96),(int)(796*dpi/96),dpi,dpi,PixelFormats.Pbgra32).Render(page);
+                            new RenderTargetBitmap((int)(1240*dpi/96),(int)(796*dpi/96),dpi,dpi,PixelFormats.Pbgra32).Render(scanNode);
                     }
                     // Large libraries must not instantiate an archive row for every game.
                     snapshot=new Snapshot();
