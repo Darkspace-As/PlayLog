@@ -203,7 +203,9 @@ extension ReedenStore {
         try withExchange(account, writing: true) {
             try requireCurrentDraft(draft, account: account)
             if draft.previous == draft.id { return }
-            try saveExchange(draft.cursor, account: account)
+            var cursor = draft.cursor
+            cursor.manualEpoch = UUID()
+            try saveExchange(cursor, account: account)
             try exchangeEvent("EXCHANGE_SENT", account: account)
         }
     }
@@ -387,7 +389,14 @@ extension ReedenStore {
                 }
             }
             try validateExchangeHistory(account)
-            try saveExchange(preview.cursor, account: account)
+            var accepted = preview.cursor
+            if let cloud {
+                guard try exchangeCursor(account)?.manualEpoch == cloud.manualEpoch else { throw BookExchangeError.stale }
+                accepted.manualEpoch = cloud.manualEpoch
+            } else {
+                accepted.manualEpoch = UUID()
+            }
+            try saveExchange(accepted, account: account)
             let inserted = actions.filter { local[$0.key] == nil }.count + copies
             let updated = actions.filter { local[$0.key] != nil && $0.fields != nil }.count
             try exchangeEvent("EXCHANGE_APPLIED", account: account, inserted: inserted, updated: updated,

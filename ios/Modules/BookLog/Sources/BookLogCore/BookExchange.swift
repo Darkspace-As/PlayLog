@@ -105,6 +105,7 @@ struct ExchangeCursor: Codable, Sendable {
     var sentKeys: [String]? = nil
     var replyTo: UUID? = nil
     // Optional so V12.6 receipts still decode. No packet or deleted content is cached.
+    var manualEpoch: UUID? = nil
     var packetStamp: String? = nil
     var outbox: CloudOutbox? = nil
     var status: BookExchangeStatus {
@@ -112,6 +113,7 @@ struct ExchangeCursor: Codable, Sendable {
     }
     struct CloudOutbox: Codable, Sendable {
         let predecessor: String?
+        let consent: UUID
         var readBack = false
     }
 }
