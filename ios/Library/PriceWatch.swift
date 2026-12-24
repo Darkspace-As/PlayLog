@@ -134,7 +134,9 @@ private struct PriceWatchClient {
     }
     @MainActor func item(_ game:StoreItem,_ region:String,record:Bool) async throws -> WatchedGame? {
         if base != nil {
-            return try await request("watch/item",[URLQueryItem(name:"id",value:String(game.id)),URLQueryItem(name:"region",value:region)])
+            let value:WatchedGame? = try await request("watch/item",[URLQueryItem(name:"id",value:String(game.id)),URLQueryItem(name:"region",value:region)])
+            if let value, (value.appid != game.id || value.region != region) {throw SyncProblem.rejected}
+            return value
         }
         var book = try LocalPriceBook.read()
         if record && book.games.contains(where:{ $0.appid == game.id && $0.region == region }) {
@@ -144,9 +146,15 @@ private struct PriceWatchClient {
         return book.games.first { $0.appid == game.id && $0.region == region }
     }
     @MainActor func add(_ game:StoreItem,_ region:String,confirmed:Bool) async throws -> WatchedGame {
-        if base != nil { return try await request("watch/add",body:["id":game.id,"region":region]) }
+        if base != nil {
+            let value:WatchedGame=try await request("watch/add",body:["id":game.id,"region":region])
+            guard value.appid==game.id,value.region==region else {throw SyncProblem.rejected}
+            return value
+        }
         let detail:StoreItem
         if confirmed { detail = game } else { detail = try await SteamStore.details(game.id,region:region) }
+        try Task.checkCancellation()
+        guard detail.id==game.id else {throw SyncProblem.rejected}
         var book = try LocalPriceBook.read()
         if let row = book.games.first(where:{ $0.appid == game.id && $0.region == region }) { return row }
         guard book.games.count < 200 else { throw SyncProblem.rejected }
@@ -175,6 +183,8 @@ private struct PriceWatchClient {
                 if Task.isCancelled { break }
                 do {
                     let item = try await SteamStore.details(row.appid,region:row.region)
+                    try Task.checkCancellation()
+                    guard item.id==row.appid else {throw SyncProblem.rejected}
                     var book = try LocalPriceBook.read()
                     LocalPriceBook.observe(item,region:row.region,in:&book)
                     try LocalPriceBook.write(book)
@@ -222,50 +232,77 @@ struct PriceWatchPanel: View {
     let confirmed: Bool
     var compact: Bool = false
     @State private var row: WatchedGame?
+    @State private var activeScope:[String]?
+    @State private var request:ScopedRequest?
     @State private var busy = false
     @State private var loaded = false
     @State private var failure = ""
     @State private var removing = false
+    @State private var removalScope:[String]?
     private var client: PriceWatchClient { PriceWatchClient(archive:archive,proof:proof,base:base,key:key) }
+    private var scope:[String] {StoreRequestScope.game(game.id,region:region,base:base,key:key,archive:archive)}
+    private var quoteScope:[String] {scope+[String(confirmed),String(game.amount ?? -1),game.currency ?? "",game.price ?? ""]}
+    private var visibleRow:WatchedGame? {activeScope==scope ? row:nil}
+    private var visibleLoaded:Bool {activeScope==scope && loaded}
+    private var visibleBusy:Bool {activeScope==scope && busy}
+    private var visibleFailure:String {activeScope==scope ? failure:""}
+
     @MainActor private func load() async {
+        let target=scope
+        if activeScope != target {
+            request=nil;row=nil;busy=false;loaded=false;failure=""
+            removing=false;removalScope=nil;activeScope=target
+        }
         guard !busy else { return }
-        loaded = false
-        failure = ""
+        let current=ScopedRequest(scope:quoteScope)
+        request=current;loaded=false;failure=""
         do {
             let value = try await client.item(game,region,record:confirmed)
-            guard !Task.isCancelled else { return }
-            row = value; loaded = true
+            guard !Task.isCancelled,current.accepts(request,scope:quoteScope),activeScope==target else {return}
+            row=value;loaded=true
         } catch {
-            if !Task.isCancelled { failure = "暂时无法读取收藏状态" }
+            if !Task.isCancelled,current.accepts(request,scope:quoteScope),activeScope==target {
+                failure="暂时无法读取收藏状态"
+            }
         }
     }
-    @MainActor private func change() async {
-        guard !busy,loaded else { return }
-        busy = true; failure = ""
-        defer { busy = false }
+    @MainActor private func change(expected:[String],remove:Bool) async {
+        guard expected==scope,activeScope==scope,loaded,!busy,(row != nil)==remove else {return}
+        let current=ScopedRequest(scope:expected)
+        request=current;busy=true;loaded=false;failure=""
+        defer {if request==current {busy=false}}
         do {
-            if row != nil { try await client.remove(game,region); row = nil }
-            else { row = try await client.add(game,region,confirmed:confirmed) }
-        } catch { failure = "未能更新收藏，请稍后重试。" }
+            let value:WatchedGame?
+            if remove {try await client.remove(game,region);value=nil}
+            else {value=try await client.add(game,region,confirmed:confirmed)}
+            guard current.accepts(request,scope:scope),activeScope==expected else {return}
+            if Task.isCancelled {failure="无法确认收藏操作结果，请重新读取。";return}
+            row=value;loaded=true
+        } catch {
+            if current.accepts(request,scope:scope),activeScope==expected {
+                loaded=false;failure="无法确认收藏操作结果，请重新读取。"
+            }
+        }
     }
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             Button {
-                if row != nil { removing = true }
-                else { Task { await change() } }
+                let target=scope
+                if visibleRow != nil {removalScope=target;removing=true}
+                else {Task {await change(expected:target,remove:false)}}
             } label: {
-                Label(row == nil ? "收藏并追踪价格" : "已收藏 · 取消追踪",systemImage:row == nil ? "bookmark" : "bookmark.fill")
+                Label(visibleRow == nil ? "收藏并追踪价格" : "已收藏 · 取消追踪",systemImage:visibleRow == nil ? "bookmark" : "bookmark.fill")
                     .frame(maxWidth:.infinity)
-            }.buttonStyle(.bordered).disabled(!loaded || busy)
-            if busy || (!loaded && failure.isEmpty) { ProgressView().frame(maxWidth:.infinity) }
-            if !failure.isEmpty {
+            }.buttonStyle(.bordered).disabled(!visibleLoaded || visibleBusy)
+            if visibleBusy || (!visibleLoaded && visibleFailure.isEmpty) { ProgressView().frame(maxWidth:.infinity) }
+            if !visibleFailure.isEmpty {
                 HStack {
-                    Text(failure).font(.caption).foregroundStyle(.secondary)
+                    Text(visibleFailure).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("重试") { Task { await load() } }.font(.caption)
                 }
             }
-            if let row,!compact {
+            if let row=visibleRow,!compact {
                 if row.comingSoon == true { Label("即将发行 · "+releaseCountdown(row.release),systemImage:"calendar").font(.caption).foregroundStyle(accent) }
                 HStack {
                     VStack(alignment:.leading,spacing:4) {
@@ -292,9 +329,15 @@ struct PriceWatchPanel: View {
                 Text((row.failed != 0 ? "最新报价不可用，保留已记录数据。":"")+"仅统计 PlayLog 开始追踪后的报价，非全历史史低。").font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.vertical,5)
-         .task(id:"\(base?.absoluteString ?? "local")-\(game.id)-\(region)-\(confirmed)-\(game.amount ?? -1)-\(game.currency ?? "")") { await load() }
+         .task(id:quoteScope) {await load()}
+         .onChange(of:scope) {_,_ in removing=false;removalScope=nil}
          .confirmationDialog("取消收藏并清除该地区的追踪记录？",isPresented:$removing,titleVisibility:.visible) {
-            Button("取消追踪",role:.destructive) { Task { await change() } }
+            Button("取消追踪",role:.destructive) {
+                guard let target=removalScope,target==scope else {return}
+                removalScope=nil
+                Task {await change(expected:target,remove:true)}
+            }
+            Button("取消",role:.cancel) {removalScope=nil}
          }
     }
 }

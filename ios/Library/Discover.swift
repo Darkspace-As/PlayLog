@@ -124,6 +124,7 @@ struct Discover: View {
     @State private var board = "热销"
     @State private var search = ""
     @State private var groups = [String:[StoreItem]]()
+    @State private var resultsScope:[String]?
     @State private var followed = [MarketFollowed]()
     @State private var followIssue = false
     @State private var followLoading = false
@@ -155,15 +156,24 @@ struct Discover: View {
     private var paged:Bool { !query.isEmpty || category=="榜单" }
     private var following:Bool { query.isEmpty && category=="榜单" && board=="关注在线" }
     private var section:String { query.isEmpty ? board : "搜索" }
-    private var serverScope:[String] { [base?.absoluteString ?? "local",archive ?? "local"] }
+    private var serverScope:[String] { StoreRequestScope.connection(base:base,key:key,archive:archive) }
     private var requestKey:[String] { [region,query,category,board]+serverScope }
     private var visibleFollowed:[MarketFollowed] {followedScope==serverScope ? followed:[]}
+    private var visibleGroups:[String:[StoreItem]] {resultsScope==requestKey ? groups:[:]}
+    private func resetResults(for scope:[String]) {
+        ticket=UUID();loading=false;error="";retryMore=false
+        let cached=resultsCache[scope]
+        groups=cached?.groups ?? [:];pages=PageWindow();lastUpdate=cached?.updated
+        fallback=cached != nil;featureIndex=0;resultsScope=scope
+        followRequest=nil;followLoading=false
+        if followedScope != serverScope {followed=[];followIssue=false;followedScope=nil}
+    }
 
     private func ranked(_ input:[StoreItem],term:String) -> [StoreItem] {
         var seen=Set<Int>()
         var games=input.filter{seen.insert($0.id).inserted}
         guard !term.isEmpty else {return games}
-        for row in entries where row.platform=="Steam" && row.kind=="library" {
+        for row in entries where row.deleted != true && row.platform=="Steam" && row.kind=="library" {
             guard let id=Int(row.appId ?? ""),id>0,!seen.contains(id),StoreSearch.score(row.title,query:term)>0 else {continue}
             seen.insert(id)
             games.append(StoreItem(id:id,name:row.title,image:row.cover))
@@ -173,8 +183,13 @@ struct Discover: View {
     }
 
     @MainActor private func load(delay:Bool,more:Bool=false) async {
+        let scope=requestKey
+        if resultsScope != scope {
+            guard !more else {return}
+            resetResults(for:scope)
+        }
         if more && (loading || pages.paused || pages.next == nil) {return}
-        let request=UUID(), scope=requestKey
+        let request=UUID()
         let start=more ? pages.next ?? 0 : 0
         let term=query, shop=region, key=section
         ticket=request; loading=true;error="";retryMore=more
@@ -266,7 +281,7 @@ struct Discover: View {
     @State private var featureIndex=0
     private var featured:[StoreItem] {
         var ids=Set<Int>()
-        let all=["热销","特惠","新品","即将推出"].flatMap{(groups[$0] ?? []).prefix(2)}
+        let all=["热销","特惠","新品","即将推出"].flatMap{(visibleGroups[$0] ?? []).prefix(2)}
         return Array(all.filter{ids.insert($0.id).inserted}.prefix(6))
     }
     private func tile(_ item:StoreItem,compact:Bool)->some View {
@@ -321,7 +336,7 @@ struct Discover: View {
         }
     }
     @ViewBuilder private var automaticPage: some View {
-        if let offset = pages.next, !pages.paused, !loading, error.isEmpty {
+        if let offset = pages.next, resultsScope==requestKey, !pages.paused, !loading, error.isEmpty {
             let token = ticket
             let scope = requestKey
             Color.clear.frame(height:1).id(token).onAppear {
@@ -334,7 +349,7 @@ struct Discover: View {
         }
     }
     @ViewBuilder private var resultsList: some View {
-        let games = groups[query.isEmpty ? board : "搜索"] ?? []
+        let games = visibleGroups[query.isEmpty ? board : "搜索"] ?? []
         let ids=Set(owned)
         let results=games.filter{(!hideOwned || !ids.contains($0.id)) && (!deals || $0.discount>0)}
         filterBar
@@ -376,12 +391,12 @@ struct Discover: View {
     @ViewBuilder private var recommendations: some View {
         spotlight
         quickBoards
-        if groups.isEmpty && loading {
+        if visibleGroups.isEmpty && (loading || resultsScope != requestKey) {
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())]) {
                 ForEach(0..<6,id:\.self){_ in RoundedRectangle(cornerRadius:10).fill(.quaternary).aspectRatio(2,contentMode:.fit)}
             }.redacted(reason:.placeholder)
         }
-        if groups.isEmpty && !loading && !error.isEmpty {
+        if visibleGroups.isEmpty && resultsScope==requestKey && !loading && !error.isEmpty {
             let local=entries.filter{$0.platform=="Steam" && $0.kind=="library" && Int($0.appId ?? "") != nil}
             if !local.isEmpty {
                 Text("本机已拥有").font(.headline)
@@ -391,7 +406,7 @@ struct Discover: View {
             }
         }
         ForEach(["特惠","新品","热销","即将推出"], id: \.self) { name in
-            if let items = groups[name], !items.isEmpty {
+            if let items = visibleGroups[name], !items.isEmpty {
                 recommendationGrid(name, items: items)
             }
         }
@@ -511,11 +526,7 @@ struct Discover: View {
                 }
              }
              .task(id:requestKey) {
-                ticket=UUID();loading=false;error="";retryMore=false
-                let cached=resultsCache[requestKey]
-                groups=cached?.groups ?? [:];pages=PageWindow();lastUpdate=cached?.updated;fallback=cached != nil;featureIndex=0
-                followRequest=nil;followLoading=false
-                if followedScope != serverScope {followed=[];followIssue=false;followedScope=nil}
+                resetResults(for:requestKey)
                 await load(delay:true)
              }
              .refreshable { await load(delay:false) }
@@ -546,12 +557,14 @@ struct SteamDetail: View {
     @State private var ratingStale=false
     @State private var recentStale=false
     @State private var readingRating=false
+    @State private var ratingRequest:ScopedRequest?
     @State private var activity: MarketActivity?
     @State private var personalActivity = [SteamAccountActivity]()
-    @State private var personalScope: ActivityScope?
+    @State private var personalScope: [String]?
     @State private var personalError = false
     @State private var personalTicket = UUID()
     @State private var readingPlayers = false
+    @State private var playersRequest:ScopedRequest?
     @State private var playersFailed = false
     @State private var detail: StoreItem?
     @State private var detailRequest: ScopedRequest?
@@ -561,13 +574,23 @@ struct SteamDetail: View {
     @State private var deckFailed=false
     @State private var deckLoading=false
     @State private var deckRequest:ScopedRequest?
-    private var deckScope:[String] {[String(seed.id),region,base?.absoluteString ?? "local",archive ?? "local"]}
+    private var deckScope:[String] {StoreRequestScope.game(seed.id,region:region,base:base,key:key,archive:archive)}
+    private var pollingScope:[String] {deckScope+[String(describing:scene)]}
+    private var reviewScope:[String] {deckScope+[selection]}
+    private var personalViewScope:[String] {deckScope+owned.sorted{$0.id<$1.id}.flatMap {[$0.id,$0.account ?? "",$0.appId ?? ""]}}
+    private var visibleRating:OpinionPage? {ratingRequest?.scope==deckScope ? rating:nil}
+    private var visibleRecentRating:OpinionPage? {ratingRequest?.scope==deckScope ? recentRating:nil}
+    private var visibleRatingChecked:Date? {ratingRequest?.scope==deckScope ? ratingChecked:nil}
+    private var visibleActivity:MarketActivity? {playersRequest?.scope==deckScope ? activity:nil}
+    private var visibleDeck:SteamStore.DeckReport? {deckRequest?.scope==deckScope ? deckReport:nil}
+    private var visiblePage:OpinionPage {reviewsLoadedScope==reviewScope ? page:OpinionPage()}
 
     @State private var failed = false
     @State private var language = "all"
     @State private var order = 0
     @State private var page = OpinionPage()
     @State private var reviewPages = PageWindow<String>()
+    @State private var reviewsLoadedScope:[String]?
     @State private var retryReviews = false
     @State private var reading = false
     @State private var issue = ""
@@ -586,54 +609,66 @@ struct SteamDetail: View {
     }
     private var selection:String { language+"|"+String(order)+"|"+String(reviewType) }
     private var owned: [Session] {
-        entries.filter { $0.kind == "library" && $0.platform == "Steam" && Int($0.appId ?? "") == seed.id }
+        entries.filter { $0.deleted != true && $0.kind == "library" && $0.platform == "Steam" && Int($0.appId ?? "") == seed.id }
     }
     private var sessions: [Session] {
         let identity = GameIdentity(entries)
-        return entries.filter { $0.kind != "library" && $0.platform == "Steam" && Int(identity.appID($0) ?? "") == seed.id }
+        return entries.filter { $0.countsAsPlay && $0.platform == "Steam" && Int(identity.appID($0) ?? "") == seed.id }
     }
 
     @MainActor private func loadPersonal() async {
-        let target = ActivityScope(base:base,key:key,archive:archive)
+        let target = personalViewScope
         if personalScope != target { personalScope = target;personalActivity = [];personalError = false }
         guard let base,!owned.isEmpty else { return }
         let ticket = UUID()
         personalTicket = ticket
         do {
             let value = try await SteamActivityService.read(base:base,key:key,archive:archive,proof:proof,appId:seed.id)
-            guard !Task.isCancelled,personalTicket == ticket,personalScope == target else { return }
+            guard !Task.isCancelled,personalTicket == ticket,personalScope == target,personalViewScope == target else { return }
             personalActivity = value
             personalError = false
         } catch {
-            if !Task.isCancelled,personalTicket == ticket,personalScope == target { personalError = true }
+            if !Task.isCancelled,personalTicket == ticket,personalScope == target,personalViewScope == target { personalError = true }
         }
     }
 
     @MainActor private func loadPlayers() async {
-        guard !readingPlayers else { return }
-        readingPlayers=true;playersFailed=false
-        defer { readingPlayers=false }
+        let scope=deckScope
+        guard !readingPlayers || playersRequest?.scope != scope else { return }
+        let request=ScopedRequest(scope:scope)
+        if playersRequest?.scope != scope {activity=nil}
+        playersRequest=request;readingPlayers=true;playersFailed=false
+        defer { if playersRequest==request {readingPlayers=false} }
         do {
             let value = try await MarketService.activity(seed.id,base:base,key:key,archive:archive,proof:proof)
-            guard !Task.isCancelled else { return }
-            activity = value;playersFailed=false
-        } catch { if !Task.isCancelled { activity?.stale=true;playersFailed=true } }
+            guard !Task.isCancelled,request.accepts(playersRequest,scope:deckScope) else {return}
+            guard value.appid==seed.id else {throw SteamStore.Failure.invalid}
+            activity=value;playersFailed=false
+        } catch {
+            if !Task.isCancelled,request.accepts(playersRequest,scope:deckScope) {activity?.stale=true;playersFailed=true}
+        }
     }
 
     @MainActor private func loadRecent() async {
-        guard !readingRating else {return}
-        readingRating=true;defer {readingRating=false}
+        let scope=deckScope
+        guard !readingRating || ratingRequest?.scope != scope else {return}
+        let request=ScopedRequest(scope:scope)
+        if ratingRequest?.scope != scope {
+            rating=nil;recentRating=nil;ratingChecked=nil;ratingStale=false;recentStale=false
+        }
+        ratingRequest=request;readingRating=true
+        defer {if ratingRequest==request {readingRating=false}}
         do {
             let result=try await SteamStore.reviews(seed.id,"all",0,"*",limit:1,gateway:gateway)
-            guard !Task.isCancelled else {return}
+            guard !Task.isCancelled,request.accepts(ratingRequest,scope:deckScope) else {return}
             rating=result;ratingChecked=result.checked;ratingStale=false
-        } catch {if !Task.isCancelled {ratingStale=true}}
-        guard !Task.isCancelled else {return}
+        } catch {if !Task.isCancelled,request.accepts(ratingRequest,scope:deckScope) {ratingStale=true}}
+        guard !Task.isCancelled,request.accepts(ratingRequest,scope:deckScope) else {return}
         do {
             let recent=try await SteamStore.reviews(seed.id,"all",1,"*",days:30,limit:1,gateway:gateway)
-            guard !Task.isCancelled else {return}
+            guard !Task.isCancelled,request.accepts(ratingRequest,scope:deckScope) else {return}
             recentRating=recent;recentStale=false
-        } catch {if !Task.isCancelled {recentStale=true}}
+        } catch {if !Task.isCancelled,request.accepts(ratingRequest,scope:deckScope) {recentStale=true}}
     }
 
     private func rate(_ page: OpinionPage?) -> String {
@@ -651,6 +686,7 @@ struct SteamDetail: View {
         do {
             let result = try await SteamStore.details(seed.id,region:region,gateway:gateway)
             guard !Task.isCancelled,request.accepts(detailRequest,scope:deckScope) else { return }
+            guard result.id==seed.id else {throw SteamStore.Failure.invalid}
             detail=result;failed=false
         } catch {
             guard !Task.isCancelled,request.accepts(detailRequest,scope:deckScope) else { return }
@@ -677,13 +713,13 @@ struct SteamDetail: View {
     private var deckStatus:some View {
         VStack(alignment:.leading,spacing:4) {
             HStack {
-                LabeledContent("Steam Deck",value:deckReport?.label ?? (deckLoading ? "读取中":"未知"))
+                LabeledContent("Steam Deck",value:visibleDeck?.label ?? (deckLoading ? "读取中":"未知"))
                 if deckFailed {
                     Button {Task{await loadDeck()}} label:{Image(systemName:"arrow.clockwise")}
                         .buttonStyle(.borderless).accessibilityLabel("重试兼容报告").disabled(deckLoading)
                 }
             }.font(.subheadline)
-            if let checked=deckReport?.checked {
+            if let checked=visibleDeck?.checked {
                 Text("Steam 商店报告 · "+(deckFailed ? "上次成功 ":"更新于 ")+checked.formatted(date:.abbreviated,time:.shortened))
                     .font(.caption).foregroundStyle(.secondary)
             }else if deckFailed {
@@ -693,12 +729,12 @@ struct SteamDetail: View {
     }
 
     @ViewBuilder private var automaticReviews: some View {
-        if let cursor = reviewPages.next, !reading, issue.isEmpty {
+        if let cursor = reviewPages.next, reviewsLoadedScope==reviewScope, !reading, issue.isEmpty {
             let token = ticket
-            let filter = selection
+            let filter = reviewScope
             Color.clear.frame(height:1).id(token).onAppear {
                 Task { @MainActor in
-                    guard tab == "评测", token == ticket, filter == selection, issue.isEmpty,
+                    guard tab == "评测", token == ticket, filter == reviewScope, reviewsLoadedScope==filter, issue.isEmpty,
                           !reading, reviewPages.canRequest(cursor) else { return }
                     await loadReviews(append:true)
                 }
@@ -707,18 +743,19 @@ struct SteamDetail: View {
     }
 
     @MainActor private func loadReviews(append:Bool = false) async {
-        guard !append || (!reading && reviewPages.next != nil) else { return }
+        let filter=reviewScope
+        guard !append || (reviewsLoadedScope==filter && !reading && reviewPages.next != nil) else { return }
+        if reviewsLoadedScope != filter {page=OpinionPage();updated=nil;expanded.removeAll();reviewPages=PageWindow()}
         retryReviews = append
         let current = UUID()
         ticket = current
-        let filter = selection
         let cursor = append ? reviewPages.next ?? "*" : "*"
         reading = true
         issue = ""
         defer { if ticket == current { reading = false } }
         do {
             let result = try await SteamStore.reviews(seed.id,language,order,cursor,reviewType:reviewType,gateway:gateway)
-            guard current == ticket,selection == filter,!Task.isCancelled else { return }
+            guard current == ticket,reviewScope == filter,!Task.isCancelled else { return }
             var seen = Set(append ? page.entries.map(\.id) : [])
             let unique = result.entries.filter { seen.insert($0.id).inserted }
             if append {
@@ -731,10 +768,11 @@ struct SteamDetail: View {
                 updated = result.checked
                 expanded.removeAll()
             }
+            reviewsLoadedScope=filter
             if !append { reviewPages = PageWindow() }
             reviewPages.receive(cursor,next:result.cursor.flatMap { $0.isEmpty ? nil : $0 },added:unique.count)
         } catch {
-            guard ticket == current, selection == filter, !Task.isCancelled else { return }
+            guard ticket == current, reviewScope == filter, !Task.isCancelled else { return }
             issue = (error as? SteamStore.Failure) == .throttled ? "Steam 请求较多，请稍后再试" : "评测暂时无法加载"
         }
     }
@@ -781,7 +819,7 @@ struct SteamDetail: View {
             HStack {
                 Text("玩家评测").font(.headline)
                 Spacer()
-                if let updated { Text("读取于 "+updated.formatted(date:.omitted,time:.shortened)).font(.caption).foregroundStyle(.secondary) }
+                if reviewsLoadedScope==reviewScope,let updated { Text("读取于 "+updated.formatted(date:.omitted,time:.shortened)).font(.caption).foregroundStyle(.secondary) }
                 Button {Task {await loadReviews()}} label:{Image(systemName:"arrow.clockwise")}.disabled(reading).accessibilityLabel("刷新评测")
             }
             HStack {
@@ -800,12 +838,12 @@ struct SteamDetail: View {
                 Text("好评").tag(1)
                 Text("差评").tag(2)
             }.pickerStyle(.segmented)
-            if let count = page.count,count > 0,let likes = page.positive,likes >= 0,likes <= count {
+            if let count = visiblePage.count,count > 0,let likes = visiblePage.positive,likes >= 0,likes <= count {
                 let ratio = Double(likes)/Double(count)
                 HStack {
                     Text(ratio.formatted(.percent.precision(.fractionLength(1)))).font(.title.bold()).foregroundStyle(accent)
                     VStack(alignment:.leading) {
-                        Text(page.label ?? "好评率").bold()
+                        Text(visiblePage.label ?? "好评率").bold()
                         Text("\(count.formatted()) 条 Steam 购买评测").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -878,20 +916,20 @@ struct SteamDetail: View {
     private var overview: some View {
         VStack(alignment:.leading,spacing:14) {
             PlayLogDetailMetrics(values:[
-                (activity?.countLabel ?? "—","当前在线 · Steam"),
-                (rate(rating),"Steam 总体好评率"),
-                (rate(recentRating),"近30天评测好评率"),
-                (activity?.peak24.map{$0.formatted()} ?? "—","24小时采样峰值")
+                (visibleActivity?.countLabel ?? "—","当前在线 · Steam"),
+                (rate(visibleRating),"Steam 总体好评率"),
+                (rate(visibleRecentRating),"近30天评测好评率"),
+                (visibleActivity?.peak24.map{$0.formatted()} ?? "—","24小时采样峰值")
             ])
             publicAchievementLink
             HStack {
-                Text(activity?.freshness ?? (readingPlayers ? "正在读取在线人数" : playersFailed ? "在线人数暂不可用":"在线人数未读取")).font(.caption).foregroundStyle(.secondary)
+                Text(visibleActivity?.freshness ?? (readingPlayers ? "正在读取在线人数" : playersFailed ? "在线人数暂不可用":"在线人数未读取")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("刷新") { Task { await loadPlayers();await loadRecent() } }.font(.caption).disabled(readingPlayers || readingRating)
             }
             VStack(alignment:.leading,spacing:2) {
-                Text(ratingChecked.map{(ratingStale ? "总体 · 上次成功 ":"总体 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "总体评测暂未获取")
-                Text(recentRating?.checked.map{(recentStale ? "近30天 · 上次成功 ":"近30天 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "近30天评测暂未获取")
+                Text(visibleRatingChecked.map{(ratingStale ? "总体 · 上次成功 ":"总体 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "总体评测暂未获取")
+                Text(visibleRecentRating?.checked.map{(recentStale ? "近30天 · 上次成功 ":"近30天 · 更新于 ")+$0.formatted(date:.omitted,time:.shortened)} ?? "近30天评测暂未获取")
             }.font(.caption).foregroundStyle(.secondary)
             contentPanel {
                 HStack {
@@ -956,14 +994,14 @@ struct SteamDetail: View {
     private var market: some View {
         VStack(alignment:.leading,spacing:PlayLogUI.standard) {
             publicAchievementLink
-            contentPanel { MarketTrend(activity:activity,base:base);Button("刷新在线人数") { Task { await loadPlayers() } }.font(.subheadline).disabled(readingPlayers) }
+            contentPanel { MarketTrend(activity:visibleActivity,base:base);Button("刷新在线人数") { Task { await loadPlayers() } }.font(.subheadline).disabled(readingPlayers) }
             contentPanel {
                 Text("其他指标").font(.headline)
                 PlayLogDetailMetrics(values:[
                     (game.achievementTotal.map{$0.formatted()} ?? "—","Steam 成就数"),
                     (game.metacritic.map{"\($0)/100"} ?? "—","Metacritic"),
-                    (rating?.count.map{$0.formatted()} ?? "—","Steam 购买评测数"),
-                    (rate(rating),"Steam 好评率")
+                    (visibleRating?.count.map{$0.formatted()} ?? "—","Steam 购买评测数"),
+                    (rate(visibleRating),"Steam 好评率")
                 ])
                 if let checked=game.checked { Text("商店资料更新于 "+checked.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary) }
                 externalLinks
@@ -982,11 +1020,11 @@ struct SteamDetail: View {
                 }
                 if !owned.isEmpty {
                     Text("Steam 平台游玩数据").font(.headline)
-                    let index = personalScope == ActivityScope(base:base,key:key,archive:archive) ? SteamActivityService.index(personalActivity) : [:]
+                    let index = personalScope == personalViewScope ? SteamActivityService.index(personalActivity) : [:]
                     ForEach(owned) { version in
                         SteamPlatformActivityCard(row:version,observation:index[version.account ?? ""]?[version.appId ?? ""])
                     }
-                    if personalError && personalScope == ActivityScope(base:base,key:key,archive:archive) {
+                    if personalError && personalScope == personalViewScope {
                         Text("平台活动暂时无法刷新，可下拉重试。").font(.caption).foregroundStyle(.secondary)
                     }
                     Text("平台累计与本地场次可能重叠，不直接相加。").font(.caption).foregroundStyle(.secondary)
@@ -1061,15 +1099,15 @@ struct SteamDetail: View {
                     if tab == "评测" { summary }
                 }.padding(.horizontal,PlayLogUI.pageMargin)
                 if tab == "评测" {
-                    ForEach(Array(page.entries.enumerated()),id:\.element.id) { index,row in
+                    ForEach(Array(visiblePage.entries.enumerated()),id:\.element.id) { index,row in
                         review(row).padding(.horizontal).overlay {
-                            if index == max(0,page.entries.count-3) { automaticReviews }
+                            if index == max(0,visiblePage.entries.count-3) { automaticReviews }
                         }
                     }
                     Group {
                         if reading { ProgressView() }
                         else if !issue.isEmpty { Button(issue+" · 重试") { Task { await loadReviews(append:retryReviews) } } }
-                        else if page.entries.isEmpty { Text("当前条件下暂无评测").foregroundStyle(.secondary) }
+                        else if visiblePage.entries.isEmpty { Text("当前条件下暂无评测").foregroundStyle(.secondary) }
                         else if reviewPages.next != nil { automaticReviews }
                     }.frame(maxWidth:.infinity)
                 }
@@ -1078,25 +1116,25 @@ struct SteamDetail: View {
          .toolbar { ShareLink(item:game.link) }
          .task(id:deckScope) { await loadDetail() }
          .task(id:deckScope) {await loadDeck()}
-         .task(id:scene) {
+         .task(id:pollingScope) {
             guard scene == .active else {return}
             while !Task.isCancelled {
                 await loadRecent()
                 do {try await Task.sleep(for:.seconds(600))} catch {break}
             }
          }
-         .task(id:scene) {
+         .task(id:pollingScope) {
             guard scene == .active else { return }
             while !Task.isCancelled {
                 await loadPlayers()
                 do { try await Task.sleep(for:.seconds(90)) } catch { break }
             }
          }
-         .task(id:[tab,selection]) {
+         .task(id:[tab]+reviewScope) {
             guard tab=="评测" else {return}
-            page=OpinionPage();updated=nil;reviewPages=PageWindow();await loadReviews()
+            await loadReviews()
          }
-         .task(id:tab) { if tab == "我的数据" { await loadPersonal() } }
+         .task(id:[tab]+personalViewScope) { if tab == "我的数据" { await loadPersonal() } }
          .refreshable {
             async let a: Void = refreshReviewsIfVisible()
             async let b: Void = loadDetail()
