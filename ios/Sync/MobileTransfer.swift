@@ -46,6 +46,7 @@ struct PortableAccount: Codable,Equatable {
               [nickname,remoteName,externalID].allSatisfy({($0?.count ?? 0)<=200}),
               publicPlayerID==nil || (site == .gog && publicPlayerID?.range(of:"^[1-9][0-9]{0,19}$",options:.regularExpression) != nil),
               games.allSatisfy(\.valid),Set(games.map(\.id)).count==games.count,
+              selected.count<=games.count,Set(selected).count==selected.count,
               Set(selected).isSubset(of:Set(games.map(\.id))) else {return false}
         return true
     }
@@ -59,10 +60,11 @@ struct PortableAccount: Codable,Equatable {
         p.chosenCovers=nil;p.pendingCovers=nil
         p.catalogueChecks=nil
         if let current,let chosen=current.chosenCovers,!chosen.isEmpty {
-            let prior=Dictionary(uniqueKeysWithValues:current.library.filter{chosen.contains($0.id)}.map{($0.id,$0)})
+            let prior=Dictionary(grouping:current.library.filter{chosen.contains($0.id)},by:\.id)
             var retained=Set<String>()
             p.games=games.map { game in
-                guard let local=prior[game.id],local.title==game.title else {return game}
+                guard let copies=prior[game.id],copies.count==1,let local=copies.first,
+                      local.title==game.title else {return game}
                 var protected=game
                 protected.cover=local.cover
                 retained.insert(game.id)
@@ -138,6 +140,15 @@ struct TransferMerge {
     // can update existing values, and only if they still match its prior export.
     init(_ incoming:MobileTransfer,current:MobileTransfer,book:AccountLedger.Book,previous:MobileTransfer?) throws {
         guard previous==nil || previous?.device==incoming.device else {throw TransferFailure.invalid}
+        // Pending receptions and older local snapshots can be decoded separately
+        // from a fresh file import. Refuse ambiguous keys before building indexes.
+        try book.validate()
+        for packet in [current,incoming,previous].compactMap({$0}) {
+            guard Set(packet.rows.map(\.id)).count==packet.rows.count,
+                  Set(packet.personal.profiles.map(\.identity)).count==packet.personal.profiles.count else {
+                throw TransferFailure.invalid
+            }
+        }
         profiles=book.accounts;personal=current.personal
         var blocked=Set<[String]>()
         var byKey=Dictionary(uniqueKeysWithValues:profiles.enumerated().map{([$0.element.site.rawValue,$0.element.alias],$0.offset)})

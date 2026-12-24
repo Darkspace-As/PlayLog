@@ -40,6 +40,14 @@ let next=AgentFolderItem(relative:"delta",ready:delta)
 let list=AgentFolderListing([next,first,again],pending:2)
 precondition(list.items.map(\.packageKey)==[first.packageKey,next.packageKey])
 precondition(list.duplicates==1 && list.conflicts==0 && list.pending==2)
+let grouped=list.items[0]
+precondition(grouped.relative=="device/copy" && grouped.alternatives==["root"])
+let fallback=try grouped.verifiedSource(read:{ (URL(fileURLWithPath:"/"+$0),full) },exists:{$0.path=="/root"})
+precondition(fallback.0.path=="/root")
+reject {
+    _=try grouped.verifiedSource(read:{ (URL(fileURLWithPath:"/"+$0),$0=="root" ? delta:full) },exists:{_ in true})
+}
+print("PASS: an identical alternate ZIP remains reachable and a changed alternate invalidates the preview")
 let badHash=String(repeating:"1",count:64)
 for fields:[String:Any] in [["scope_sha256":badHash],["sha256":badHash],["bytes":1],["through_cursor":90],["from_cursor":0]] {
     let conflict=AgentFolderItem(relative:"other",ready:try fixture("full",changes:fields))

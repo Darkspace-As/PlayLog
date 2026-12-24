@@ -6,6 +6,24 @@ final class TransferTests:XCTestCase {
     func packet(_ rows:[Session]=[],accounts:[BrowserProfile]=[]) -> MobileTransfer {
         MobileTransfer(device:device,accounts:accounts.map(PortableAccount.init),rows:rows,personal:PersonalBundle(profiles:[],shelves:[]))
     }
+    func testDuplicateSelectionsAndLocalProductIDsAreRejectedBeforeMerge() throws {
+        var account=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())
+        let game=Candidate(title:"One",appId:"42",cover:"")
+        try account.receive([game,Candidate(title:"Two",appId:"43",cover:"")])
+        let good=packet(accounts:[account])
+        var raw=try XCTUnwrap(try JSONSerialization.jsonObject(with:good.encode()) as? [String:Any])
+        var entries=try XCTUnwrap(raw["accounts"] as? [[String:Any]])
+        entries[0]["selected"]=[game.id,game.id]
+        raw["accounts"]=entries
+        XCTAssertThrowsError(try MobileTransfer.decode(JSONSerialization.data(withJSONObject:raw)))
+        account.games=[game,game]
+        account.chosenCovers=[game.id]
+        let local=try XCTUnwrap(good.accounts.first).local(account)
+        XCTAssertTrue(local.pendingArtwork.isEmpty)
+        let ledger=AccountLedger.Book(version:1,revision:0,accounts:[account])
+        XCTAssertThrowsError(try TransferMerge(good,current:good,book:ledger,previous:nil))
+    }
+
     func testStaleRecoveryDialogCannotDiscardLaterReception() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}

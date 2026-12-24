@@ -64,7 +64,29 @@ for raw in ["profiles/2","profiles/invalid","id/foo/bar","id/abc\n","id/"+String
 }
 print("PASS: transferred identities, opt-in, public lookup boundaries and local cover selection")
 
+var malformed=local
+malformed.games=[product,product]
+let badBook=AccountLedger.Book(version:1,revision:0,accounts:[malformed])
+let guarded=PortableAccount(incoming).local(malformed)
+precondition(guarded.chosenCovers?.isEmpty==true && guarded.pendingArtwork.isEmpty)
+let snapshot=MobileTransfer(device:UUID(),accounts:[PortableAccount(incoming)],rows:[],
+                            personal:PersonalBundle(profiles:[],shelves:[]))
+do {_=try TransferMerge(snapshot,current:snapshot,book:badBook,previous:nil);fatalError("duplicate products accepted")}
+catch LedgerError.invalid {}
+var transfer=try JSONSerialization.jsonObject(with:snapshot.encode()) as! [String:Any]
+var entries=transfer["accounts"] as! [[String:Any]]
+entries[0]["selected"]=[product.id,product.id]
+transfer["accounts"]=entries
+do {_=try MobileTransfer.decode(JSONSerialization.data(withJSONObject:transfer));fatalError("duplicate selection accepted")}
+catch TransferFailure.invalid {}
+print("PASS: ambiguous historical covers are not reused and malformed ledgers or selections are rejected")
+
 let base=Session(id:"fixture",title:title,platform:"Epic",device:"test",start:1,end:4,rev:1,account:"Epic1")
+var dupRows=snapshot
+dupRows.rows=[base,base]
+let safeBook=AccountLedger.Book(version:1,revision:0,accounts:[profile])
+do {_=try TransferMerge(snapshot,current:snapshot,book:safeBook,previous:dupRows);fatalError("duplicate events accepted")}
+catch TransferFailure.invalid {}
 var exact=base
 exact.id="exact";exact.appId=product.id
 var other=base

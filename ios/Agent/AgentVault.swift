@@ -128,6 +128,7 @@ struct AgentArchiveIndex:Decodable {
 
 struct AgentFolderItem:Identifiable {
     let relative:String,ready:AgentReady
+    var alternatives=[String]()
     var id:String {relative}
     var packageKey:String {ready.device_id+":"+ready.package_id}
     var cursorKey:String {ready.device_id+":"+ready.scope_sha256}
@@ -135,6 +136,20 @@ struct AgentFolderItem:Identifiable {
         packageKey==other.packageKey && ready.scope_sha256==other.ready.scope_sha256 &&
         ready.from_cursor==other.ready.from_cursor && ready.through_cursor==other.ready.through_cursor &&
         ready.sha256==other.ready.sha256 && ready.bytes==other.ready.bytes
+    }
+
+    // A cloud provider can expose both identical markers before both ZIPs
+    // arrive. All scanned markers must still agree, even the unchosen copy.
+    func verifiedSource(read:(String)throws->(URL,AgentReady),exists:(URL)->Bool) throws -> (URL,AgentReady) {
+        let candidates=try ([relative]+alternatives).map {path in
+            let (url,fresh)=try read(path)
+            try agentRequire(samePayload(as:Self(relative:path,ready:fresh)) &&
+                (path != relative || fresh.filename==ready.filename),"完成标记已更新，请重新扫描")
+            return (url,fresh)
+        }
+        // Preserve the coordinated provider download path if no file is
+        // visible yet. Staging still verifies the full ZIP before preview.
+        return candidates.first(where:{exists($0.0)}) ?? candidates[0]
     }
 }
 
@@ -151,6 +166,7 @@ struct AgentFolderListing {
         for item in source.sorted(by:{$0.relative<$1.relative}) {
             if let prior=unique[item.packageKey] {
                 if !item.samePayload(as:prior) {blocked.insert(item.packageKey)}
+                else {unique[item.packageKey]?.alternatives.append(item.relative)}
             } else {unique[item.packageKey]=item}
         }
         conflicts=blocked.count
@@ -698,11 +714,8 @@ actor AgentVault {
     }
     func prepareFolder(_ bookmark:Data,item:AgentFolderItem) throws -> AgentPrepared {
         let root=try rootURL(bookmark);defer{root.stopAccessingSecurityScopedResource()}
-        let (zip,r)=try readyIn(root,relative:item.relative)
-        try agentRequire(r.sha256==item.ready.sha256 && r.package_id==item.ready.package_id &&
-            r.device_id==item.ready.device_id && r.scope_sha256==item.ready.scope_sha256 &&
-            r.from_cursor==item.ready.from_cursor && r.through_cursor==item.ready.through_cursor &&
-            r.bytes==item.ready.bytes && r.filename==item.ready.filename,"完成标记已更新，请重新扫描")
+        let (zip,r)=try item.verifiedSource(read:{try readyIn(root,relative:$0)},
+                                            exists:{fm.fileExists(atPath:$0.path)})
         return try prepare(zip,marker:r)
     }
     func exportObject(_ digest:String,ext:String) throws -> URL {
