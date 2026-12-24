@@ -1,0 +1,339 @@
+import Foundation
+import CSQLite
+
+public enum ImportResult: Equatable { case inserted, repeated, conflict }
+// Actor keeps a single SQLite connection and serializes transactions.
+public actor FilmStore {
+    private let db: OpaquePointer
+    private let encoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]; return e }()
+    public init(url: URL) throws {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let h = handle else { if let handle { sqlite3_close(handle) }; throw FilmError.storage("open") }
+        do {
+            try Self.exec(h, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")
+            try Self.exec(h, "PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE;")
+            let version = try FilmSchema.validate(h)
+            for (index, migration) in FilmSchema.migrations.enumerated().dropFirst(version) {
+                for sql in migration { try Self.exec(h, sql) }
+                try Self.exec(h, "PRAGMA user_version=\(index + 1)")
+            }
+            try Self.exec(h, "COMMIT")
+        } catch {
+            try? Self.exec(h, "ROLLBACK")
+            sqlite3_close(h)
+            throw error
+        }
+        db = h
+    }
+    deinit { sqlite3_close(db) }
+    private static func exec(_ db: OpaquePointer, _ sql: String) throws { guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw FilmError.storage(String(cString: sqlite3_errmsg(db))) } }
+    private func statement(_ sql: String, _ body: (OpaquePointer) throws -> Void) throws {
+        var s: OpaquePointer?; guard sqlite3_prepare_v2(db, sql, -1, &s, nil) == SQLITE_OK, let s else { throw FilmError.storage("prepare") }; defer { sqlite3_finalize(s) }; try body(s)
+    }
+    private func bind(_ s: OpaquePointer, _ index: Int32, _ text: String) throws {
+        guard sqlite3_bind_text(s,index,text,-1,unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK else { throw FilmError.storage("bind text") }
+    }
+    private func bind(_ s: OpaquePointer, _ index: Int32, _ data: Data) throws {
+        let rc = data.withUnsafeBytes { sqlite3_bind_blob(s,index,$0.baseAddress,Int32($0.count),unsafeBitCast(-1,to:sqlite3_destructor_type.self)) }; guard rc == SQLITE_OK else { throw FilmError.storage("bind blob") }
+    }
+    private func payload(_ s: OpaquePointer) throws -> Data { guard let p = sqlite3_column_blob(s,0) else { throw FilmError.storage("empty payload") }; return Data(bytes:p,count:Int(sqlite3_column_bytes(s,0))) }
+    public func ingest(_ events: [WatchEvent]) throws -> [ImportResult] {
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            var results: [ImportResult] = []
+            for event in events {
+                // Codable synthesis bypasses initializer validation; revalidate at trust boundary.
+                _ = try WatchEvent(source:event.source,externalID:event.externalID,target:event.target,watchedAt:event.watchedAt,observedSeconds:event.observedSeconds)
+                let source = String(decoding:try encoder.encode(event.source),as:UTF8.self), data = try encoder.encode(event)
+                var existing: Data?
+                try statement("SELECT payload FROM events WHERE source=? AND external_id=?") { s in
+                    try bind(s,1,source); try bind(s,2,event.externalID); let rc = sqlite3_step(s); if rc == SQLITE_ROW { existing = try payload(s) } else if rc != SQLITE_DONE { throw FilmError.storage("read") }
+                }
+                if existing == data { results.append(.repeated); continue }
+                let sql = existing == nil ? "INSERT INTO events VALUES(?,?,?)" : "INSERT OR IGNORE INTO conflicts VALUES(?,?,?)"
+                try statement(sql) { s in try bind(s,1,source); try bind(s,2,event.externalID); try bind(s,3,data); guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("write") } }
+                results.append(existing == nil ? .inserted : .conflict)
+            }
+            try Self.exec(db,"COMMIT;"); return results
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
+    }
+    public func events(profile: UUID) throws -> [WatchEvent] {
+        var rows: [WatchEvent] = []
+        try statement("SELECT payload FROM events") { s in
+            while true { let rc = sqlite3_step(s); if rc == SQLITE_DONE { break }; guard rc == SQLITE_ROW else { throw FilmError.storage("read") }; let e = try JSONDecoder().decode(WatchEvent.self,from:payload(s)); if e.source.profile == profile { rows.append(e) } }
+        }; return rows
+    }
+    public func library(profile: UUID) throws -> [LibraryEntry] {
+        var rows: [LibraryEntry] = []
+        try statement("SELECT payload FROM library WHERE profile=?") { s in
+            try bind(s,1,profile.uuidString)
+            while true {
+                let rc = sqlite3_step(s); if rc == SQLITE_DONE { break }; guard rc == SQLITE_ROW else { throw FilmError.storage("read library") }
+                let row = try JSONDecoder().decode(LibraryEntry.self,from:payload(s)); guard row.profile == profile else { throw FilmError.invalid }; rows.append(row)
+            }
+        }
+        return rows.sorted { ($0.updatedAt, $0.id.uuidString) > ($1.updatedAt, $1.id.uuidString) }
+    }
+    @discardableResult public func save(item: CatalogItem, status: LibraryStatus, profile: UUID, at date: Date = Date()) throws -> LibraryEntry {
+        let item = try item.validated(); guard date.timeIntervalSince1970.isFinite else { throw FilmError.invalid }
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            var previous: LibraryEntry?
+            try statement("SELECT payload FROM library WHERE profile=? AND identity=?") { s in
+                try bind(s,1,profile.uuidString); try bind(s,2,item.id)
+                let rc = sqlite3_step(s); if rc == SQLITE_ROW { previous = try JSONDecoder().decode(LibraryEntry.self,from:payload(s)) } else if rc != SQLITE_DONE { throw FilmError.storage("read library item") }
+            }
+            if let previous { guard previous.profile == profile, previous.item.id == item.id else { throw FilmError.invalid } }
+            // Preserve explicit anime classification when an existing result is added again from search.
+            let classified = previous?.item.kind == .anime && item.kind != .anime ? try item.classified(as: .anime) : item
+            let entry = LibraryEntry(id: previous?.id ?? UUID(),profile:profile,item:classified,status:status,addedAt:previous?.addedAt ?? date,updatedAt:date)
+            let data = try encoder.encode(entry)
+            try statement("INSERT INTO library VALUES(?,?,?) ON CONFLICT(profile,identity) DO UPDATE SET payload=excluded.payload") { s in
+                try bind(s,1,profile.uuidString); try bind(s,2,item.id); try bind(s,3,data); guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("save library") }
+            }
+            try Self.exec(db,"COMMIT;"); return entry
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
+    }
+    public func recordMovieWatch(entryID: UUID, profile: UUID, watchedAt: Date, eventID: UUID = UUID()) throws {
+        guard watchedAt.timeIntervalSince1970.isFinite, watchedAt <= Date(), let entry = try library(profile:profile).first(where: { $0.id == entryID }), entry.item.isFilm else { throw FilmError.invalid }
+        let source = Source(.manual,connection:profile,profile:profile)
+        let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:entry.id),watchedAt:watchedAt,observedSeconds:nil)])
+        guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
+    }
+    public func backup(to url: URL) throws {
+        // Destination must be new; reserve atomically. Never overwrite a prior backup.
+        try Data().write(to:url,options:.withoutOverwriting)
+        var dest: OpaquePointer?; var success = false
+        defer { if let dest { sqlite3_close(dest) }; if !success { try? FileManager.default.removeItem(at:url) } }
+        guard sqlite3_open_v2(url.path,&dest,SQLITE_OPEN_READWRITE,nil) == SQLITE_OK, let dest, let b = sqlite3_backup_init(dest,"main",db,"main") else { throw FilmError.storage("backup init") }
+        let rc = sqlite3_backup_step(b,-1), end = sqlite3_backup_finish(b)
+        guard rc == SQLITE_DONE, end == SQLITE_OK else { throw FilmError.storage("backup") }; success = true
+    }
+}
+
+extension FilmStore {
+    public func seasons(work: UUID, profile: UUID) throws -> [StoredSeason] {
+        var rows: [StoredSeason] = []
+        try statement("SELECT payload FROM season_catalog WHERE profile=? AND work=? ORDER BY number") { s in
+            try bind(s,1,profile.uuidString); try bind(s,2,work.uuidString)
+            while true {
+                let rc = sqlite3_step(s); if rc == SQLITE_DONE { break }; guard rc == SQLITE_ROW else { throw FilmError.storage("season read") }
+                let row = try JSONDecoder().decode(StoredSeason.self,from:payload(s)); guard row.profile == profile, row.work == work else { throw FilmError.invalid }; rows.append(row)
+            }
+        }; return rows
+    }
+    @discardableResult public func cacheSeason(_ remote: RemoteSeason, work: UUID, profile: UUID, seriesID: Int64, at date: Date = Date()) throws -> StoredSeason {
+        try remote.validate(); guard date.timeIntervalSince1970.isFinite else { throw FilmError.invalid }
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            guard let entry = try library(profile:profile).first(where:{ $0.id == work }), entry.item.source == .tmdbTV, entry.item.externalID == String(seriesID) else { throw FilmError.invalid }
+            let all = try seasons(work:work,profile:profile), old = all.first { $0.number == remote.number }
+            if let old { guard old.remoteID == remote.id, old.updatedAt <= date else { throw FilmError.conflict } }
+            let ids = Set(remote.episodes.map(\.id))
+            guard !all.contains(where:{ $0.number != remote.number && ($0.remoteID == remote.id || $0.episodes.contains(where:{ ids.contains($0.remote.id) })) }) else { throw FilmError.conflict }
+            let oldEpisodes = old?.episodes ?? []
+            guard Set(oldEpisodes.map { $0.remote.id }).count == oldEpisodes.count else { throw FilmError.invalid }
+            let previous = Dictionary(uniqueKeysWithValues:oldEpisodes.map { ($0.remote.id,$0) })
+            var episodes = remote.episodes.map { StoredEpisode(id:previous[$0.id]?.id ?? UUID(),remote:$0,active:true) }
+            // Omitted episodes remain addressable for history; not counted as current catalog entries.
+            episodes += (old?.episodes ?? []).filter { !ids.contains($0.remote.id) }.map { StoredEpisode(id:$0.id,remote:$0.remote,active:false) }
+            let row = StoredSeason(id:old?.id ?? UUID(),profile:profile,work:work,remoteID:remote.id,number:remote.number,title:remote.title,updatedAt:date,episodes:episodes)
+            let data = try encoder.encode(row)
+            try statement("INSERT INTO season_catalog VALUES(?,?,?,?) ON CONFLICT(profile,work,number) DO UPDATE SET payload=excluded.payload") { s in
+                try bind(s,1,profile.uuidString); try bind(s,2,work.uuidString)
+                guard sqlite3_bind_int(s,3,Int32(remote.number)) == SQLITE_OK else { throw FilmError.storage("season bind") }
+                try bind(s,4,data); guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("season write") }
+            }
+            try Self.exec(db,"COMMIT;"); return row
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
+    }
+    public func recordEpisodeWatch(work: UUID, episode: UUID, profile: UUID, watchedAt: Date, eventID: UUID = UUID()) throws {
+        guard watchedAt.timeIntervalSince1970.isFinite, watchedAt <= Date(), try seasons(work:work,profile:profile).contains(where:{ $0.activeEpisodes.contains(where:{ $0.id == episode }) }) else { throw FilmError.invalid }
+        let source = Source(.manual,connection:profile,profile:profile)
+        let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:work,episode:episode),watchedAt:watchedAt,observedSeconds:nil)])
+        guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
+    }
+}
+
+extension FilmStore {
+    public func personalArchive(profile: UUID) throws -> PersonalArchive {
+        var result = PersonalArchive()
+        try statement("SELECT payload FROM personal_archive WHERE profile=?") { s in
+            try bind(s,1,profile.uuidString)
+            let rc = sqlite3_step(s)
+            if rc == SQLITE_ROW { result = try JSONDecoder().decode(PersonalArchive.self,from:payload(s)) }
+            else if rc != SQLITE_DONE { throw FilmError.storage("archive read") }
+        }
+        return result
+    }
+    public func savePersonalArchive(_ archive: PersonalArchive, profile: UUID, expectedRevision: UUID) throws {
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            let previous = try personalArchive(profile:profile)
+            guard previous.revision == expectedRevision else { throw FilmError.conflict }
+            try archive.validate(works:Set(try library(profile:profile).map { $0.id }))
+            var next = archive; next.revision = UUID()
+            let data = try encoder.encode(next)
+            try statement("INSERT INTO personal_archive VALUES(?,?) ON CONFLICT(profile) DO UPDATE SET payload=excluded.payload") { s in
+                try bind(s,1,profile.uuidString); try bind(s,2,data)
+                guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("archive write") }
+            }
+            try Self.exec(db,"COMMIT;")
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
+    }
+}
+
+extension FilmStore {
+    public func importHistoryJSON(_ data: Data, profile: UUID, connection: UUID, csv: Bool = false) throws -> [ImportResult] {
+        var targets = Set<Target>()
+        for entry in try library(profile:profile) {
+            if entry.item.isFilm { targets.insert(Target(work:entry.id)) }
+            for season in try seasons(work:entry.id,profile:profile) {
+                for episode in season.episodes { targets.insert(Target(work:entry.id,episode:episode.id)) }
+            }
+        }
+        let source = Source(.file,connection:connection,profile:profile)
+        return try ingest(csv ? HistoryImport.decodeCSV(data,source:source,allowedTargets:targets) : HistoryImport.decodeJSON(data,source:source,allowedTargets:targets))
+    }
+}
+
+extension FilmStore {
+    private func providerTargets(profile: UUID) throws -> (movies: [Int64:Target], episodes: [Int64:Target]) {
+        var movies: [Int64:Target] = [:], episodes: [Int64:Target] = [:], ambiguous = Set<Int64>()
+        for entry in try library(profile:profile) {
+            if entry.item.source == .tmdbMovie, let id = Int64(entry.item.externalID) { movies[id] = Target(work:entry.id) }
+            for season in try seasons(work:entry.id,profile:profile) {
+                for episode in season.episodes {
+                    let id = episode.remote.id, target = Target(work:entry.id,episode:episode.id)
+                    if let old = episodes[id], old != target { ambiguous.insert(id) }
+                    episodes[id] = target
+                }
+            }
+        }
+        for id in ambiguous { episodes.removeValue(forKey:id) }
+        return (movies, episodes)
+    }
+    public func previewTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> TraktImportPreview {
+        let (movies, episodes) = try providerTargets(profile: profile)
+        return try TraktHistorySync.preview(data,source:Source(.trakt,connection:connection,profile:profile),movies:movies,episodes:episodes)
+    }
+    public func importTraktHistory(_ data: Data, profile: UUID, connection: UUID, expected: [WatchEvent]? = nil) throws -> [ImportResult] {
+        let preview = try previewTraktHistory(data,profile:profile,connection:connection)
+        if let expected, expected != preview.events { throw FilmError.conflict }
+        return try ingest(preview.events)
+    }
+}
+
+extension FilmStore {
+    public func previewServerSnapshots(_ data: Data, source: Source, capturedAt: Date) throws -> ServerSnapshotReader.Preview {
+        let (movies, episodes) = try providerTargets(profile: source.profile)
+        return try ServerSnapshotReader.decode(data, source: source, movies: movies, episodes: episodes, capturedAt: capturedAt)
+    }
+
+    public func serverSnapshots(profile: UUID) throws -> [StateSnapshot] {
+        var result: [StateSnapshot] = []
+        try statement("SELECT payload FROM source_snapshots") { stmt in
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_DONE { break }
+                guard rc == SQLITE_ROW else { throw FilmError.storage("snapshot read") }
+                let row = try JSONDecoder().decode(StateSnapshot.self, from: payload(stmt))
+                if row.source.profile == profile { result.append(row) }
+            }
+        }
+        return result.sorted { $0.capturedAt > $1.capturedAt }
+    }
+
+    public func saveServerSnapshots(_ data: Data, source: Source, capturedAt: Date, expected: [StateSnapshot]? = nil) throws -> ServerSnapshotReader.Preview {
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            let preview = try previewServerSnapshots(data, source: source, capturedAt: capturedAt)
+            if let expected, expected != preview.snapshots { throw FilmError.conflict }
+            let key = String(decoding:try encoder.encode(source),as:UTF8.self)
+            for snapshot in preview.snapshots {
+                var previous: StateSnapshot?
+                try statement("SELECT payload FROM source_snapshots WHERE source=? AND item=?") { stmt in
+                    try bind(stmt,1,key); try bind(stmt,2,snapshot.externalItemID)
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_ROW { previous = try JSONDecoder().decode(StateSnapshot.self,from:payload(stmt)) }
+                    else if rc != SQLITE_DONE { throw FilmError.storage("snapshot read") }
+                }
+                if let previous {
+                    guard previous.target == snapshot.target else { throw FilmError.conflict }
+                    if previous.capturedAt > snapshot.capturedAt { continue }
+                    if previous.capturedAt == snapshot.capturedAt && previous != snapshot { throw FilmError.conflict }
+                }
+                let bytes = try encoder.encode(snapshot)
+                try statement("INSERT INTO source_snapshots VALUES(?,?,?) ON CONFLICT(source,item) DO UPDATE SET payload=excluded.payload") { stmt in
+                    try bind(stmt,1,key); try bind(stmt,2,snapshot.externalItemID); try bind(stmt,3,bytes)
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("snapshot write") }
+                }
+            }
+            try Self.exec(db,"COMMIT;"); return preview
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
+    }
+    public func serverSnapshots(source: Source) throws -> [StateSnapshot] {
+        var rows: [StateSnapshot] = []
+        let key = String(decoding:try encoder.encode(source),as:UTF8.self)
+        try statement("SELECT payload FROM source_snapshots WHERE source=?") { stmt in
+            try bind(stmt,1,key)
+            while true {
+                let rc = sqlite3_step(stmt); if rc == SQLITE_DONE { break }
+                guard rc == SQLITE_ROW else { throw FilmError.storage("snapshot read") }
+                let row = try JSONDecoder().decode(StateSnapshot.self,from:payload(stmt))
+                guard row.source == source else { throw FilmError.invalid }; rows.append(row)
+            }
+        }
+        return rows
+    }
+}
+
+extension FilmStore {
+    /// Re-check every table under a writer lock. A concurrent insert, stale
+    /// preview or failed row must leave every existing profile untouched.
+    public func restoreIntoEmptyArchive(_ plan: FilmRestorePlan, profile: UUID) throws {
+        guard plan.profile == profile else { throw FilmError.invalid }
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            for table in ["library", "events", "conflicts", "season_catalog", "personal_archive", "source_snapshots"] {
+                try statement("SELECT 1 FROM \(table) LIMIT 1") { stmt in
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.conflict }
+                }
+            }
+            func insert<T: Encodable>(_ sql: String, _ keys: [String], _ row: T) throws {
+                try statement(sql) { stmt in
+                    for (index, key) in keys.enumerated() { try bind(stmt, Int32(index + 1), key) }
+                    try bind(stmt, Int32(keys.count + 1), encoder.encode(row))
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("restore") }
+                }
+            }
+            func source(_ value: Source) throws -> String {
+                String(decoding: try encoder.encode(value), as: UTF8.self)
+            }
+            for work in plan.works {
+                try insert("INSERT INTO library VALUES(?,?,?)", [profile.uuidString, work.item.id], work)
+            }
+            for season in plan.seasons {
+                try insert("INSERT INTO season_catalog VALUES(?,?,?,?)",
+                           [profile.uuidString, season.work.uuidString, String(season.number)], season)
+            }
+            for event in plan.events {
+                try insert("INSERT INTO events VALUES(?,?,?)", [source(event.source), event.externalID], event)
+            }
+            for event in plan.conflicts {
+                try insert("INSERT INTO conflicts VALUES(?,?,?)", [source(event.source), event.externalID], event)
+            }
+            for snapshot in plan.snapshots {
+                try insert("INSERT INTO source_snapshots VALUES(?,?,?)",
+                           [source(snapshot.source), snapshot.externalItemID], snapshot)
+            }
+            if let archive = plan.personal {
+                try insert("INSERT INTO personal_archive VALUES(?,?)", [profile.uuidString], archive)
+            }
+            try Self.exec(db, "COMMIT")
+        } catch {
+            try? Self.exec(db, "ROLLBACK")
+            throw error
+        }
+    }
+}
