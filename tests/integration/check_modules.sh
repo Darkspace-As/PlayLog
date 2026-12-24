@@ -28,6 +28,7 @@ BOOKLOG_SCALE=1 swift test --package-path ios/Modules/BookLog --scratch-path "$t
     grep -Fxq 'Daily total seconds: 5400' "$temp/demo.log"
     grep -Fxq 'Raw events: 2' "$temp/demo.log"
     swift run --scratch-path "$temp/book" -j 4 booklog-reeden-check DevHost/Fixtures/synthetic-ui.red
+    python3 -B Tools/verify_reeden_check.py "$temp/book/debug/booklog-reeden-check"
 )
 echo 'PASS: BookLog synthetic CLI imports and replay'
 echo 'HTTPS loopback requires its own trusted local test server. Run book_dav_linux.sh separately in disposable Linux.'
