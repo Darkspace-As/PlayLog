@@ -55,6 +55,33 @@ final class TransferTests:XCTestCase {
         XCTAssertThrowsError(try GameRelay.decode(Data(changed.utf8)))
     }
 
+    func testCloudBindingRequiresReciprocalPairAndPinsOneOutbox() throws {
+        let other=UUID(),empty=GameRelay.State()
+        let intro=try empty.draft(packet())
+        let sender=try empty.advancing(intro,owner:device,sending:true)
+        let receiver=try empty.advancing(intro,owner:other,sending:false)
+        XCTAssertThrowsError(try XCTUnwrap(sender.link).binding())
+        XCTAssertThrowsError(try XCTUnwrap(receiver.link).binding())
+        let remote=MobileTransfer(device:other,accounts:[],rows:[],personal:packet().personal)
+        let response=try receiver.draft(remote)
+        let ready=try sender.advancing(response,owner:device,sending:false)
+        let paired=try XCTUnwrap(ready.link)
+        let token=try paired.binding(),alternate=try paired.binding()
+        XCTAssertNotEqual(token,alternate)
+        XCTAssertTrue(try paired.accepts(token))
+        let update=try ready.draft(packet())
+        var staged=try ready.advancing(update,owner:device,sending:true)
+        XCTAssertFalse(try XCTUnwrap(staged.link).accepts(token))
+        let receipt=try GameRelay.CloudReceipt(binding:token,expected:nil,local:packet())
+        staged.link?.cloud=receipt
+        try staged.validate(owner:device)
+        let next=try XCTUnwrap(staged.link)
+        XCTAssertTrue(try next.accepts(token))
+        XCTAssertFalse(try next.accepts(alternate))
+        XCTAssertFalse(receipt.matches(try next.binding()))
+        XCTAssertFalse(try GameRelay.bytes(staged).contains(token.base64EncodedData()))
+    }
+
     func testManualRelayResendAndStaleWriteProtection() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}
