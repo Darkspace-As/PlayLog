@@ -58,7 +58,7 @@ private enum CloudVault {
     }
 
     func authorized(_ lane: CloudLane) -> Bool {
-        guard let saved = records[lane], saved.frozen == nil,
+        guard let saved = records[lane], saved.frozen == nil, !saved.automaticPaused,
               saved == CloudConsent.read(lane) else { return false }
         return true
     }
@@ -162,6 +162,21 @@ private enum CloudVault {
         records[lane] = next
     }
 
+    /// Keep the grant and original mailbox while the user resolves a
+    /// conflict. Do not let an old window resume a different pairing.
+    func setPaused(_ lane: CloudLane, grant: UUID, seen: Bool, paused: Bool) throws {
+        guard let prior = records[lane], prior.grant == grant, prior.automaticPaused == seen else {
+            throw CloudFailure.configuration
+        }
+        if paused {
+            running[lane]?.0.cancel()
+            running[lane]?.1.cancel()
+            idleObjects.removeValue(forKey: lane)
+        }
+        try update(lane, grant: grant) { $0.paused = paused ? true : nil }
+        BookWakeBridge.shared.refresh()
+    }
+
     func setCellular(_ lane: CloudLane, grant: UUID, seen: Bool, allowed: Bool) throws {
         guard let record = records[lane], record.grant == grant,
               record.allowsCellular == seen else { throw CloudFailure.configuration }
@@ -234,6 +249,10 @@ private enum CloudVault {
     func run(_ lane: CloudLane, grant: UUID, automatic: Bool, recovery: Bool = false) async throws -> CloudCycle.Result? {
         guard !busy.contains(lane), available(lane), let prior = records[lane], prior.grant == grant,
               prior == CloudConsent.read(lane) else { throw CancellationError() }
+        if prior.serverDeadline(now: Date()) != nil {
+            if automatic { return nil }
+            throw CloudFailure.temporary
+        }
         if automatic {
             let interval = BookWake.Interval.read(.standard, key: lane.job.intervalKey)
             guard prior.due(interval, now: Date()) else { return nil }
@@ -244,7 +263,7 @@ private enum CloudVault {
             running.removeValue(forKey: lane)
             busy.remove(lane)
         }
-        let permit = CloudPermit(lane: lane, grant: grant)
+        let permit = CloudPermit(lane: lane, grant: grant, automatic: automatic)
         do {
             if !recovery {
                 try update(lane, grant: grant) { $0.conclude(.uploading, now: Date()) }
@@ -267,10 +286,15 @@ private enum CloudVault {
         } catch {
             idleObjects.removeValue(forKey: lane)
             let cancelled = error is CancellationError || Task.isCancelled
-            let failure = error as? CloudFailure ?? (error is URLError ? .temporary : .conflict)
-            if !recovery {
-                try update(lane, grant: grant) {
-                    $0.conclude(cancelled ? .cancelled : .failed, error: cancelled ? nil : failure, now: Date())
+            let retry = cancelled ? nil : (error as? CloudRetry)?.until
+            let failure = error as? CloudFailure ?? (error is URLError || retry != nil ? .temporary : .conflict)
+            if !recovery || retry != nil {
+                try update(lane, grant: grant) { record in
+                    let now = Date()
+                    if !recovery {
+                        record.conclude(cancelled ? .cancelled : .failed, error: cancelled ? nil : failure, now: now)
+                    }
+                    if let retry, retry > now { record.retryAfter = min(retry, now.addingTimeInterval(86_400)) }
                 }
             }
             if cancelled { throw CancellationError() }

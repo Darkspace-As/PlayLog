@@ -53,6 +53,8 @@ private extension CloudFailure {
 private extension CloudConsent {
     var summary: String {
         if frozen != nil { return "已暂停，待核对" }
+        if automaticPaused { return "已暂停自动收发" }
+        if serverDeadline(now: Date()) != nil { return "等待服务器恢复" }
         switch outcome {
         case nil: return "已授权"
         case .uploading: return "上次检查未结束"
@@ -93,6 +95,7 @@ private extension CloudConsent {
                     }
                     Section("自动交换") {
                         Text("应用打开时和系统安排的后台刷新都可收发。即使本机没有变化，也可能需要回传空回执。仅自动合并安全的增量，删除和分歧需人工处理。")
+                        Text("关闭自动收发会取消当前请求并保留配对，仍可手动处理。服务器限流期间，自动和手动请求都会等待。此设置不影响平台采集。")
                         Text("加密密码与服务器应用密码分开保管。两者保存在本机解锁后可访问的钥匙串，忘记加密密码无法找回。云端仍可见文件名、大小和访问时间。")
                     }
                     Section("遇到冲突") {
@@ -157,7 +160,11 @@ private extension CloudConsent {
             defer { request = nil; BookWakeBridge.shared.refresh() }
             do { try await operation() }
             catch is CancellationError { message = "检查已取消。" }
-            catch { message = (error as? CloudFailure ?? .configuration).detail }
+            catch {
+                if let date = manager.records[lane]?.serverDeadline(now: Date()) {
+                    message = "服务器要求稍后重试。请在 " + date.formatted(date: .abbreviated, time: .shortened) + " 后再试。"
+                } else { message = (error as? CloudFailure ?? .configuration).detail }
+            }
         }
     }
 
@@ -180,6 +187,11 @@ private extension CloudConsent {
                     LabeledContent("云端文件", value: lane.filename)
                     if let last = record.last {
                         LabeledContent("最近检查") { Text(last, format: .dateTime.month().day().hour().minute()) }
+                    }
+                    if let until = record.serverDeadline(now: Date()) {
+                        LabeledContent("服务器要求等待至") {
+                            Text(until, format: .dateTime.month().day().hour().minute())
+                        }.accessibilityIdentifier("shell.cloud.serverDeadline")
                     }
                     if !busy && manager.available(lane) {
                         let interval = wake.states[lane.job]?.interval ?? .read(.standard, key: lane.job.intervalKey)
@@ -204,6 +216,16 @@ private extension CloudConsent {
                         .disabled(busy || !manager.available(lane))
                 } footer: { Text(lane.recovery) }
                 Section {
+                    Toggle("自动收发", isOn: Binding(
+                        get: { manager.records[lane]?.automaticPaused == false },
+                        set: { enabled in
+                            do {
+                                try manager.setPaused(lane, grant: record.grant,
+                                                      seen: record.automaticPaused, paused: !enabled)
+                                message = nil
+                            } catch { message = "授权状态已变化，请重新核对自动收发设置。" }
+                        }))
+                        .accessibilityIdentifier("shell.cloud.automatic")
                     Toggle("允许使用蜂窝网络", isOn: Binding(
                         get: { manager.records[lane]?.allowsCellular ?? false },
                         set: { enabled in
@@ -215,7 +237,7 @@ private extension CloudConsent {
                         }))
                         .accessibilityIdentifier("shell.cloud.cellular")
                 } footer: {
-                    Text("仅作用于当前应用的云同步和密文取回。关闭时会取消本机正在进行的请求。")
+                    Text("暂停自动收发会保留配对，仍可手动同步。蜂窝设置也适用于密文取回。关闭任一开关会取消当前请求。")
                 }
                 BookWakeStatusSection(bridge: wake, job: lane.job)
             } else {

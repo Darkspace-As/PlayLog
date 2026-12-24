@@ -56,6 +56,25 @@ import Foundation
         }
         try await reject(.authentication) { _ = try await mailbox("auth").fetch() }
         try await reject(.temporary) { _ = try await mailbox("busy").fetch() }
+        try await reject(.temporary) { _ = try await mailbox("invalid-delay").fetch() }
+        let now = Date(timeIntervalSince1970: 1_735_689_600)
+        for value in ["0", "-1", "+4", "0.5", "5, 6", "Wed, 01 Jan 2025 00:00:00 GMT",
+                      "Thu, 01 Jan 2025 01:00:00 GMT", String(repeating: "0", count: 65)] {
+            precondition(CloudRetry.parse(value, now: now) == nil)
+        }
+        precondition(CloudRetry.parse(" 00120 ", now: now) == now.addingTimeInterval(120))
+        precondition(CloudRetry.parse(String(repeating: "9", count: 50), now: now) == now.addingTimeInterval(86_400))
+        for (path, seconds) in [("limited", 7200.0), ("later", 5400.0)] {
+            for writing in [false, true] {
+                do {
+                    if writing { try await mailbox(path).put(b, replacing: nil) }
+                    else { _ = try await mailbox(path).fetch() }
+                    fatalError("missing server delay")
+                } catch let delay as CloudRetry {
+                    precondition(abs(delay.until.timeIntervalSinceNow - seconds) < 5)
+                }
+            }
+        }
         try await reject(.incompatible) { try await mailbox("redirect").put(b, replacing: nil) }
         let pending = Task { try await mailbox("slow").fetch() }
         try await Task.sleep(for: .milliseconds(200))

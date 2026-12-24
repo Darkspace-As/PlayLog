@@ -74,6 +74,11 @@ import FilmLogUI
                 @unknown default: return .failed
                 }
             })
+        service.notBefore = { job, time in
+            guard let lane = CloudLane.allCases.first(where: { $0.job == job }),
+                  let record = CloudManager.shared.records[lane] else { return nil }
+            return record.earliest(.read(.standard, key: job.intervalKey), now: time)
+        }
         service.publish = { [weak self] job, state in self?.states[job] = state }
         return service
     }
@@ -86,7 +91,7 @@ import FilmLogUI
         let memory = AutomaticCheckStore.shared.value
         // A refused write must also stop the runner even if the old preference is still readable.
         let checks = saved == memory ? saved : AutomaticChecks(stored: Data())
-        return BookWake.permission(
+        let gate = BookWake.permission(
             module: job.module, registered: registered, systemAllows: app.backgroundRefreshStatus == .available,
             preferences: defaults.data(forKey: ShellPreferences.storageKey),
             checks: checks, protectedData: !locked && app.isProtectedDataAvailable
@@ -99,6 +104,9 @@ import FilmLogUI
             case .bookCloud: return CloudManager.shared.authorized(.books)
             }
         }
+        if gate == .unauthorized, let lane = CloudLane.allCases.first(where: { $0.job == job }),
+           CloudManager.shared.records[lane]?.automaticPaused == true { return .paused }
+        return gate
     }
 
     func start() {

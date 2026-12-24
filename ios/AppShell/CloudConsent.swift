@@ -12,6 +12,17 @@ struct CloudConsent: Codable, Equatable, Sendable {
     var failures = 0
     // Missing in earlier grants. Preserve the original network policy.
     var cellular: Bool?
+    // Both optional fields are omitted in legacy receipts. An explicit
+    // pause affects automatic exchange, not manually requested recovery.
+    var paused: Bool?
+    var automaticPaused: Bool { paused == true }
+    var retryAfter: Date?
+
+    func serverDeadline(now: Date) -> Date? {
+        guard let date = retryAfter, date > now, date.timeIntervalSince(now) <= 86_400 else { return nil }
+        return date
+    }
+
     var allowsCellular: Bool { cellular ?? true }
 
     static func read(_ lane: CloudLane, in defaults: UserDefaults = .standard) -> Self? {
@@ -36,10 +47,11 @@ struct CloudConsent: Codable, Equatable, Sendable {
     }
 
     func earliest(_ interval: BookWake.Interval, now: Date) -> Date? {
-        guard frozen == nil else { return nil }
-        guard let last, last <= now else { return now }
+        guard frozen == nil, !automaticPaused else { return nil }
+        let floor = serverDeadline(now: now) ?? now
+        guard let last, last <= now else { return floor }
         let receipt = BookWake.Receipt(date: last, result: .completed, failures: failures)
-        return max(now, receipt.earliest(interval))
+        return max(floor, receipt.earliest(interval))
     }
 
     func due(_ interval: BookWake.Interval, now: Date) -> Bool {
@@ -50,6 +62,7 @@ struct CloudConsent: Codable, Equatable, Sendable {
     mutating func conclude(_ result: Outcome, error: CloudFailure? = nil, now: Date) {
         last = now
         outcome = result
+        if serverDeadline(now: now) == nil { retryAfter = nil }
         if result == .waiting || result == .uploaded {
             failures = 0
             frozen = nil
@@ -82,11 +95,13 @@ final class CloudPermit: @unchecked Sendable {
     private let lane: CloudLane
     private let grant: UUID
     private let allowsCellular: Bool
+    private let automatic: Bool
     private let defaults: UserDefaults
     private let lock = NSLock()
     private var valid = true
 
-    init(lane: CloudLane, grant: UUID, defaults: UserDefaults = .standard) {
+    init(lane: CloudLane, grant: UUID, automatic: Bool = false, defaults: UserDefaults = .standard) {
+        self.automatic = automatic
         self.lane = lane
         self.grant = grant
         self.allowsCellular = CloudConsent.read(lane, in: defaults)?.allowsCellular ?? false
@@ -105,6 +120,7 @@ final class CloudPermit: @unchecked Sendable {
         defer { lock.unlock() }
         guard valid, lane.permitted(in: defaults),
               let consent = CloudConsent.read(lane, in: defaults), consent.grant == grant,
+              !automatic || (!consent.automaticPaused && consent.frozen == nil),
               !allowsCellular || consent.allowsCellular else { throw CancellationError() }
     }
 }

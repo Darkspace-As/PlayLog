@@ -6,6 +6,7 @@ import ssl
 import subprocess
 import threading
 import time
+from email.utils import formatdate
 
 
 class Mailbox(http.server.BaseHTTPRequestHandler):
@@ -19,6 +20,12 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", "private=ignored")
         if self.path.startswith("/no-store/"):
             self.send_header("Cache-Control", "private, NO-STORE")
+        if self.path.startswith("/limited/"):
+            self.send_header("Retry-After", "7200")
+        if self.path.startswith("/later/"):
+            self.send_header("Retry-After", formatdate(time.time() + 5400, usegmt=True))
+        if self.path.startswith("/invalid-delay/"):
+            self.send_header("Retry-After", "-300")
         if status == 307:
             self.send_header("Location", "/never")
         if tag:
@@ -76,6 +83,11 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
             if route == "conditional":
                 server.hits += 1
             return self.respond(304, tag={"bad-304": '"other"', "weak-304": 'W/"fixed"'}.get(route, '"fixed"'))
+        if route in ("limited", "later", "invalid-delay"):
+            if self.command == "PUT":
+                if self.headers.get("If-None-Match") != "*" or self.rfile.read(int(self.headers["Content-Length"])) != b"opaque-2":
+                    server.failed = True
+            return self.respond(503 if route == "later" else 429)
         if route == "redirect":
             return self.respond(307)
         if route == "slow":
@@ -113,12 +125,12 @@ def main():
         worker.start()
         try:
             subprocess.run(["./cloud", f"https://127.0.0.1:{server.server_port}/"], check=True, timeout=30)
-            assert not server.failed and server.data == b"opaque-2" and len(server.calls) == 32 and server.hits == 1, server.calls
-            print("PASS: 32 local HTTPS requests, encrypted object revalidation policy, revoked grants and cancellation")
+            assert not server.failed and server.data == b"opaque-2" and len(server.calls) == 37 and server.hits == 1, server.calls
+            print("PASS: 37 local HTTPS requests, retry dates and seconds, encrypted object revalidation policy, revoked grants and cancellation")
             if Path("ModuleCheck").is_file():
                 subprocess.run(["./ModuleCheck", "--film-loopback", f"https://127.0.0.1:{server.server_port}/"],
                                check=True, timeout=90)
-                assert not server.failed and len(server.calls) == 47 and server.writes == 5 and server.film_hits == 1, server.calls
+                assert not server.failed and len(server.calls) == 37 + 15 and server.writes == 5 and server.film_hits == 1, server.calls
                 assert server.data == b"opaque-2"
                 print("PASS: 15 additional FilmLog HTTPS requests, five authenticated conditional uploads including a local edit after 304")
         finally:

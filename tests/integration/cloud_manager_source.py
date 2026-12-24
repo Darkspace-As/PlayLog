@@ -82,6 +82,9 @@ private actor TransportLog: CloudTransport {
             }
             return .init(status: 201, tag: nil, bytes: Data())
         }
+        if requests == 3 {
+            return .init(status: 429, tag: nil, bytes: Data(), retryAfter: Date().addingTimeInterval(10_800))
+        }
         return .init(status: 403, tag: nil, bytes: Data())
     }
 }
@@ -106,7 +109,7 @@ TEST = r"""
     static func run() async throws {
         defer { suite.removePersistentDomain(forName: suiteName) }
         suite.set(try JSONEncoder().encode(ShellPreferences()), forKey: ShellPreferences.storageKey)
-        let manager = CloudManager.shared
+        var manager = CloudManager.shared
         try await manager.connect(.games, directory: "https://example.invalid/cloud/",
                                   username: "synthetic", access: UUID().uuidString,
                                   passphrase: "Synthetic-Game-Setup")
@@ -116,6 +119,19 @@ TEST = r"""
               manager.records[.games]?.outcome == .uploaded,
               manager.records[.games]?.observed == true,
               await manager.background(.games) == .skipped else { throw Failure.wrongRecord }
+        let automatic = CloudPermit(lane: .games, grant: id, automatic: true, defaults: suite)
+        try manager.setPaused(.games, grant: id, seen: false, paused: true)
+        guard !manager.authorized(.games), await manager.background(.games) == .skipped,
+              CloudConsent.read(.games, in: suite)?.automaticPaused == true, CloudVault.items.count == 1
+        else { throw Failure.wrongRecord }
+        do { try automatic.check(); throw Failure.wrongRecord } catch is CancellationError {}
+        try CloudPermit(lane: .games, grant: id, defaults: suite).check()
+        do {
+            try manager.setPaused(.games, grant: id, seen: false, paused: false)
+            throw Failure.wrongRecord
+        } catch CloudFailure.configuration {}
+        try manager.setPaused(.games, grant: id, seen: true, paused: false)
+        guard manager.authorized(.games) else { throw Failure.wrongRecord }
         GameRelayCloud.transient = true
         do { _ = try await manager.run(.games, grant: id, automatic: false); throw Failure.wrongRecord }
         catch CloudFailure.localChange {}
@@ -123,7 +139,28 @@ TEST = r"""
         guard manager.authorized(.games), manager.records[.games]?.frozen == nil,
               await manager.background(.games) == .skipped else { throw Failure.wrongRecord }
         do { _ = try await manager.run(.games, grant: id, automatic: false); throw Failure.wrongRecord }
+        catch CloudFailure.temporary {}
+        guard let prior = CloudConsent.read(.games, in: suite),
+              let until = prior.retryAfter, until.timeIntervalSinceNow > 10_700,
+              prior.earliest(.halfHour, now: Date()) == until,
+              prior.earliest(.daily, now: Date())! > until,
+              prior.earliest(.halfHour, now: until) == until,
+              manager.authorized(.games), await manager.background(.games) == .skipped else { throw Failure.wrongRecord }
+        for recovery in [false, true] {
+            do {
+                _ = try await manager.run(.games, grant: id, automatic: false, recovery: recovery)
+                throw Failure.wrongRecord
+            } catch CloudFailure.temporary {}
+        }
+        guard await ScriptedTransport.shared.requests == 3 else { throw Failure.wrongRecord }
+        // Advance just the isolated receipt past expiry.
+        var expired = prior
+        expired.retryAfter = Date().addingTimeInterval(-10)
+        try expired.save(.games, replacing: prior, in: suite)
+        let resumedManager = CloudManager()
+        do { _ = try await resumedManager.run(.games, grant: id, automatic: false); throw Failure.wrongRecord }
         catch CloudFailure.authentication {}
+        manager = resumedManager
         guard !manager.authorized(.games), manager.records[.games]?.frozen == .authentication,
               await manager.background(.games) == .skipped else { throw Failure.wrongRecord }
         do { try manager.disconnect(.games, seen: UUID()); throw Failure.wrongRecord }
@@ -177,7 +214,8 @@ TEST = r"""
               await ScriptedTransport.shared.filmRequests == 2 else { throw Failure.wrongRecord }
         try manager.disconnect(.film, seen: filmID)
         guard CloudVault.items.isEmpty, manager.records.isEmpty, manager.busy.isEmpty,
-              await ScriptedTransport.shared.requests == 3 else { throw Failure.wrongRecord }
+              await ScriptedTransport.shared.requests == 4 else { throw Failure.wrongRecord }
+        print("PASS: independent pause, stale controls, persisted server backoff and recovery throttling")
         print("PASS: per-grant cellular policy, superseded permission and stale picker rejection")
         print("PASS: host cloud controller with test services, failed consent, interval, stale window and disconnect")
     }
@@ -190,6 +228,7 @@ def main():
     source = (ROOT / "ios/AppShell/CloudManager.swift").read_text(encoding="utf8")
     source = source[source.index("@MainActor final class CloudManager:"):]
     for marker, replacement in [
+        ("private init()", "fileprivate init()"),
         ("final class CloudManager:", "private final class CloudManager:"),
         ("CloudHTTPS(allowsCellularAccess: cellular)", "ScriptedTransport(cellular: cellular)"),
         ("UserDefaults.standard", "suite"),
@@ -197,7 +236,7 @@ def main():
         ("CloudConsent.read(lane)", "CloudConsent.read(lane, in: suite)"),
         ("save(lane, replacing: nil)", "save(lane, replacing: nil, in: suite)"),
         ("save(lane, replacing: prior)", "save(lane, replacing: prior, in: suite)"),
-        ("CloudPermit(lane: lane, grant: grant)", "CloudPermit(lane: lane, grant: grant, defaults: suite)"),
+        ("CloudPermit(lane: lane, grant: grant, automatic: automatic)", "CloudPermit(lane: lane, grant: grant, automatic: automatic, defaults: suite)"),
         (".read(.standard,", ".read(suite,"),
     ]:
         assert marker in source, marker

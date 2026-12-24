@@ -346,6 +346,16 @@ enum WakeJob: String, CaseIterable, Sendable {
     private(set) var drivers = [WakeJob: BookWakeDriver]()
     private(set) var submissionFailed = false
     var publish: (WakeJob, BookWake.Status) -> Void = { _, _ in }
+    // The foreground may update a cloud receipt after a background request
+    // was reserved. Keep the reservation separate from that moving lower bound.
+    var notBefore: (WakeJob, Date) -> Date? = { _, _ in nil }
+
+    private func effectiveDate(_ job: WakeJob, at time: Date) -> Date? {
+        guard let reserved = requests[job] else { return nil }
+        guard let limit = notBefore(job, time), limit > time,
+              limit.timeIntervalSince(time) <= 86_400 else { return reserved }
+        return max(reserved, limit)
+    }
 
     init(defaults: UserDefaults, now: @escaping () -> Date = Date.init,
          gate: @escaping (WakeJob) -> BookWake.Gate, background: @escaping () -> Bool,
@@ -384,19 +394,21 @@ enum WakeJob: String, CaseIterable, Sendable {
         var visible = status
         // A cold launch recomputes the nominal interval, but any earlier
         // reservation retained by the pool still owns the actual deadline.
-        visible.queued = requests[job]
+        visible.queued = effectiveDate(job, at: now())
         visible.submissionFailed = submissionFailed && requests[job] != nil
         publish(job, visible)
     }
 
     private func schedule() {
-        if let date = requests.values.min() {
-            guard submitted != date || submissionFailed else { return }
-            do {
-                try submit(date)
-                submitted = date
-                submissionFailed = false
-            } catch { submissionFailed = true }
+        let time = now()
+        if let date = requests.keys.compactMap({ effectiveDate($0, at: time) }).min() {
+            if submitted != date || submissionFailed {
+                do {
+                    try submit(date)
+                    submitted = date
+                    submissionFailed = false
+                } catch { submissionFailed = true }
+            }
         } else if !drivers.values.contains(where: { $0.status.gate == .locked }) {
             cancel()
             submitted = nil
@@ -428,8 +440,9 @@ enum WakeJob: String, CaseIterable, Sendable {
         batch = id
         submitted = nil
         success = true
+        let time = now()
         let due = WakeJob.allCases.filter { job in
-            if let date = requests[job] { return date <= now() }
+            if let date = effectiveDate(job, at: time) { return date <= time }
             return false
         }
         remaining = Set(due)

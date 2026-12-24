@@ -66,6 +66,35 @@ struct CloudResponse: Sendable {
     let tag: String?
     let bytes: Data
     var allowsRevalidation = false
+    var retryAfter: Date?
+}
+
+/// Only a bounded retry date crosses the transport boundary. A server
+/// cannot provide a replacement endpoint or change the user's interval.
+struct CloudRetry: Error, Sendable {
+    let until: Date
+
+    static func parse(_ header: String?, now: Date) -> Date? {
+        guard let header, header.utf8.count <= 64 else { return nil }
+        let value = header.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { return nil }
+        let seconds: TimeInterval
+        if value.utf8.allSatisfy({ (48...57).contains($0) }) {
+            // Saturate while reading digits so even a huge integer cannot wrap.
+            seconds = Double(value.utf8.reduce(0) { min(86_400, $0 * 10 + Int($1 - 48)) })
+        } else {
+            let parser = DateFormatter()
+            parser.locale = Locale(identifier: "en_US_POSIX")
+            parser.timeZone = TimeZone(secondsFromGMT: 0)
+            parser.calendar = Calendar(identifier: .gregorian)
+            parser.isLenient = false
+            parser.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+            guard let date = parser.date(from: value), parser.string(from: date) == value else { return nil }
+            seconds = date.timeIntervalSince(now)
+        }
+        guard seconds > 0 else { return nil }
+        return now.addingTimeInterval(min(seconds, 86_400))
+    }
 }
 
 protocol CloudTransport: Sendable {
@@ -102,6 +131,13 @@ struct CloudMailbox: Sendable {
         request.setValue("no-store, no-cache", forHTTPHeaderField: "Cache-Control")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         return request
+    }
+
+    private func failure(_ response: CloudResponse) -> any Error {
+        if [429, 503].contains(response.status), let until = response.retryAfter {
+            return CloudRetry(until: until)
+        }
+        return failure(response.status)
     }
 
     private func failure(_ status: Int) -> CloudFailure {
@@ -143,7 +179,7 @@ struct CloudMailbox: Sendable {
             return Object(tag: candidate.tag, bytes: candidate.bytes, lane: account.lane,
                           grant: account.grant, reusable: response.allowsRevalidation)
         }
-        guard response.status == 200 else { throw failure(response.status) }
+        guard response.status == 200 else { throw failure(response) }
         guard let tag = response.tag, valid(tag), !response.bytes.isEmpty, response.bytes.count <= limit,
               candidate?.tag != tag || candidate?.bytes == response.bytes else {
             throw CloudFailure.incompatible
@@ -167,7 +203,7 @@ struct CloudMailbox: Sendable {
         try Task.checkCancellation()
         let response = try await transport.send(upload, limit: 64 * 1024)
         try Task.checkCancellation()
-        guard [200, 201, 204].contains(response.status) else { throw failure(response.status) }
+        guard [200, 201, 204].contains(response.status) else { throw failure(response) }
     }
 }
 
@@ -268,7 +304,9 @@ struct CloudHTTPS: CloudTransport {
                 let vary = http.value(forHTTPHeaderField: "Vary") ?? ""
                 result?.resume(returning: CloudResponse(status: http.statusCode,
                     tag: http.value(forHTTPHeaderField: "ETag"), bytes: body,
-                    allowsRevalidation: !control.contains("no-store") && !vary.contains("*")))
+                    allowsRevalidation: !control.contains("no-store") && !vary.contains("*"),
+                    retryAfter: [429, 503].contains(http.statusCode)
+                        ? CloudRetry.parse(http.value(forHTTPHeaderField: "Retry-After"), now: Date()) : nil))
             } else { result?.resume(throwing: CloudFailure.temporary) }
         }
     }

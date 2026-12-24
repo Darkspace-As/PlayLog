@@ -61,6 +61,7 @@ import Foundation
         try await multiplexed()
         try await pairedJobs()
         try await deferredSibling()
+        try await serverDeadline()
         var combinations = 0
         for bits in 0..<128 {
             func set(_ bit: Int) -> Bool { (bits & (1 << bit)) != 0 }
@@ -286,6 +287,42 @@ import Foundation
         try await until { h.replies.count == 3 }
         precondition(!starts.contains(.filmCloud) && h.settings.object(forKey: WakeJob.filmCloud.dueKey) == nil)
         print("PASS: five jobs, same-database exclusion, cold-start rotation and withdrawal while queued")
+    }
+
+    static func serverDeadline() async throws {
+        let h = Harness()
+        defer { h.clear() }
+        var starts = [WakeJob]()
+        var visible = [WakeJob: BookWake.Status]()
+        let initial = h.time.addingTimeInterval(300)
+        var limit = h.time.addingTimeInterval(3600)
+        for lane in [WakeJob.gameCloud, .filmCloud] { h.settings.set(initial, forKey: lane.dueKey) }
+        func makePool() -> WakePool {
+            let pool = WakePool(defaults: h.settings, now: { h.time },
+                gate: { $0 == .gameCloud || $0 == .filmCloud ? .ready : .disabled },
+                background: { true }, submit: { h.requests.append($0) }, cancel: {},
+                operation: { job in starts.append(job); return .completed })
+            pool.notBefore = { job, _ in job == .filmCloud ? limit : nil }
+            pool.publish = { visible[$0] = $1 }
+            pool.reconcile()
+            return pool
+        }
+        let app = makePool()
+        precondition(h.requests.last == initial && visible[.filmCloud]?.queued == limit)
+        h.time = initial
+        app.deliver { h.replies.append($0) }
+        try await until { h.replies.count == 1 }
+        precondition(starts == [.gameCloud] && visible[.filmCloud]?.last == nil)
+        limit = h.time.addingTimeInterval(1200)
+        let cold = makePool()
+        precondition(h.requests.last == limit)
+        cold.deliver { h.replies.append($0) }
+        precondition(starts == [.gameCloud] && h.replies.count == 2 && h.requests.last == limit)
+        h.time = limit
+        cold.deliver { h.replies.append($0) }
+        try await until { h.replies.count == 3 }
+        precondition(starts == [.gameCloud, .filmCloud])
+        print("PASS: per-job server delay, cold restart, independent sibling wake and late submission")
     }
 
     static func deferredSibling() async throws {
