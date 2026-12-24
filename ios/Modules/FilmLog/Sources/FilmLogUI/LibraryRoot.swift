@@ -256,6 +256,7 @@ extension MediaKind {
                 NavigationLink("观影历史") { HistoryPage(events: model.events, entries: model.entries) }
                 NavigationLink("观影统计与日历") { ArchiveReportPage(model:model) }
                 NavigationLink("标签分析") { TagReportPage(model:model) }
+                NavigationLink("为你推荐") { FilmRecommendationsPage(model:model) }
             }
             Section("管理") {
                 NavigationLink("设置") { SettingsPage(model: model, theme: $theme, appearance: $appearance, minimize: $minimize, requestSwitch: requestSwitch) }
@@ -395,12 +396,13 @@ private struct FilmRow: View {
             Section("个人档案") {
                 if let current {
                     NavigationLink("评分、影评与标签") { PersonalNotePage(model:model,entry:current) }
+                    NavigationLink("观看提醒") { FilmReminderPage(entry:current) }
                     if current.item.isFilm { Button("记录一次观影") { showRecord = true }.disabled(model.busy) }
                     if current.item.source == .tmdbTV { NavigationLink("季集管理与追剧进度") { SeriesPage(model:model,entry:current) } }
                     NavigationLink("观看历史") { HistoryPage(events: model.events.filter { $0.target.work == current.id }, entries: model.entries) }
                 } else { Text("加入片库后可管理个人档案。 ").foregroundStyle(.secondary) }
             }
-            Section("影视资料") { NavigationLink("简介与来源") { ScrollView { VStack(alignment: .leading, spacing: 16) { Text(work.overview.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介"); Text(work.source == .manual ? "手动录入" : "资料来源：TMDB").font(.caption).foregroundStyle(.secondary) }.padding(20) }.navigationTitle("影视资料").toolbar(.hidden, for: .tabBar) } }
+            Section("影视资料") { if work.source != .manual { NavigationLink("演职员") { FilmCreditsPage(item:work) } }; NavigationLink("简介与来源") { ScrollView { VStack(alignment: .leading, spacing: 16) { Text(work.overview.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介"); Text(work.source == .manual ? "手动录入" : "资料来源：TMDB").font(.caption).foregroundStyle(.secondary) }.padding(20) }.navigationTitle("影视资料").toolbar(.hidden, for: .tabBar) } }
         }.filmSurface().navigationTitle("作品详情").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
             .sheet(isPresented: $showRecord) { if let current { NavigationStack { RecordPage(model: model, entry: current) } } }
     }
