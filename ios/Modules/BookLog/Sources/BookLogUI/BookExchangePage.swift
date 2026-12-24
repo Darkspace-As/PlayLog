@@ -8,7 +8,10 @@ import BookLogCore
     let storageWarning: @MainActor () async throws -> BookCloudStorageIssue?
     let status: @MainActor () async throws -> BookExchangeStatus?
     let draft: @MainActor (Bool) async throws -> BookExchangeDraft
-    let validate: @MainActor (BookExchangeDraft) async throws -> Void
+    let pending: @MainActor () async throws -> PendingBookExchange?
+    let stage: @MainActor (BookExchangeDraft, Data) async throws -> BookExchangeDraft
+    let abandon: @MainActor (UUID) async throws -> Void
+    let reviewSaved: @MainActor (Data, Data, UUID) async throws -> BookExchangeDraft
     let sent: @MainActor (BookExchangeDraft) async throws -> Void
     let preview: @MainActor (Data) async throws -> BookExchangePreview
     let commit: @MainActor (BookExchangePreview, [String: BookExchangeChoice], Bool) async throws -> BookExchangeResult
@@ -69,6 +72,10 @@ private func exchangeMessage(_ error: Error) -> String {
     @State private var exporting = false
     @State private var confirmExport = false
     @State private var confirmReset = false
+    @State private var pending: PendingBookExchange?
+    @State private var verifying: PendingBookExchange?
+    @State private var validatedSave: BookExchangeDraft?
+    @State private var confirmAbandon = false
     @State private var confirmRecovery = false
     @State private var draft: BookExchangeDraft?
     @State private var preview: BookExchangePreview?
@@ -108,6 +115,8 @@ private func exchangeMessage(_ error: Error) -> String {
                     } else {
                         Button("取消准备") { discard() }
                     }
+                } else if let pending {
+                    pendingSection(pending)
                 } else {
                     exchangeSection
                     if cloudSupported {
@@ -203,14 +212,21 @@ private func exchangeMessage(_ error: Error) -> String {
             draft = nil
             switch result {
             case .failure(let error):
-                if (error as? CocoaError)?.code != .userCancelled { message = "保存未完成，配对进度未变化。" }
+                if (error as? CocoaError)?.code == .userCancelled {
+                    if !outgoing.isResend {
+                        perform { try await actions.abandon(outgoing.id) }
+                    }
+                } else {
+                    message = "保存未完成，配对进度未变化。请检查是否已生成文件。"
+                    Task { await refresh() }
+                }
             case .success:
                 perform {
                     do {
                         try await actions.sent(outgoing)
                         message = "第 \(outgoing.turn) 轮文件已保存。请在另一台设备上接收。"
                     } catch {
-                        message = "文件已保存，但本机未能确认本轮。请勿传递刚保存的文件，重新核对本机配对后再试。"
+                        message = "文件已保存，但本机未登记。请先核对已保存的文件，确认前不要传给另一台设备。"
                     }
                 }
             }
@@ -219,6 +235,7 @@ private func exchangeMessage(_ error: Error) -> String {
             switch result {
             case .success(let url): read(url)
             case .failure(let error):
+                verifying = nil
                 if (error as? CocoaError)?.code != .userCancelled { message = "无法读取所选文件。" }
             }
         }
@@ -229,6 +246,44 @@ private func exchangeMessage(_ error: Error) -> String {
                 message = "已应用 \(result.applied) 条，保留本机 \(result.kept) 条，另存笔记 \(result.copied) 条。"
                 Task { await refresh() }
             }
+        }
+    }
+
+    private func pendingSection(_ pending: PendingBookExchange) -> some View {
+        Section {
+            Label("第 \(pending.turn) 轮保存结果待核对", systemImage: "doc.badge.clock")
+                .accessibilityIdentifier("book.exchange.pending")
+            Button("核对已保存的文件") {
+                verifying = pending
+                importing = true
+            }.accessibilityIdentifier("book.exchange.verifySaved")
+            Button("放弃本轮保存", role: .destructive) { confirmAbandon = true }
+                .accessibilityIdentifier("book.exchange.abandon")
+        } header: {
+            Text("保存中断")
+        } footer: {
+            Text("确认前不要传递这个文件。自动发送已暂停。如文件不存在或本地内容已变化，请放弃后重新生成。")
+        }
+        .confirmationDialog("放弃这次保存？", isPresented: $confirmAbandon, titleVisibility: .visible) {
+            Button("放弃保存", role: .destructive) {
+                perform {
+                    try await actions.abandon(pending.id)
+                    message = "已放弃。请勿传递旧文件，重新生成后再发送。"
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("本机不会前进到下一轮，也不会删除已保存的外部文件。") }
+        .confirmationDialog("登记已核对的文件？", isPresented: Binding(get: { validatedSave != nil },
+            set: { if !$0 { validatedSave = nil } }), titleVisibility: .visible, presenting: validatedSave) { item in
+            Button("确认登记") {
+                perform {
+                    try await actions.sent(item)
+                    message = "已登记第 \(item.turn) 轮，现在可将该文件交给另一台设备。"
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { item in
+            Text("文件与本机第 \(item.turn) 轮的 \(item.count) 条变动一致，含 \(item.deletions) 条删除。只确认发送进度，不导入记录。")
         }
     }
 
@@ -258,7 +313,7 @@ private func exchangeMessage(_ error: Error) -> String {
                 Button("补存本轮文件") { prepare(resend: true) }
             }
             if status?.waitingForReply != false {
-                Button("接收同步文件") { importing = true }
+                Button("接收同步文件") { verifying = nil; importing = true }
                     .accessibilityIdentifier("book.exchange.receive")
             }
         } header: {
@@ -311,7 +366,7 @@ private func exchangeMessage(_ error: Error) -> String {
         } header: {
             Text(lockedFile == nil ? "文件保护" : "加密的同步文件")
         } footer: {
-            if lockedFile != nil { Text("解锁后仍需核对内容并确认合并。") }
+            if lockedFile != nil { Text(verifying == nil ? "解锁后仍需核对内容并确认合并。" : "解锁后核对本机发送进度，不会导入记录。") }
             else if encrypt { Text("密码无法找回。请与文件分开传递。") }
             else { Text("持有文件的人可以查看其中的阅读历史和笔记。") }
         }
@@ -328,6 +383,9 @@ private func exchangeMessage(_ error: Error) -> String {
         draft = nil
         lockedFile = nil
         fileBytes = nil
+        verifying = nil
+        validatedSave = nil
+        confirmAbandon = false
         confirmExport = false
         encrypt = true
     }
@@ -357,14 +415,15 @@ private func exchangeMessage(_ error: Error) -> String {
                 }
                 try Task.checkCancellation()
                 self.lockedFile = nil
-                try await review(data)
+                try await review(data, original: lockedFile)
             }
         }
     }
 
     private func presentFile(_ bytes: Data, draft outgoing: BookExchangeDraft) async throws {
         try Task.checkCancellation()
-        do { try await actions.validate(outgoing) }
+        let staged: BookExchangeDraft
+        do { staged = try await actions.stage(outgoing, bytes) }
         catch {
             draft = nil
             fileBytes = nil
@@ -372,12 +431,24 @@ private func exchangeMessage(_ error: Error) -> String {
         }
         try Task.checkCancellation()
         guard phase == .active, draft?.id == outgoing.id else { return }
+        draft = staged
         fileBytes = bytes
         exporting = true
     }
 
-    private func review(_ data: Data) async throws {
+    private func review(_ data: Data, original: Data) async throws {
         try Task.checkCancellation()
+        if let verifying {
+            defer { self.verifying = nil }
+            do {
+                let item = try await actions.reviewSaved(original, data, verifying.id)
+                try Task.checkCancellation()
+                if phase == .active { validatedSave = item }
+            } catch BookExchangeError.stale {
+                message = "文件不匹配或本机记录已变化。请核对原文件，必要时放弃保存后重新生成。"
+            }
+            return
+        }
         let reviewed = try await actions.preview(data)
         try Task.checkCancellation()
         if phase == .active { preview = reviewed }
@@ -385,6 +456,7 @@ private func exchangeMessage(_ error: Error) -> String {
 
     private func refresh() async {
         do {
+            pending = try await actions.pending()
             status = try await actions.status()
             if cloudSupported, (status?.turn ?? 0) >= 2 {
                 storageWarning = try await actions.storageWarning()
@@ -430,7 +502,7 @@ private func exchangeMessage(_ error: Error) -> String {
             if protection?.recognizes(data) == true {
                 lockedFile = data
             } else {
-                try await review(data)
+                try await review(data, original: data)
             }
         }
     }

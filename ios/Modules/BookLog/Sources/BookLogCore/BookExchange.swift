@@ -59,6 +59,7 @@ public struct BookExchangeDraft: Sendable, Identifiable {
     public let turn: Int
     public let count: Int
     public let deletions: Int
+    public var isResend: Bool { previous == id }
     public var deferredNotes: Int { cursor.deferredNotes ?? 0 }
     public let data: Data
     let cursor: ExchangeCursor

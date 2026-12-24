@@ -123,8 +123,9 @@ public struct ForegroundSyncGate:Sendable {
 extension ReedenStore {
     public func forgetSyncReceipts(account: String) throws {
         try exec("""
-            DELETE FROM sync_receipts WHERE account=? AND resource<>?
+            DELETE FROM sync_receipts WHERE account=? AND resource NOT IN (?,?)
                 AND substr(resource,1,length(?))<>?
-            """, [account, ExchangeCursor.resource, ExchangeCursor.retiredPrefix, ExchangeCursor.retiredPrefix])
+            """, [account, ExchangeCursor.resource, PendingBookExchange.resource,
+                  ExchangeCursor.retiredPrefix, ExchangeCursor.retiredPrefix])
     }
 }

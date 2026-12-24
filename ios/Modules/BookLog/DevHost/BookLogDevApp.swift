@@ -85,6 +85,11 @@ import BookLogCore
                         zone: TimeZone.current.identifier, seconds: 900, progress: 2050))
                     try await store.closeRound(account: account, runID: next.id, day: day, state: .finished)
                 }
+                if ProcessInfo.processInfo.arguments.contains("--booklog-ui-interrupted-save") {
+                    let account = "reeden.local-import"
+                    let draft = try await store.prepareExchangeExport(account: account)
+                    _ = try await store.stageExchangeExport(draft, file: draft.data, account: account)
+                }
                 if held {try await store.recordFailure(account:"reeden.local-import",code:"IMPORT_PRIVACY_UNSUPPORTED")}
                 try Task.checkCancellation(); ready=true
             } catch { if !Task.isCancelled { failed=true } }
