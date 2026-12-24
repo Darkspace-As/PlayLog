@@ -13,7 +13,7 @@ mkdir -p "$joint/Sources/ModuleCheck"
 ln -s "$PWD/ios" "$temp/ios"
 cp tests/integration/Modules/Package.swift "$joint"
 cp tests/integration/Modules/Sources/ModuleCheck/Check.swift tests/integration/backup_contract.swift \
-    ios/AppShell/{ModuleRegistry,BackupSet}.swift "$joint/Sources/ModuleCheck"
+    ios/AppShell/{ModuleRegistry,BackupSet,BookLogSummary}.swift "$joint/Sources/ModuleCheck"
 swift run --package-path "$joint" --scratch-path "$temp/modules" -j 4 -Xswiftc -DCHECK_HOST_BACKUP ModuleCheck
 swift test --package-path ios/Modules/FilmLog --scratch-path "$temp/film" -j 4
 BOOKLOG_SCALE=1 swift test --package-path ios/Modules/BookLog --scratch-path "$temp/book" -j 4 --skip LiveDAVLoopbackTests

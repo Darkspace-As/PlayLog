@@ -35,6 +35,7 @@ struct PlayLogHost: View {
                 BookLogRoot(
                     databaseURL: URL.applicationSupportDirectory
                         .appending(path: "BookLog/Database/reeden-staging.sqlite"),
+                    readingDigestChannel: BookLogSummary.channel(in: .applicationSupportDirectory),
                     presentSwitcher: present
                 )
             case .film:

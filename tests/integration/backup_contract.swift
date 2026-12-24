@@ -1,4 +1,5 @@
 import Foundation
+import BookLogCore
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -24,7 +25,38 @@ enum BackupTests {
         #endif
     }
 
+    static func checkDigest(in dir: URL) throws {
+        let now = Date(timeIntervalSince1970: 1_735_732_800)
+        let zone = TimeZone(secondsFromGMT: 0)!
+        let channel = BookLogSummary.channel(in: dir)
+        precondition(channel.fileURL.deletingLastPathComponent().lastPathComponent == "Automation")
+        let allow = try JSONEncoder().encode(ShellPreferences(last: "film"))
+        let disabled = try JSONEncoder().encode(ShellPreferences(disabled: ["books"]))
+        func read(_ bytes: Data?, after: Double = 0, in timeZone: TimeZone? = nil) -> String {
+            BookLogSummary.response(preferences: bytes, channel: channel, now: now.addingTimeInterval(after), zone: timeZone ?? zone)
+        }
+        let sample = try ReadingDigest(now: now, zone: zone, sourceSeconds: 2700, sourceWords: nil,
+                                       sourceBooks: 1, manualSeconds: 720)
+        precondition(read(allow) != sample.shortcutText && !FileManager.default.fileExists(atPath: channel.fileURL.path))
+        try channel.enable()
+        precondition(read(allow) != sample.shortcutText)
+        try channel.publish(sample)
+        let original = try Data(contentsOf: channel.fileURL)
+        precondition(read(allow) == sample.shortcutText)
+        for blocked in [nil, disabled, Data("invalid".utf8)] {
+            precondition(read(blocked) != sample.shortcutText)
+        }
+        precondition(read(allow, after: ReadingDigest.maximumAge) != sample.shortcutText)
+        precondition(read(allow, in: TimeZone(secondsFromGMT: 3600)) != sample.shortcutText)
+        let afterReading = try Data(contentsOf: channel.fileURL)
+        precondition(original == afterReading)
+        try channel.disable()
+        precondition(read(allow) != sample.shortcutText)
+        print("PASS: summary consent, expiry, timezone, read-only access, module disable and revocation")
+    }
+
     static func run(dir: URL, portable: URL, filmData: Data, bookData: Data) throws {
+        try checkDigest(in: dir)
         let game = Data(#"{"format":"playlog-mobile","version":1,"device":"00000000-0000-4000-8000-000000000111","accounts":[],"rows":[],"personal":{"format":"playlog-personal","version":1,"profiles":[],"shelves":[]}}"#.utf8)
         // Actual MobileTransfer decoding and export compatibility are exercised by iOS XCTest.
         let checks = BackupSet.Checks(digest: hash) { bytes in

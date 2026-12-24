@@ -3,7 +3,7 @@ import SwiftUI
 /// Keep a stable identity for each opened root, independent of the user's menu order.
 struct MultiAppShell<Root: View>: View {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("app.darkspace.shell.preferences.v1") private var stored = Data()
+    @AppStorage(ShellPreferences.storageKey) private var stored = Data()
     @SceneStorage("app.darkspace.shell.window.v1") private var windowSelection = ""
     @State private var mounted = Set<ModuleID>()
     @State private var presenting = false

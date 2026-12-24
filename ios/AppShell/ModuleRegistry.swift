@@ -20,6 +20,7 @@ struct ModuleDescriptor: Identifiable {
 
 /// Decode individual identifiers tolerantly across upgrades and module removal.
 struct ShellPreferences: Codable, Equatable {
+    static let storageKey = "app.darkspace.shell.preferences.v1"
     private(set) var order: [String]
     private(set) var disabled: Set<String>
     private(set) var last: String
