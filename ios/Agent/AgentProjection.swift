@@ -109,8 +109,11 @@ struct ProjectionReceiptStore {
             } else {intervals.append((row.start,row.end))}
         }
         var cursor=0,lastEnd=0,result=[Session]()
-        let sessions=archive.sessions.values.map(\.row).filter{$0.game_id==game.id && $0.exactLegacy}.sorted{
-            $0.start_ms==$1.start_ms ? $0.id<$1.id : $0.start_ms<$1.start_ms
+        let rows: [AgentObservedSession] = archive.sessions.values.map(\.row)
+        let eligible = rows.filter { $0.game_id == game.id && $0.exactLegacy }
+        let sessions = eligible.sorted { lhs, rhs in
+            if lhs.start_ms == rhs.start_ms { return lhs.id < rhs.id }
+            return lhs.start_ms < rhs.start_ms
         }
         for item in sessions {
             let id="agent-"+agentHash(Data((device+":"+item.id).utf8))
