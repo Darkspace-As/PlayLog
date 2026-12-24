@@ -66,6 +66,9 @@ import FilmLogCore
         }.navigationTitle("Simkl").toolbar(.hidden, for: .tabBar)
             .onAppear { connection.load() }
             .onDisappear { task?.cancel() }
+            .onChange(of: connection.available) { _, allowed in
+                if !allowed && connection.device == nil && !connection.suspended { task?.cancel() }
+            }
             .onChange(of: connection.pending == nil) { _, _ in changes = []; skip = false }
     }
 
@@ -89,12 +92,16 @@ import FilmLogCore
 
     @ViewBuilder private var account: some View {
         Section {
-            Label("已连接 · 只读", systemImage: "checkmark.shield")
-            if connection.hasCursor {
+            if connection.suspended {
+                Label("读取已停用，请重试撤销或移除本机连接", systemImage: "lock.trianglebadge.exclamationmark")
+            } else {
+                Label("已连接 · 只读", systemImage: "checkmark.shield")
+            }
+            if !connection.suspended && connection.hasCursor {
                 Toggle("回到影视时检查变化", isOn: Binding(
                     get: { connection.automatic }, set: { connection.setAutomatic($0) }))
             }
-            if connection.pending == nil {
+            if !connection.suspended && connection.pending == nil {
                 Button(connection.needsRestart ? "从头读取并预览" : "读取并预览") {
                     task = Task { await connection.read(model, restart: connection.needsRestart) }
                 }.disabled(model.busy || !model.ready)
@@ -104,6 +111,9 @@ import FilmLogCore
 
     @ViewBuilder private func review(_ preview: SimklPreview) -> some View {
         Section("本次变化") {
+            if preview.batch.parts > 1 {
+                LabeledContent("已核对分段", value: "\(preview.batch.parts) 份")
+            }
             LabeledContent("收到", value: "\(preview.batch.received) 项")
             LabeledContent("片库已有", value: "\(preview.existing) 部")
             if preview.batch.removals {
