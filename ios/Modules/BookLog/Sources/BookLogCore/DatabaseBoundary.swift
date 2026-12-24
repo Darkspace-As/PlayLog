@@ -1,0 +1,109 @@
+import Foundation
+import BookLogSQLite
+
+/// user_version is shared by unrelated schemas. Verify the complete schema
+/// before changing journal mode or running even the first version migration.
+enum DatabaseBoundary {
+    enum Kind { case reeden, synthetic }
+    private struct Object: Equatable {
+        let type: String
+        let name: String
+        let table: String
+        let sql: String?
+    }
+
+    static func open(_ path: String, as kind: Kind) throws -> OpaquePointer {
+        guard !path.isEmpty, !path.contains("\0") else { throw ReedenError.database }
+        if path != ":memory:" {
+            let url = URL(fileURLWithPath: path)
+            guard (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil else {
+                throw ReedenError.database
+            }
+            if FileManager.default.fileExists(atPath: path) {
+                guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                    throw ReedenError.database
+                }
+                let reader = try connect(path, flags: SQLITE_OPEN_READONLY)
+                defer { sqlite3_close(reader) }
+                _ = try validate(reader, as: kind)
+            }
+        }
+        return try connect(path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+    }
+
+    private static func connect(_ path: String, flags: Int32) throws -> OpaquePointer {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(path, &handle, flags | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              let db = handle, sqlite3_exec(db, "PRAGMA trusted_schema=OFF;", nil, nil, nil) == SQLITE_OK else {
+            if let handle { sqlite3_close(handle) }
+            throw ReedenError.database
+        }
+        return db
+    }
+
+    private static func integer(_ db: OpaquePointer, _ query: String) throws -> Int {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { throw ReedenError.database }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw ReedenError.database }
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    private static func objects(_ db: OpaquePointer) throws -> [Object] {
+        var statement: OpaquePointer?
+        let query = "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { throw ReedenError.database }
+        defer { sqlite3_finalize(statement) }
+        func column(_ i: Int32) throws -> String {
+            guard let bytes = sqlite3_column_text(statement, i),
+                  let value = String(bytes: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(statement, i))), encoding: .utf8), !value.contains("\0") else { throw ReedenError.database }
+            return value
+        }
+        var result = [Object]()
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return result
+            case SQLITE_ROW:
+                guard result.count < 128 else { throw ReedenError.database }
+                result.append(try Object(type: column(0), name: column(1), table: column(2),
+                                         sql: sqlite3_column_type(statement, 3) == SQLITE_NULL ? nil : column(3)))
+            default: throw ReedenError.database
+            }
+        }
+    }
+
+    /// Generate trusted reference schemas from the same migration SQL, never from user files.
+    private static func reference(_ kind: Kind) throws -> [Object] {
+        let memory = try connect(":memory:", flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        defer { sqlite3_close(memory) }
+        switch kind {
+        case .reeden: try ReedenStore.migrate(memory, from: 0)
+        case .synthetic:
+            guard sqlite3_exec(memory, ReadingStore.schema, nil, nil, nil) == SQLITE_OK else { throw ReedenError.database }
+        }
+        return try objects(memory)
+    }
+    private static let reeden = try? reference(.reeden)
+    private static let synthetic = try? reference(.synthetic)
+
+    static func validate(_ db: OpaquePointer, as kind: Kind) throws -> Int {
+        guard try integer(db, "PRAGMA application_id") == 0 else { throw ReedenError.database }
+        let version = try integer(db, "PRAGMA user_version")
+        let actual = try objects(db)
+        switch (kind, version) {
+        case (_, 0):
+            guard actual.isEmpty else { throw ReedenError.database }
+        case (.synthetic, 1):
+            guard let expected = synthetic, actual == expected else { throw ReedenError.database }
+        case (.reeden, 3...8):
+            guard let schema = reeden else { throw ReedenError.database }
+            let expected = schema.filter { object in
+                if version < 4 && (object.table == "sync_receipts" || object.name == "source_day") { return false }
+                return !(5...8).contains { $0 > version && object.table.hasSuffix("_v\($0)") }
+            }
+            guard actual == expected else { throw ReedenError.database }
+        default: throw ReedenError.database
+        }
+        return version
+    }
+}

@@ -24,30 +24,28 @@ public enum StoreError: Error { case database(String), invalidRecord, unsupporte
 public actor ReadingStore {
     private let db: OpaquePointer
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    static let schema = """
+        BEGIN IMMEDIATE;
+        CREATE TABLE books(account TEXT NOT NULL, book_id TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(account,book_id));
+        CREATE TABLE daily(account TEXT NOT NULL, book_id TEXT NOT NULL, day TEXT NOT NULL, zone TEXT NOT NULL, seconds INTEGER NOT NULL CHECK(seconds>=0), revision INTEGER NOT NULL CHECK(revision>=0), PRIMARY KEY(account,book_id,day,zone), FOREIGN KEY(account,book_id) REFERENCES books(account,book_id));
+        CREATE TABLE raw_events(account TEXT NOT NULL, book_id TEXT NOT NULL, day TEXT NOT NULL, zone TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, outcome TEXT NOT NULL, UNIQUE(account,book_id,day,zone,revision,payload));
+        PRAGMA user_version=1;
+        COMMIT;
+        """
     public init(path: String) throws {
-        var handle: OpaquePointer?
-        let status = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil)
-        guard status == SQLITE_OK, let handle else { if let handle { sqlite3_close(handle) }; throw StoreError.database("open failed") }
+        let handle: OpaquePointer
+        do { handle = try DatabaseBoundary.open(path, as: .synthetic) }
+        catch { throw StoreError.database("unrecognized database") }
         do {
-            func exec(_ sql: String) throws { guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw StoreError.database(String(cString: sqlite3_errmsg(handle))) } }
-            try exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL;")
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &stmt, nil) == SQLITE_OK else { throw StoreError.database("version query failed") }
-            let version: Int32
-            if sqlite3_step(stmt) == SQLITE_ROW { version = sqlite3_column_int(stmt, 0) } else { sqlite3_finalize(stmt); throw StoreError.database("version read failed") }
-            sqlite3_finalize(stmt)
-            guard version <= 1 else { throw StoreError.database("unsupported newer database") }
-            if version == 0 {
-                try exec("""
-                BEGIN IMMEDIATE;
-                CREATE TABLE books(account TEXT NOT NULL, book_id TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(account,book_id));
-                CREATE TABLE daily(account TEXT NOT NULL, book_id TEXT NOT NULL, day TEXT NOT NULL, zone TEXT NOT NULL, seconds INTEGER NOT NULL CHECK(seconds>=0), revision INTEGER NOT NULL CHECK(revision>=0), PRIMARY KEY(account,book_id,day,zone), FOREIGN KEY(account,book_id) REFERENCES books(account,book_id));
-                CREATE TABLE raw_events(account TEXT NOT NULL, book_id TEXT NOT NULL, day TEXT NOT NULL, zone TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, outcome TEXT NOT NULL, UNIQUE(account,book_id,day,zone,revision,payload));
-                PRAGMA user_version=1;
-                COMMIT;
-                """)
+            let version = try DatabaseBoundary.validate(handle, as: .synthetic)
+            guard sqlite3_exec(handle, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL;", nil, nil, nil) == SQLITE_OK else { throw StoreError.database("configuration failed") }
+            if version == 0, sqlite3_exec(handle, Self.schema, nil, nil, nil) != SQLITE_OK {
+                throw StoreError.database("creation failed")
             }
-        } catch { sqlite3_close(handle); throw error }
+        } catch {
+            sqlite3_close(handle)
+            throw StoreError.database("invalid database")
+        }
         db = handle
     }
     deinit { sqlite3_close(db) }

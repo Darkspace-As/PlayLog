@@ -18,42 +18,49 @@ public struct DiagnosticEntry: Identifiable, Sendable {
 public actor ReedenStore {
     private let db:OpaquePointer
     private let transient=unsafeBitCast(-1,to:sqlite3_destructor_type.self)
-    public init(path:String) throws {
-        var h:OpaquePointer?;guard sqlite3_open_v2(path,&h,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,nil)==SQLITE_OK,let h else {if let h {sqlite3_close(h)};throw ReedenError.database}
+    public init(path: String) throws {
+        let h = try DatabaseBoundary.open(path, as: .reeden)
         do {
+            let version = try DatabaseBoundary.validate(h, as: .reeden)
             guard sqlite3_exec(h,"PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
-            var s:OpaquePointer?;guard sqlite3_prepare_v2(h,"PRAGMA user_version",-1,&s,nil)==SQLITE_OK else {throw ReedenError.database};let status=sqlite3_step(s),v=sqlite3_column_int(s,0);sqlite3_finalize(s)
-            guard status==SQLITE_ROW,v==0 || v==3 || v==4 || v==5 || v==6 || v==7 || v==8 else {throw ReedenError.database}
-            if v==0 {
-                let sql="""
-                BEGIN IMMEDIATE;
-                CREATE TABLE source_rows(account TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,payload TEXT NOT NULL,book_id TEXT,day TEXT,hour INTEGER,seconds INTEGER,words INTEGER,title TEXT,author TEXT,progress INTEGER,finish TEXT,PRIMARY KEY(account,kind,id));
-                CREATE UNIQUE INDEX daily_identity ON source_rows(account,kind,book_id,day) WHERE kind='read_record';
-                CREATE UNIQUE INDEX hourly_identity ON source_rows(account,kind,book_id,day,hour) WHERE kind='read_record_hourly';
-                CREATE INDEX source_book ON source_rows(account,kind,book_id);
-                CREATE TABLE conflicts(account TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,kind,id,revision,payload));
-                CREATE TABLE diagnostics(id INTEGER PRIMARY KEY,account TEXT NOT NULL,at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,code TEXT NOT NULL,inserted INTEGER NOT NULL,updated INTEGER NOT NULL,conflicts INTEGER NOT NULL);
-                PRAGMA user_version=3;
-                COMMIT;
-                """
-                guard sqlite3_exec(h,sql,nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
-            }
-            if v<4 {
-                guard sqlite3_exec(h,"BEGIN IMMEDIATE; CREATE TABLE sync_receipts(account TEXT NOT NULL,resource TEXT NOT NULL,etag TEXT NOT NULL,PRIMARY KEY(account,resource)); CREATE INDEX source_day ON source_rows(account,kind,day); PRAGMA user_version=4; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
-            }
-            if v<5 {
-                guard sqlite3_exec(h, "BEGIN IMMEDIATE;" + PersonalLibrarySchema.ddl + PersonalLibrarySchema.projectAll + "PRAGMA user_version=5; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
-            }
-            if v<6 {
-                guard sqlite3_exec(h,"BEGIN IMMEDIATE;" + ConflictResolutionSchema.ddl + "PRAGMA user_version=6; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
-            }
-            if v<7 {
-                guard sqlite3_exec(h,"BEGIN IMMEDIATE;" + SmartShelfSchema.ddl + "PRAGMA user_version=7; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
-            }
-            if v<8 {
-                guard sqlite3_exec(h,"BEGIN IMMEDIATE;" + SourcePrivacySchema.ddl + "PRAGMA user_version=8; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
-            }
-        } catch {sqlite3_close(h);throw error};db=h
+            try Self.migrate(h, from: version)
+        } catch {
+            sqlite3_close(h)
+            throw error
+        }
+        db = h
+    }
+
+    static func migrate(_ h: OpaquePointer, from v: Int) throws {
+        if v==0 {
+            let sql="""
+            BEGIN IMMEDIATE;
+            CREATE TABLE source_rows(account TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,payload TEXT NOT NULL,book_id TEXT,day TEXT,hour INTEGER,seconds INTEGER,words INTEGER,title TEXT,author TEXT,progress INTEGER,finish TEXT,PRIMARY KEY(account,kind,id));
+            CREATE UNIQUE INDEX daily_identity ON source_rows(account,kind,book_id,day) WHERE kind='read_record';
+            CREATE UNIQUE INDEX hourly_identity ON source_rows(account,kind,book_id,day,hour) WHERE kind='read_record_hourly';
+            CREATE INDEX source_book ON source_rows(account,kind,book_id);
+            CREATE TABLE conflicts(account TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,kind,id,revision,payload));
+            CREATE TABLE diagnostics(id INTEGER PRIMARY KEY,account TEXT NOT NULL,at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,code TEXT NOT NULL,inserted INTEGER NOT NULL,updated INTEGER NOT NULL,conflicts INTEGER NOT NULL);
+            PRAGMA user_version=3;
+            COMMIT;
+            """
+            guard sqlite3_exec(h,sql,nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
+        }
+        if v<4 {
+            guard sqlite3_exec(h,"BEGIN IMMEDIATE; CREATE TABLE sync_receipts(account TEXT NOT NULL,resource TEXT NOT NULL,etag TEXT NOT NULL,PRIMARY KEY(account,resource)); CREATE INDEX source_day ON source_rows(account,kind,day); PRAGMA user_version=4; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
+        }
+        if v<5 {
+            guard sqlite3_exec(h, "BEGIN IMMEDIATE;" + PersonalLibrarySchema.ddl + PersonalLibrarySchema.projectAll + "PRAGMA user_version=5; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
+        }
+        if v<6 {
+            guard sqlite3_exec(h,"BEGIN IMMEDIATE;" + ConflictResolutionSchema.ddl + "PRAGMA user_version=6; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
+        }
+        if v<7 {
+            guard sqlite3_exec(h,"BEGIN IMMEDIATE;" + SmartShelfSchema.ddl + "PRAGMA user_version=7; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
+        }
+        if v<8 {
+            guard sqlite3_exec(h,"BEGIN IMMEDIATE;" + SourcePrivacySchema.ddl + "PRAGMA user_version=8; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
+        }
     }
     deinit {sqlite3_close(db)}
     func statement<T>(_ sql:String,_ args:[String?],_ f:(OpaquePointer)throws->T)throws->T {
@@ -232,6 +239,7 @@ extension ReedenStore {
             guard sqlite3_exec(source,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;",nil,nil,nil)==SQLITE_OK else{throw ReedenError.invalidArchive}
             func read(_ handle:OpaquePointer,_ sql:String)throws->[[String?]]{var s:OpaquePointer?;guard sqlite3_prepare_v2(handle,sql,-1,&s,nil)==SQLITE_OK,let s else{throw ReedenError.invalidArchive};defer{sqlite3_finalize(s)};var result:[[String?]]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return result;case SQLITE_ROW:result.append((0..<sqlite3_column_count(s)).map{str(s,$0)});default:throw ReedenError.invalidArchive}}}
             let schema="SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"
+            guard try read(source,"PRAGMA application_id")==[["0"]] else { throw ReedenError.invalidArchive }
             let version=try read(source,"PRAGMA user_version"),expected=try read(db,schema)
             guard version==[["4"]] || version==[["5"]] || version==[["6"]] || version==[["7"]] || version==[["8"]] else{throw ReedenError.unsupportedVersion}
             let expectedVersion=expected.filter{row in
