@@ -542,3 +542,41 @@ extension BookExchangeTests {
         }
     }
 }
+
+private extension ReedenStore {
+    func fillNoteRowsToProjectionLimit(account: String, work: String) throws {
+        try exec("""
+            WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<49999)
+            INSERT INTO personal_notes_v6(account,id,work_id,kind,title,body,created,modified,revision)
+            SELECT ?,printf('00000000-0000-0000-0000-%012d',i),?,'note','Title','Body',
+                   '2026-01-01T00:00:00Z','2026-01-02T00:00:00Z',1 FROM ids
+            """, [account, work])
+    }
+}
+
+extension BookExchangeTests {
+    func testMergeRefusesToExceedRowBudgetEvenWhenPeerReceiptIsSmall() async throws {
+        guard ProcessInfo.processInfo.environment["BOOKLOG_SCALE"] == "1" else {
+            throw XCTSkip("Set BOOKLOG_SCALE=1 for the 50,000-row boundary")
+        }
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        _ = try await a.store.createWork(account: "A", title: "Peer")
+        let work = try await b.store.createWork(account: "B", title: "Local")
+        try await b.store.fillNoteRowsToProjectionLimit(account: "B", work: work.id)
+        let draft = try await a.send()
+        let preview = try await b.preview(draft)
+        XCTAssertEqual(preview.localRecordCount, BookExchangeFile.maximumRows)
+        XCTAssertEqual(preview.inserted, 1)
+        do {
+            _ = try await b.store.commitExchange(preview, account: "B", location: b.location,
+                                                 choices: [:], trustNewPair: true)
+            XCTFail("Accepted a library that could no longer return a reply")
+        } catch BookExchangeError.tooLarge {}
+        let unchanged = try await b.status()
+        XCTAssertNil(unchanged)
+        XCTAssertEqual(try b.location.choices().count, 1)
+        let works = try await b.store.works(account: "B")
+        XCTAssertEqual(works.map(\.title), ["Local"])
+    }
+}

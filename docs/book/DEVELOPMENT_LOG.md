@@ -147,3 +147,16 @@ V11: migrated schema V8; durable hold, receipt invalidation, UI gate, explicit o
 | `79a5f7688b02a50799a0f0a5ef7620988c756fdf` | 恢复和手工合并空间保护、主文件清单和重试 | 29 项定向、207 项全套离线 XCTest |
 
 [测试报告](TEST_REPORT.md)记录可复现的命令和未验收事项。未访问私人服务、未写用户档案、未触发 CI。
+
+## V12.10 · 2026-12-24 · 长笔记分轮、保存中断恢复与 Reeden 拒绝访问保护
+
+从 `a9b8363195be892304fc8e8ddccf1a93a761a0f7` 延续，独立 `feat/book-prototype` 工作树。
+
+| 提交 | 实现 | 结果 |
+| --- | --- | --- |
+| `e8553f2ca9ab8ea2c2b985b49bb40f3b4561d686` | 流式核对笔记、精确编码预算和待发数 | 39 项既有文件与云测试、2 项新增规模与转义测试 |
+| `bffe51d70a7e839a9486d27df0b28a9f43060f64` | 文件保存中断本地核对和显式恢复 | 4 项专项，含进程重开数据库、后续编辑、拒绝旧文件和丢弃 |
+| `20963d8687ec1deffc6c5f98baa7c9cb93c64f4b` | Reeden 拒绝访问自动暂停与手动恢复 | 64 项 ReedenTests |
+| `d51d6bc8e17bcd449df32890b58265cf3f90e840` | 合并前总行数预算 | 217 项全套离线 XCTest |
+
+[测试报告](TEST_REPORT.md)列出命令和未验收事项。仅操作临时合成档案，未执行推送、CI 或发行。

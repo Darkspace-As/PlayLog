@@ -1,3 +1,9 @@
+## V12.10 · 2026-12-24 · 长笔记分轮、保存中断恢复与 Reeden 拒绝访问保护
+
+从 `d51d6bc8e17bcd449df32890b58265cf3f90e840` 接续，见[本轮合同](HANDOFF.md)、[测试证据](TEST_REPORT.md)。新增 `PendingBookExchange.swift` 随 SwiftPM 自动收录。待登记时不推进游标，不可把本机输出文件当作另一端来信导入。用户确认前不要通知对端接收。在 DevHost 使用 `--booklog-ui-test --booklog-ui-seeded --booklog-ui-reading --booklog-ui-interrupted-save` 仅创建合成的保存中断状态。新增 `book.exchange.deferred`、`book.exchange.pending`、`book.exchange.verifySaved`、`book.exchange.abandon`、`book.sync.accessDenied` 界面标识。
+
+---
+
 ## V12.9 · 2026-12-24 · 大书库增量、旧配对保护与恢复空间
 
 从 `79a5f7688b02a50799a0f0a5ef7620988c756fdf` 继续。请先看[当前合同](HANDOFF.md)、[验收记录](TEST_REPORT.md)和[看板](TASK_BOARD.md)。SwiftPM 合成与规模用例已跑。保留 `BookLogCloud.pairingRevoked` 的提交后通知和每次绑定复验。断开只作用于当前档案，服务端授权仍须用户自行撤销。不要清理历史副本或把回执写入备份。
