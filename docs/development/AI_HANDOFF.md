@@ -1,5 +1,13 @@
 # PlayLog · AI 接手说明
 
+## Games · 第十三批（2026-12-24）
+
+起点 d64020c，业务至 2ae3f60。Home()、主题、五标签排序键、账号账本路径及协议保持原状。宿主在设置页增加入口时保留 PlayLogRootStack 中两个设置与帮助目的地注册，避免重建 NavigationPath。帮助默认分类标识为 help.account、help.backup、help.cover、help.timeline、help.sync，平台说明为 help.capabilities。返回应依次经过“帮助与常见问题”“设置”“我的”。
+
+生产接收入口仍走 MobileTransfer.decode 与个人包预检。旧版勾选由集合导出，重复选中同一个 ID 属于不合法输入。传输文件不授予新账号自动更新权限，也不构成本机已读取的 Epic 订单。PC 目录只读，遇到同一来源包摘要冲突先保留原件，另选目录核对。未改独立 Agent、工程、签名和发行。
+
+[回归记录](GAMES_TEST_REPORT.md) 包含四组可复跑入口和苹果平台未验项。原生侧滑历史失败仍待复跑。
+
 ## Games · 第十二批（2026-12-24）
 
 游戏业务从 0df32e3 接续至 bfcef51，保留 Home()、原始存储键和全部主题。备份中心可在后台调用 PlayerJournalModel.validTransferBundle 校验已解码的个人部分，不创建读写模型。宿主继续传递活动阶段，隐藏游戏时使用 inactive。各窗口独立持有连接编辑和导航，游戏窗口共享文件夹同步对象。服务器地址仍记在原 host 键，仅在成功记住已验证连接时修改。切回本机仅移除匹配的凭据，保留待同步队列。
