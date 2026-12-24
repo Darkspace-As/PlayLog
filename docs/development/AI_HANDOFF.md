@@ -1,5 +1,11 @@
 # PlayLog · AI 接手说明
 
+## Games · 第十四批（2026-12-24）
+
+从 848f332 接续到业务 b5b31b3。宿主通过 `EnvironmentValues.gameAutomaticRefreshAllowed` 临时暂停游戏自动采集，游戏独立运行默认开启检查能力，实际 Steam 或 GOG 公开刷新仍须逐账号选择。请把非当前游戏窗口切为非活动状态。保留 Home 的独立前台定时器、账号页注册与退出、登录页的页面票据、账号档案修订检查。账号详情的主动读取、已确认的手动入库、文件夹同步及服务器账本仍保持独立。
+
+切换器回归应覆盖游戏首页、账号列表、账号管理和网页读取中的暂停。用两个 iPad 窗口测试可见编辑者阻止其他窗口自动写入，隐藏后释放，返回识别旧草稿。账号权限消失后先手动确认身份，再自行开启自动更新。PC 回执异常先保留目录及本机原件，不要直接改游标。详见 [本轮回归](GAMES_TEST_REPORT.md) 和 [研究记录](../research/GAMES_RESEARCH.md)。
+
 ## Games · 第十三批（2026-12-24）
 
 起点 d64020c，业务至 2ae3f60。Home()、主题、五标签排序键、账号账本路径及协议保持原状。宿主在设置页增加入口时保留 PlayLogRootStack 中两个设置与帮助目的地注册，避免重建 NavigationPath。帮助默认分类标识为 help.account、help.backup、help.cover、help.timeline、help.sync，平台说明为 help.capabilities。返回应依次经过“帮助与常见问题”“设置”“我的”。
