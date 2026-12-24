@@ -282,3 +282,38 @@ git diff --check 2299b7f..HEAD
 - 同一轮次两端分别登记 110 秒和 220 秒，人工核对日期和书签后两端均为 330 秒，合并前副本仍保留 110 秒。覆盖同日重复风险、起始日不一致、过期核对、云端冻结和重新授权后往返。
 - 旧版连接手动读取通过，未建立档案绑定不发自动请求。前台重试前撤权、写入过程撤权、后台 200 与 304 提交前授权变化均未推进原有内容。合成规模导入 10,000 本书、100,000 条日记录和 50,000 条笔记，含查询、检查及重复导入共 18.634 秒。
 - iOS 语法解析通过。Apple SDK 类型检查、系统钥匙串、原生界面、真实系统分享、锁屏和大型档案压力未验。宿主负责实际外层加密和 HTTPS 回环，不计入本报告。
+
+## V12.9 · 2026-12-24 · 大书库增量、旧配对保护与恢复空间
+
+覆盖 `79a5f7688b02a50799a0f0a5ef7620988c756fdf`，Linux x86_64、Swift 6.1.2、SwiftPM Debug，运行目录 `ios/Modules/BookLog`。仅使用临时合成数据、模拟请求与注入的容量结果。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogCore/*.swift Sources/BookLogUI/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift Tests/BookLogUITests/*.swift
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r9books -j 3 --filter BookCloudTests
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r9books -j 3 --filter ReedenTests
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r9books -j 3 --filter ArchiveProtectionTests --filter BookExchangeTests --filter ProtectedBackupTests
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r9books -j 3 --skip LiveDAVLoopbackTests
+python3 -B Tools/verify_reeden_check.py /tmp/r9books/debug/booklog-reeden-check
+python3 -B Tools/verify_privacy_resources.py /tmp/r9books/debug
+git diff --check 1dd26f7..HEAD
+```
+
+- 207 项 XCTest，0 失败，耗时 26.343 秒。CLI 通过 13 项，含 5 份有效样本、8 份正确拒绝样本。两份隐私清单与 SwiftPM 资源一致，iOS 语法解析和差异检查通过。
+- 云收发最终 22 项，覆盖断开失败不通知、成功后只通知一次、旧首轮文件和隐私异常后重放拒绝、空回合遇本地删除、跨批次变更及无副本增长。Reeden 61 项，覆盖自动前后台蜂窝限制、手动独立访问、进行中撤权与网络策略变化。
+- 恢复、双向文件和保护备份定向 29 项，覆盖导出、解锁暂存、切换前容量不足、符号链接跳过、历史副本和原档案保留、空间恢复后沿用相同手工预览。合成规模导入 10,000 本书、100,000 条日记录和 50,000 条笔记，含查询、完整性检查及重复导入共 7.712 秒。
+
+### 双端规模观测
+
+同一台 WSL 环境，`testLargePairingAndNoChangeRoundTrips`，初始 3,000 本自建作品和 3,000 条笔记，两个独立 SQLite 档案。表内为单次实测秒数，非设备延迟承诺。最后一列的系统负载和缓存可能不同。读回自己的封包耗时未呈稳定改善。
+
+| 操作 | 优化前定向 750d3e1 | 优化后定向 fee394e | 完整回归 79a5f76 |
+| --- | ---: | ---: | ---: |
+| 初配 | 3.501 | 1.477 | 1.189 |
+| 预留 | 0.686 | 0.302 | 0.235 |
+| 重试及上传前验证 | 1.153 | 0.075 | 0.064 |
+| 读回自己的封包 | 0.036 | 0.042 | 0.035 |
+| 空回合收发 | 1.876 | 0.270 | 0.232 |
+| 单条修改及上传前验证 | 2.460 | 0.384 | 0.261 |
+| 对端应用及回复 | 1.907 | 0.619 | 0.399 |
+
+未在此处执行 `LiveDAVLoopbackTests`，由宿主统一安排。外层加密、Apple SDK 类型检查、18 项 DevHost XCUITest、系统后台与锁屏、Keychain、真实蜂窝切换、大文件内存和空间压力、真机双端尚须独立验收。
