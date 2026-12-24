@@ -89,6 +89,25 @@ final class FilmLogDevUITests: XCTestCase {
         back(app, from: "设备配对与同步", to: "设置")
     }
 
+    @MainActor func testUnencryptedBackupRequiresExplicitConsent() {
+        let app = launch()
+        openArchive(app)
+        tap(app, "film.archive.settings")
+        tap(app, "film.settings.backup")
+        tap(app, "film.backup.export")
+        XCTAssertTrue(app.buttons["继续导出未加密备份"].waitForExistence(timeout: 10))
+        capture(app, "plain-backup-consent")
+        if app.buttons["取消"].exists {
+            app.buttons["取消"].tap()
+        } else {
+            // iPad popovers dismiss on tapping outside the dialog.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
+        }
+        XCTAssertTrue(app.buttons["继续导出未加密备份"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(element(app, "film.backup.inspect").isEnabled)
+        back(app, from: "备份与恢复", to: "设置")
+    }
+
     @MainActor func testEmptyLibrarySettingsBackupAndNativeBack() {
         let app = launch()
         capture(app, "library-empty")

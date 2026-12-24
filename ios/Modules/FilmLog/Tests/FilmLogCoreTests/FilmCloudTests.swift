@@ -1,4 +1,5 @@
 import XCTest
+import CSQLite
 @testable import FilmLogCore
 import FilmLogUI
 
@@ -364,5 +365,177 @@ final class FilmCloudTests: XCTestCase {
         let ready = try await store.cloudStatus()
         XCTAssertEqual(ready?.local.uuidString, code)
         XCTAssertNil(ready?.peer)
+    }
+
+    func testLargeArchiveIdleAndRetry() async throws {
+        let (a, b) = try await pair()
+        let movie = try CatalogItem.manual(title: "Scale", kind: .movie)
+        let item = try await a.store.save(item: movie, status: .planned, profile: profile)
+        let note = String(repeating: "example", count: 100)
+        let input = try (0..<2048).map { n in
+            try WatchEvent(source: FilmCloudShelf.source, externalID: UUID().uuidString, target: Target(work: item.id),
+                           watchedAt: Date(timeIntervalSince1970: Double(n)), observedSeconds: n, diary: note)
+        }
+        _ = try await a.store.ingest(input)
+        let start = Date()
+        var part = try await a.send()
+        let prepared = Date()
+        try await a.expectIdle(part)
+        try await a.expectIdle(part)
+        let retried = Date()
+        var finished: Data?
+        for _ in 0..<10 {
+            let receipt = try await b.send(part)
+            if let next = try await a.step(receipt) { part = next }
+            else { finished = receipt; break }
+        }
+        let ack = try XCTUnwrap(finished)
+        let copied = try await b.store.events(profile: profile)
+        XCTAssertEqual(copied.count, input.count)
+        let exchanged = Date()
+        for _ in 0..<3 { try await a.expectIdle(ack) }
+        let end = Date()
+        print("FilmCloud-2048 prepare=\(prepared.timeIntervalSince(start)) wait2=\(retried.timeIntervalSince(prepared)) transfer=\(exchanged.timeIntervalSince(retried)) idle3=\(end.timeIntervalSince(exchanged))")
+        try await a.store.save(item: movie, status: .watching, profile: profile)
+        let delta = try await a.send(ack)
+        XCTAssertEqual(try FilmCloudFrame.read(delta).rows, [.work(movie, .watching)])
+    }
+
+    private func sidecar<T>(_ side: Side, _ body: (OpaquePointer) throws -> T) throws -> T {
+        var h: OpaquePointer?
+        let file = side.url.appendingPathExtension("cloud.sqlite")
+        guard sqlite3_open_v2(file.path, &h, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              let db = h else { throw FilmError.invalid }
+        defer { sqlite3_close(db) }
+        return try body(db)
+    }
+
+    private func sql(_ db: OpaquePointer, _ query: String) throws {
+        guard sqlite3_exec(db, query, nil, nil, nil) == SQLITE_OK else { throw FilmError.invalid }
+    }
+
+    private func value(_ db: OpaquePointer, _ query: String) throws -> Data {
+        var s: OpaquePointer?
+        guard sqlite3_prepare_v2(db, query, -1, &s, nil) == SQLITE_OK, let stmt = s else { throw FilmError.invalid }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) else { throw FilmError.invalid }
+        return Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 0)))
+    }
+
+    func testVersionOneLedgerUpgradeIsTransactionalAndResumesWithSameBinding() async throws {
+        let (a, b) = try await pair()
+        let movie = try CatalogItem.manual(title: "Upgrade", kind: .movie)
+        try await a.store.save(item: movie, status: .watching, profile: profile)
+        let data = try await a.send()
+        let receipt = try await b.send(data)
+        try await a.expectIdle(receipt)
+        // Simulate an existing v1 sidecar, including a confirmed baseline.
+        let legacy = try sidecar(a) { db -> Data in
+            let payload = try value(db, "SELECT payload FROM pairing")
+            var state = try JSONDecoder().decode(FilmCloudControl.self, from: payload).state
+            state.checkpoint = nil
+            let row = try JSONDecoder().decode(FilmCloudRow.self, from: value(db, "SELECT payload FROM baseline"))
+            state.agreed[row.key] = row
+            let bytes = try FilmCloudState.data(state)
+            let hex = bytes.map { String(format: "%02x", $0) }.joined()
+            try sql(db, "DROP TABLE baseline; PRAGMA user_version=0; UPDATE pairing SET payload=x'\(hex)'")
+            return bytes
+        }
+        let valid = try await FilmLogCloud.validate(databaseURL: a.url, binding: a.grant)
+        XCTAssertTrue(valid)
+        let gate = Gate()
+        await rejected { _ = try await a.step(receipt) { try gate.check() } }
+        try sidecar(a) { db in
+            XCTAssertEqual(try value(db, "PRAGMA user_version"), Data("0".utf8))
+            XCTAssertEqual(try value(db, "SELECT payload FROM pairing"), legacy)
+        }
+        try await a.expectIdle(receipt)
+        try sidecar(a) { db in
+            XCTAssertEqual(try value(db, "PRAGMA user_version"), Data("2".utf8))
+            XCTAssertEqual(try value(db, "SELECT count(*) FROM baseline"), Data("1".utf8))
+            let bytes = try value(db, "SELECT payload FROM pairing")
+            XCTAssertThrowsError(try JSONDecoder().decode(FilmCloudState.self, from: bytes))
+            XCTAssertNotNil(try JSONDecoder().decode(FilmCloudControl.self, from: bytes).state.checkpoint)
+        }
+        let other = try CatalogItem.manual(title: "New", kind: .series)
+        try await a.store.save(item: other, status: .planned, profile: profile)
+        let packet = try await a.send(receipt)
+        XCTAssertEqual(try FilmCloudFrame.read(packet).rows, [.work(other, .planned)])
+        try await FilmLogCloud.unpair(databaseURL: a.url, localID: a.local)
+        try sidecar(a) { db in
+            XCTAssertEqual(try value(db, "SELECT count(*) FROM baseline"), Data("0".utf8))
+        }
+    }
+
+    func testUnknownSidecarSchemaAndWrongBaselineCannotClaimSuccess() async throws {
+        let (a, b) = try await pair()
+        let movie = try CatalogItem.manual(title: "Example", kind: .movie)
+        try await a.store.save(item: movie, status: .planned, profile: profile)
+        let first = try await a.send()
+        let ack = try await b.send(first)
+        try await a.expectIdle(ack)
+        try sidecar(a) { db in try sql(db, "CREATE TABLE foreign_state(value TEXT)") }
+        let invalid = try await FilmLogCloud.validate(databaseURL: a.url, binding: a.grant)
+        XCTAssertFalse(invalid)
+        await rejected { _ = try await a.step(ack) }
+        try sidecar(a) { db in
+            try sql(db, "DROP TABLE foreign_state; UPDATE baseline SET payload=x'3031'")
+        }
+        try await a.store.save(item: movie, status: .watching, profile: profile)
+        await rejected { _ = try await a.step(ack) }
+        let entries = try await a.store.library(profile: profile)
+        XCTAssertEqual(entries.first?.status, .watching)
+    }
+
+    func testTransportOnlyStepsDoNotLoadBusinessRowsOrBaseline() throws {
+        let stamp = FilmCloudStamp(header: Data([1]), size: 1, modified: Date(timeIntervalSince1970: 1))
+        var state = FilmCloudState(archive: 1)
+        let local = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+        let peer = UUID(uuidString: "00000000-0000-4000-8000-000000000002")!
+        state.local = local
+        state.peer = peer
+        state.nonce = UUID()
+        func unavailable() throws -> FilmCloudShelf { throw FilmError.storage("unexpected scan") }
+        func baseline(_ id: String) throws -> FilmCloudRow? { throw FilmError.storage("unexpected lookup") }
+        let shelf = try FilmCloudShelf(works: [], seasons: [], personal: PersonalArchive(), events: [])
+        let (first, _) = try state.step(incoming: nil, stamp: stamp, load: { shelf }, baseline: baseline)
+        let bytes = try XCTUnwrap(first)
+        let original = try FilmCloudFrame.read(bytes)
+        let (retry, _) = try state.step(incoming: nil, stamp: stamp, load: unavailable, baseline: baseline)
+        XCTAssertEqual(retry, bytes)
+        for _ in 0..<2 {
+            let (reply, _) = try state.step(incoming: bytes, stamp: nil, load: unavailable, baseline: baseline)
+            XCTAssertNil(reply)
+        }
+        let receipt = try FilmCloudFrame(format: original.format, from: peer, to: local, id: UUID(),
+                                         sequence: 0, acknowledges: original.id, receipt: true, rows: []).encoded()
+        for _ in 0..<2 {
+            let (reply, _) = try state.step(incoming: receipt, stamp: stamp, load: unavailable, baseline: baseline)
+            XCTAssertNil(reply)
+        }
+        XCTAssertThrowsError(try state.step(incoming: receipt, stamp: nil, load: unavailable, baseline: baseline))
+        let changed = FilmCloudStamp(header: Data([2]), size: stamp.size, modified: stamp.modified)
+        XCTAssertThrowsError(try state.step(incoming: receipt, stamp: changed, load: unavailable, baseline: baseline))
+        XCTAssertThrowsError(try state.step(incoming: nil, stamp: stamp, load: unavailable, baseline: baseline))
+    }
+
+    func testMatchingNewRemoteValueDoesNotDiscardUnreviewedAlternative() async throws {
+        let (a, b) = try await pair()
+        let work = try CatalogItem.manual(title: "Demo", kind: .movie)
+        try await a.store.save(item: work, status: .watching, profile: profile)
+        try await b.store.save(item: work, status: .planned, profile: profile)
+        let first = try await a.send()
+        let receipt = try await b.send(first)
+        try await a.store.save(item: work, status: .planned, profile: profile)
+        let next = try await a.send(receipt)
+        await rejected { _ = try await b.step(next) }
+        let before = try await b.store.cloudStatus()
+        let item = try XCTUnwrap(before?.conflicts.first)
+        XCTAssertEqual(item.remote, .work(work, .watching))
+        try await b.store.resolveCloud(item, acceptRemote: false)
+        _ = try await b.send(next)
+        let after = try await b.store.cloudStatus()
+        XCTAssertTrue(after?.conflicts.isEmpty == true)
+        XCTAssertEqual(after?.previous?.remote, .work(work, .watching))
     }
 }
