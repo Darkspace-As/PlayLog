@@ -90,8 +90,9 @@ public actor ReedenStore {
     }
     public func apply(_ preview:ReedenPreview,account:String,receipt:SyncReceipt?=nil)throws->ReedenImportResult {
         guard !account.isEmpty,account.utf8.count<=512,!account.contains("\0") else{throw ReedenError.invalidMetadata}
-        try requireSourceAvailable(account:account);try Task.checkCancellation();try exec("BEGIN IMMEDIATE");var result=ReedenImportResult()
+        try Task.checkCancellation();try exec("BEGIN IMMEDIATE");var result=ReedenImportResult()
         do {
+            try requireSourceAvailable(account: account)
             for (index,r) in preview.rows.enumerated() {
                 if index % 256 == 0 {try Task.checkCancellation()}
                 let old=try current(account,r)
@@ -115,9 +116,10 @@ public actor ReedenStore {
             try exec("DELETE FROM diagnostics WHERE account=? AND id NOT IN (SELECT id FROM diagnostics WHERE account=? ORDER BY id DESC LIMIT 100)",[account,account]);try Task.checkCancellation();try exec("COMMIT");return result
         } catch {try? exec("ROLLBACK");throw error}
     }
+    private static let diagnosticFailures: Set<String> = ["IMPORT_READ_FAILED","IMPORT_PARSE_FAILED","IMPORT_WRITE_FAILED","IMPORT_ARCHIVE_INVALID","IMPORT_ARCHIVE_UNSUPPORTED","IMPORT_LIMIT","IMPORT_SCHEMA_UNSUPPORTED","IMPORT_IDENTITY_CONFLICT","IMPORT_PRIVACY_UNSUPPORTED","SYNC_FAILED","SYNC_OFFLINE","SYNC_INTERRUPTED","SYNC_NOT_MODIFIED","SYNC_AUTH_REQUIRED","SYNC_RESOURCE_MISSING","SYNC_RATE_LIMIT","SYNC_SERVER_ERROR","SYNC_REDIRECT_DENIED","SYNC_DOWNLOAD_LIMIT","SYNC_FORMAT_INVALID","SYNC_PRIVACY_UNSUPPORTED","SYNC_SOURCE_HELD","SYNC_DIRECTORY_FAILED","SYNC_CONFIG_INVALID","SYNC_CANCELLED","BACKUP_FAILED"]
+    private static let diagnosticCodes = diagnosticFailures.union(["IMPORT_OK", "SYNC_OK", "CONFLICT_RESOLVED"])
     public func recordFailure(account:String,code:String)throws {
-        let allowed:Set<String>=["IMPORT_READ_FAILED","IMPORT_PARSE_FAILED","IMPORT_WRITE_FAILED","IMPORT_ARCHIVE_INVALID","IMPORT_ARCHIVE_UNSUPPORTED","IMPORT_LIMIT","IMPORT_SCHEMA_UNSUPPORTED","IMPORT_IDENTITY_CONFLICT","IMPORT_PRIVACY_UNSUPPORTED","SYNC_FAILED","SYNC_NOT_MODIFIED","SYNC_AUTH_REQUIRED","SYNC_RESOURCE_MISSING","SYNC_RATE_LIMIT","SYNC_SERVER_ERROR","SYNC_REDIRECT_DENIED","SYNC_DOWNLOAD_LIMIT","SYNC_FORMAT_INVALID","SYNC_PRIVACY_UNSUPPORTED","SYNC_SOURCE_HELD","SYNC_DIRECTORY_FAILED","SYNC_CONFIG_INVALID","SYNC_CANCELLED","BACKUP_FAILED"]
-        guard allowed.contains(code) else{return}
+        guard Self.diagnosticFailures.contains(code) else{return}
         if code == "IMPORT_PRIVACY_UNSUPPORTED" || code == "SYNC_PRIVACY_UNSUPPORTED" {try holdSource(account:account)}
         try exec("INSERT INTO diagnostics(account,code,inserted,updated,conflicts) VALUES(?,?,0,0,0)",[account,code]);try exec("DELETE FROM diagnostics WHERE account=? AND id NOT IN (SELECT id FROM diagnostics WHERE account=? ORDER BY id DESC LIMIT 100)",[account,account])
     }
@@ -132,8 +134,14 @@ public actor ReedenStore {
     public func books(account:String)throws->[SourceBook] {
         try statement("SELECT b.id,b.title,b.author,b.progress,d.total FROM source_rows b LEFT JOIN (SELECT book_id,SUM(seconds) total FROM source_rows WHERE account=? AND kind='read_record' GROUP BY book_id) d ON d.book_id=b.id WHERE b.account=? AND b.kind='book' ORDER BY b.title COLLATE NOCASE,b.id",[account,account]){s in var out:[SourceBook]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return out;case SQLITE_ROW:guard let id=str(s,0),let title=str(s,1) else{throw ReedenError.database};out.append(SourceBook(id:id,title:title,author:str(s,2),progress:int(s,3),seconds:int(s,4)));default:throw ReedenError.database}}}
     }
+    // A restored archive may contain arbitrary legacy text. Keep it out of
+    // exported diagnostics even when the SQLite file itself is well formed.
+    private static func validDiagnosticDate(_ value: String?) -> String {
+        guard let value, value.utf8.count == 19, ReedenBackup.dateValid(value,day:false) else { return "–" }
+        return value
+    }
     public func diagnostics(account:String)throws->[DiagnosticEntry] {
-        try statement("SELECT id,at,code,inserted,updated,conflicts FROM diagnostics WHERE account=? ORDER BY id DESC LIMIT 100",[account]){s in var out:[DiagnosticEntry]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return out;case SQLITE_ROW:out.append(DiagnosticEntry(id:int(s,0) ?? 0,date:str(s,1) ?? "",code:str(s,2) ?? "",inserted:int(s,3) ?? 0,updated:int(s,4) ?? 0,conflicts:int(s,5) ?? 0));default:throw ReedenError.database}}}
+        try statement("SELECT id,at,code,inserted,updated,conflicts FROM diagnostics WHERE account=? ORDER BY id DESC LIMIT 100",[account]){s in var out:[DiagnosticEntry]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return out;case SQLITE_ROW:out.append(DiagnosticEntry(id:int(s,0) ?? 0,date:Self.validDiagnosticDate(str(s,1)),code:str(s,2).flatMap { Self.diagnosticCodes.contains($0) ? $0 : nil } ?? "UNKNOWN",inserted:int(s,3) ?? 0,updated:int(s,4) ?? 0,conflicts:int(s,5) ?? 0));default:throw ReedenError.database}}}
     }
 }
 
@@ -278,5 +286,5 @@ extension ReedenStore {
 
 public struct ImportConflict: Identifiable,Sendable {public let id:String,kind:String,sourceID:String,receivedRevision:String,currentRevision:String?}
 extension ReedenStore {
-    public func conflictDetails(account:String,limit:Int=100,offset:Int=0)throws->[ImportConflict] {guard (1...500).contains(limit),offset>=0 else{throw ReedenError.invalidMetadata};return try rows("SELECT c.rowid,c.kind,c.id,c.revision,s.revision FROM conflicts c LEFT JOIN source_rows s ON s.account=c.account AND s.kind=c.kind AND s.id=c.id WHERE c.account=? ORDER BY c.rowid DESC LIMIT ? OFFSET ?",[account,String(limit),String(offset)]){r in ImportConflict(id:str(r,0) ?? "",kind:str(r,1) ?? "",sourceID:str(r,2) ?? "",receivedRevision:str(r,3) ?? "",currentRevision:str(r,4))}}
+    public func conflictDetails(account:String,limit:Int=100,offset:Int=0)throws->[ImportConflict] {try requireSourceAvailable(account:account);guard (1...500).contains(limit),offset>=0 else{throw ReedenError.invalidMetadata};return try rows("SELECT c.rowid,c.kind,c.id,c.revision,s.revision FROM conflicts c LEFT JOIN source_rows s ON s.account=c.account AND s.kind=c.kind AND s.id=c.id WHERE c.account=? ORDER BY c.rowid DESC LIMIT ? OFFSET ?",[account,String(limit),String(offset)]){r in ImportConflict(id:str(r,0) ?? "",kind:str(r,1) ?? "",sourceID:str(r,2) ?? "",receivedRevision:str(r,3) ?? "",currentRevision:str(r,4))}}
 }

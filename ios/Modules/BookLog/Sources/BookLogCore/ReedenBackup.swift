@@ -22,7 +22,7 @@ public enum ReedenBackup {
         "custom_outline":"book_id action char_offset title anchor_json", "book_list":"name description sort_order", "book_list_relation":"book_id book_list_id title author rating sort_order"
     ]
     private static func string(_ r:[String:Any],_ key:String) -> String? {r[key] as? String}
-    private static func integer(_ r:[String:Any],_ key:String) -> Int? {guard let n=r[key] as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),let i=Int(n.stringValue) else {return nil};return i}
+    static func integer(_ r:[String:Any],_ key:String) -> Int? {guard let n=r[key] as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),let i=Int(n.stringValue) else {return nil};return i}
     static func dateValid(_ s:String,day:Bool) -> Bool {
         let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.calendar=Calendar(identifier:.gregorian);f.timeZone=TimeZone(secondsFromGMT:0);f.dateFormat=day ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss";f.isLenient=false
         return f.date(from:s).map{f.string(from:$0)==s} ?? false
@@ -66,7 +66,8 @@ public enum ReedenBackup {
             total+=bytes.count;guard total<=128*1024*1024 else {throw ReedenError.sizeLimit}
             guard let values=try JSONSerialization.jsonObject(with:bytes) as? [[String:Any]],values.count<=100_000,rows.count+values.count<=250_000 else {throw ReedenError.invalidMetadata}
             var seen=Set<String>(), logical=Set<String>()
-            for r in values {
+            for (index,r) in values.enumerated() {
+                if index % 128 == 0 { try Task.checkCancellation() }
                 let row=try decodeRow(table:table,object:r)
                 guard seen.insert(row.id).inserted else{throw ReedenError.duplicateIdentity}
                 if table=="read_record" || table=="read_record_hourly" {
