@@ -31,6 +31,7 @@ public class Detection {
     }
 }
 public class Preferences{
+    public int ScopeVersion;
     public bool Online=false,NameLookup=false,ReadProgress=false;
     public Dictionary<string,string> Pins=new Dictionary<string,string>();
     public List<string> Roots=new List<string>();

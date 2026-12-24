@@ -54,7 +54,7 @@ public partial class Dashboard {
         if(!preview&&!quitting&&ready){
             Decorate();covers.Clear();
             if(working||scanning||!IsEnabled)return;
-            if(IsVisible&&(page==8||page==1||page==0||page==2||page==6)&&!(KeyboardFocusOnInput()))Draw();
+            if(IsVisible&&(page==8||page==1||page==0||page==2||page==5||page==6)&&!(KeyboardFocusOnInput()))Draw();
         }
     }
     bool KeyboardFocusOnInput(){return System.Windows.Input.Keyboard.FocusedElement is TextBox;}

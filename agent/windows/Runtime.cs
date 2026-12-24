@@ -122,14 +122,14 @@ public static partial class Agent {
     }
     static void Extras(IntPtr db,Dictionary<string,Item> games,Snapshot snap){
         Action<string,Action<Item>> apply=(id,change)=>{Item g;if(games.TryGetValue(id,out g))change(g);};
-        Query(db,"SELECT r.executable_key,i.game_id,i.id FROM rules r JOIN installations i ON i.id=r.installation_id",q=>apply(Text(q,1),g=>{var exe=Normal(Text(q,0));g.Paths.Add(exe);g.ObservedBy[exe]=Text(q,2);}));
+        Query(db,"SELECT r.executable_key,i.game_id,i.id FROM rules r JOIN installations i ON i.id=r.installation_id",q=>apply(Text(q,1),g=>{var exe=Normal(Text(q,0));g.Paths.Add(exe);g.Installed|=File.Exists(exe);g.ObservedBy[exe]=Text(q,2);}));
         Query(db,"SELECT game_id,provider,product_id,scope FROM identities",q=>apply(Text(q,0),g=>{
             g.Products.Add(Text(q,1)+" · "+Text(q,2));
-            if(Text(q,1)=="Steam"&&Text(q,3)=="")g.SteamId=Text(q,2);
+            if(Text(q,1)=="Steam"&&Text(q,3)==""){g.SteamId=Text(q,2);g.SteamIds.Add(g.SteamId);}
         }));
         Query(db,"SELECT i.game_id,s.build_id,s.title,i.product_id FROM steam_installations s JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' ORDER BY observed_at_unix",q=>apply(Text(q,0),g=>{if(Text(q,1)!="")g.Build="Build "+Text(q,1);g.Original=Text(q,2);g.SteamId=Text(q,3);}));
         Query(db,"SELECT i.game_id,d.details_json FROM steam_details d JOIN identities i ON i.product_id=CAST(d.app_id AS TEXT) AND i.provider='Steam' AND i.scope=''",q=>apply(Text(q,0),g=>g.Store=Text(q,1)));
-        Query(db,"SELECT i.game_id,s.cumulative_minutes,s.profile_id,p.label FROM steam_history s LEFT JOIN profiles p ON p.id=s.profile_id JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' WHERE s.cumulative_minutes IS NOT NULL ORDER BY s.profile_id",q=>apply(Text(q,0),g=>{g.History.Add(Number(q,1));var label=Text(q,3);g.Accounts.Add((label==""||label=="Steam local profile"?"Steam 本地档案":label)+" · "+Text(q,2).Substring(0,8));}));
+        Query(db,"SELECT i.game_id,s.cumulative_minutes,s.profile_id,p.label,s.app_id,s.minutes_observed_at_unix FROM steam_history s LEFT JOIN profiles p ON p.id=s.profile_id JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' WHERE s.cumulative_minutes IS NOT NULL ORDER BY s.profile_id",q=>apply(Text(q,0),g=>{g.History.Add(Number(q,1));var label=Text(q,3);g.Accounts.Add((label==""||label=="Steam local profile"?"Steam 本地档案":label)+" · "+Text(q,2).Substring(0,8)+" · "+Text(q,4)+" · "+ReadFields.Date(Number(q,5)));}));
         // A work may represent multiple editions. A single AppID must never stand in for all of them.
         Query(db,"SELECT game_id FROM identities WHERE provider='Steam' AND scope='' GROUP BY game_id HAVING count(DISTINCT product_id)>1",q=>apply(Text(q,0),g=>g.SteamId=""));
         Query(db,"SELECT game_id,kind,count(*) FROM media GROUP BY game_id,kind",q=>apply(Text(q,0),g=>{if(Text(q,1)=="screenshot")g.Shots=(int)sqlite3_column_int64(q,2);if(Text(q,1)=="recording")g.Videos=(int)sqlite3_column_int64(q,2);}));

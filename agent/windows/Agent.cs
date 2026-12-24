@@ -13,7 +13,8 @@ public sealed class Item {
     public string Translated="",WebName="";
     public bool ShowTitle;
     public string Display{get{return ShowTitle?Translated:Title;}}
-    public bool Enabled;
+    public bool Enabled,Installed;
+    public List<string> SteamIds=new List<string>();
     public Dictionary<string,string> ObservedBy=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     public List<string> Paths=new List<string>(),Products=new List<string>();
     public List<long> History=new List<long>();

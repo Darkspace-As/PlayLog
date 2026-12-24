@@ -54,6 +54,12 @@ public partial class Dashboard {
         if(order==2)return rows.OrderByDescending(x=>x.Total).ThenBy(x=>x.Display);
         return rows;
     }
+    int availability;
+    static string LibraryTime(Item g){
+        if(g.History.Count==1)return (g.History[0]/60)+" 小时 "+(g.History[0]%60)+" 分";
+        if(g.Count>0)return Duration(g.Total);
+        return g.History.Count>1?"多份历史":"时长未知";
+    }
     void Items(bool games){
         int current=games?libPage:timePage;
         List<Item> rows=null;List<Round> rounds=null;int count;
@@ -71,7 +77,8 @@ public partial class Dashboard {
                 int selection=i;
                 Btn(surface,X+472+90*i,106,83,40,new[]{"最近玩","名称","时长"}[i],null,()=>{ordering=selection;libPage=0;Go(1);},ordering==i);
             }
-            rows=SortGames(data.Library,book,ordering,libraryTerm,favourites).Skip(current*RowsPerPage).Take(RowsPerPage+1).ToList();
+            Btn(surface,X+272,44,166,41,new[]{"全部作品","已安装","仅历史 / 离线"}[availability],null,()=>{availability=(availability+1)%3;libPage=0;Go(1);},availability>0);
+            rows=SortGames(data.Library.Where(x=>availability==0||x.Installed==(availability==1)),book,ordering,libraryTerm,favourites).Skip(current*RowsPerPage).Take(RowsPerPage+1).ToList();
             count=rows.Count;
         }else{
             Btn(surface,X,106,144,40,"搜索与筛选",null,FilterHistory,true);
@@ -98,11 +105,11 @@ public partial class Dashboard {
             if(i>0)Box(panel,21,y,890,1,Line);
             Tile(panel,22,y+14,52,i%5,g);
             Txt(panel,(book.Card(g.Id).Star?"★  ":"")+g.Display,91,y+15,16,Ink,true,305).ToolTip=g.Display;
-            string sub=games?SourceName(g)+"    ·    "+BuildLabel(g):r.Start.ToString("yyyy-MM-dd   HH:mm:ss")+"    ·    "+SourceName(g);
+            string sub=games?SourceName(g)+"    ·    "+(g.Installed?BuildLabel(g):"仅历史 / 离线"):r.Start.ToString("yyyy-MM-dd   HH:mm:ss")+"    ·    "+SourceName(g);
             Txt(panel,sub,91,y+43,13,Dim,false,304).ToolTip=sub;
-            Txt(panel,games?Duration(g.Total):TimeCode(r.Ms),410,y+16,16,Ink,true,164);
-            Txt(panel,games?g.Count+" 场已结束":note.Excluded?"已排除本机趋势":"观察运行时长",410,y+44,13,Dim,false,165);
-            string top=games?g.Shots+" 图   "+g.Videos+" 录像   "+g.Saves+" 存档":Reason(r);
+            Txt(panel,games?LibraryTime(g):TimeCode(r.Ms),410,y+16,16,Ink,true,164);
+            Txt(panel,games?(g.History.Count==1?"Steam 累计":g.Count>0?"本机 · "+g.Count+" 场":g.History.Count>1?"按账号查看":"无计时证据"):note.Excluded?"已排除本机趋势":"观察运行时长",410,y+44,13,Dim,false,165);
+            string top=games?(!prefs.Media&&g.Shots+g.Videos+g.Saves==0?"自动归档未启用":g.Shots+" 图   "+g.Videos+" 录像   "+g.Saves+" 存档"):Reason(r);
             string detail=games?(g.Protected>0?"保护中 · "+g.Protected+" 个存档目录":g.Saves>0?"有备份 · 未启用保护":"尚未找到存档来源"):note.Text!=""?note.Text:"已知前台 "+TimeCode(r.Front);
             Txt(panel,top,586,y+17,14,games&&g.Protected>0?Mint:Ink,true,191).ToolTip=top;
             Txt(panel,detail,586,y+43,12,Dim,false,190).ToolTip=detail;

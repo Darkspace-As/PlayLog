@@ -155,7 +155,7 @@ public partial class Dashboard {
         if(progress.Accounts.Count>0)Label(p,"成就    "+string.Join("    ",progress.Accounts.Select(a=>a.Account+"    "+Tally(a))),15,Mint,true);
         if(progress.Saves.Count>0)Label(p,progress.Saves[0],14,Mint,true);
         Label(info,(c.Star?"★    ":"")+SourceName(game)+"    ·    "+BuildLabel(game)+"    ·    "+(game.Enabled?"已启用":"已停用"),14,Mint,true);
-        Label(info,"已结束 "+game.Count+" 场     观察运行 "+TimeCode(game.Total),16,Ink,true);
+        Label(info,game.Count==0?"还没有本机已结束场次":"已结束 "+game.Count+" 场     观察运行 "+TimeCode(game.Total),16,Ink,true);
         for(int i=0;i<game.History.Count;i++)Label(info,game.Accounts[i]+"    历史 "+(game.History[i]/60)+" 小时 "+(game.History[i]%60)+" 分",14);
         Label(info,game.History.Count==0?"平台历史未读取。成就与存档进度请打开下方详情。":"平台累计独立显示，不加入本机运行时间。",13);
     }

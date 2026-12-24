@@ -134,7 +134,7 @@ public partial class Dashboard {
             }
             var changed=prefs.Copy();
             changed.Online=online.IsChecked==true;changed.NameLookup=names.IsChecked==true;changed.ReadProgress=progress.IsChecked==true;
-            changed.Configured=true;changed.Approved=approve.IsChecked==true;changed.History=history.IsChecked==true;
+            changed.ScopeVersion=4;changed.Configured=true;changed.Approved=approve.IsChecked==true;changed.History=history.IsChecked==true;
             changed.Auto=auto.IsChecked==true;changed.Media=media.IsChecked==true;changed.Hotkey=hot.IsChecked==true;
             bool begin=changed.Approved&&!prefs.Approved;
             if(begin)changed.Paused=false;
@@ -235,7 +235,7 @@ public partial class Dashboard {
             Txt(canvas,g.Target==""?"本体不可用":Path.GetFileName(g.Target),84,y+41,12,Dim,false,293).ToolTip=g.Target;
             Txt(canvas,g.Name,393,y+14,14,Ink,true,224);
             Txt(canvas,g.BuildText,393,y+41,12,Dim,false,224).ToolTip=g.BuildText;
-            string note=g.Bound?"已登记":g.Reliable?"匹配清单":"待确认";
+            string note=g.Bound?"已登记":g.Reliable?"可靠待登记":"待确认";
             Txt(canvas,note,635,y+27,14,g.Bound?Mint:g.Reliable?"#AEBFFF":"#F2C483",true,140).ToolTip=g.Reason;
             Btn(canvas,792,y+19,118,39,g.Bound?"查看档案":g.Choices.Count>1?"选择本体":"查看详情",null,()=>{
                 if(!g.Bound)BindChoice(g);else{var game=data.Library.FirstOrDefault(a=>a.Id==g.GameId);if(game!=null)GameInfo(game);}
@@ -246,6 +246,6 @@ public partial class Dashboard {
     }
     int discoveryPage;
     static bool Matches(Detection g,string platform){
-        return platform==""||platform=="全部"||platform=="待确认"&&!g.Bound&&!g.Reliable||g.Provider==platform||platform=="Steam"&&g.Provider=="SteamShortcut";
+        return platform==""||platform=="全部"||platform=="待确认"&&!g.Bound||g.Provider==platform||platform=="Steam"&&g.Provider=="SteamShortcut";
     }
 }

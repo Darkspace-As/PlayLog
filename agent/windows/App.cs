@@ -173,6 +173,7 @@ public partial class Dashboard : Window {
             Btn(surface,X+CW-269,44,138,41,"添加目录","folder",AddFolder);
             Btn(surface,X+CW-119,44,119,41,"单独 EXE","plus",Choose);
         }
+        if(page==0||page==4||page==5)Btn(surface,X+CW-(page==5?550:page==4?142:448),44,136,41,prefs.ScopeVersion<4?"设置读取范围":"采集状态",null,Tasks);
         if(page==1)Btn(surface,X+CW-448,44,142,41,"资料与进度",null,()=>Go(8));
         if(page<3) {
             Btn(surface,X+CW-292,44,126,41,"发现游戏","scan",()=>Go(5),true);
@@ -312,7 +313,7 @@ public partial class Dashboard : Window {
         Setting(343,"本地档案",Agent.Root,"打开目录",Folder);
         Setting(459,"自动扫描与归档","管理自动确认、Steam 本地历史、截图快捷键和媒体归档范围。","管理自动化",Configure);
         Setting(575,"检查本地档案","校验本地索引与归档内容。若发现异常，请先备份整个数据目录。","开始检查",Doctor);
-        Txt(surface,"PlayLog    /    资料体验版  0.3    ·    x64    ·    构建 "+BuildIdentity.Revision,X,720,14,Muted);
+        Txt(surface,"PlayLog    /    档案中心  0.4    ·    x64    ·    构建 "+BuildIdentity.Revision,X,720,14,Muted);
         Btn(surface,X+CW-318,704,144,41,"备份与迁移",null,BackupArchive);
         Btn(surface,X+CW-162,704,136,41,"完全退出",null,ExitAll);
     }

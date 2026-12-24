@@ -18,6 +18,7 @@ public partial class Dashboard {
         Label(p,Protection(g),14,Dim);
         Label(p,g.Shots+" 张截图    ·    "+g.Videos+" 段录像    ·    "+g.Saves+" 个存档版本    ·    原件 "+SizeText(g.Space),15,Ink,true);
         Actions(p,Act("查看素材",()=>{w.Close();Gallery(g,"media");}),Act("存档与恢复",()=>{w.Close();Gallery(g,"save");}),Act("待整理",()=>{w.Close();Gallery(g,"pending");}));
+        Coverage(p,g);
         Label(p,"补充来源",16,Ink,true);
         Label(p,"选择只属于这款游戏的目录，或在混合目录内选择指定文件。后续会自动检查变化。",13);
         Actions(p,Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("存档目录",()=>{w.Close();AddWatch(g,"save");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
