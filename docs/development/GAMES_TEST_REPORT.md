@@ -1,3 +1,38 @@
+# Games 第十八批 · 公开账号、配对保护与中断恢复
+
+2026-12-24。游戏分支起点 `121fb7d6caca124052c2c5ec35306eff85c3cca6`。Windows 独立工作树，WSL Swift 6.1.2，合成档案与临时目录。未访问实际玩家或第三方云端。
+
+| 提交 | 范围 |
+| --- | --- |
+| `e561800e46886251a7d1f396fdb465649d4097f9` | G-062 公开身份、分页、保存前撤权与批量关闭 |
+| `08eb5afeb8b17b32191198b7f8c9a1271ae8e11a` | G-063 手工交换嵌套成员摘要与旧配对完整性 |
+| `6fa6803022bb0957f2ac6d7a5e214944ca4d04f8` | G-064 合并容量、已提交交易中断收尾、免扫等待 |
+| `9668acdcb831e32c76e83fa671c5c65a95c2c1e0` | G-065 交换页原生恢复预览及投递确认 |
+
+## 已执行
+
+以下九个独立入口共 67 组通过。`game_cloud` 和 `game_folder_runner` 在 G-065 后再次运行。
+
+| 命令 | 组数 | 核对范围 |
+| --- | ---: | --- |
+| `python3 -m tests.integration.game_public_updates` | 9 | 真实 GOG 解析与分页逻辑、合成响应、换号、缺少身份、预览后撤权、前台窗口 |
+| `python3 -m tests.integration.game_cloud` | 13 | 两端冷启动、旧配对、嵌套项丢失、待发包过期、原包重复读取、手工恢复、冲突、已提交交易收尾 |
+| `python3 -m tests.integration.game_folder_runner` | 8 | 目录回放、中断、撤权、仅新增范围恢复、复核范围不可扩大 |
+| `python3 -m tests.integration.game_relay` | 8 | 手工往返、独立修订、加密接口、重放、超大首包 |
+| `python3 -m tests.integration.game_recovery` | 12 | 接收进度、恢复和失败保护 |
+| `python3 -m tests.integration.game_accounts` | 4 | 账号与游戏资料 |
+| `python3 -m tests.integration.game_peer_sync` | 4 | 设备快照与目录 |
+| `python3 -m tests.integration.game_journal` | 4 | 个人记录 |
+| `python3 -m tests.integration.game_pc_receipts` | 5 | PC 兼容记录 |
+
+- `game_cloud` 为两端各增加一条携带 12,000,000 字节合成备注的记录。各自有效，合并后超过上限，拒绝写入游戏库或创建待接收回执。连续三次读取原包不增加本机游戏库读取次数。
+- `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过。136 项 Python，31 个 Node 脚本，DST 和 JS 语法，Linux 测试进程识别、回环 HTTP、队列和断网恢复、性能采样、Swift Foundation 契约。此命令未启用浏览器。
+- `find ios ios-tests ios-ui-tests -name "*.swift" | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过。提取新加的 `GOGPublicTests`、`TransferTests` 用例和依赖，用 Linux 测试替身执行 `swiftc -j 1 -typecheck` 通过。`git diff --check origin/Games..HEAD` 通过。
+
+## 未验收
+
+合成测试使用确定性摘要替身、内存游戏库、隔离文件以及测试授权。未覆盖真实 WebDAV、网络取消、Keychain、加解密实现和系统调度。账号分页没有访问真实用户。无 Xcode 或设备，未执行 iOS 构建、原生 XCTest、UI 截图、双机联网或系统强制终止。近上限真机内存、主线程耗时和前后台切换需实测。
+
 # Games 第十七批 · 加密云信箱业务端
 
 2026-12-24，起点 `bb0eef97c5db5cbf2be231586fdc8654cd5792fc`。Windows 独立工作树、WSL Swift 6.1.2，仅用合成档案、临时目录和仓库测试样例。
