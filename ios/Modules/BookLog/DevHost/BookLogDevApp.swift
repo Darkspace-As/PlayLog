@@ -71,6 +71,18 @@ import BookLogCore
                 let preview = try ReedenBackup.read(Data(contentsOf:url))
                 let store = try ReedenStore(path:databaseURL.path)
                 _ = try await store.apply(preview,account:"reeden.local-import")
+                if ProcessInfo.processInfo.arguments.contains("--booklog-ui-reading") {
+                    let account = "reeden.local-import"
+                    let day = ReadingDigest.dayKey(Date(), zone: .current)
+                    let work = try await store.createWork(account: account, title: "Synthetic Reread")
+                    let edition = try await store.createEdition(account: account, workID: work.id, label: "Print")
+                    let first = try await store.startRound(account: account, editionID: edition.id, day: day)
+                    try await store.closeRound(account: account, runID: first.id, day: day, state: .finished)
+                    let next = try await store.startRound(account: account, editionID: edition.id, day: day)
+                    try await store.addManualEntry(account: account, entry: .init(runID: next.id, day: day,
+                        zone: TimeZone.current.identifier, seconds: 900, progress: 2050))
+                    try await store.closeRound(account: account, runID: next.id, day: day, state: .finished)
+                }
                 if held {try await store.recordFailure(account:"reeden.local-import",code:"IMPORT_PRIVACY_UNSUPPORTED")}
                 try Task.checkCancellation(); ready=true
             } catch { if !Task.isCancelled { failed=true } }

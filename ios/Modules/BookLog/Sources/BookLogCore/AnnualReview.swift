@@ -2,11 +2,15 @@ import Foundation
 
 public struct ReviewMonth: Identifiable, Sendable, Equatable {
     public var id:Int {month};public let month:Int,seconds:Int?,words:Int?,days:Int
+    public let manualSeconds: Int?, manualDays: Int, completedRounds: Int, completedRereads: Int
 }
 public struct ReviewGroup: Identifiable,Sendable,Equatable {public let id:String,name:String,seconds:Int}
 public struct AnnualReview:Sendable {
     public let year:Int,statistics:PeriodStatistics,months:[ReviewMonth],authors:[ReviewGroup],tags:[ReviewGroup]
     public let pairedSeconds:Int?,pairedWords:Int?,manualSeconds:Int?
+    public var manualDays: Int { months.reduce(0) { $0 + $1.manualDays } }
+    public var completedRounds: Int { months.reduce(0) { $0 + $1.completedRounds } }
+    public var completedRereads: Int { months.reduce(0) { $0 + $1.completedRereads } }
     public var wordsPerMinute:Double? {guard let s=pairedSeconds,s>0,let w=pairedWords else{return nil};return Double(w)*60/Double(s)}
 }
 extension ReedenStore {
@@ -16,9 +20,25 @@ extension ReedenStore {
         let prefix=String(year),from=prefix+"-01-01",to=prefix+"-12-31"
         let stats=try statistics(account:account,from:from,to:to,limit:limit)
         let groups=Dictionary(grouping:stats.daily){Int($0.day.dropFirst(5).prefix(2)) ?? 0}
+        let personal = try rows("""
+            WITH activity(month,day,seconds,finished,reread) AS (
+                SELECT substr(day,6,2),day,seconds,0,0 FROM manual_entries_v5
+                WHERE account=? AND day BETWEEN ? AND ?
+                UNION ALL
+                SELECT substr(ended,6,2),NULL,NULL,1,CASE WHEN number>1 THEN 1 ELSE 0 END FROM runs_v5
+                WHERE account=? AND state='finished' AND ended BETWEEN ? AND ?
+            )
+            SELECT month,SUM(seconds),COUNT(DISTINCT day),SUM(finished),SUM(reread)
+            FROM activity GROUP BY month
+            """, [account,from,to,account,from,to]) { statement in
+            (int(statement,0), int(statement,1), int(statement,2), int(statement,3), int(statement,4))
+        }
         let months=(1...12).map{m -> ReviewMonth in
             let days=groups[m] ?? [],knownWords=days.compactMap(\.words)
-            return ReviewMonth(month:m,seconds:days.isEmpty ? nil:days.reduce(0){$0+$1.seconds},words:knownWords.isEmpty ? nil:knownWords.reduce(0,+),days:days.filter{$0.seconds>0}.count)
+            let progress = personal.first { $0.0 == m }
+            return ReviewMonth(month:m,seconds:days.isEmpty ? nil:days.reduce(0){$0+$1.seconds},words:knownWords.isEmpty ? nil:knownWords.reduce(0,+),days:days.filter{$0.seconds>0}.count,
+                               manualSeconds: progress?.1, manualDays: progress?.2 ?? 0,
+                               completedRounds: progress?.3 ?? 0, completedRereads: progress?.4 ?? 0)
         }
         let authors=try rows("""
             SELECT b.author,b.author,SUM(d.seconds) FROM source_rows d JOIN source_rows b ON b.account=d.account AND b.kind='book' AND b.id=d.book_id

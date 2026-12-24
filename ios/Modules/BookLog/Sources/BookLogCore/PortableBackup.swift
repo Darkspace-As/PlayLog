@@ -48,3 +48,53 @@ extension ReedenStore {
         let snapshot=try exportSnapshot(directory:directory);defer{try? FileManager.default.removeItem(at:snapshot.deletingLastPathComponent())};return try PortableBackup.wrap(snapshot:snapshot,directory:directory)
     }
 }
+
+/// A share sheet may need the file after it appears. Keep one scoped reference
+/// alive until the caller replaces or discards the export. External copies are
+/// never managed by this object.
+public final class TemporaryBookBackup: Sendable {
+    public let file: URL
+    public let bytes: Int
+
+    fileprivate init(export: URL) throws {
+        let info = try export.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize,
+              size > 0, export.lastPathComponent == "BookLog.booklogbackup",
+              UUID(uuidString: export.deletingLastPathComponent().lastPathComponent) != nil
+        else { throw ReedenError.invalidArchive }
+        file = export
+        bytes = size
+    }
+
+    deinit {
+        let folder = file.deletingLastPathComponent()
+        let fs = FileManager.default
+        guard (try? fs.destinationOfSymbolicLink(atPath: folder.path)) == nil else { return }
+        try? fs.removeItem(at: file)
+        if (try? fs.contentsOfDirectory(atPath: folder.path).isEmpty) == true {
+            try? fs.removeItem(at: folder)
+        }
+    }
+}
+
+extension ReedenStore {
+    /// A portable snapshot contains every account in this file. An unresolved
+    /// privacy hold in any of them must block a new share-sheet export.
+    public func temporaryBackup(directory: URL) throws -> TemporaryBookBackup {
+        try Task.checkCancellation()
+        guard try rows("SELECT 1 FROM source_holds_v8 LIMIT 1", [], { _ in true }).isEmpty else {
+            throw ReedenError.sourceHeld
+        }
+        let export = try exportPortableBackup(directory: directory)
+        do {
+            try Task.checkCancellation()
+            guard try rows("SELECT 1 FROM source_holds_v8 LIMIT 1", [], { _ in true }).isEmpty else {
+                throw ReedenError.sourceHeld
+            }
+            return try TemporaryBookBackup(export: export)
+        } catch {
+            try? FileManager.default.removeItem(at: export.deletingLastPathComponent())
+            throw error
+        }
+    }
+}

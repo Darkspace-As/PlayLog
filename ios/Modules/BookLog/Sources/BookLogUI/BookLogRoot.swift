@@ -135,7 +135,7 @@ private extension View {
     func bookDetail()->some View {self.toolbar(.hidden,for:.tabBar).navigationBarTitleDisplayMode(.inline)}
 }
 private func duration(_ value:Int?)->String {
-    guard let value else{return "未提供"};return value>=3600 ? "\(value/3600) 小时 \(value%3600/60) 分钟": "\(value/60) 分钟"
+    guard let value else{return "未提供"};if value<60{return "\(value) 秒"};return value>=3600 ? "\(value/3600) 小时 \(value%3600/60) 分钟": "\(value/60) 分钟"
 }
 private func progress(_ value:Int?)->String {value.map{String(format:"%.2f%%",Double($0)/100)} ?? "未提供"}
 private enum ArchiveVisibility:Equatable {case checking,available,held,unavailable}
@@ -341,8 +341,21 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     func activeReadings(limit: Int = 100, offset: Int = 0) async throws -> [ActiveReading] {
         try await database().activeReadings(account: account, limit: limit, offset: offset)
     }
-    func history(search: String, month: String?, offset: Int) async throws -> [ManualHistoryItem] {
-        try await database().manualHistory(account: account, query: search, month: month, offset: offset)
+    func history(search: String, month: String?, day: String?, offset: Int) async throws -> [ManualHistoryItem] {
+        try await database().manualHistory(account: account, query: search, month: month, day: day, offset: offset)
+    }
+    func calendar(year: Int, month: Int, firstWeekday: Int) async throws -> ReadingCalendarMonth {
+        try await database().readingCalendar(account: account, year: year, month: month, firstWeekday: firstWeekday)
+    }
+    func closed(filter: ClosedRoundFilter, day: String?, query: String, offset: Int) async throws -> [ClosedReading] {
+        try await database().closedReadings(account: account, filter: filter, day: day, query: query, offset: offset)
+    }
+    func reopen(_ round: PersonalRound) async throws {
+        guard visibility == .available, !busy else { throw ArchiveRecoveryError.busy }
+        busy = true
+        defer { busy = false }
+        try await database().reopenRound(account: account, expected: round)
+        await reload()
     }
     func continuingBooks() async throws->[SourceBook] {try await database().searchBooks(account:account,filter:.reading,sort:.recent,limit:3)}
     func stats(from:String?,to:String?,filter:ReadingStatisticsFilter = .all) async throws->PeriodStatistics {try await database().statistics(account:account,from:from,to:to,filter:filter)}
@@ -356,7 +369,9 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     func relations(_ id:String) async throws->[NovelRelation] {try await database().relations(account:account,bookID:id)}
     func outline(_ id:String) async throws->[NovelOutline] {try await database().outline(account:account,bookID:id)}
     func integrity() async throws->IntegrityReport {try await database().integrity(account:account)}
-    func conflicts(offset:Int) async throws->[ImportConflict]{try await database().conflictDetails(account:account,limit:100,offset:offset)}
+    func conflicts(offset: Int, filter: ConflictFilter, query: String) async throws -> [ImportConflict] {
+        try await database().conflictDetails(account: account, limit: 100, offset: offset, filter: filter, query: query)
+    }
     func conflictReview(_ id:String) async throws->ConflictReview {try await database().reviewConflict(account:account,id:id)}
     func resolve(_ review:ConflictReview,choice:ConflictChoice) async throws {guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};try await database().resolveConflict(account:account,expected:review,choice:choice);await reload()}
     func workByID(_ id:String) async throws->LibraryWork? {try await database().workByID(account:account,id:id)}
@@ -451,7 +466,15 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     func cover(_ workID:String) async throws->Data? {try await database().cover(account:account,workID:workID)}
     func setCover(_ workID:String,url:URL) async throws {let s=try database(),archive=activeArchive;let data=try await Task.detached(priority:.userInitiated){try LocalCoverImage.thumbnail(from:url)}.value;try await s.setCover(account:account,workID:workID,jpeg:data);if archive==activeArchive{await reload()}}
     func removeCover(_ workID:String) async throws {try await database().removeCover(account:account,workID:workID);await reload()}
-    func snapshot() async throws->URL {try await database().exportPortableBackup(directory:FileManager.default.temporaryDirectory)}
+    func snapshot() async throws -> TemporaryBookBackup {
+        guard visibility == .available, !busy else { throw ArchiveRecoveryError.busy }
+        busy = true
+        defer { busy = false }
+        let result = try await database().temporaryBackup(directory: FileManager.default.temporaryDirectory)
+        try session.check(window: window, archive: activeArchive)
+        guard visibility == .available else { throw ReedenError.sourceHeld }
+        return result
+    }
     func currentConnection() throws -> DAVConnectionSettings? {guard allowExternalConnections else{return nil};let _=try database();return try ConnectionKeychain.load(archive:activeArchive)}
     func readConnectionState() {
         do {
@@ -686,6 +709,8 @@ private struct LibraryPage:View {
             Divider()
             NavigationLink("在读轮次") { ReadingActivityPage(model: model, mode: .active) }
             Divider()
+            NavigationLink("已结束轮次") { ReadingActivityPage(model: model, mode: .closed(day: nil)) }
+            Divider()
             NavigationLink { FavoriteWorksPage(model: model) } label: {
                 Label("我的收藏", systemImage: "heart")
             }
@@ -748,15 +773,29 @@ private struct ActiveReadingLink: View {
     }
 }
 
+private extension ClosedRoundFilter {
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .finished: return "已读完"
+        case .reread: return "重读完成"
+        case .abandoned: return "已弃读"
+        }
+    }
+}
+
 private struct ReadingActivityPage: View {
     enum Mode: Equatable {
         case active
-        case history(month: String?)
+        case history(month: String?, day: String? = nil)
+        case closed(day: String?)
     }
     @ObservedObject var model: BookModel
     let mode: Mode
     @State private var reading: [ActiveReading] = []
     @State private var records: [ManualHistoryItem] = []
+    @State private var ended: [ClosedReading] = []
+    @State private var closedFilter = ClosedRoundFilter.all
     @State private var search = ""
     @State private var loading = true
     @State private var failed = false
@@ -768,17 +807,37 @@ private struct ReadingActivityPage: View {
             switch mode {
             case .active:
                 content.navigationTitle("在读轮次")
-            case .history(let month):
-                content.navigationTitle(month.map { "\($0) 手工记录" } ?? "手工阅读历史")
+            case .closed(let day):
+                content.navigationTitle(day == nil ? "已结束轮次" : "当天读完")
+                    .searchable(text: $search, prompt: "书名或版本")
+            case .history(let month, let day):
+                content.navigationTitle((day ?? month).map { "\($0) 手工记录" } ?? "手工阅读历史")
                     .searchable(text: $search, prompt: "书名、版本或日期")
             }
         }
         .bookDetail()
-        .task(id: "\(model.generation)|\(search)") { await load(reset: true) }
+        .task(id: "\(model.generation)|\(closedFilter.rawValue)|\(search)") { await load(reset: true) }
     }
 
     private var content: some View {
         List {
+            if mode == .closed(day: nil) {
+                Picker("阅读状态", selection: $closedFilter) {
+                    ForEach(ClosedRoundFilter.allCases, id: \.self) { filter in Text(filter.title).tag(filter) }
+                }
+            }
+            ForEach(ended) { item in
+                NavigationLink {
+                    RoundDetailPage(editionID: item.editionID, runID: item.id, model: model)
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item.title).font(.headline)
+                        Text("\(item.edition) · 第 \(item.number) 次阅读").foregroundStyle(.secondary)
+                        Text("\(item.started) – \(item.ended)").font(.subheadline).monospacedDigit()
+                        Text("\(item.state.label) · \(duration(item.seconds))").font(.caption)
+                    }
+                }
+            }
             ForEach(reading) { item in ActiveReadingLink(item: item, model: model) }
             ForEach(records) { item in
                 NavigationLink {
@@ -801,9 +860,11 @@ private struct ReadingActivityPage: View {
             else if more { Button("加载更多") { Task { await load(reset: false) } } }
         }
         .overlay {
-            if !failed && !loading && reading.isEmpty && records.isEmpty {
+            if !failed && !loading && reading.isEmpty && records.isEmpty && ended.isEmpty {
                 if !search.isEmpty {
                     ContentUnavailableView.search(text: search)
+                } else if case .closed = mode {
+                    ContentUnavailableView("暂无已结束轮次", systemImage: "books.vertical")
                 } else if mode == .active {
                     ContentUnavailableView("暂无在读轮次", systemImage: "book")
                 } else {
@@ -819,7 +880,7 @@ private struct ReadingActivityPage: View {
         request = token
         loading = true
         failed = false
-        if reset { reading = []; records = []; more = false }
+        if reset { reading = []; records = []; ended = []; more = false }
         defer { if token == request { loading = false } }
         do {
             switch mode {
@@ -829,9 +890,17 @@ private struct ReadingActivityPage: View {
                 guard request == token else { return }
                 reading += page
                 more = page.count == 100
-            case .history(let month):
+            case .closed(let day):
                 if reset && !search.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
-                let page = try await model.history(search: search, month: month, offset: records.count)
+                let page = try await model.closed(filter: day == nil ? closedFilter : .finished, day: day,
+                                                  query: search, offset: ended.count)
+                try Task.checkCancellation()
+                guard request == token else { return }
+                ended += page
+                more = page.count == 100
+            case .history(let month, let day):
+                if reset && !search.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+                let page = try await model.history(search: search, month: month, day: day, offset: records.count)
                 try Task.checkCancellation()
                 guard request == token else { return }
                 records += page
@@ -841,9 +910,152 @@ private struct ReadingActivityPage: View {
     }
 }
 
+private struct ReadingCalendarPage: View {
+    @ObservedObject var model: BookModel
+    @State private var anchor: Date
+    @State private var selected: String?
+    @State private var month: ReadingCalendarMonth?
+    @State private var failed = false, retry = 0
+    private let calendar = Calendar(identifier: .gregorian)
+    private var key: String { String(dayKey(anchor).prefix(7)) }
+    private var firstWeekday: Int { Calendar.autoupdatingCurrent.firstWeekday }
+
+    init(model: BookModel, date: Date = Date()) {
+        self.model = model
+        _anchor = State(initialValue: date)
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    Button { move(-1) } label: {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                    }.accessibilityLabel("上个月").disabled(key <= "1900-01")
+                    Spacer()
+                    Text(anchor, format: .dateTime.year().month(.wide)).font(.headline)
+                    Spacer()
+                    Button { move(1) } label: {
+                        Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                    }.accessibilityLabel("下个月")
+                        .disabled(calendar.isDate(anchor, equalTo: Date(), toGranularity: .month))
+                }.buttonStyle(.borderless)
+                if let month, month.key == key {
+                    ReadingCalendarGrid(month: month, firstWeekday: firstWeekday, selected: selected) { day in
+                        selected = day
+                    }
+                } else if failed { Button("读取失败，重试") { retry += 1 } }
+                else { ProgressView("正在读取…") }
+            }
+            if let month, month.key == key {
+                if let cell = month.days.first(where: { $0.id == selected }) {
+                    Section(cell.id) {
+                        if let seconds = cell.sourceSeconds {
+                            NavigationLink {
+                                DailySourcePage(day: cell.id, model: model)
+                            } label: { LabeledContent("Reeden", value: duration(seconds)) }
+                        }
+                        if let seconds = cell.manualSeconds {
+                            NavigationLink {
+                                ReadingActivityPage(model: model, mode: .history(month: key, day: cell.id))
+                            } label: { LabeledContent("手工记录", value: duration(seconds)) }
+                            .accessibilityIdentifier("book.calendar.manual")
+                        }
+                        if cell.completedRounds > 0 {
+                            NavigationLink {
+                                ReadingActivityPage(model: model, mode: .closed(day: cell.id))
+                            } label: {
+                                LabeledContent("读完轮次", value: String(cell.completedRounds))
+                            }
+                            if cell.completedRereads > 0 {
+                                LabeledContent("其中重读", value: String(cell.completedRereads))
+                            }
+                        }
+                        if !cell.hasRecords { Text("当天暂无记录").foregroundStyle(.secondary) }
+                    }
+                }
+                Section("本月最长连续阅读") {
+                    LabeledContent("Reeden", value: "\(month.sourceStreak) 天")
+                    LabeledContent("手工记录", value: "\(month.manualStreak) 天")
+                }
+            }
+        }
+        .navigationTitle("阅读日历").bookDetail()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("今天") { anchor = Date(); selected = dayKey(anchor) }
+            }
+        }
+        .task(id: "\(key)|\(firstWeekday)|\(model.generation)|\(retry)") {
+            failed = false
+            month = nil
+            do {
+                let value = try await model.calendar(year: calendar.component(.year, from: anchor),
+                    month: calendar.component(.month, from: anchor), firstWeekday: firstWeekday)
+                try Task.checkCancellation()
+                guard value.key == key else { return }
+                month = value
+                if selected?.hasPrefix(key + "-") != true {
+                    selected = value.days.last(where: \.hasRecords)?.id ?? dayKey(anchor)
+                }
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+
+    private func move(_ step: Int) {
+        guard let start = calendar.dateInterval(of: .month, for: anchor)?.start,
+              let date = calendar.date(byAdding: .month, value: step, to: start)
+        else { return }
+        anchor = date
+        selected = nil
+    }
+}
+
+private struct DailySourcePage: View {
+    let day: String
+    @ObservedObject var model: BookModel
+    @State private var report: PeriodStatistics?
+    @State private var failed = false, retry = 0
+
+    var body: some View {
+        List {
+            if let report {
+                Section("Reeden 日记录") {
+                    LabeledContent("阅读时长", value: duration(report.seconds))
+                    LabeledContent("阅读字数", value: report.words?.formatted() ?? "未提供")
+                    LabeledContent("读过书籍", value: String(report.books))
+                    if !report.ranking.isEmpty {
+                        NavigationLink(report.books > report.ranking.count ? "当天排行（前 30）" : "当天阅读排行") {
+                            RankingPage(rows: report.ranking, model: model)
+                        }
+                    }
+                }
+                if !report.hours.isEmpty {
+                    Section("按小时记录 · 独立统计") {
+                        ForEach(report.hours) { hour in
+                            LabeledContent("\(hour.hour) 时", value: duration(hour.seconds))
+                        }
+                    }
+                }
+            } else if failed { Button("读取失败，重试") { retry += 1 } }
+            else { ProgressView("正在读取…") }
+        }
+        .navigationTitle(day).bookDetail()
+        .task(id: "\(day)|\(model.generation)|\(retry)") {
+            failed = false
+            report = nil
+            do {
+                let data = try await model.stats(from: day, to: day)
+                try Task.checkCancellation()
+                report = data
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+}
+
 private struct ArchivePage:View {
     @ObservedObject var model:BookModel
-    var body:some View {List {Section("阅读统计"){NavigationLink("完整统计"){StatisticsPage(model:model)};NavigationLink("月度回顾"){MonthlyReviewPage(model:model)};NavigationLink("年度回顾"){AnnualReviewPage(model:model)};NavigationLink("阅读热力图"){HeatmapPage(model:model)};LabeledContent("Reeden 阅读时长",value:duration(model.summary?.seconds));if let manual=model.manualTotal{LabeledContent("手工记录（独立）",value:duration(manual))};LabeledContent("阅读天数",value:String(model.summary?.days ?? 0));LabeledContent("累计读过",value:String(model.summary?.readBooks ?? 0));LabeledContent("有完成日期的书籍",value:String(model.summary?.finished ?? 0));LabeledContent("阅读字数",value:model.summary?.words.map{String($0)} ?? "未提供");ReadingChart(days:Array(model.days.prefix(14)))};Section{NavigationLink("阅读记录"){DayList(days:model.days)};NavigationLink("手工阅读历史"){ReadingActivityPage(model:model,mode:.history(month:nil))};NavigationLink{NotePage(model:model,bookID:nil)}label:{LabeledContent("来源笔记与摘录",value:String(model.summary?.notes ?? 0))};NavigationLink("个人笔记与书评"){PersonalNotesPage(model:model,workID:nil)}}}.navigationTitle("档案")}
+    var body:some View {List {Section("阅读统计"){NavigationLink("阅读日历"){ReadingCalendarPage(model:model)};NavigationLink("完整统计"){StatisticsPage(model:model)};NavigationLink("月度回顾"){MonthlyReviewPage(model:model)};NavigationLink("年度回顾"){AnnualReviewPage(model:model)};NavigationLink("阅读热力图"){HeatmapPage(model:model)};LabeledContent("Reeden 阅读时长",value:duration(model.summary?.seconds));if let manual=model.manualTotal{LabeledContent("手工记录（独立）",value:duration(manual))};LabeledContent("阅读天数",value:String(model.summary?.days ?? 0));LabeledContent("累计读过",value:String(model.summary?.readBooks ?? 0));LabeledContent("有完成日期的书籍",value:String(model.summary?.finished ?? 0));LabeledContent("阅读字数",value:model.summary?.words.map{String($0)} ?? "未提供");ReadingChart(days:Array(model.days.prefix(14)))};Section{NavigationLink("阅读记录"){DayList(days:model.days)};NavigationLink("手工阅读历史"){ReadingActivityPage(model:model,mode:.history(month:nil))};NavigationLink{NotePage(model:model,bookID:nil)}label:{LabeledContent("来源笔记与摘录",value:String(model.summary?.notes ?? 0))};NavigationLink("个人笔记与书评"){PersonalNotesPage(model:model,workID:nil)}}}.navigationTitle("档案")}
 }
 private struct DayList:View {
     let days:[DayTotal]
@@ -861,7 +1073,7 @@ private struct NotePage:View {
 private struct SettingsPage:View {
     @ObservedObject var model:BookModel;@Binding var theme:String;let importFile:()->Void
     let presentSwitcher: (() -> Void)?
-    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("不确定的新旧版本会保留待处理，日志显示冲突数量。在帮助与诊断中比较记录；只有身份明确且受支持的冲突才能确认处理。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
+    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("可按书名、更新时间或记录类型查找冲突，逐条核对后确认。ISBN 指向不同版本时不会覆盖原作品。")};Section("如何查看重读和阅读日历？"){Text("书架的已结束轮次可筛选读完、重读和弃读。最近一轮误结束时可以恢复为在读。档案中的日历按原始日期分开显示 Reeden 和手工时长，连续阅读只计算当月有正时长的日期。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
 }
 private struct ReadingAutomationPage:View {
     @ObservedObject var model:BookModel
@@ -1113,14 +1325,69 @@ private struct DAVBackupPicker:View {
         .task(id:attempt){loading=true;failed=false;defer{loading=false};do{let result=try await model.discoverBackups(root:root,user:user,password:password);try Task.checkCancellation();files=result;loaded=true}catch{if !Task.isCancelled{failed=true}}}
     }
 }
-private struct SnapshotPage:View {
-    @ObservedObject var model:BookModel
-    @State private var file:URL?,failed=false,busy=false,select=false,preview:RecoveryPreview?
-    var body:some View {List{
-        Section("独立备份"){Button("创建独立备份"){Task{busy=true;defer{busy=false};do{file=try await model.snapshot();failed=false}catch{failed=true}}}.disabled(busy || model.busy);if let file{ShareLink(item:file){Label("导出备份（未加密）",systemImage:"square.and.arrow.up")}}}
-        Section("恢复档案"){Button("选择备份文件"){select=true}.disabled(busy || model.busy);NavigationLink("本机档案与切换"){ArchiveChoicesPage(model:model)};LabeledContent("当前档案",value:model.activeArchive=="original" ? "原始档案":"恢复档案")}
-        if failed{Text("操作未完成，原档案已保留。").foregroundStyle(.secondary)}
-    }.navigationTitle("备份与恢复").bookDetail().fileImporter(isPresented:$select,allowedContentTypes:[UTType(filenameExtension:"booklogbackup") ?? .data,UTType(filenameExtension:"sqlite") ?? .data],allowsMultipleSelection:false){result in if case .success(let urls)=result,let url=urls.first{Task{busy=true;defer{busy=false};do{preview=try await model.prepareRecovery(url);failed=false}catch{failed=true}}}}.sheet(item:$preview,onDismiss:{Task{await model.cancelRecovery()}}){p in NavigationStack{RecoveryConfirmPage(preview:p,model:model)}}}
+private struct SnapshotPage: View {
+    @ObservedObject var model: BookModel
+    @State private var export: TemporaryBookBackup?
+    @State private var failed = false, busy = false, select = false
+    @State private var preview: RecoveryPreview?
+    @State private var exporting = false
+
+    var body: some View {
+        List {
+            Section("独立备份") {
+                Button(export == nil ? "创建独立备份" : "重新创建备份") { exporting = true }
+                    .disabled(busy || model.busy)
+                if let export {
+                    LabeledContent("文件大小", value: ByteCountFormatter.string(fromByteCount: Int64(export.bytes),
+                                                                         countStyle: .file))
+                    ShareLink(item: export.file) {
+                        Label("导出备份（未加密）", systemImage: "square.and.arrow.up")
+                    }.disabled(busy)
+                    Button("移除临时文件") { self.export = nil }.disabled(busy)
+                }
+            }
+            Section("恢复档案") {
+                Button("选择备份文件") { select = true }.disabled(busy || model.busy)
+                NavigationLink("本机档案与切换") { ArchiveChoicesPage(model: model) }
+                LabeledContent("当前档案", value: model.activeArchive == "original" ? "原始档案" : "恢复档案")
+            }
+            if busy { ProgressView("正在处理备份…") }
+            if failed { Text("操作未完成，原档案已保留。").foregroundStyle(.secondary) }
+        }
+        .navigationTitle("备份与恢复").bookDetail()
+        .confirmationDialog("创建未加密的独立备份？", isPresented: $exporting, titleVisibility: .visible) {
+            Button("创建备份") {
+                Task {
+                    busy = true
+                    defer { busy = false }
+                    do { export = try await model.snapshot(); failed = false }
+                    catch { failed = true }
+                }
+            }
+        } message: {
+            Text("包含本档案的阅读记录、笔记和封面。请仅导出到可信位置。")
+        }
+        .fileImporter(isPresented: $select, allowedContentTypes: [
+            UTType(filenameExtension: "booklogbackup") ?? .data,
+            UTType(filenameExtension: "sqlite") ?? .data
+        ], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task {
+                    busy = true
+                    defer { busy = false }
+                    do { preview = try await model.prepareRecovery(url); failed = false }
+                    catch { failed = true }
+                }
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled { failed = true }
+            }
+        }
+        .sheet(item: $preview, onDismiss: { Task { await model.cancelRecovery() } }) { item in
+            NavigationStack { RecoveryConfirmPage(preview: item, model: model) }
+        }
+    }
 }
 private struct RecoveryConfirmPage:View {
     let preview:RecoveryPreview;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
@@ -1148,20 +1415,107 @@ private struct ReadingHeatmap:View {let days:[DayTotal],anchor:Date,weeks:Int
     private func opacity(_ s:Int?)->Double{guard let s,s>0 else{return 0};return s<900 ? 0.25:s<1800 ? 0.45:s<3600 ? 0.7:1}
     var body:some View{ScrollView(.horizontal,showsIndicators:false){LazyHGrid(rows:Array(repeating:GridItem(.fixed(13),spacing:4),count:7),spacing:4){ForEach(cells){cell in RoundedRectangle(cornerRadius:3).fill(cell.seconds==nil ? Color(uiColor:.tertiarySystemFill):cell.seconds==0 ? Color(uiColor:.secondarySystemFill):Design.accent.opacity(opacity(cell.seconds))).frame(width:13,height:13).accessibilityLabel(cell.day).accessibilityValue(cell.seconds.map{duration($0)} ?? "无来源记录")}}}.frame(height:119);HStack{Text("无记录");Spacer();Text("阅读时长");ForEach([0.25,0.45,0.7,1.0],id:\.self){v in RoundedRectangle(cornerRadius:2).fill(Design.accent.opacity(v)).frame(width:10,height:10)}}.font(.caption).foregroundStyle(.secondary)}
 }
-private struct HeatmapPage:View {@ObservedObject var model:BookModel;@State private var year=Calendar.current.component(.year,from:Date());private var end:Date{var c=Calendar(identifier:.gregorian);c.timeZone=TimeZone.current;return c.date(from:DateComponents(year:year,month:12,day:31)) ?? Date()};var body:some View{ScrollView{VStack(alignment:.leading,spacing:16){Surface{HStack{Button{year=max(1900,year-1)}label:{Image(systemName:"chevron.left").accessibilityLabel("上一年")};Spacer();Text(String(year)).font(.headline).monospacedDigit();Spacer();Button{year=min(Calendar.current.component(.year,from:Date()),year+1)}label:{Image(systemName:"chevron.right").accessibilityLabel("下一年")}};ReadingHeatmap(days:model.days.filter{$0.day.hasPrefix(String(year)+"-")},anchor:end,weeks:53);NavigationLink("日期记录"){DayList(days:model.days.filter{$0.day.hasPrefix(String(year)+"-")})}}}.padding(Design.spacing)}.background(Color(uiColor:.systemGroupedBackground)).navigationTitle("阅读热力图").bookDetail()}}
+private struct HeatmapPage:View {@ObservedObject var model:BookModel;@State private var year=Calendar(identifier:.gregorian).component(.year,from:Date());private var end:Date{var c=Calendar(identifier:.gregorian);c.timeZone=TimeZone.current;return c.date(from:DateComponents(year:year,month:12,day:31)) ?? Date()};var body:some View{ScrollView{VStack(alignment:.leading,spacing:16){Surface{HStack{Button{year=max(1900,year-1)}label:{Image(systemName:"chevron.left").accessibilityLabel("上一年")};Spacer();Text(String(year)).font(.headline).monospacedDigit();Spacer();Button{year=min(Calendar(identifier:.gregorian).component(.year,from:Date()),year+1)}label:{Image(systemName:"chevron.right").accessibilityLabel("下一年")}};ReadingHeatmap(days:model.days.filter{$0.day.hasPrefix(String(year)+"-")},anchor:end,weeks:53);NavigationLink("日期记录"){DayList(days:model.days.filter{$0.day.hasPrefix(String(year)+"-")})}}}.padding(Design.spacing)}.background(Color(uiColor:.systemGroupedBackground)).navigationTitle("阅读热力图").bookDetail()}}
 
-private struct ConflictPage:View {
-    @ObservedObject var model:BookModel
-    @State private var rows:[ImportConflict]=[],more=true,failed=false,loading=false,request=UUID()
-    var body:some View {List{ForEach(rows){r in NavigationLink{ConflictReviewPage(id:r.id,model:model)}label:{VStack(alignment:.leading,spacing:4){Text(conflictKind(r.kind)).font(.headline);Text(r.receivedRevision).font(.caption).foregroundStyle(.secondary)}}};if more || failed{Button(failed ? "重试":"加载更多"){Task{await load(reset:failed)}}.disabled(loading)}}.overlay{if rows.isEmpty && !loading && !failed && !more{ContentUnavailableView("暂无冲突",systemImage:"checkmark.shield")}}.navigationTitle("导入冲突").bookDetail().task(id:model.generation){await load(reset:true)}}
-    private func load(reset:Bool) async {if loading && !reset{return};let token=UUID();request=token;loading=true;failed=false;if reset{rows=[];more=true};defer{if request==token{loading=false}};do{let page=try await model.conflicts(offset:rows.count);try Task.checkCancellation();guard request==token else{return};rows+=page;more=page.count==100}catch{if request==token && !Task.isCancelled{failed=true}}}
+private extension ConflictFilter {
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .books: return "书籍资料"
+        case .reading: return "阅读记录"
+        case .notes: return "笔记"
+        case .other: return "其他"
+        }
+    }
 }
+
+private struct ConflictPage: View {
+    @ObservedObject var model: BookModel
+    @State private var rows: [ImportConflict] = []
+    @State private var more = false, failed = false, loading = true, request = UUID()
+    @State private var filter = ConflictFilter.all
+    @State private var search = ""
+
+    var body: some View {
+        List {
+            Picker("记录类型", selection: $filter) {
+                ForEach(ConflictFilter.allCases, id: \.self) { kind in Text(kind.title).tag(kind) }
+            }
+            ForEach(rows) { item in
+                NavigationLink {
+                    ConflictReviewPage(id: item.id, model: model)
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let title = item.bookTitle { Text(title).font(.headline) }
+                        Text(conflictKind(item.kind))
+                        Text(item.receivedRevision).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if loading { ProgressView("读取中…") }
+            else if failed { Button("重新读取") { Task { await load(reset: false) } } }
+            else if more { Button("加载更多") { Task { await load(reset: false) } } }
+            else if rows.isEmpty {
+                ContentUnavailableView(search.isEmpty && filter == .all ? "暂无冲突" : "没有匹配的冲突",
+                                       systemImage: "checkmark.shield")
+            }
+        }
+        .searchable(text: $search, prompt: "书名或版本时间")
+        .navigationTitle("导入冲突").bookDetail()
+        .task(id: "\(model.generation)|\(filter.rawValue)|\(search)") { await load(reset: true) }
+    }
+
+    @MainActor private func load(reset: Bool) async {
+        guard reset || !loading else { return }
+        let token = UUID()
+        request = token
+        loading = true
+        failed = false
+        if reset { rows = []; more = false }
+        defer { if request == token { loading = false } }
+        do {
+            if reset && !search.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+            let page = try await model.conflicts(offset: rows.count, filter: filter, query: search)
+            try Task.checkCancellation()
+            guard request == token else { return }
+            rows += page
+            more = page.count == 100
+        } catch { if request == token && !Task.isCancelled { failed = true } }
+    }
+}
+
 private func conflictKind(_ kind:String)->String {switch kind{case "book":return "书籍资料";case "read_record":return "每日阅读记录";case "read_record_hourly":return "小时阅读记录";case "book_notes":return "笔记";default:return "来源记录"}}
 private struct ConflictReviewPage:View {
     let id:String;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
     @State private var review:ConflictReview?,choice:ConflictChoice?,failed=false,saving=false
-    var body:some View {List{if let review{Section("记录类型"){Text(conflictKind(review.kind));if let title=review.bookTitle{LabeledContent("作品",value:title)}};Section("当前档案"){if let current=review.current{values(current)}else{Text("未匹配记录").foregroundStyle(.secondary)}};Section("新导入版本"){values(review.incoming)};if !review.changedFields.isEmpty{Section("变更字段"){Text(review.changedFields.joined(separator:" · ")).font(.footnote).foregroundStyle(.secondary)}};if review.canKeepCurrent{Section{Button("保留当前版本"){choice = .keepCurrent};if review.canResolve{Button("采用导入版本",role:.destructive){choice = .acceptIncoming}}else{Text("此冲突早于当前版本。").foregroundStyle(.secondary)}}.disabled(saving || model.busy)}else{Section{Label("需进一步核对，暂不覆盖",systemImage:"exclamationmark.shield").foregroundStyle(.secondary)}}}else if !failed{ProgressView()};if failed{Button("重新读取"){Task{await load()}}}}.navigationTitle("冲突详情").bookDetail().task{await load()}.confirmationDialog("确认处理此冲突？",isPresented:Binding(get:{choice != nil},set:{if !$0{choice=nil}}),titleVisibility:.visible,presenting:choice){selected in Button(selected == .keepCurrent ? "保留当前版本":"采用导入版本",role:selected == .acceptIncoming ? .destructive:nil){Task{guard let review else{return};saving=true;defer{saving=false};do{try await model.resolve(review,choice:selected);dismiss()}catch{failed=true;self.review=nil}}}}}
-    @ViewBuilder private func values(_ value:ConflictValue)->some View {LabeledContent("版本时间",value:value.revision);if let t=value.title{LabeledContent("书名",value:t)};if let a=value.author{LabeledContent("作者",value:a)};if let d=value.day{LabeledContent("日期",value:d)};if let h=value.hour{LabeledContent("小时",value:String(h))};if let s=value.seconds{LabeledContent("时长",value:"\(s) 秒")};if let w=value.words{LabeledContent("字数",value:w.formatted())};if let p=value.progress{LabeledContent("进度",value:progress(p))};if let section=value.section{LabeledContent("章节",value:section)};if let text=value.excerpt{noteText("摘录", text)};if let comment=value.comment{noteText("想法", comment)}}
+    var body:some View {List{if let review{Section("记录类型"){Text(conflictKind(review.kind));if let title=review.bookTitle{LabeledContent("作品",value:title)}};Section("当前档案"){if let current=review.current{values(current)}else{Text("未匹配记录").foregroundStyle(.secondary)}};Section("新导入版本"){values(review.incoming)};if !review.changedFields.isEmpty{Section("变更字段"){Text(review.changedFields.map(fieldName).joined(separator:" · ")).font(.footnote).foregroundStyle(.secondary)}};if review.canKeepCurrent{Section{Button("保留当前版本"){choice = .keepCurrent};if review.canResolve{Button("采用导入版本",role:.destructive){choice = .acceptIncoming}}else{Text(review.editionMismatch ? "ISBN 指向不同版本，无法覆盖现有作品。" : "此冲突早于当前版本。").foregroundStyle(.secondary)}}.disabled(saving || model.busy)}else{Section{Label("需进一步核对，暂不覆盖",systemImage:"exclamationmark.shield").foregroundStyle(.secondary)}}}else if !failed{ProgressView()};if failed{Button("重新读取"){Task{await load()}}}}.navigationTitle("冲突详情").bookDetail().task{await load()}.confirmationDialog("确认处理此冲突？",isPresented:Binding(get:{choice != nil},set:{if !$0{choice=nil}}),titleVisibility:.visible,presenting:choice){selected in Button(selected == .keepCurrent ? "保留当前版本":"采用导入版本",role:selected == .acceptIncoming ? .destructive:nil){Task{guard let review else{return};saving=true;defer{saving=false};do{try await model.resolve(review,choice:selected);dismiss()}catch{failed=true;self.review=nil}}}}}
+    private func fieldName(_ name: String) -> String {
+        let titles = ["update_at":"更新时间", "read_seconds":"时长", "read_progress":"进度",
+                      "word_count":"字数", "description":"内容", "comment":"想法",
+                      "title":"书名", "author":"作者", "publisher":"出版社",
+                      "translator":"译者", "isbn":"ISBN", "date":"日期", "hour":"小时"]
+        return titles[name] ?? name
+    }
+    @ViewBuilder private func values(_ value: ConflictValue) -> some View {
+        LabeledContent("版本时间", value: value.revision)
+        Group {
+            if let t = value.title { LabeledContent("书名", value: t) }
+            if let a = value.author { LabeledContent("作者", value: a) }
+            if let isbn = value.isbn { LabeledContent("ISBN", value: isbn) }
+            if let publisher = value.publisher { LabeledContent("出版社", value: publisher) }
+            if let translator = value.translator { LabeledContent("译者", value: translator) }
+        }
+        Group {
+            if let d = value.day { LabeledContent("日期", value: d) }
+            if let h = value.hour { LabeledContent("小时", value: String(h)) }
+            if let s = value.seconds { LabeledContent("时长", value: "\(s) 秒") }
+            if let w = value.words { LabeledContent("字数", value: w.formatted()) }
+            if let p = value.progress { LabeledContent("进度", value: progress(p)) }
+        }
+        if let section = value.section { LabeledContent("章节", value: section) }
+        if let text = value.excerpt { noteText("摘录", text) }
+        if let comment = value.comment { noteText("想法", comment) }
+    }
     private func noteText(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
@@ -1445,11 +1799,123 @@ private struct EditionRoundsPage:View {
     var body:some View {List{Section{if let f=display.format{LabeledContent("格式",value:f)};if let i=display.isbn{LabeledContent("ISBN",value:i)};if let p=display.publisher{LabeledContent("出版社",value:p)};LabeledContent("来源",value:display.sourceBookID == nil ? "自建":"Reeden");if display.sourceBookID==nil{Button("编辑版本"){editing=true}.disabled(model.busy)}};Section("个人阅读轮次 · 手工") {ForEach(rounds){r in NavigationLink{RoundDetailPage(editionID:edition.id,runID:r.id,model:model)}label:{VStack(alignment:.leading,spacing:4){HStack{Text("第 \(r.number) 次").font(.headline);Spacer();Text(r.state.label).font(.caption).foregroundStyle(.secondary)};Text(r.started+" · "+duration(r.seconds)).font(.caption).foregroundStyle(.secondary)}}};if !rounds.contains(where:{$0.state == .active}){Button{starting=true}label:{Label(rounds.isEmpty ? "开始个人阅读":"开始重读",systemImage:"plus")}};if failed{Button("重试"){Task{await reload()}}}}}.navigationTitle(display.label).bookDetail().task(id:model.generation){await reload()}.sheet(isPresented:$editing){NavigationStack{NewEditionPage(workID:edition.workID,model:model,expected:display)}}.sheet(isPresented:$starting){NavigationStack{Form{DatePicker("开始日期",selection:$day,in:...Date(),displayedComponents:.date);if failed{Text("无法创建轮次，请检查日期。").foregroundStyle(.secondary)}}.navigationTitle("开始阅读").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){starting=false}.disabled(busy)};ToolbarItem(placement:.confirmationAction){Button("开始"){Task{busy=true;defer{busy=false};do{try await model.startRound(edition:edition.id,day:dayKey(day));starting=false;await reload()}catch{failed=true}}}.disabled(busy)}}.interactiveDismissDisabled(busy)}}}
     private func reload() async {do{current=try await model.editions(edition.workID).first{$0.id==edition.id};rounds=try await model.rounds(edition.id);failed=current==nil}catch{failed=true}}
 }
-private struct RoundDetailPage:View {
-    let editionID:String,runID:String;@ObservedObject var model:BookModel
-    @State private var round:PersonalRound?,entries:[ManualReadingEntry]=[],adding=false,closing=false,closeState:ReadingRoundState = .finished,closeDay=Date(),busy=false,failed=false
-    var body:some View {List{if let r=round{Section{LabeledContent("状态",value:r.state.label);LabeledContent("开始",value:r.started);if let end=r.ended{LabeledContent("结束",value:end)};LabeledContent("手工时长",value:duration(r.seconds))};PositionSection(round:r,model:model);if r.state == .active{Section{Button{adding=true}label:{Label("补录阅读",systemImage:"plus")};Button("标记读完"){closeState = .finished;closeDay=Date();closing=true};Button("结束为弃读",role:.destructive){closeState = .abandoned;closeDay=Date();closing=true}}};Section("阅读记录"){ForEach(entries){e in NavigationLink{ManualRecordDetailPage(entry:e,model:model)}label:{LabeledContent(e.day,value:duration(e.seconds))}}}};if failed{Button("重试"){Task{await reload()}}}}.navigationTitle(round.map{"第 \($0.number) 次阅读"} ?? "阅读轮次").bookDetail().task(id:model.generation){await reload()}.sheet(isPresented:$adding){NavigationStack{ManualEntryPage(runID:runID,model:model)}}.sheet(isPresented:$closing){NavigationStack{Form{DatePicker("结束日期",selection:$closeDay,in:...Date(),displayedComponents:.date);if failed{Text("无法结束，请检查日期。").foregroundStyle(.secondary)}}.navigationTitle(closeState.label).navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){closing=false}.disabled(busy)};ToolbarItem(placement:.confirmationAction){Button("确认"){Task{busy=true;defer{busy=false};do{try await model.closeRound(id:runID,day:dayKey(closeDay),state:closeState);closing=false;await reload()}catch{failed=true}}}.disabled(busy)}}.interactiveDismissDisabled(busy)}}}
-    private func reload() async {do{round=try await model.rounds(editionID).first{$0.id==runID};entries=try await model.entries(runID);failed=round==nil}catch{failed=true}}
+private struct RoundDetailPage: View {
+    let editionID: String
+    let runID: String
+    @ObservedObject var model: BookModel
+    @State private var round: PersonalRound?
+    @State private var entries: [ManualReadingEntry] = []
+    @State private var adding = false, closing = false, canReopen = false
+    @State private var closeState = ReadingRoundState.finished
+    @State private var closeDay = Date(), busy = false, failed = false
+    @State private var reopenCandidate: PersonalRound?
+    @State private var actionFailed = false
+
+    var body: some View {
+        List {
+            if let current = round {
+                Section {
+                    LabeledContent("状态", value: current.state.label)
+                    LabeledContent("开始", value: current.started)
+                    if let end = current.ended { LabeledContent("结束", value: end) }
+                    LabeledContent("手工时长", value: duration(current.entryCount == 0 ? nil : current.seconds))
+                }
+                PositionSection(round: current, model: model)
+                if current.state == .active {
+                    Section {
+                        Button { adding = true } label: { Label("补录阅读", systemImage: "plus") }
+                        Button("标记读完") { beginClosing(.finished) }
+                        Button("结束为弃读", role: .destructive) { beginClosing(.abandoned) }
+                    }.disabled(busy || model.busy)
+                } else if canReopen {
+                    Section {
+                        Button { reopenCandidate = current } label: {
+                            Label("撤销本次结束", systemImage: "arrow.uturn.backward")
+                        }
+                    }.disabled(busy || model.busy)
+                }
+                Section("阅读记录") {
+                    ForEach(entries) { entry in
+                        NavigationLink {
+                            ManualRecordDetailPage(entry: entry, model: model)
+                        } label: {
+                            LabeledContent(entry.day, value: duration(entry.seconds))
+                        }
+                    }
+                    if entries.isEmpty { Text("本轮暂无手工记录").foregroundStyle(.secondary) }
+                }
+            } else if !failed { ProgressView("读取中…") }
+            if failed { Button("读取失败，重试") { Task { await reload() } } }
+        }
+        .navigationTitle(round.map { "第 \($0.number) 次阅读" } ?? "阅读轮次").bookDetail()
+        .task(id: model.generation) { await reload() }
+        .sheet(isPresented: $adding) { NavigationStack { ManualEntryPage(runID: runID, model: model) } }
+        .sheet(isPresented: $closing) { closingForm }
+        .confirmationDialog("恢复为在读？", isPresented: Binding(get: { reopenCandidate != nil },
+            set: { if !$0 { reopenCandidate = nil } }), titleVisibility: .visible, presenting: reopenCandidate) { candidate in
+            Button("恢复为在读") {
+                Task {
+                    busy = true
+                    defer { busy = false }
+                    do { try await model.reopen(candidate); await reload() }
+                    catch { actionFailed = true; await reload() }
+                }
+            }
+        } message: { _ in
+            Text("将移除本次结束日期，已有记录和书签保留。如需开始新轮次，请从版本页选择重读。")
+        }
+        .alert("无法恢复本轮", isPresented: $actionFailed) {
+            Button("好", role: .cancel) {}
+        } message: { Text("请检查轮次是否已在其他窗口更改。") }
+    }
+
+    @State private var closeFailed = false
+    private var closingForm: some View {
+        NavigationStack {
+            Form {
+                DatePicker("结束日期", selection: $closeDay, in: ...Date(), displayedComponents: .date)
+                if closeFailed { Text("结束日期不能早于本轮已保存的记录。").foregroundStyle(.secondary) }
+            }
+            .navigationTitle(closeState.label).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { closing = false }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("确认") {
+                        Task {
+                            busy = true
+                            defer { busy = false }
+                            do {
+                                try await model.closeRound(id: runID, day: dayKey(closeDay), state: closeState)
+                                closing = false
+                                await reload()
+                            } catch { closeFailed = true }
+                        }
+                    }.disabled(busy || model.busy)
+                }
+            }.interactiveDismissDisabled(busy)
+        }
+    }
+
+    private func beginClosing(_ state: ReadingRoundState) {
+        closeFailed = false
+        closeState = state
+        closeDay = Date()
+        closing = true
+    }
+
+    @MainActor private func reload() async {
+        do {
+            let rounds = try await model.rounds(editionID)
+            let records = try await model.entries(runID)
+            try Task.checkCancellation()
+            round = rounds.first { $0.id == runID }
+            canReopen = rounds.first?.id == runID && round?.state != .active
+            entries = records
+            failed = round == nil
+        } catch {
+            if !Task.isCancelled { failed = true; round = nil; entries = [] }
+        }
+    }
 }
 private struct ManualEntryPage:View {
     let runID:String;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
@@ -1497,9 +1963,14 @@ private struct MonthlyReviewPage: View {
     @State private var failed = false
     @State private var retry = 0
     private let calendar = Calendar(identifier: .gregorian)
+    init(model: BookModel, date: Date = Date()) {
+        self.model = model
+        _anchor = State(initialValue: date)
+    }
     private var key: String { String(dayKey(anchor).prefix(7)) }
     private func move(_ step: Int) {
-        if let date = calendar.date(byAdding: .month, value: step, to: anchor) { anchor = date }
+        if let start = calendar.dateInterval(of: .month, for: anchor)?.start,
+           let date = calendar.date(byAdding: .month, value: step, to: start) { anchor = date }
     }
     var body: some View {
         List {
@@ -1513,6 +1984,7 @@ private struct MonthlyReviewPage: View {
                     .accessibilityLabel("下个月").disabled(calendar.isDate(anchor, equalTo: Date(), toGranularity: .month))
             }.buttonStyle(.borderless)
             if let report, report.month == key {
+                NavigationLink("查看阅读日历") { ReadingCalendarPage(model: model, date: anchor) }
                 Section("Reeden") {
                     LabeledContent("阅读时长", value: duration(report.source.seconds))
                     LabeledContent("阅读天数", value: String(report.source.days))
@@ -1552,9 +2024,133 @@ private struct MonthlyReviewPage: View {
     }
 }
 
-private struct AnnualReviewPage:View {
-    @ObservedObject var model:BookModel;@State private var year=Calendar.current.component(.year,from:Date()),review:AnnualReview?,failed=false
-    var body:some View {ScrollView{VStack(alignment:.leading,spacing:Design.spacing){Surface{HStack{Button{year=max(1900,year-1)}label:{Image(systemName:"chevron.left").accessibilityLabel("上一年")};Spacer();Text(String(year)).font(.headline).monospacedDigit();Spacer();Button{year=min(Calendar.current.component(.year,from:Date()),year+1)}label:{Image(systemName:"chevron.right").accessibilityLabel("下一年")}}};if let r=review{Surface{Text("年度阅读").font(.title3.bold());Text(duration(r.statistics.seconds)).font(.largeTitle.bold()).monospacedDigit();LabeledContent("阅读天数",value:String(r.statistics.days));LabeledContent("读过书籍",value:String(r.statistics.books));LabeledContent("有完成日期",value:String(r.statistics.finished));if let m=r.manualSeconds{LabeledContent("手工时长（独立）",value:duration(m))};if let speed=r.wordsPerMinute{LabeledContent("有字数记录的阅读速度",value:"\(Int(speed.rounded())) 字/分钟");LabeledContent("速度统计覆盖时长",value:duration(r.pairedSeconds))}};Surface{Text("月度阅读").font(.headline);Chart(r.months){month in if let seconds=month.seconds{BarMark(x:.value("月",String(month.month)),y:.value("小时",Double(seconds)/3600)).foregroundStyle(Design.accent)}}.chartXScale(domain:(1...12).map(String.init)).frame(height:180);NavigationLink("月度详情"){List(r.months){m in LabeledContent("\(m.month) 月",value:duration(m.seconds))}.navigationTitle("月度详情").bookDetail()}};Surface{NavigationLink("年度书籍排行"){RankingPage(rows:r.statistics.ranking,model:model)};NavigationLink("作者排行"){ReviewGroupsPage(title:"作者排行",groups:r.authors)};NavigationLink("标签排行（可重叠）"){ReviewGroupsPage(title:"标签排行",groups:r.tags)}};Surface{NavigationLink{AnnualPosterPage(data:AnnualPosterData(review:r))}label:{Label("年度海报",systemImage:"photo")};ShareLink(item:r.aggregateReport){Label("分享年度统计摘要",systemImage:"square.and.arrow.up")}}}else if failed{ContentUnavailableView("读取失败",systemImage:"exclamationmark.circle")}else{ProgressView()}}.padding(Design.spacing)}.background(Color(uiColor:.systemGroupedBackground)).navigationTitle("年度回顾").bookDetail().task(id:"\(year)|\(model.generation)"){review=nil;failed=false;do{let r=try await model.review(year);try Task.checkCancellation();review=r}catch{if !Task.isCancelled{failed=true}}}}
+private struct AnnualReviewPage: View {
+    @ObservedObject var model: BookModel
+    @State private var year = Calendar(identifier: .gregorian).component(.year, from: Date())
+    @State private var review: AnnualReview?
+    @State private var failed = false, retry = 0
+    @State private var manual = false
+    private var currentYear: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Design.spacing) {
+                Surface {
+                    HStack {
+                        Button { year -= 1 } label: {
+                            Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                        }.accessibilityLabel("上一年").disabled(year <= 1900)
+                        Spacer()
+                        Text(String(year)).font(.headline).monospacedDigit()
+                        Spacer()
+                        Button { year += 1 } label: {
+                            Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                        }.accessibilityLabel("下一年").disabled(year >= currentYear)
+                    }
+                }
+                if let review, review.year == year {
+                    overview(review)
+                    monthlyChart(review)
+                    Surface {
+                        NavigationLink("年度书籍排行") { RankingPage(rows: review.statistics.ranking, model: model) }
+                        NavigationLink("作者排行") { ReviewGroupsPage(title: "作者排行", groups: review.authors) }
+                        NavigationLink("标签排行（可重叠）") {
+                            ReviewGroupsPage(title: "标签排行", groups: review.tags)
+                        }
+                    }
+                    Surface {
+                        NavigationLink {
+                            AnnualPosterPage(data: AnnualPosterData(review: review))
+                        } label: { Label("年度海报", systemImage: "photo") }
+                        ShareLink(item: review.aggregateReport) {
+                            Label("分享年度统计摘要", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                } else if failed { Button("读取失败，重试") { retry += 1 } }
+                else { ProgressView("正在读取…") }
+            }.padding(Design.spacing)
+        }
+        .background(Color(uiColor: .systemGroupedBackground)).navigationTitle("年度回顾").bookDetail()
+        .task(id: "\(year)|\(model.generation)|\(retry)") {
+            review = nil
+            failed = false
+            do {
+                let result = try await model.review(year)
+                try Task.checkCancellation()
+                manual = result.statistics.seconds == nil && result.manualSeconds != nil
+                review = result
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+
+    @ViewBuilder private func overview(_ review: AnnualReview) -> some View {
+        let stats = review.statistics
+        if stats.seconds != nil || stats.finished > 0 {
+            Surface {
+                Text("Reeden 年度阅读").font(.title3.bold())
+                Text(duration(stats.seconds)).font(.largeTitle.bold()).monospacedDigit()
+                LabeledContent("阅读天数", value: String(stats.days))
+                LabeledContent("读过书籍", value: String(stats.books))
+                LabeledContent("有完成日期", value: String(stats.finished))
+                if let speed = review.wordsPerMinute, speed.isFinite {
+                    LabeledContent("有字数记录的阅读速度", value: "\(speed.formatted(.number.precision(.fractionLength(0)))) 字/分钟")
+                    LabeledContent("速度统计覆盖时长", value: duration(review.pairedSeconds))
+                }
+            }
+        }
+        if review.manualSeconds != nil || review.completedRounds > 0 {
+            Surface {
+                Text("手工阅读").font(.title3.bold())
+                Text(duration(review.manualSeconds)).font(.largeTitle.bold()).monospacedDigit()
+                LabeledContent("阅读天数", value: String(review.manualDays))
+                LabeledContent("读完轮次", value: String(review.completedRounds))
+                LabeledContent("其中重读", value: String(review.completedRereads))
+            }
+        }
+    }
+
+    private func monthlyChart(_ review: AnnualReview) -> some View {
+        Surface {
+            Text("月度阅读").font(.headline)
+            Picker("时长来源", selection: $manual) {
+                Text("Reeden").tag(false)
+                Text("手工").tag(true)
+            }.pickerStyle(.segmented)
+            if (manual ? review.manualSeconds : review.statistics.seconds) == nil {
+                ContentUnavailableView("本年度暂无该类时长", systemImage: "chart.bar")
+            } else {
+                Chart(review.months) { month in
+                    if let seconds = manual ? month.manualSeconds : month.seconds {
+                        BarMark(x: .value("月", String(month.month)), y: .value("小时", Double(seconds)/3600))
+                            .foregroundStyle(Design.accent)
+                    }
+                }
+                .chartXScale(domain: (1...12).map(String.init))
+                .frame(height: 180)
+            }
+            NavigationLink("月度详情") {
+                List(review.months) { item in
+                    if let date = Calendar(identifier: .gregorian).date(from: DateComponents(year: review.year,
+                                                                                            month: item.month, day: 1)),
+                       date <= Date() {
+                        NavigationLink {
+                            MonthlyReviewPage(model: model, date: date)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("\(item.month) 月").font(.headline)
+                                LabeledContent("Reeden", value: duration(item.seconds))
+                                LabeledContent("手工", value: duration(item.manualSeconds))
+                                if item.completedRounds > 0 {
+                                    Text("读完 \(item.completedRounds) 次 · 重读 \(item.completedRereads) 次")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }.navigationTitle("月度详情").bookDetail()
+            }
+        }
+    }
 }
 private struct ReviewGroupsPage:View {let title:String,groups:[ReviewGroup];var body:some View{List(groups){g in LabeledContent(g.name,value:duration(g.seconds))}.overlay{if groups.isEmpty{ContentUnavailableView("暂无记录",systemImage:"chart.bar")}}.navigationTitle(title).bookDetail()}}
 

@@ -13,6 +13,9 @@ public enum ArchiveRecoveryError:Error,Equatable {case invalidSelection,missingA
 /// Local archive selection never replaces an open SQLite file. The pointer contains
 /// only an original/UUID identifier, not an arbitrary path. This is module-owned.
 public struct BookArchiveLocation:Sendable {
+    // The app is the sole writer. Different recovery actors may stage files
+    // concurrently, but the final compare-and-select must be process-wide.
+    private static let selectionLock = NSLock()
     public let original:URL
     private var root:URL{original.deletingLastPathComponent()}
     private var pointer:URL{root.appendingPathComponent("booklog-active-archive.txt")}
@@ -58,6 +61,8 @@ public struct BookArchiveLocation:Sendable {
         return [result[0]]+result.dropFirst().sorted{($0.created ?? .distantPast)>($1.created ?? .distantPast)}
     }
     func select(_ id:String, expected: String)throws {
+        Self.selectionLock.lock()
+        defer { Self.selectionLock.unlock() }
         try Task.checkCancellation()
         guard try activeID() == expected else { throw ArchiveRecoveryError.invalidSelection }
         let url=try databaseURL(id:id);guard FileManager.default.fileExists(atPath:url.path) else{throw ArchiveRecoveryError.missingArchive}
