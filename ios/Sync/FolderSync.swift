@@ -256,6 +256,7 @@ struct ReceptionStore {
         let token=generation
         do {
             guard try recovery()==nil else {
+                GameDiagnostics.shared.record(.folderInterrupted)
                 status="上次接收未完成。请先核对恢复；不会自动发送中间数据。"
                 return
             }
@@ -282,6 +283,13 @@ struct ReceptionStore {
             if failures>0 {status+=" · \(failures) 个文件待下载或合并"}
             if needsRecovery {status+=" · 请先核对恢复"}
             if !conflicts.isEmpty {status+=" · 待查看提示 \(conflicts.count) 项"}
-        } catch {if token==generation {status="同步未完成。"+error.localizedDescription}}
+            GameDiagnostics.shared.record(needsRecovery ? .folderInterrupted :
+                (failures > 0 || !conflicts.isEmpty ? .folderPartial : .folderSynced))
+        } catch {
+            if token == generation && !Task.isCancelled {
+                GameDiagnostics.shared.record(.folderFailed)
+                status="同步未完成。"+error.localizedDescription
+            }
+        }
     }
 }

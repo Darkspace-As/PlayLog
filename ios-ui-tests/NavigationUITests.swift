@@ -119,6 +119,10 @@ final class NavigationUITests: XCTestCase {
         expectPage(app,"帮助与常见问题")
         back(app)
         expectPage(app,"设置")
+        tap(app,"settings.diagnostics")
+        expectPage(app,"诊断日志")
+        back(app)
+        expectPage(app,"设置")
         back(app)
         expectRoot(app,"我的")
     }

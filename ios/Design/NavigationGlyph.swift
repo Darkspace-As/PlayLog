@@ -82,6 +82,12 @@ struct PlayLogRootStack<Root: View>: View {
                 .navigationDestination(for: PlayLogRootRoute.self) { route in
                     route.makeView().modifier(PlayLogTabVisibility(hidden: true))
                 }
+                .navigationDestination(for: GameSettingsRoute.self) { route in
+                    switch route {
+                    case .help: PlayLogHelpCenter()
+                    case .diagnostics: GameDiagnosticsPage()
+                    }
+                }
         }
         // The nearest ancestor managing the tab bar is the system TabView.
         // An explicit visible root restores the bar after native back/swipe.

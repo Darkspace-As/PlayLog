@@ -200,6 +200,7 @@ struct Discover: View {
         let deadline=Task { @MainActor in
             do {try await Task.sleep(for:.seconds(35))} catch {return}
             guard ticket==request,scope==requestKey else {return}
+            GameDiagnostics.shared.record(.storeFailed)
             stopLoading("商店请求超时")
         }
         defer {deadline.cancel()}
@@ -245,6 +246,7 @@ struct Discover: View {
             groups=fetched;pages=PageWindow();fallback=paged;lastUpdate=Date();remember(scope)
         } catch {
             guard ticket==request,scope==requestKey,!Task.isCancelled else {return}
+            GameDiagnostics.shared.record(.storeFailed)
             if !term.isEmpty && groups[key]==nil { groups[key]=ranked([],term:term) }
             switch error {
             case StoreSearch.Issue.httpStatus(429),SteamStore.Failure.throttled:self.error="商店请求过于频繁"
