@@ -149,6 +149,8 @@ struct GameHelpDestination: View {
 struct GameDiagnosticLog {
     enum Event: String {
         case localReadFailed = "本机档案读取失败"
+        case publicAccessPaused = "公开资料更新因权限或身份变化暂停"
+        case publicLibraryUpdated = "公开游戏库已更新"
         case accountReadFailed = "公开游戏读取失败"
         case accountChanged = "账号资料发生变化，已保留本机修改"
         case accountImportFailed = "入库未完成，已保留预览"

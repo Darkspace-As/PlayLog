@@ -5,6 +5,7 @@ import CryptoKit
 
 struct AccountPanel:View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.gameAutomaticRefreshAllowed) private var automaticAllowed
     @State private var profile:BrowserProfile
     let base:URL?
     let key:String
@@ -117,14 +118,7 @@ struct AccountPanel:View {
             GameDiagnostics.shared.record(.accountReadFailed)
             if profile.externalID==owner {
                 var copy=profile
-                let reason:ProfileAccess
-                switch error {
-                case ProfileReadIssue.privateProfile:reason = .privateProfile
-                case ProfileReadIssue.signIn:reason = .signIn
-                case ProfileReadIssue.empty:reason = .noResults
-                case LedgerError.identity:reason = .differentPlayer
-                default:reason = .unavailable
-                }
+                let reason=ProfileAccess.reason(for:error)
                 copy.failed(reason,message:"本次公开读取失败，已有游戏和时长保留。")
                 _=accept(copy)
             }
@@ -191,9 +185,17 @@ struct AccountPanel:View {
                 Button {openWeb()} label:{Label("登录 Steam 读取私人游戏库",systemImage:"person.crop.circle.badge.checkmark")}.disabled(lookup != nil)
             }
             if base==nil && profile.hasPublicRefresh {
-                Toggle("自动更新公开游戏",isOn:Binding(get:{profile.automatic ?? false},set:{ enabled in
+                Toggle("自动更新公开游戏",isOn:Binding(get:{profile.publicRefreshEnabled},set:{ enabled in
+                    guard !enabled || profile.accessIssue?.requiresConfirmation != true else {return}
                     var copy=profile;copy.automatic=enabled;accept(copy)
-                }))
+                })).disabled(profile.accessIssue?.requiresConfirmation == true)
+                    .accessibilityIdentifier("account.public.automatic")
+                if profile.accessIssue?.requiresConfirmation == true {
+                    Label("请先手动更新并核对玩家，再重新开启",systemImage:"lock.circle")
+                        .foregroundStyle(.orange).font(.subheadline)
+                } else if profile.publicRefreshEnabled {
+                    LabeledContent("自动检查",value:automaticAllowed ? "前台 · 仅更新已入库游戏":"已暂停")
+                }
             }
             if profile.site.console && base==nil && !profile.library.isEmpty {
                 manualEntry

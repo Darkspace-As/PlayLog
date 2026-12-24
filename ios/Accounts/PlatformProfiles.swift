@@ -110,7 +110,6 @@ extension BrowserProfile {
         return try AccountReading(self,rows:rows,owner:owner,name:name,expected:expected)
     }
 }
-enum ProfileReadIssue:Error {case empty,signIn,privateProfile}
 
 struct AccountBadge:View {
     let profile:BrowserProfile
