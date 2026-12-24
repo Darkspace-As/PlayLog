@@ -16,6 +16,51 @@ final class ReedenTests:XCTestCase {
         }
         let start=local.count;local.append(central);put(0x06054b50,4,&local);for n in [0,0,files.count,files.count]{put(n,2,&local)};put(central.count,4,&local);put(start,4,&local);put(0,2,&local);return local
     }
+    private func epub(path: String = "OPS/book.opf", extra: String = "", encrypted: Bool = false) -> Data {
+        let container = """
+        <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+        <rootfile media-type="application/oebps-package+xml" full-path="\(path)"/>
+        </rootfiles></container>
+        """
+        let opf = """
+        \(extra)<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <metadata><dc:title>  小说 &amp; 测试  </dc:title><dc:creator>作者</dc:creator>
+        <dc:identifier>urn:uuid:fictional</dc:identifier><dc:identifier>urn:isbn:978-0-00000000-2</dc:identifier>
+        <dc:publisher>出版社</dc:publisher></metadata><spine/></package>
+        """
+        return zip([("mimetype", Data("application/epub+zip".utf8)), ("META-INF/container.xml", Data(container.utf8)),
+                    (path, Data(opf.utf8)), (encrypted ? "META-INF/encryption.xml" : "OPS/ignored", Data())])
+    }
+    func testEPUBPreviewAndAtomicEditionSave() async throws {
+        let metadata = try EPUBMetadata.read(epub())
+        XCTAssertEqual(metadata.title, "小说 & 测试")
+        XCTAssertEqual(metadata.author, "作者")
+        XCTAssertEqual(metadata.publisher, "出版社")
+        XCTAssertEqual(metadata.isbn, "9780000000002")
+        let store = try ReedenStore(path: ":memory:")
+        let work = try await store.addEPUB(account: "A", title: metadata.title, author: metadata.author,
+                                           publisher: metadata.publisher, isbn: metadata.isbn)
+        let matches = try await store.works(account: "A", localOnly: true, query: "9780000000002")
+        XCTAssertEqual(matches, [work])
+        let editions = try await store.editions(account: "A", workID: work.id)
+        XCTAssertEqual(editions.first?.format, "EPUB")
+        let rounds = try await store.rounds(account: "A", editionID: XCTUnwrap(editions.first).id)
+        XCTAssertTrue(rounds.isEmpty)
+        let other = try await store.works(account: "B")
+        XCTAssertTrue(other.isEmpty)
+        do {
+            _ = try await store.addEPUB(account: "A", title: "invalid", author: nil, publisher: "\0", isbn: nil)
+            XCTFail("invalid edition accepted")
+        } catch PersonalLibraryError.invalid {}
+        let works = try await store.works(account: "A")
+        XCTAssertEqual(works, [work])
+    }
+    func testEPUBRejectsUnsupportedContainersAndEntities() {
+        XCTAssertThrowsError(try EPUBMetadata.read(epub(path: "../outside.opf")))
+        XCTAssertThrowsError(try EPUBMetadata.read(epub(extra: "<!DOCTYPE package>")))
+        XCTAssertThrowsError(try EPUBMetadata.read(epub(encrypted: true)))
+        XCTAssertThrowsError(try EPUBMetadata.read(backup()))
+    }
     private func backup(seconds:Int=3600,revision:String="2026-01-01 10:00:00",id:String="d1",bookID:String="b1",version:Int=1,duplicate:Bool=false,privateFlag:Int=0,deletedFlag:Int=0)->Data {
         let b="""
         [{"id":"b1","title":"Synthetic book","author":"Synthetic author","update_at":"2026-01-01 10:00:00","word_count":-1,"read_progress":500,"secret":"NEVER_COPY","is_private":\(privateFlag),"is_deleted":\(deletedFlag)}]

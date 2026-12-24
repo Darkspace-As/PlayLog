@@ -36,8 +36,8 @@ extension ReedenStore {
     private func validatePersonal(_ account:String,_ id:String)throws {guard personalText(account),personalText(id,limit:1024) else{throw PersonalLibraryError.invalid}}
     public func works(account:String,localOnly:Bool=false,query:String="",limit:Int=100,offset:Int=0)throws->[LibraryWork] {
         guard personalText(account),query.utf8.count<=2048,(1...500).contains(limit),offset>=0 else{throw PersonalLibraryError.invalid}
-        let sql="SELECT id,title,author,source_book_id FROM works_v5 WHERE account=?"+(localOnly ? " AND source_book_id IS NULL":"")+" AND (instr(lower(title),lower(?))>0 OR instr(lower(COALESCE(author,'')),lower(?))>0 OR ?='') ORDER BY title COLLATE NOCASE,id LIMIT ? OFFSET ?"
-        return try rows(sql,[account,query,query,query,String(limit),String(offset)]){s in LibraryWork(id:str(s,0) ?? "",title:str(s,1) ?? "",author:str(s,2),sourceBookID:str(s,3))}
+        let sql="SELECT id,title,author,source_book_id FROM works_v5 WHERE account=?"+(localOnly ? " AND source_book_id IS NULL":"")+" AND (instr(lower(title),lower(?))>0 OR instr(lower(COALESCE(author,'')),lower(?))>0 OR ?='' OR EXISTS(SELECT 1 FROM editions_v5 e WHERE e.account=works_v5.account AND e.work_id=works_v5.id AND instr(lower(COALESCE(e.isbn,'')),lower(?))>0)) ORDER BY title COLLATE NOCASE,id LIMIT ? OFFSET ?"
+        return try rows(sql,[account,query,query,query,query,String(limit),String(offset)]){s in LibraryWork(id:str(s,0) ?? "",title:str(s,1) ?? "",author:str(s,2),sourceBookID:str(s,3))}
     }
     public func workForSource(account:String,sourceBookID:String)throws->LibraryWork? {
         try rows("SELECT id,title,author,source_book_id FROM works_v5 WHERE account=? AND source_book_id=?",[account,sourceBookID]){s in LibraryWork(id:str(s,0) ?? "",title:str(s,1) ?? "",author:str(s,2),sourceBookID:str(s,3))}.first
