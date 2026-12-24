@@ -182,3 +182,27 @@ git diff --check 30b958c..HEAD
 - Linux XCTest 150 项全部通过，包含新增 13 项后台专项。模拟前台任务争用、独立授权、同范围重复授予、读取期间锁定、重新授权、选择切换、提交前取消、200 与 304 回执、503 不重试、50,001 行预算、旧记录与同修订冲突、私密来源及摘要保护。另对超时与取消、事务回滚、撤权重授三项分别执行 20 次，指定用例 60 次全部通过。未连接用户账号。
 - 常规规模流程含 10,000 本书、100,000 条日记录和 50,000 条笔记，总计 9.632 秒。该数字仅代表本环境，前台沿用原有容量。原始 CLI 合成备份首次写入和重复均 5 条，13 份离线样本按预期成功 5 份、拒绝 8 份。Demo 汇总 5,400 秒、原始事件 2 条。
 - iOS 17 语法解析和 Git 差异检查通过。DevHost 新增后台授权帮助与默认无外部连接场景，合计 15 个原生用例未执行。Apple SDK 类型检查、设备 Keychain、锁屏及系统任务到期、真实网络与账户仍待验。HTTPS 回环另由总控执行，未计入模块数字。
+
+## V12.6 · 2026-12-24 · 设备间文件同步与恢复
+
+源码 `dbc77252e844c0c0f688be1fb5d4b4851f9d028a`。临时 Linux x86_64、Swift 6.1.2、SQLite 和系统 OpenSSL 3。测试只使用合成记录。下列命令从 `ios/Modules/BookLog` 执行。
+
+```sh
+swift build --scratch-path /tmp/books6 -j 3 --product booklog-reeden-check
+/tmp/books6/debug/booklog-reeden-check DevHost/Fixtures/synthetic-ui.red
+python3 -B Tools/verify_reeden_check.py /tmp/books6/debug/booklog-reeden-check
+swift run --scratch-path /tmp/books6 -j 3 booklog-demo
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogUI/*.swift Sources/BookLogCore/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/books6 -j 3 --skip LiveDAVLoopbackTests
+for i in {1..10}; do
+  for name in testIndependentProcessReopensPeerAndReturnsOnlyChanges testInvalidDayAggregateRollsBackEveryWriteAndRecoveryCopy testLostFileCanBeSavedAgainWithoutAdvancingOrRecoveringDeletedText; do
+    /tmp/books6/debug/BookLogPackageTests.xctest BookLogCoreTests.BookExchangeTests/$name || exit 1
+  done
+done
+git diff --check 714adac..HEAD
+```
+
+- Linux XCTest 164 项通过，0 失败。新增设备间同步专项 14 项，其中 1 项仅在 Linux 启动独立子进程。该用例让对端分别在两个新进程中打开自己的合成数据库，通过磁盘上的同步文件完成 4 轮交接，首次接收后回传一项新增，末轮回传零项。
+- 覆盖双向更新、双份笔记、逐条确认删除、保留本机后回传、来源与其他账号排除、不同配对、轮次和重放保护、替换数据库、指纹一致性、断开、损坏文件、无效引用、每日总量回滚、并行重读、隐私保护、回执剔除和恢复前一份档案。再次验证已发文件可原样补存，内容变化后拒绝补存旧版本。本轮对进程往返、超限回滚和补存分别额外执行 10 次，30 次全部通过。
+- CLI 合成样例 13 项通过，5 个成功和 8 个预期拒绝。原始样例 5 行写入、5 行重复。Demo 汇总 5,400 秒。常规规模测试导入 10,000 本书、100,000 条日记录和 50,000 条笔记，总流程 9.634 秒。规模数字不代表同步文件容量或真机性能。
+- iOS 17 源码语法解析通过。DevHost 共 16 个原生用例，其中新增取消创建首个同步文件后仍未配对。未执行 Xcode 编译、原生界面、锁屏、文件提供器、低磁盘、两台真实设备、真实 WebDAV 及系统后台任务验证。HTTPS 回环单独交总控执行，未计入上述数字。
