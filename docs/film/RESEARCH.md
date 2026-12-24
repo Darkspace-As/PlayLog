@@ -1,5 +1,13 @@
 # 研究记录
 
+## 2026-12-24 · F3/F5/F7-27 历史续读、播出日期和可逆冲突选择
+
+[Trakt 官方分页指南](https://github.com/trakt/trakt-api/blob/master/projects/developer/src/lib/guides/pagination.md) 说明实际页长可能小于请求值，也提示个别端点可能提供占位总数。此实现仅针对 [同步历史合同](https://github.com/trakt/trakt-api/blob/master/projects/api/src/contracts/sync/index.ts) 中的只读历史。按响应中的有效页长核对页码、总页数、总项数与实际行数。缺失全部元数据时只允许预览已读单页，缺部分字段或数量矛盾则终止。总数及边界一致仍不能证明远端提供一致性快照。没有持久化游标，也未按观看日期截断旧记录。
+
+每次最多选读 10 页，每页请求 100 条。续读时另取一次前页，由相同账号逐项比较记录标识、目标和观看日期。单响应 8 MB、整批累计 16 MB 上限，包括重读边界。网络层接收完成后检查字节数，尚未验证极大响应的峰值内存。
+
+仅日期的剧集条目采用公历日期文本，按本地设备日历计算今天和七天边界。未知播出时区和时间不换算为本地播出时刻。历史版本切换在 SQLite 写事务中核对来源、事件及作品和单集归属，再交换两条原始载荷。不会添加额外观看次数，也不会丢弃其他冲突副本。
+
 ## 2026-12-24 · F8-26 开发宿主界面回归
 
 用独立的开发宿主运行 XCUIApplication，测试不调用真实资料查询，不预填用户身份。通过元素状态等待异步存储和页面退出，避免在动画期间按固定时间抓图。成功和失败都保留 [XCTest 截图附件](https://developer.apple.com/documentation/xctest/xctattachment/init(screenshot:))。为兼容较早的 Xcode，弹窗消失使用 XCTNSPredicateExpectation 和 XCTWaiter 等待 exists 变为 false。
