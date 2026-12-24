@@ -1,3 +1,11 @@
+## V12.7.1 · 2026-12-24 · 自动合并前的本机空间检查
+
+`feat/book-prototype` 源码 `7722b5e39ba27b7fb961eaf55dbf6562c8ab5db4`。四个宿主调用保持不变。宿主收到 `BookLogCloud.StorageIssue` 后提示检查设备储存空间，再由用户重试。磁盘容量与估算结果仅限本机，不要拼入请求或遥测。设备间同步页会显示当前配对累计生成的自动副本数、空间警告和本机档案入口。没有固定份数上限，也不自动清理档案。
+
+SwiftPM 的 BookLogCore、BookLogUI 目标分别加入隐私清单，必须保留资源打包。Linux 输出已核对，Apple 平台仍须检查实际 Archive 和隐私报告。详情见[预算与理由](RESEARCH.md)、[测试报告](TEST_REPORT.md)。下节沿用原宿主合同。
+
+---
+
 ## V12.7 · 2026-12-24 · 已配对自建书库的自动增量交换
 
 分支 `feat/book-prototype`。业务实现 `cd73b2c501a23fc88f9f5443e0b7f56d05ed0325`，授权及重试加固 `d9da5fc27c16a1819f6e5036fd001bebf66eec2a`。保留现有根构造参数、SQLite V9、手动收发格式及 BOOKLOG1。既有 Reeden WebDAV 连接无写入权限，也不会自动用于自建书库。

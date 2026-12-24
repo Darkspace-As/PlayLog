@@ -170,3 +170,15 @@ ReedenBackup 只要求 book、read_record 两张表存在。分类可省略，�
 | 发现删除、并行编辑、另一配对、历史异常、相同标识下内容变化 | 暂停自动处理。用户可手动核对并决定保留哪一端，手动收发新轮次后重新配置授权。 |
 
 合并影响内容时暂停既有摘要并失效旧发布任务，不新增摘要授权。收到通知的活动窗口重载，隐藏窗口再次进入时重载。仅校验云文件或交换空包不创建合并前副本。每次非空自动合并沿用完整恢复副本，长期存储增长与变动批次有关。当前无自动清理用户档案的行为。宿主须继续处理已发出网络请求后才收到撤权的情况，无法撤回已经送达的文件。
+
+## V12.7.1 · 2026-12-24 · 自动合并前的本机空间检查
+
+### 估算与隐私范围
+
+`7722b5e39ba27b7fb961eaf55dbf6562c8ab5db4` 在确认无冲突且确有业务变更之后，读取 SQLite 的页数与页大小。数据库大小 D 包括已提交而尚未合入主文件的 WAL 页。当前在线备份会新建一份完整副本，SQLite 在整理副本时还可能需要两倍数据库大小的临时空间。见 [SQLite VACUUM](https://www.sqlite.org/lang_vacuum.html)。
+
+本机预检估算为 `D + max(2D, 16 MiB, 4 × 本轮输入字节 + 2 × 回执字节) + 8 MiB`。整理和主库写入先后执行。公式中的增量倍数与额外余量为本模块的保守估算，没有固定副本数量门槛。实际可用空间会因其他进程和卷共享发生变化，预检不会预占空间。若运行中写入失败，仍依赖原有事务回滚和临时文件清理。合并前的所有成功副本保留。空轮次无需创建完整档案，仍要正常写入轮次回执。
+
+空间仅用于决定当前设备能否写入并告知用户。BookLogCore 申报 `E174.1`，既有档案身份和用户主动选择的文件元数据分别申报 `C617.1`、`3B52.1`。BookLogUI 的本应用外观等偏好使用 `CA92.1`。参见 [Apple 所需理由列表](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons)。
+
+两份 `PrivacyInfo.xcprivacy` 均由 SwiftPM 在对应目标中显式声明 `.process`。参见 [Apple 的 Swift package 清单打包说明](https://developer.apple.com/documentation/bundleresources/adding-a-privacy-manifest-to-your-app-or-third-party-sdk)。模块资源核验仅涉及所列用途，不替代宿主整包隐私审查。
