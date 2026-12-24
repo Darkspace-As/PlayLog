@@ -24,6 +24,26 @@ final class BookLogNavigationTests:XCTestCase {
         back(from:"常见问题",in:app);back(from:"帮助与诊断",in:app)
         XCTAssertTrue(tabs.buttons["我的"].waitForExistence(timeout:8));XCTAssertTrue(tabs.isHittable)
     }
+    func testEmptyReadingRoundsAndHistoryHaveNativeBackNavigation() {
+        let app = launch()
+        let tabs = app.tabBars.firstMatch
+        XCTAssertTrue(tabs.buttons["书架"].waitForExistence(timeout: 10))
+        tabs.buttons["书架"].tap()
+        enter("在读轮次", in: app)
+        XCTAssertTrue(app.staticTexts["暂无在读轮次"].waitForExistence(timeout: 8))
+        XCTAssertFalse(tabs.isHittable)
+        back(from: "在读轮次", in: app)
+        tabs.buttons["档案"].tap()
+        let history = app.staticTexts["手工阅读历史"].firstMatch
+        for _ in 0..<4 { if history.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(history.waitForExistence(timeout: 8))
+        history.tap()
+        XCTAssertTrue(app.staticTexts["暂无手工记录"].waitForExistence(timeout: 8))
+        XCTAssertFalse(tabs.isHittable)
+        back(from: "手工阅读历史", in: app)
+        XCTAssertTrue(tabs.isHittable)
+    }
+
     func testCreateAndEditLocalWork() {
         let app=launch();let tab=app.tabBars.buttons["书架"];XCTAssertTrue(tab.waitForExistence(timeout:10));tab.tap();enter("自建书籍与版本",in:app)
         let add=app.buttons["新建书籍"];XCTAssertTrue(add.waitForExistence(timeout:8));add.tap()
