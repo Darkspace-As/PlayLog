@@ -64,9 +64,10 @@ public enum SimklReader {
         return try JSONDecoder().decode(Library.self,from:data)
     }
     public static func fetch(token: String, clientID: String) async throws -> Library {
-        let activity = try SimklSync.request(endpoint: .activity, token: token, clientID: clientID)
-        _ = try await SyncTransport.read(activity)
-        try Task.checkCancellation()
-        return try decode(await SyncTransport.read(request(token:token,clientID:clientID)))
+        let bytes = try await SimklSync.download(.activity, token: token, clientID: clientID)
+        let activity = try SimklSync.decodeActivity(bytes)
+        return try await SimklSync.pull(since: nil, activity: activity) { endpoint, _ in
+            try await SimklSync.download(endpoint, token: token, clientID: clientID)
+        }.library
     }
 }

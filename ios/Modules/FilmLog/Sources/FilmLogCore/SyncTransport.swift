@@ -5,29 +5,24 @@ import FoundationNetworking
 
 public enum SyncReadError: Error { case invalidRequest, unauthorized, rateLimited, response(Int), invalidResponse }
 public enum SyncTransport {
-    final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-    }
     public static func read(_ request: URLRequest) async throws -> Data {
         try await response(request).data
     }
 
     static func response(_ request: URLRequest) async throws -> (data: Data, http: HTTPURLResponse) {
         guard request.httpMethod == "GET", let url = request.url, url.scheme == "https", url.user == nil, url.password == nil else { throw SyncReadError.invalidRequest }
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil; config.httpCookieStorage = nil; config.urlCredentialStorage = nil; config.timeoutIntervalForResource = 30
-        let session = URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (data,response) = try await session.data(for:request)
-        guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncReadError.invalidResponse }
+        let reply = try await FilmHTTP.send(request, maximum: 8_000_000)
+        try validate(reply.http)
+        return reply
+    }
+
+    static func validate(_ http: HTTPURLResponse) throws {
         switch http.statusCode {
         case 200: break
         case 401,403: throw SyncReadError.unauthorized
         case 429: throw SyncReadError.rateLimited
         default: throw SyncReadError.response(http.statusCode)
         }
-        guard data.count <= 8_000_000 else { throw SyncReadError.invalidResponse }
-        return (data, http)
     }
 }
 public struct TraktHistoryRow: Codable, Equatable {

@@ -40,6 +40,7 @@ public struct SimklBatch {
     let position: SimklActivity
     let prior: SimklCursor?
     let items: [Mapped]
+    public let parts: Int
     public let received: Int
     public let skipped: Int
     public let removals: Bool
@@ -64,21 +65,49 @@ public enum SimklSync {
         case unchanged
         case review(SimklBatch)
     }
-    enum Endpoint: String {
-        case account = "/users/settings"
-        case activity = "/sync/activities"
-        case items = "/sync/all-items"
+    enum Endpoint: Equatable {
+        case account, activity, items
+        case category(Category)
+        case state(Category, String)
+
+        var path: String {
+            switch self {
+            case .account: return "/users/settings"
+            case .activity: return "/sync/activities"
+            case .items: return "/sync/all-items"
+            case .category(let kind): return Endpoint.items.path + "/" + kind.rawValue
+            case .state(let kind, let status): return Endpoint.category(kind).path + "/" + status
+            }
+        }
+        var isLibrary: Bool { self != .account && self != .activity }
+
+        var subdivisions: [Self] {
+            switch self {
+            case .items: return Category.allCases.map(Self.category)
+            case .category(let kind): return kind.statuses.map { .state(kind, $0) }
+            default: return []
+            }
+        }
+    }
+
+    enum Category: String, CaseIterable {
+        case movies, shows, anime
+        var statuses: [String] {
+            let common = ["plantowatch", "completed", "dropped"]
+            return self == .movies ? common : common + ["watching", "hold"]
+        }
     }
     static func request(endpoint: Endpoint, token: String, clientID: String, since: String? = nil) throws -> URLRequest {
         guard SimklOAuth.validClient(clientID), SimklOAuth.validSecret(token) else { throw FilmError.invalid }
         var parts = URLComponents()
         parts.scheme = "https"
         parts.host = "api.simkl.com"
-        parts.path = endpoint.rawValue
+        if case .state(let kind, let status) = endpoint, !kind.statuses.contains(status) { throw FilmError.invalid }
+        parts.path = endpoint.path
         parts.queryItems = [.init(name: "client_id", value: clientID), .init(name: "app-name", value: "FilmLog"),
                             .init(name: "app-version", value: "1.0")]
         if let since {
-            guard endpoint == .items, TraktActivity.timestamp(since) else { throw FilmError.invalid }
+            guard endpoint.isLibrary, TraktActivity.timestamp(since) else { throw FilmError.invalid }
             parts.queryItems?.append(.init(name: "date_from", value: since))
         }
         guard let url = parts.url else { throw FilmError.invalid }
@@ -102,8 +131,7 @@ public enum SimklSync {
 
     public static func identify(_ grant: SimklGrant) async throws -> Int64 {
         try grant.validate()
-        let query = try request(endpoint: .account, token: grant.access, clientID: grant.clientID)
-        return try identity(await SyncTransport.read(query))
+        return try await identity(download(.account, token: grant.access, clientID: grant.clientID))
     }
 
     public static func fetch(_ grant: SimklGrant, account: Int64, profile: UUID, cursor: SimklCursor?,
@@ -111,19 +139,18 @@ public enum SimklSync {
         try grant.validate()
         return try await read(account: account, profile: profile, cursor: cursor) { endpoint, since in
             guard await canRead() else { throw CancellationError() }
-            return try await SyncTransport.read(request(endpoint: endpoint, token: grant.access, clientID: grant.clientID, since: since))
+            return try await download(endpoint, token: grant.access, clientID: grant.clientID, since: since)
         }
     }
 
     public static func verify(_ grant: SimklGrant, account: Int64, preview: SimklPreview) async throws {
         try grant.validate()
         guard account == preview.batch.account else { throw FilmError.conflict }
-        let request = try request(endpoint: .activity, token: grant.access, clientID: grant.clientID)
-        let data = try await SyncTransport.read(request)
+        let data = try await download(.activity, token: grant.access, clientID: grant.clientID)
         guard try decodeActivity(data) == preview.batch.position else { throw FilmError.conflict }
     }
 
-    private static func decodeActivity(_ bytes: Data) throws -> SimklActivity {
+    static func decodeActivity(_ bytes: Data) throws -> SimklActivity {
         guard bytes.count <= 512_000, let object = try JSONSerialization.jsonObject(with: bytes) as? [String:Any],
               object["all"] != nil else { throw SimklFailure.invalid }
         let result = try JSONDecoder().decode(SimklActivity.self, from: bytes)
@@ -161,17 +188,12 @@ public enum SimklSync {
         }
         // Capture the activity before the pull. A later activity must never
         // advance the cursor past items the caller has not actually received.
-        let data = try await fetch(.items, cursor?.activity.all)
-        try Task.checkCancellation()
-        guard data.count <= 8_000_000, let object = try JSONSerialization.jsonObject(with: data) as? [String:Any],
-              object.isEmpty || ["movies", "shows", "anime"].contains(where: { object[$0] is [Any] }) else {
-            throw SimklFailure.invalid
-        }
-        let library = try SimklReader.decode(data)
+        let pull = try await pull(since: cursor?.activity.all, activity: current, fetch: fetch)
+        let library = pull.library
         let groups: [(MediaKind,[SimklReader.Item])] = [(.movie, library.movies ?? []),
             (.series, library.shows ?? []), (.anime, library.anime ?? [])]
         let received = groups.reduce(0) { $0 + $1.1.count }
-        guard received <= 20_000 else { throw SimklFailure.invalid }
+        guard current.all != nil || received == 0 else { throw SimklFailure.invalid }
         var matched = [SimklBatch.Mapped]()
         var unique = Set<String>(), ambiguous = Set<String>(), ids = Set<Int64>()
         for (type, rows) in groups {
@@ -199,6 +221,6 @@ public enum SimklSync {
         }
         matched.removeAll { ambiguous.contains($0.title.id) }
         return .review(SimklBatch(account: account, position: current, prior: cursor, items: matched,
-                                   received: received, skipped: received - matched.count, removals: removed))
+                                   parts: pull.parts, received: received, skipped: received - matched.count, removals: removed))
     }
 }
