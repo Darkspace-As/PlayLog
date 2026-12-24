@@ -124,7 +124,7 @@ struct AgentArchivePanel:View {
             }
             Section("档案维护") {
                 NavigationLink {
-                    AgentBackupPage()
+                    AgentBackupPage(onRestored:{index=$0})
                 }label:{Label("档案备份与校验",systemImage:"externaldrive.badge.checkmark")}
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"PC 游戏档案"))
@@ -174,6 +174,7 @@ struct AgentArchivePanel:View {
 
 private struct AgentBackupPage:View {
     private enum Selection {case export,inspect}
+    let onRestored:(AgentArchiveIndex)->Void
     @State private var audit:AgentVaultAudit?
     @State private var inspection:AgentBackupInspection?
     @State private var selection:Selection = .export
@@ -181,6 +182,7 @@ private struct AgentBackupPage:View {
     @State private var busy=false
     @State private var message=""
     @State private var repairConfirmation=false
+    @State private var restoreConfirmation=false
     @State private var sourceBookmark:Data?
     private let vault=AgentVault.shared
 
@@ -227,6 +229,25 @@ private struct AgentBackupPage:View {
             message=error.localizedDescription+" 请重新校验本机档案。"
         }
     }
+    @MainActor private func restore() async {
+        guard !busy,let inspection,inspection.canRestore,let bookmark=sourceBookmark else{return}
+        busy=true;message="";defer{busy=false}
+        do {
+            var stale=false
+            let folder=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
+            guard !stale,folder.startAccessingSecurityScopedResource() else{throw AgentImportError.unavailable}
+            defer{folder.stopAccessingSecurityScopedResource()}
+            let restored=try await vault.restoreBackup(folder,expected:inspection)
+            onRestored(restored)
+            self.inspection=nil;sourceBookmark=nil
+            message="已恢复 PC 档案及接收回执。手机游玩记录未修改。"
+            do {audit=try await vault.audit()}
+            catch {message+=" 完整性复核失败，请重新校验。"}
+        }catch{
+            self.inspection=nil;sourceBookmark=nil;audit=nil
+            message=error.localizedDescription+" 请重新选择备份校验。"
+        }
+    }
     var body:some View {
         List {
             Section("本机完整性") {
@@ -254,13 +275,23 @@ private struct AgentBackupPage:View {
                     Text("摘要用于完整性校验，不证明来源可信。").font(.caption).foregroundStyle(.secondary)
                     LabeledContent("对象",value:String(inspection.manifest.objects.count))
                     LabeledContent("大小",value:agentBytes(inspection.manifest.totalBytes))
-                    LabeledContent("与本机索引",value:inspection.matchesLocal ? "完全相同":"不同")
+                    PlayLogDetailMetrics(values:[
+                        (String(inspection.devices),"电脑"),
+                        (String(inspection.games),"游戏"),
+                        (String(inspection.sessions),"场次"),
+                        (String(inspection.saves),"存档版本")
+                    ]).modifier(PlayLogModuleRow())
+                    LabeledContent("接收回执",value:String(inspection.receipts))
+                    LabeledContent("与本机索引",value:inspection.matchesLocal ? "完全相同":inspection.canRestore ? "本机尚无索引":"不同")
                     if inspection.matchesLocal {
                         LabeledContent("可补回缺失对象",value:String(inspection.missingLocal))
                         Button("补回缺失文件"){repairConfirmation=true}
                             .disabled(inspection.missingLocal==0)
+                    } else if inspection.canRestore {
+                        Button("恢复到空档案"){restoreConfirmation=true}
+                            .accessibilityIdentifier("agent.backup.restore")
                     }
-                }header:{Text("备份校验结果")}footer:{Text("仅相同索引允许补回缺失对象；不会覆盖现有文件，也不会用外部索引替换本机档案。新设备仍需导入原 Agent 包。")}
+                }header:{Text("备份校验结果")}footer:{Text("仅相同索引可补回缺失对象；只有本机尚无 PC 索引时可恢复整个档案。不会覆盖现有记录。旧版独立兼容场次投影回执及其他手机业务数据不包含在此备份。")}
             }
             if busy {ProgressView("正在校验或复制…")}
             if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
@@ -274,6 +305,10 @@ private struct AgentBackupPage:View {
             Button("补回"){Task{await repair()}}
             Button("取消",role:.cancel){}
         }message:{Text("重新校验备份与本机索引，仅添加经过校验的缺失文件，不修改已有记录。")}
+        .alert("恢复 PC 档案？",isPresented:$restoreConfirmation) {
+            Button("恢复"){Task{await restore()}}
+            Button("取消",role:.cancel){}
+        }message:{Text("仅恢复到没有 PC 档案索引的设备。先确认备份来源可信；摘要不是签名。恢复不会创建手机场次或覆盖其他记录。")}
     }
 }
 

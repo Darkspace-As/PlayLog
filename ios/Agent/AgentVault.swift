@@ -15,6 +15,7 @@ final class AgentCore {
         function agentManifest(raw) { return JSON.stringify(AgentExchangeCore.manifest(raw,nativeAgentSHA)); }
         function agentPlan(ledger,m,r,digest,transport) { const p=AgentExchangeCore.plan(ledger,m,r,digest,nativeAgentSHA,transport); return [JSON.stringify(p.ledger), JSON.stringify(p.preview)]; }
         function agentJSON(raw) { const p=AgentExchangeCore.previewEnvelope(raw,nativeAgentSHA); return [p.manifest,p.records,p.digest]; }
+        function agentValidateBackup(raw,objects) { return JSON.stringify(AgentExchangeCore.validateBackup(raw,objects,nativeAgentSHA)); }
         """)
         if js.exception != nil {throw AgentImportError.invalid("协议验证器初始化失败")}
     }
@@ -26,6 +27,11 @@ final class AgentCore {
         return try JSONDecoder().decode(type,from:data)
     }
     func manifest(_ raw:String) throws -> AgentManifest {try call("agentManifest",[raw],AgentManifest.self)}
+    func validateBackup(_ raw:String,objects:[AgentBackupObject]) throws {
+        let list=String(decoding:try JSONEncoder().encode(objects),as:UTF8.self)
+        let valid=try call("agentValidateBackup",[raw,list],Bool.self)
+        try agentRequire(valid,"备份索引验证失败")
+    }
     // JSONSerialization retains arbitrary validated records for storage without
     // re-encoding them through a lossy UI projection.
     func plan(_ ledger:String,_ manifest:String,_ records:String,_ digest:String,transport:String="zip") throws -> (Data,AgentImportSummary) {
@@ -194,6 +200,8 @@ struct AgentBackupInspection {
     let fingerprint:String
     let matchesLocal:Bool
     let missingLocal:Int
+    let canRestore:Bool
+    let devices,games,sessions,saves,receipts:Int
 }
 
 actor AgentVault {
@@ -452,8 +460,8 @@ actor AgentVault {
         return name
     }
     /// Coordinate cloud reads into bounded private staging. Verify all bytes
-    /// before offering repair. Never install a foreign ledger.
-    private func readBackup(_ folder:URL,stage:URL,expected:AgentBackupInspection?=nil) throws -> AgentBackupInspection {
+    /// before offering repair or explicitly requested empty-vault restore.
+    private func readBackup(_ folder:URL,stage:URL,expected:AgentBackupInspection?=nil,restoreEmpty:Bool=false) throws -> AgentBackupInspection {
         try ordinaryDirectory(folder)
         let files=folder.appending(path:"objects",directoryHint:.isDirectory)
         try ordinaryDirectory(files)
@@ -472,12 +480,23 @@ actor AgentVault {
         try agentRequire(decoded.version==1,"备份索引版本不支持")
         let refs=try AgentVaultInventory(decoded).references
         try manifest.validated(references:refs)
+        if try objectPresent(root) {try ordinaryDirectory(root)}
         let local=try rawIndex()
         let matches=local==raw
+        let indexExists=try objectPresent(indexURL)
+        let canRestore=local.isEmpty && !indexExists
         if let expected {
-            guard expected.matchesLocal,matches else {throw AgentImportError.stale}
+            if restoreEmpty {
+                guard expected.canRestore,canRestore else {throw AgentImportError.stale}
+            } else {
+                guard expected.matchesLocal,matches else {throw AgentImportError.stale}
+            }
         }
-        if matches,try objectPresent(objects) {try ordinaryDirectory(objects)}
+        // A same-index repair retains the pre-existing compatible path.
+        // Installing a ledger into an empty vault requires complete semantic
+        // validation (including fields not represented by the Swift UI).
+        if canRestore {try AgentCore().validateBackup(text(raw),objects:manifest.objects)}
+        if (matches || canRestore),try objectPresent(objects) {try ordinaryDirectory(objects)}
         var missing=0
         for entry in manifest.objects {
             try Task.checkCancellation()
@@ -485,13 +504,21 @@ actor AgentVault {
             try stagedCopy(source,copy,max:entry.bytes)
             let (sha,size)=try AgentZIP.hashFile(copy,limit:entry.bytes)
             try agentRequire(sha==entry.digest && size==entry.bytes,"备份对象校验失败")
-            let absent = matches ? try !objectPresent(objects.appending(path:entry.digest)):false
+            let target=objects.appending(path:entry.digest)
+            let absent = (matches || canRestore) ? try !objectPresent(target):false
             if absent {missing+=1}
-            // For inspection discard every staged payload immediately. For
-            // repair retain only missing objects until every file is verified.
+            if canRestore && !absent {
+                let (existing,n)=try AgentZIP.hashFile(target,limit:entry.bytes)
+                try agentRequire(existing==entry.digest && n==entry.bytes,"本机已有对象不匹配，不能恢复")
+            }
+            // Only retain files that are needed by the confirmed operation.
             if expected==nil || !absent {try fm.removeItem(at:copy)}
         }
-        return AgentBackupInspection(manifest:manifest,fingerprint:fingerprint,matchesLocal:matches,missingLocal:missing)
+        return AgentBackupInspection(manifest:manifest,fingerprint:fingerprint,matchesLocal:matches,missingLocal:missing,
+            canRestore:canRestore,devices:decoded.devices.count,
+            games:decoded.devices.values.reduce(0){$0+$1.games.count},
+            sessions:decoded.devices.values.reduce(0){$0+$1.sessions.count},
+            saves:decoded.devices.values.reduce(0){$0+$1.save_versions.count},receipts:decoded.receipts.count)
     }
     private func backupStage() throws -> URL {
         let stage=fm.temporaryDirectory.appending(path:"PlayLog-Agent-Backup-"+UUID().uuidString,directoryHint:.isDirectory)
@@ -530,6 +557,45 @@ actor AgentVault {
             repaired+=1
         }
         return repaired
+    }
+    /// Explicit restore only into an absent index, never an existing empty
+    /// or non-empty index. Content is installed first, then a no-replace
+    /// rename publishes the byte-exact validated ledger.
+    func restoreBackup(_ folder:URL,expected:AgentBackupInspection) throws -> AgentArchiveIndex {
+        guard expected.canRestore else {throw AgentImportError.stale}
+        let access=folder.startAccessingSecurityScopedResource()
+        defer{if access {folder.stopAccessingSecurityScopedResource()}}
+        let stage=try backupStage()
+        defer{try? fm.removeItem(at:stage)}
+        let verified=try readBackup(folder,stage:stage,expected:expected,restoreEmpty:true)
+        guard verified.canRestore,try !objectPresent(indexURL) else {throw AgentImportError.stale}
+        let raw=try Data(contentsOf:stage.appending(path:"index.json"))
+        try agentRequire(raw.count==verified.manifest.indexBytes && agentHash(raw)==verified.manifest.indexSHA,"暂存索引已变动")
+        let decoded=try JSONDecoder().decode(AgentArchiveIndex.self,from:raw)
+        try fm.createDirectory(at:objects,withIntermediateDirectories:true,attributes:[.protectionKey:FileProtectionType.complete])
+        try ordinaryDirectory(root);try ordinaryDirectory(objects)
+        for item in verified.manifest.objects {
+            try Task.checkCancellation()
+            let dest=objects.appending(path:item.digest)
+            if try !objectPresent(dest) {
+                let source=stage.appending(path:item.digest)
+                let partial=objects.appending(path:".partial-"+UUID().uuidString)
+                defer{try? fm.removeItem(at:partial)}
+                try fm.copyItem(at:source,to:partial)
+                let (sha,size)=try AgentZIP.hashFile(partial,limit:item.bytes)
+                try agentRequire(sha==item.digest && size==item.bytes,"恢复文件校验失败")
+                try fm.moveItem(at:partial,to:dest)
+            }
+            let (sha,size)=try AgentZIP.hashFile(dest,limit:item.bytes)
+            try agentRequire(sha==item.digest && size==item.bytes,"已存在文件不匹配")
+        }
+        try Task.checkCancellation()
+        let pending=root.appending(path:".index-"+UUID().uuidString)
+        defer{try? fm.removeItem(at:pending)}
+        try raw.write(to:pending,options:[.atomic,.completeFileProtection])
+        guard try !objectPresent(indexURL) else {throw AgentImportError.stale}
+        try fm.moveItem(at:pending,to:indexURL)
+        return decoded
     }
     private func rootURL(_ bookmark:Data) throws -> URL {
         var stale=false

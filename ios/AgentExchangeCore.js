@@ -225,7 +225,73 @@
     check(Object.keys(l.receipts).length<=10000&&Object.values(l.devices).reduce((n,v)=>n+categories.reduce((s,k)=>s+Object.keys(v[k]).length,0),0)<=MAX,"本地 Agent 档案已达记录上限");
     return {ledger:l,preview:{duplicate:false,added,updated,older,games:d.games.length,sessions:d.sessions.length,media:d.assets.filter(media).length,saves:d.save_versions.length,history:categories.slice(8).reduce((n,k)=>n+d[k].length,0),files:m.files.length-1}};
   }
-  const api={manifest,records,plan,previewEnvelope,empty,allowedPath};
+  // A vault backup is an aggregate ledger, not a producer exchange package.
+  // Validate its complete structure and references before empty-vault restore.
+  // The outer native adapter checks the actual file hashes and sizes.
+  function validateBackup(raw,objectRaw,sha) {
+    const l=compact(raw), objects=JSON.parse(objectRaw);
+    const dict=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+    check(keys(l,["version","receipts","cursors","devices","projected"])&&l.version===1&&
+      [l.receipts,l.cursors,l.devices,l.projected].every(dict)&&Object.keys(l.projected).length===0,
+      "备份索引结构无效");
+    check(arr(objects,20000),"备份对象列表无效");
+    const sizes=new Map();
+    for(const item of objects) {
+      check(keys(item,["digest","bytes"])&&hash(item.digest)&&num(item.bytes,1073741824)&&item.bytes>0&&!sizes.has(item.digest),"备份对象无效");
+      sizes.set(item.digest,item.bytes);
+    }
+    const receipts=Object.entries(l.receipts), scopes=new Map(), revisions=new Map();
+    check(receipts.length>0&&receipts.length<=10000,"备份回执数量无效");
+    for(const [id,r] of receipts) {
+      const p=id.split(":");
+      check(p.length===2&&p.every(uuid)&&Object.prototype.hasOwnProperty.call(l.devices,p[0])&&dict(r)&&
+        Object.keys(r).every(k=>["sha256","json_sha256","cursor","scope"].includes(k))&&
+        hash(r.scope)&&num(r.cursor)&&
+        (hash(r.sha256)||hash(r.json_sha256))&&
+        (!Object.prototype.hasOwnProperty.call(r,"sha256")||hash(r.sha256))&&(!Object.prototype.hasOwnProperty.call(r,"json_sha256")||hash(r.json_sha256)),
+        "备份回执身份无效");
+      const scope=p[0]+":"+r.scope;
+      scopes.set(scope,Math.max(scopes.get(scope)??0,r.cursor));
+      if(!revisions.has(p[0]))revisions.set(p[0],new Set());
+      revisions.get(p[0]).add(r.cursor);
+    }
+    check(Object.keys(l.cursors).length===scopes.size&&Object.entries(l.cursors).every(([k,v])=>scopes.has(k)&&num(v)&&v===scopes.get(k)),"备份游标与回执不一致");
+    const used=new Set();
+    let count=0;
+    for(const [id,dev] of Object.entries(l.devices)) {
+      check(uuid(id)&&revisions.has(id)&&keys(dev,categories)&&categories.every(k=>dict(dev[k])),"备份设备索引无效");
+      const d={};
+      for(const k of categories) {
+        d[k]=[];
+        for(const [key,item] of Object.entries(dev[k])) {
+          check(++count<=MAX&&keys(item,["cursor","row"])&&num(item.cursor)&&revisions.get(id).has(item.cursor)&&
+            keys(item.row,fields[k])&&key===keyOf(k,item.row),"备份记录身份或游标无效");
+          const row={...item.row};
+          if(k==="assets") {
+            if(row.object!==null) {
+              check(hash(row.object)&&row.object===row.sha256&&sizes.get(row.object)===row.bytes,"备份原件引用无效");
+              used.add(row.object);
+            }
+            if(row.thumbnail!==null) {
+              check(row.kind==="screenshot"&&hash(row.thumbnail)&&sizes.has(row.thumbnail)&&sizes.get(row.thumbnail)<=524288,"备份缩略图引用无效");
+              used.add(row.thumbnail);
+            }
+            // Different accepted packages can have different thumbnail bytes
+            // for the same source hash. Validate digest references above, then
+            // reuse the exchange metadata validator without virtual paths.
+            row.object=null;row.thumbnail=null;
+          }
+          d[k].push(row);
+        }
+      }
+      const recordRaw=JSON.stringify(d);
+      records({selection:{game_ids:[],from_unix:null,to_unix:null,sessions:true,media:true,saves:true,history:true,
+        thumbnails:false,media_files:false,save_files:false},files:[{path:"records.json",sha256:sha(recordRaw)}]},recordRaw,sha);
+    }
+    check(used.size===sizes.size,"备份含未引用对象");
+    return true;
+  }
+  const api={manifest,records,plan,previewEnvelope,empty,allowedPath,validateBackup};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
   else root.AgentExchangeCore=api;
 })(this);

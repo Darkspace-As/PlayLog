@@ -246,4 +246,72 @@ final class AgentArchiveTests:XCTestCase {
         XCTAssertThrowsError(try AgentBackupManifest(indexSHA:a,indexBytes:100,objects:large.keys.map{AgentBackupObject(digest:$0,bytes:1073741824)}).validated(references:large))
     }
 
+
+    func testEmptyVaultRestorePreservesLedgerAndReceipts() async throws {
+        let temp=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:temp)}
+        let (full,ready)=try fixture("full",root:temp)
+        let (delta,_)=try fixture("delta",root:temp)
+        let sourceRoot=temp.appending(path:"source"),source=AgentVault(root:sourceRoot)
+        let fullPreview=try await source.prepareFile(full)
+        _=try await source.commit(fullPreview)
+        let deltaPreview=try await source.prepareFile(delta)
+        _=try await source.commit(deltaPreview)
+        let name=try await source.exportBackup(to:temp)
+        let folder=temp.appending(path:name)
+        let targetRoot=temp.appending(path:"target"),target=AgentVault(root:targetRoot)
+        let inspection=try await target.inspectBackup(folder)
+        XCTAssertTrue(inspection.canRestore)
+        XCTAssertFalse(inspection.matchesLocal)
+        XCTAssertEqual(inspection.sessions,2)
+        XCTAssertEqual(inspection.receipts,2)
+        let before=try await target.read()
+        XCTAssertTrue(before.devices.isEmpty)
+        let restored=try await target.restoreBackup(folder,expected:inspection)
+        XCTAssertEqual(restored.devices[ready.device_id]?.sessions.count,2)
+        XCTAssertEqual(restored.receipts.count,2)
+        XCTAssertEqual(try Data(contentsOf:sourceRoot.appending(path:"index.json")),try Data(contentsOf:targetRoot.appending(path:"index.json")))
+        let audit=try await target.audit()
+        XCTAssertTrue(audit.complete)
+        let repeated=try await target.prepareFile(delta)
+        XCTAssertTrue(repeated.summary.duplicate)
+        _=try await target.commit(repeated)
+        do {
+            _=try await target.restoreBackup(folder,expected:inspection)
+            XCTFail("Existing index was replaced")
+        }catch AgentImportError.stale {}
+    }
+
+    func testEmptyVaultRestoreRejectsChangedPayloadAndExistingIndex() async throws {
+        let temp=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:temp)}
+        let (full,_)=try fixture("full",root:temp)
+        let source=AgentVault(root:temp.appending(path:"source"))
+        let p=try await source.prepareFile(full)
+        _=try await source.commit(p)
+        let folder=temp.appending(path:try await source.exportBackup(to:temp))
+        let root=temp.appending(path:"target"),target=AgentVault(root:root)
+        let inspected=try await target.inspectBackup(folder)
+        let object=try XCTUnwrap(inspected.manifest.objects.first)
+        let file=folder.appending(path:"objects").appending(path:object.digest)
+        let bytes=try Data(contentsOf:file)
+        try Data("tampered".utf8).write(to:file)
+        do {
+            _=try await target.restoreBackup(folder,expected:inspected)
+            XCTFail("Altered payload was accepted")
+        }catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath:root.appending(path:"index.json").path))
+        try bytes.write(to:file)
+        let p2=try await target.prepareFile(full)
+        _=try await target.commit(p2)
+        let original=try Data(contentsOf:root.appending(path:"index.json"))
+        do {
+            _=try await target.restoreBackup(folder,expected:inspected)
+            XCTFail("Existing index was overwritten")
+        }catch AgentImportError.stale {}
+        XCTAssertEqual(try Data(contentsOf:root.appending(path:"index.json")),original)
+    }
+
 }
