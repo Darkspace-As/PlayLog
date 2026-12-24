@@ -48,6 +48,7 @@ import FilmLogCore
     @State private var name = ""
     var body: some View {
         List {
+            NavigationLink("智能筛选") { SmartCollectionsPage(model:model) }
             if model.personal.collections.isEmpty { ContentUnavailableView("暂无自定义片单",systemImage:"rectangle.stack") }
             ForEach(model.personal.collections) { collection in
                 NavigationLink { PersonalCollectionDetail(model:model,id:collection.id) } label:{

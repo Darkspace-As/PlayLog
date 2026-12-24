@@ -241,6 +241,7 @@ extension MediaKind {
                 LabeledContent("实际观看时长", value: model.events.isEmpty ? "暂无记录" : "\(model.events.compactMap(\.observedSeconds).count) 条已知时长")
                 NavigationLink("观影历史") { HistoryPage(events: model.events, entries: model.entries) }
                 NavigationLink("观影统计与日历") { ArchiveReportPage(model:model) }
+                NavigationLink("标签分析") { TagReportPage(model:model) }
             }
             Section("管理") {
                 NavigationLink("设置") { SettingsPage(model: model, theme: $theme, appearance: $appearance, minimize: $minimize, requestSwitch: requestSwitch) }
