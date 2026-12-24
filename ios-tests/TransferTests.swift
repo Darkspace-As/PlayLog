@@ -146,6 +146,23 @@ final class TransferTests:XCTestCase {
         XCTAssertEqual(merge.conflicts.count,1)
     }
 
+    func testPreparedReceiptRejectsLateChangesAndStaleProgress() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=ReceptionStore(url:root.appendingPathComponent("receipt.json"))
+        var cursor=try ReceptionStore.prepare(PendingReception(packet:packet(),folderID:nil,paired:false,transaction:UUID()))
+        try store.start(cursor)
+        var stale=cursor
+        try store.markCommitted(&cursor,through:.journal)
+        XCTAssertThrowsError(try store.markCommitted(&stale,through:.personal))
+        XCTAssertThrowsError(try store.complete(stale))
+        let bytes=try Data(contentsOf:store.url)
+        var changed=bytes;changed[bytes.count-1] ^= 1
+        try changed.write(to:store.url,options:.atomic)
+        XCTAssertThrowsError(try store.complete(cursor))
+        XCTAssertEqual(try Data(contentsOf:store.url),changed)
+    }
+
     func testRevokedPendingCannotSilentlyReauthorize() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}
