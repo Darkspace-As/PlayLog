@@ -6,6 +6,7 @@ enum GameSettingsRoute: Hashable { case help, diagnostics }
 struct PlayLogSettingsHelp: View {
     var body: some View {
         List {
+            GameSwitcherButton()
             NavigationLink(value: GameSettingsRoute.help) {
                 Label("帮助与常见问题",systemImage:"questionmark.circle")
             }.accessibilityIdentifier("settings.help")

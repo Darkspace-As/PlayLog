@@ -16,3 +16,11 @@ tracker-*.archive*
 recorder.lock
 
 /dist/
+.build/
+.swiftpm/
+*.xcresult/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.booklogbackup
+*.filmlogbackup

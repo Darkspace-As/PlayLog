@@ -108,6 +108,50 @@ final class NavigationUITests: XCTestCase {
         }
     }
 
+    @MainActor func testModuleSwitchRestoresNavigationAndLastApplication() {
+        let app = launch()
+        selectRoot(app, "我的")
+        tap(app, "profile.settings")
+        expectPage(app, "设置")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.open.books")
+        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.tabBars.buttons["游戏库"].exists)
+        evidence(app, "shell-books")
+        tap(app, "shell.switch.books")
+        tap(app, "shell.open.film")
+        XCTAssertTrue(app.tabBars.buttons["片库"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.tabBars.buttons["书架"].exists)
+        evidence(app, "shell-film")
+        tap(app, "shell.switch.film")
+        tap(app, "shell.open.games")
+        expectPage(app, "设置")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.open.books")
+        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 15))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 15))
+        tap(app, "shell.switch.books")
+        tap(app, "shell.open.games")
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.manage")
+        let film = app.switches["shell.enable.film"].firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 10))
+        film.tap()
+        tap(app, "shell.apply")
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        XCTAssertTrue(app.buttons["shell.open.books"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["shell.open.film"].exists)
+        tap(app, "shell.manage")
+        XCTAssertTrue(film.waitForExistence(timeout: 10))
+        film.tap()
+        tap(app, "shell.apply")
+        expectRoot(app, "今天")
+    }
+
     @MainActor func testRootTabsAndHelpHierarchy() {
         let app=launch()
         for title in rootTabs {

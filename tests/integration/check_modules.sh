@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Portable suite. The SwiftUI pass is syntax-only and does not require an Apple SDK.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+temp=$(mktemp -d)
+trap 'rm -rf -- "$temp"' EXIT
+swift --version
+swiftc ios/AppShell/ModuleRegistry.swift tests/integration/shell_contract.swift -o "$temp/shell"
+"$temp/shell"
+swift run --package-path tests/integration/Modules --scratch-path "$temp/modules" -j 4 ModuleCheck
+swift test --package-path ios/Modules/FilmLog --scratch-path "$temp/film" -j 4
+BOOKLOG_SCALE=1 swift test --package-path ios/Modules/BookLog --scratch-path "$temp/book" -j 4 --skip LiveDAVLoopbackTests
+echo 'HTTPS loopback requires its own trusted local test server. Run book_dav_linux.sh separately in disposable Linux.'
+# Parse per target to avoid collisions between unrelated filenames.
+for dir in ios/Modules/*/Sources/* ios/Modules/*/Tests/* ios/Modules/*/DevHost ios-tests ios-ui-tests; do
+    find "$dir" -name '*.swift' -print0 | xargs -0 -n 100 sh -c 'if [ "$#" -gt 0 ]; then swiftc -frontend -parse -target arm64-apple-ios17.0 "$@"; fi' _
+done
+find ios -name Modules -prune -o -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse -target arm64-apple-ios17.0
+echo 'PASS: Swift syntax for iOS target. Apple SDK compilation remains separate.'

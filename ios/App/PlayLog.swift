@@ -16,12 +16,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 }
 
 @main struct PlayLog: App {
-    var body: some Scene { WindowGroup { Home() } }
+    var body: some Scene { WindowGroup { PlayLogHost() } }
 }
 
 @MainActor struct Home: View {
     @StateObject private var folderSync=FolderSync()
     @Environment(\.scenePhase) private var mobilePhase
+    @Environment(\.colorScheme) private var systemScheme
     @StateObject private var versionGroups = GameGroupsModel()
     @StateObject private var personal = PlayerJournalModel()
     @AppStorage("appearanceMode") private var appearanceMode = PlayLogMode.system.rawValue
@@ -507,6 +508,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
             }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"今天",root:true))
             .toolbar {
+                ToolbarItem(placement:.topBarLeading) { GameSwitcherButton() }
                 ToolbarItem(placement:.topBarLeading) {
                     if let toolScope {
                         PlayLogRootLink {TodaySettings(scope:toolScope).id(toolScope)} label: {
@@ -765,7 +767,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             ForEach(NavigationGlyph.ordered(tabOrder),id:\.self) { tab in
                 page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { Label(tab.title,systemImage:tab.symbol) }.tag(tab)
             }
-        }.modifier(PlayLogNativeTabs()).environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).environment(\.playlogGlass,appearanceGlass).preferredColorScheme(themeMode.scheme)
+        }.modifier(PlayLogNativeTabs()).environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).environment(\.playlogGlass,appearanceGlass).environment(\.colorScheme, themeMode.scheme ?? systemScheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}

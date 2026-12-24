@@ -10,7 +10,7 @@ SUITES = {
     "unit": ("PlayLogTests",),
     # Isolate the two cases with previous AX/idle timeouts from the
     # long-running swipe/minimize cases; every original method remains required.
-    "navigation-roots": ("testRootTabsAndHelpHierarchy",),
+    "navigation-roots": ("testRootTabsAndHelpHierarchy", "testModuleSwitchRestoresNavigationAndLastApplication"),
     "navigation-appearance": ("testAppearanceThirdLevelAndLibraryFilters",),
     "navigation-resilience": (
         "testNativeBackSwipeKeepsSecondLevelHidden",

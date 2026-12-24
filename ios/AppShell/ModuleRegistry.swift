@@ -13,8 +13,8 @@ struct ModuleDescriptor: Identifiable {
 
     static let installed = [
         Self(id: .games, name: "PlayLog", icon: "gamecontroller.fill", backupLocation: "我的 · 同步与备份 · PC 游戏档案"),
-        Self(id: .books, name: "BookLog", icon: "books.vertical.fill", backupLocation: "阅读设置 · 备份与恢复"),
-        Self(id: .film, name: "FilmLog", icon: "film.stack.fill", backupLocation: "影视设置 · 数据备份")
+        Self(id: .books, name: "BookLog", icon: "books.vertical.fill", backupLocation: "我的 · 备份与恢复"),
+        Self(id: .film, name: "FilmLog", icon: "film.stack.fill", backupLocation: "档案 · 设置 · 数据库备份")
     ]
 }
 
