@@ -160,4 +160,28 @@ final class BookArchiveSessionTests: XCTestCase {
         XCTAssertThrowsError(try other.check(window: activeHold, archive: "original"))
         try session.check(window: session.generation, archive: "original")
     }
+
+    @MainActor func testHostPauseCancelsOnlyAutomaticOwnerAndLeavesManualChecksAlone() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let session = BookArchiveSession.shared(for: .init(original: root.appendingPathComponent("A.sqlite")))
+        let owner = UUID(), generation = session.generation
+        for automatic in [true, false] {
+            let started = expectation(description: "started \(automatic)")
+            let job = Task {
+                try await session.synchronize(window: generation, archive: "original", owner: owner,
+                                              automatic: automatic, saved: true) {
+                    started.fulfill()
+                    try? await Task.sleep(for: .milliseconds(180))
+                    return .notModified
+                }
+            }
+            await fulfillment(of: [started], timeout: 3)
+            session.stopAutomaticRefresh(owner: owner)
+            do {
+                let result = try await job.value
+                XCTAssertFalse(automatic)
+                XCTAssertNotNil(result)
+            } catch is CancellationError { XCTAssertTrue(automatic) }
+        }
+    }
 }

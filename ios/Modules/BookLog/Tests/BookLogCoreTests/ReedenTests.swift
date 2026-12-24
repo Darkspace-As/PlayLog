@@ -85,9 +85,10 @@ final class ReedenTests:XCTestCase {
         do { _ = try await store.monthlyReview(account: "A", year: 2024, month: 13); XCTFail() }
         catch ReedenError.invalidMetadata {}
     }
-    private func backup(seconds:Int=3600,revision:String="2026-01-01 10:00:00",id:String="d1",bookID:String="b1",version:Int=1,duplicate:Bool=false,privateFlag:Int=0,deletedFlag:Int=0)->Data {
+    private func backup(seconds:Int=3600,revision:String="2026-01-01 10:00:00",id:String="d1",bookID:String="b1",version:Int=1,duplicate:Bool=false,privateFlag:Int=0,deletedFlag:Int=0,isbn:String?=nil)->Data {
+        let edition = isbn.map { "\"isbn\":\"\($0)\"," } ?? ""
         let b="""
-        [{"id":"b1","title":"Synthetic book","author":"Synthetic author","update_at":"2026-01-01 10:00:00","word_count":-1,"read_progress":500,"secret":"NEVER_COPY","is_private":\(privateFlag),"is_deleted":\(deletedFlag)}]
+        [{"id":"b1","title":"Synthetic book",\(edition)"author":"Synthetic author","update_at":"2026-01-01 10:00:00","word_count":-1,"read_progress":500,"secret":"NEVER_COPY","is_private":\(privateFlag),"is_deleted":\(deletedFlag)}]
         """
         let r="""
         {"id":"\(id)","book_id":"\(bookID)","date":"2026-01-01","read_seconds":\(seconds),"word_count":600,"update_at":"\(revision)"}
@@ -410,5 +411,208 @@ extension ReedenTests {
         XCTAssertEqual(summary.seconds, 8000)
         let remaining = try await store.conflictDetails(account: "a")
         XCTAssertTrue(remaining.isEmpty)
+    }
+}
+
+private struct InterleavingTransport: DAVTransport {
+    let response: DAVResponse
+    let perform: @Sendable () async throws -> Void
+    func send(_ request: URLRequest) async throws -> DAVResponse {
+        try await perform()
+        return response
+    }
+}
+
+private final class SyncEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values = [BackupSyncProgress]()
+    func record(_ event: BackupSyncProgress) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.append(event)
+    }
+    var events: [BackupSyncProgress] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
+}
+
+extension ReedenTests {
+    func testPreviewIsReadOnlyBoundToStoreAndCannotBeReplayed() async throws {
+        let first = try ReedenStore(path: ":memory:")
+        let second = try ReedenStore(path: ":memory:")
+        let preview = try ReedenBackup.read(backup())
+        let plan = try await first.prepareImport(preview, account: "A")
+        XCTAssertEqual(plan.result.inserted, 4)
+        XCTAssertFalse(plan.separateLibrary)
+        let untouched = try await first.summary(account: "A")
+        XCTAssertEqual(untouched.books, 0)
+        do { _ = try await second.commitImport(plan, account: "A"); XCTFail() }
+        catch ReedenError.stalePlan {}
+        do { _ = try await first.commitImport(plan, account: "B"); XCTFail() }
+        catch ReedenError.stalePlan {}
+        let applied = try await first.commitImport(plan, account: "A")
+        XCTAssertEqual(applied, plan.result)
+        do { _ = try await first.commitImport(plan, account: "A"); XCTFail() }
+        catch ReedenError.stalePlan {}
+        let repeatPlan = try await first.prepareImport(preview, account: "A")
+        XCTAssertEqual(repeatPlan.result.duplicate, 4)
+        let correction = try await first.prepareImport(ReedenBackup.read(backup(seconds: 100,
+            revision: "2026-01-02 10:00:00")), account: "A")
+        XCTAssertEqual(correction.result.updated, 1)
+        XCTAssertEqual(correction.result.duplicate, 3)
+        let ambiguous = try await first.prepareImport(ReedenBackup.read(backup(seconds: 200)), account: "A")
+        XCTAssertEqual(ambiguous.result.conflicts, 1)
+        let conflicts = try await first.pendingConflicts(account: "A")
+        XCTAssertEqual(conflicts, 0)
+    }
+
+    func testAnotherConnectionInvalidatesPendingPreview() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("test.sqlite").path
+        let left = try ReedenStore(path: path), right = try ReedenStore(path: path)
+        let plan = try await left.prepareImport(ReedenBackup.read(backup()), account: "A")
+        _ = try await right.apply(ReedenBackup.read(backup(seconds: 90)), account: "A")
+        do { _ = try await left.commitImport(plan, account: "A"); XCTFail() }
+        catch ReedenError.stalePlan {}
+        let summary = try await left.summary(account: "A")
+        let conflicts = try await left.pendingConflicts(account: "A")
+        XCTAssertEqual(summary.seconds, 90)
+        XCTAssertEqual(conflicts, 0)
+    }
+
+    func testDownloadProgressAndForcedCancellationBeforeCommit() async throws {
+        let store = try ReedenStore(path: ":memory:")
+        let events = SyncEvents()
+        let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: "https://example.invalid/dav/")))
+        let transfer = MockDAV([.init(status: 200, etag: "\"one\"", data: backup())])
+        let sync = BackupSynchronizer(store: store, transport: transfer)
+        let scope = UUID()
+        let task = Task {
+            try await sync.synchronize(dav: dav, segments: ["a.red"], account: "A", receiptScope: scope) { stage in
+                events.record(stage)
+                if case .applying(let count, let total) = stage, count == total {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        }
+        do { _ = try await task.value; XCTFail() }
+        catch is CancellationError {}
+        XCTAssertEqual(events.events, [.checking, .downloading(attempt: 1, bytes: 0, expected: nil), .decoding,
+                                       .applying(processed: 0, total: 4), .applying(processed: 4, total: 4)])
+        let summary = try await store.summary(account: "A")
+        let receipt = try await store.receipt(account: "A",
+            resource: BackupSynchronizer.receiptKey(resource: "https://example.invalid/dav/a.red", scope: scope))
+        XCTAssertEqual(summary.books, 0)
+        XCTAssertNil(receipt)
+    }
+
+    func testDisjointRemoteArchiveRollsBackAndLocalImportRequiresConfirmation() async throws {
+        let store = try ReedenStore(path: ":memory:")
+        let old = try ReedenBackup.decodeRow(table: "book", payload:
+            Data(#"{"id":"other","title":"Previous","update_at":"2026-01-01 10:00:00"}"#.utf8))
+        _ = try await store.apply(.init(rows: [old]), account: "A")
+        let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: "https://example.invalid/dav/")))
+        let sync = BackupSynchronizer(store: store, transport: MockDAV([.init(status: 200, etag: "\"v1\"", data: backup())]))
+        do { _ = try await sync.synchronize(dav: dav, segments: ["a.red"], account: "A", receiptScope: UUID()); XCTFail() }
+        catch BackupSyncError.unrelatedLibrary {}
+        let logs = try await store.diagnostics(account: "A")
+        XCTAssertEqual(logs.first?.code, "SYNC_LIBRARY_MISMATCH")
+        let plan = try await store.prepareImport(ReedenBackup.read(backup()), account: "A")
+        XCTAssertTrue(plan.separateLibrary)
+        do { _ = try await store.commitImport(plan, account: "A"); XCTFail() }
+        catch ReedenError.stalePlan {}
+        let before = try await store.books(account: "A")
+        XCTAssertEqual(before.map(\.id), ["other"])
+        let outcome = try await store.commitImport(plan, account: "A", confirmSeparateLibrary: true)
+        XCTAssertEqual(outcome.inserted, 4)
+    }
+
+    func testLateResponseCannotOverrideAnInterveningChangeOrAcknowledgement() async throws {
+        for status in [200, 304] {
+            let store = try ReedenStore(path: ":memory:")
+            let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: "https://example.invalid/dav/")))
+            let first = BackupSynchronizer(store: store, transport:
+                MockDAV([.init(status: 200, etag: "\"one\"", data: backup())]))
+            let scope = UUID()
+            _ = try await first.synchronize(dav: dav, segments: ["a.red"], account: "A", receiptScope: scope)
+            let local = try ReedenBackup.read(backup(seconds: 4000, revision: "2026-01-02 10:00:00"))
+            let response = DAVResponse(status: status, etag: status == 304 ? "\"one\"" : "\"two\"",
+                data: status == 304 ? Data() : backup(seconds: 5100, revision: "2026-01-03 10:00:00"))
+            let transport = InterleavingTransport(response: response) {
+                _ = try await store.apply(local, account: "A")
+            }
+            let second = BackupSynchronizer(store: store, transport: transport)
+            do { _ = try await second.synchronize(dav: dav, segments: ["a.red"], account: "A", receiptScope: scope); XCTFail() }
+            catch ReedenError.stalePlan {}
+            let logs = try await store.diagnostics(account: "A")
+            let result = try await store.summary(account: "A")
+            let receipt = try await store.receipt(account: "A",
+                resource: BackupSynchronizer.receiptKey(resource: "https://example.invalid/dav/a.red", scope: scope))
+            XCTAssertEqual(logs.first?.code, "SYNC_STALE_PLAN")
+            XCTAssertEqual(result.seconds, 4000)
+            XCTAssertNil(receipt)
+        }
+    }
+}
+
+extension ReedenTests {
+    func testFullRecheckIgnoresETagAndKeepsReceiptOnFailure() async throws {
+        let store = try ReedenStore(path: ":memory:")
+        let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: "https://example.invalid/dav/")))
+        let fake = MockDAV([.init(status: 200, etag: "\"v1\"", data: backup()),
+                            .init(status: 304, etag: nil, data: Data()),
+                            .init(status: 304, etag: nil, data: Data()),
+                            .init(status: 200, etag: "\"v1\"", data: backup(seconds: 2700, revision: "2026-01-02 11:00:00"))])
+        let sync = BackupSynchronizer(store: store, transport: fake)
+        let scope = UUID()
+        for index in 0...3 {
+            do {
+                _ = try await sync.synchronize(dav: dav, segments: ["a.red"], account: "A", receiptScope: scope,
+                                               forceDownload: index == 1 || index == 3)
+                XCTAssertNotEqual(index, 1)
+            } catch BackupSyncError.unexpectedNotModified {
+                XCTAssertEqual(index, 1)
+            }
+        }
+        let requests = await fake.captured()
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "If-None-Match") }, [nil, nil, "\"v1\"", nil])
+        let result = try await store.summary(account: "A")
+        XCTAssertEqual(result.seconds, 2700)
+    }
+
+    func testReusedBookIDCannotMoveRemoteTimeOntoAnotherISBN() async throws {
+        let store = try ReedenStore(path: ":memory:")
+        let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: "https://example.invalid/dav/")))
+        let fake = MockDAV([.init(status: 200, etag: "\"v1\"", data: backup(isbn: "9780306406157")),
+                            .init(status: 200, etag: "\"v2\"", data:
+                                backup(seconds: 500, revision: "2026-01-02 11:00:00", isbn: "9780140328721"))])
+        let sync = BackupSynchronizer(store: store, transport: fake)
+        let scope = UUID()
+        _ = try await sync.synchronize(dav: dav, segments: ["a.red"], account: "A", receiptScope: scope)
+        do { _ = try await sync.synchronize(dav: dav, segments: ["a.red"], account: "A", receiptScope: scope); XCTFail() }
+        catch BackupSyncError.unrelatedLibrary {}
+        let local = try ReedenBackup.read(backup(seconds: 500, revision: "2026-01-02 11:00:00", isbn: "9780140328721"))
+        do { _ = try await store.prepareImport(local, account: "A"); XCTFail() }
+        catch BackupSyncError.unrelatedLibrary {}
+        do { _ = try await store.apply(local, account: "A"); XCTFail() }
+        catch BackupSyncError.unrelatedLibrary {}
+        let result = try await store.summary(account: "A")
+        XCTAssertEqual(result.seconds, 3600)
+    }
+
+    func testReceiptKeyDoesNotPersistEndpointAndRemainsScoped() {
+        let scope = UUID()
+        let resource = "https://example.invalid/SyntheticUser/private.red"
+        let key = BackupSynchronizer.receiptKey(resource: resource, scope: scope)
+        for part in ["example.invalid", "SyntheticUser", "private.red"] {
+            XCTAssertFalse(key.contains(part))
+        }
+        XCTAssertEqual(BackupSynchronizer.receiptKey(resource: resource, scope: scope), key)
+        XCTAssertNotEqual(BackupSynchronizer.receiptKey(resource: resource, scope: UUID()), key)
+        XCTAssertNotEqual(BackupSynchronizer.receiptKey(resource: resource + "2", scope: scope), key)
     }
 }

@@ -17,6 +17,7 @@ public struct DiagnosticEntry: Identifiable, Sendable {
 /// Independent, account-scoped staging store. Normalized work/edition projection is a later migration.
 public actor ReedenStore {
     private let db:OpaquePointer
+    private let importSession = UUID()
     private let transient=unsafeBitCast(-1,to:sqlite3_destructor_type.self)
     public init(path: String) throws {
         let h = try DatabaseBoundary.open(path, as: .reeden)
@@ -88,27 +89,131 @@ public actor ReedenStore {
     func upsertSource(account:String,row r:SourceRow)throws {
                 try exec("INSERT INTO source_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,kind,id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,book_id=excluded.book_id,day=excluded.day,hour=excluded.hour,seconds=excluded.seconds,words=excluded.words,title=excluded.title,author=excluded.author,progress=excluded.progress,finish=excluded.finish",[account,r.table,r.id,r.revision,r.payload,r.bookID,r.day,r.hour.map(String.init),r.seconds.map(String.init),r.words.map(String.init),r.title,r.author,r.progress.map(String.init),r.finish])
     }
+    private enum Change { case insert, update, duplicate, stale, conflict, resolved }
+
+    private func classify(_ row: SourceRow, account: String) throws -> Change {
+        let old = try current(account, row)
+        if let old, old.1 == row.payload { return .duplicate }
+        if let old, ReedenBackup.compareRevision(old.0, row.revision) == .orderedDescending { return .stale }
+        let collision = try logicalCollision(account, row)
+        let changedIdentity = try old != nil && sourceIdentityChanged(account: account, row: row)
+        let enrichment = old.map { $0.0 == row.revision && additiveEnrichment($0.1, row.payload) } ?? false
+        let ambiguous = old.map { ReedenBackup.compareRevision($0.0, row.revision) != .orderedAscending } ?? false
+        if collision || changedIdentity || (!enrichment && ambiguous) {
+            if let old, try wasResolved(account: account, row: row, currentRevision: old.0, currentPayload: old.1) {
+                return .resolved
+            }
+            return .conflict
+        }
+        return old == nil ? .insert : .update
+    }
+
+    // PRAGMA data_version detects external writers on this connection.
+    // sqlite3_total_changes covers commits made through this actor itself.
+    func importCheckpoint(account: String) throws -> ImportCheckpoint {
+        try requireSourceAvailable(account: account)
+        guard let version = try rows("PRAGMA data_version", [], { int($0,0) }).first ?? nil
+        else { throw ReedenError.database }
+        return ImportCheckpoint(account: account, session: importSession,
+                                version: version, changes: sqlite3_total_changes(db))
+    }
+
+    public func prepareImport(_ preview: ReedenPreview, account: String) throws -> ReedenImportPlan {
+        try exec("BEGIN")
+        defer { try? exec("ROLLBACK") }
+        let checkpoint = try importCheckpoint(account: account)
+        let (counts, overlap) = try process(preview, account: account, writing: false, progress: nil)
+        let existing = try hasSourceBooks(account: account)
+        return ReedenImportPlan(preview: preview, checkpoint: checkpoint, result: counts,
+                                separateLibrary: existing && !overlap)
+    }
+
+    public func commitImport(_ plan: ReedenImportPlan, account: String,
+                             confirmSeparateLibrary: Bool = false) throws -> ReedenImportResult {
+        guard !plan.separateLibrary || confirmSeparateLibrary else { throw ReedenError.stalePlan }
+        return try applyChecked(plan.preview, account: account, receipt: nil,
+                                expected: plan.checkpoint, expectedCounts: plan.result)
+    }
+
+    private func hasSourceBooks(account: String) throws -> Bool {
+        try !rows("SELECT 1 FROM source_rows WHERE account=? AND kind='book' LIMIT 1", [account]) { _ in true }.isEmpty
+    }
+
+    private func process(_ preview: ReedenPreview, account: String, writing: Bool,
+                         verifyEdition: Bool = false,
+                         progress: (@Sendable (BackupSyncProgress) -> Void)?) throws -> (ReedenImportResult, Bool) {
+        var result = ReedenImportResult()
+        var overlap = false
+        var editionConflicts = Set<String>()
+        for (index, row) in preview.rows.enumerated() {
+            if index.isMultiple(of: 256) { try Task.checkCancellation() }
+            if index.isMultiple(of: 1024) { progress?(.applying(processed: index, total: preview.rows.count)) }
+            let change = try classify(row, account: account)
+            if row.table == "book", change != .insert {
+                // Matching numeric IDs alone cannot authorize daily rows for a
+                // different edition. Roll back the entire remote batch.
+                if change != .duplicate, try sourceIdentityChanged(account: account, row: row) {
+                    if verifyEdition { throw BackupSyncError.unrelatedLibrary }
+                    editionConflicts.insert(row.id)
+                }
+                overlap = true
+            }
+            switch change {
+            case .duplicate: result.duplicate += 1
+            case .stale: result.stale += 1
+            case .resolved: result.previouslyResolved += 1
+            case .conflict:
+                if writing {
+                    try exec("INSERT OR IGNORE INTO conflicts VALUES(?,?,?,?,?)",
+                             [account,row.table,row.id,row.revision,row.payload])
+                }
+                result.conflicts += 1
+            case .insert, .update:
+                if writing { try upsertSource(account: account, row: row) }
+                if change == .insert { result.inserted += 1 } else { result.updated += 1 }
+            }
+        }
+        // A local book-only conflict can still be reviewed. Its dependent
+        // histories cannot safely be attached to the user's current edition.
+        if !editionConflicts.isEmpty, preview.rows.contains(where: { row in
+            row.table != "book" && row.bookID.map(editionConflicts.contains) == true
+        }) { throw BackupSyncError.unrelatedLibrary }
+        try Task.checkCancellation()
+        return (result, overlap)
+    }
+
     public func apply(_ preview:ReedenPreview,account:String,receipt:SyncReceipt?=nil)throws->ReedenImportResult {
+        try applyChecked(preview, account: account, receipt: receipt, expected: nil)
+    }
+
+    func applyChecked(_ preview: ReedenPreview, account: String, receipt: SyncReceipt?,
+                      expected: ImportCheckpoint?, expectedCounts: ReedenImportResult? = nil,
+                      progress: (@Sendable (BackupSyncProgress) -> Void)? = nil) throws -> ReedenImportResult {
         guard !account.isEmpty,account.utf8.count<=512,!account.contains("\0") else{throw ReedenError.invalidMetadata}
-        try Task.checkCancellation();try exec("BEGIN IMMEDIATE");var result=ReedenImportResult()
+        try Task.checkCancellation()
+        try exec("BEGIN IMMEDIATE")
         do {
             try requireSourceAvailable(account: account)
-            for (index,r) in preview.rows.enumerated() {
-                if index % 256 == 0 {try Task.checkCancellation()}
-                let old=try current(account,r)
-                if let old,old.1==r.payload {result.duplicate+=1;continue}
-                if let old,ReedenBackup.compareRevision(old.0,r.revision) == .orderedDescending {result.stale+=1;continue}
-                let collision=try logicalCollision(account,r)
-                let changedIdentity=try old != nil && sourceIdentityChanged(account:account,row:r)
-                let enrichment=old.map{$0.0==r.revision && additiveEnrichment($0.1,r.payload)} ?? false
-                if collision || changedIdentity || (!enrichment && (old.map { ReedenBackup.compareRevision($0.0,r.revision) != .orderedAscending } ?? false)) {
-                    if let old, try wasResolved(account:account,row:r,currentRevision:old.0,currentPayload:old.1) {result.previouslyResolved+=1;continue}
-                    try exec("INSERT OR IGNORE INTO conflicts VALUES(?,?,?,?,?)",[account,r.table,r.id,r.revision,r.payload]);result.conflicts+=1;continue
-                }
-                try upsertSource(account:account,row:r);if old==nil{result.inserted+=1}else{result.updated+=1}
-            }
+            if let expected, try importCheckpoint(account: account) != expected { throw ReedenError.stalePlan }
+            let requireOverlap = try receipt != nil && hasSourceBooks(account: account)
+            let (result, overlap) = try process(preview, account: account, writing: true, verifyEdition: requireOverlap, progress: progress)
+            guard !requireOverlap || overlap else { throw BackupSyncError.unrelatedLibrary }
+            if let expectedCounts, expectedCounts != result { throw ReedenError.stalePlan }
+            progress?(.applying(processed: preview.rows.count, total: preview.rows.count))
             try Task.checkCancellation()
             if result.inserted>0 || result.updated>0 {try exec(PersonalLibrarySchema.projectWorks,[account]);try exec(PersonalLibrarySchema.projectEditions,[account])}
+            // A local import or a conflicting one-time source can change which
+            // rows the same remote object would reconcile on the next pass.
+            if receipt == nil || receipt?.etag.isEmpty == true {
+                if result.inserted > 0 || result.updated > 0 || result.conflicts > 0 {
+                    try forgetSyncReceipts(account: account)
+                }
+            }
+            if receipt != nil {
+                // Remove legacy receipt rows containing an endpoint after the
+                // first successful device refresh. They are never exported.
+                try exec("DELETE FROM sync_receipts WHERE account=? AND resource LIKE 'https://%'", [account])
+            }
             if let receipt, result.conflicts==0,!receipt.etag.isEmpty {
                 try exec("INSERT INTO sync_receipts VALUES(?,?,?) ON CONFLICT(account,resource) DO UPDATE SET etag=excluded.etag",[account,receipt.resource,receipt.etag])
             } else if let receipt {try exec("DELETE FROM sync_receipts WHERE account=? AND resource=?",[account,receipt.resource])}
@@ -116,7 +221,7 @@ public actor ReedenStore {
             try exec("DELETE FROM diagnostics WHERE account=? AND id NOT IN (SELECT id FROM diagnostics WHERE account=? ORDER BY id DESC LIMIT 100)",[account,account]);try Task.checkCancellation();try exec("COMMIT");return result
         } catch {try? exec("ROLLBACK");throw error}
     }
-    private static let diagnosticFailures: Set<String> = ["IMPORT_READ_FAILED","IMPORT_PARSE_FAILED","IMPORT_WRITE_FAILED","IMPORT_ARCHIVE_INVALID","IMPORT_ARCHIVE_UNSUPPORTED","IMPORT_LIMIT","IMPORT_SCHEMA_UNSUPPORTED","IMPORT_IDENTITY_CONFLICT","IMPORT_PRIVACY_UNSUPPORTED","SYNC_FAILED","SYNC_OFFLINE","SYNC_INTERRUPTED","SYNC_NOT_MODIFIED","SYNC_AUTH_REQUIRED","SYNC_RESOURCE_MISSING","SYNC_RATE_LIMIT","SYNC_SERVER_ERROR","SYNC_REDIRECT_DENIED","SYNC_DOWNLOAD_LIMIT","SYNC_FORMAT_INVALID","SYNC_PRIVACY_UNSUPPORTED","SYNC_SOURCE_HELD","SYNC_DIRECTORY_FAILED","SYNC_CONFIG_INVALID","SYNC_CANCELLED","BACKUP_FAILED"]
+    private static let diagnosticFailures: Set<String> = ["IMPORT_READ_FAILED","IMPORT_PARSE_FAILED","IMPORT_WRITE_FAILED","IMPORT_ARCHIVE_INVALID","IMPORT_ARCHIVE_UNSUPPORTED","IMPORT_LIMIT","IMPORT_SCHEMA_UNSUPPORTED","IMPORT_IDENTITY_CONFLICT","IMPORT_PRIVACY_UNSUPPORTED","SYNC_FAILED","SYNC_STALE_PLAN","SYNC_LIBRARY_MISMATCH","SYNC_OFFLINE","SYNC_INTERRUPTED","SYNC_NOT_MODIFIED","SYNC_AUTH_REQUIRED","SYNC_RESOURCE_MISSING","SYNC_RATE_LIMIT","SYNC_SERVER_ERROR","SYNC_REDIRECT_DENIED","SYNC_DOWNLOAD_LIMIT","SYNC_FORMAT_INVALID","SYNC_PRIVACY_UNSUPPORTED","SYNC_SOURCE_HELD","SYNC_DIRECTORY_FAILED","SYNC_CONFIG_INVALID","SYNC_CANCELLED","BACKUP_FAILED"]
     private static let diagnosticCodes = diagnosticFailures.union(["IMPORT_OK", "SYNC_OK", "CONFLICT_RESOLVED"])
     public func recordFailure(account:String,code:String)throws {
         guard Self.diagnosticFailures.contains(code) else{return}
