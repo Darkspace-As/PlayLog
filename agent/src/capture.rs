@@ -763,7 +763,7 @@ fn walk(
                 || directory_match(root, &rel, kind))
         {
             let path = checked_path(root, &rel)?;
-            if !save_kind(kind) && m.len() == 0 {
+            if kind != "bundle" && !save_kind(kind) && m.len() == 0 {
                 continue;
             }
             let stamp = stamp(&path)?;

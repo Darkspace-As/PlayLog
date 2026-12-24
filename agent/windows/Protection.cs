@@ -52,7 +52,10 @@ public partial class Dashboard {
     }
     string SaveReason(Item g){
         SaveAudit a;
-        if(catalog.Saves.TryGetValue(g.Id,out a)&&g.Protected==0)return a.State;
+        if(catalog.Saves.TryGetValue(g.Id,out a)){
+            if(a.Hits.Any(h=>h.Issue.Contains("归属"))&&g.Protected==0)return "归属待确认";
+            if(g.Protected==0)return a.State;
+        }
         return SavesStatus(g);
     }
     async Task Settle(){
@@ -126,7 +129,7 @@ public partial class Dashboard {
                 Label(p,h.Evidence+"    "+h.Files+" 文件    "+(h.Latest==default(DateTime)?"":h.Latest.ToString("g")),14,Ink,true);
                 Label(p,h.Root+(h.Issue==""?"":"\n"+h.Issue),13,h.Issue==""?Dim:"#F2C483");
                 if(h.Source==""&&h.Files>0){
-                    Actions(p,Act("查看文件夹",()=>{if(Libraries.Folder(h.Root)!="")OpenFile(h.Root);}),Act("确认属于本作",()=>{w.Close();ConfirmLocation(g,h);}));
+                    Actions(p,Act("查看文件夹",()=>{if(Libraries.Folder(h.Root)!="")OpenFile(h.Root);}),Act("确认属于本作",()=>{w.Close();ConfirmLocation(g,h);}),Act("关联其他作品",()=>{w.Close();var target=ChooseWork(g.Id);if(target!=null)ConfirmLocation(target,h);}));
                 }
             }
             var fold=new Expander{Header="已检查位置与规则依据  ·  "+a.Checks.Count,Foreground=B(Ink),Margin=new Thickness(0,8,0,15)};
@@ -140,6 +143,10 @@ public partial class Dashboard {
         Label(p,"已检查 "+catalog.Saves.Count+" / "+data.Library.Count+" 款    ·    "+catalog.Saves.Values.Count(a=>a.Files>0)+" 款有候选文件    ·    "+data.Library.Count(g=>g.Saves>0)+" 款已有备份",15,Mint);
         Label(p,"检查位置与文件数为最近扫描的候选值，包含待确认项。备份版本按校验通过的记录计数。"+lastProtection,13);
         Actions(p,Act("检查整库",()=>{w.Close();InspectLibrary();}),Act("存档保护设置",()=>{w.Close();Configure();}),Act("归档来源",()=>{w.Close();Sources();}),Act("脱敏诊断",()=>SaveDigest(w)));
+        if(!prefs.ExtendedSaves||!prefs.Media)Actions(p,Act("启用整库保护",()=>{
+            if(!Ask("启用整库位置规则、残留存档识别和自动归档？将复制可信的专属文件组及已授权媒体，可能占用较多空间。Steam 用户目录仍需开启历史。"))return;
+            var copy=prefs.Copy();copy.ExtendedSaves=true;copy.Residual=true;copy.Media=true;copy.Configured=true;w.Close();ApplyOptions(copy,false);
+        }));
         var search=new TextBox{FontSize=15,Padding=new Thickness(8),Background=B(Card),Foreground=B(Ink),CaretBrush=B(Mint)};
         Label(p,"搜索游戏、平台编号或状态，双击一行查看来源",13);p.Children.Add(search);
         var view=new ListBox{Height=380,Background=B(Card),Foreground=B(Ink),BorderBrush=B(Line),FontSize=14,DisplayMemberPath="Text"};

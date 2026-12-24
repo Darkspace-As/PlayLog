@@ -22,7 +22,7 @@ public sealed class SaveAudit {
     public List<string> Checks=new List<string>();
     public List<SaveHit> Hits=new List<SaveHit>();
     public bool Matched;
-    public int Files{get{return Hits.Sum(h=>h.Files);}}
+    public int Files{get{return Hits.Where(h=>!Hits.Any(parent=>parent!=h&&parent.Files>0&&parent.Issue.IndexOf("超过",StringComparison.Ordinal)<0&&Libraries.Under(h.Root,parent.Root))).Sum(h=>h.Files);}}
     public int Locations{get{return Hits.Count(h=>h.Files>0);}}
     public string State{
         get{
@@ -125,10 +125,21 @@ public sealed class SaveSurvey {
         try{
             Clean(path);
             if(Libraries.Folder(path)=="")throw new InvalidDataException("范围受限");
-            int n=0;
-            Count(h,path,ref n,0);
+            if(w!=null&&w.Selection!="[]"){
+                foreach(string relative in Preferences.Serializer().Deserialize<string[]>(w.Selection)){
+                    var target=Path.GetFullPath(Path.Combine(path,relative));
+                    if(!Libraries.Under(target,path))throw new InvalidDataException("所选文件离开授权位置");
+                    Clean(target);
+                    var info=new FileInfo(target);
+                    h.Files++;h.Bytes+=info.Length;
+                    if(h.Latest<info.LastWriteTime)h.Latest=info.LastWriteTime;
+                }
+            }else{
+                int n=0;
+                Count(h,path,ref n,0);
+            }
             if(!trusted&&w==null&&h.Files>0&&h.Issue=="")h.Issue="归属待确认";
-            a.Checks.Add(path+"  ·  "+evidence+"  ·  "+h.Files+" 个文件");
+            a.Checks.Add(path+"  ·  "+evidence+"  ·  "+h.Files+" 个文件"+(h.Issue!=""?"  ·  "+h.Issue:""));
         }catch(Exception e){
             h.Issue=Reason(e);a.Checks.Add(path+"  ·  "+evidence+"  ·  "+h.Issue);
             if(w==null&&h.Issue=="目录不存在")return;
@@ -227,7 +238,8 @@ public sealed class SaveSurvey {
         foreach(var g in library){
             var a=new SaveAudit{Id=g.Id,Title=g.Display,Platform=string.Join(", ",g.Products.DefaultIfEmpty(g.Source)),Build=prefs.Versions.ContainsKey(g.Id)?prefs.Versions[g.Id]:g.Build,Accounts=string.Join(", ",g.Accounts),Installation=g.Installed?"已安装":g.Paths.Count>0?"本体离线":g.History.Count>0?"仅历史":"仅档案",Versions=g.Saves};
             Results.Add(g.Id,a);
-            foreach(var w in watches.Where(s=>s.Game==g.Id))Visit(a,w.Root,"已登记来源",true);
+            foreach(var w in watches.Where(s=>s.Game==g.Id))
+                Visit(a,w.Root,w.Selection=="[]"?"已登记来源":"已指定的文件",true,w.Root.IndexOf(@"\userdata\",StringComparison.OrdinalIgnoreCase)>=0);
             foreach(var path in g.Paths)Install(a,path);
             foreach(string product in g.Products){
                 var detection=catalog.Games.FirstOrDefault(d=>d.GameId==g.Id&&IC.Equals(d.Provider+" · "+d.Product,product));
@@ -259,14 +271,14 @@ public sealed class SaveSurvey {
         var hits=Results.Values.SelectMany(a=>a.Hits).ToList();
         var repeated=new HashSet<string>(hits.Where(h=>h.Remote).SelectMany(h=>h.Signs.Select(k=>new{Key=k,h.Owner})).GroupBy(x=>x.Key).Where(g=>g.Select(x=>x.Owner).Distinct().Skip(1).Any()).Select(g=>g.Key));
         foreach(var a in Results.Values){
-            foreach(var h in a.Hits){
+            foreach(var h in a.Hits.OrderByDescending(s=>s.Root.Length)){
                 var conflict=hits.FirstOrDefault(other=>other.Owner!=a.Id&&(Libraries.Under(h.Root,other.Root)||Libraries.Under(other.Root,h.Root)));
                 if(conflict!=null)h.Issue="归属冲突 · "+Results[conflict.Owner].Title;
-                if(h.Remote&&h.Signs.Count>0&&h.Signs.Count(repeated.Contains)>=Math.Min(h.Signs.Count,2))
-                    h.Issue="归属待确认 · 跨商品重复文件";
-                if(h.Remote&&a.Hits.Any(x=>x!=h&&Libraries.Under(x.Root,h.Root)&&x.Issue==""))h.Issue="仅保护商品专属子目录，外层归属待确认";
+                if(h.Remote&&h.Issue==""&&h.Signs.Count>0&&h.Signs.Count(repeated.Contains)>=Math.Min(h.Signs.Count,2))
+                    h.Issue=h.Source!=""?"已登记来源中有跨商品重复文件，请核实":"归属待确认 · 跨商品重复文件";
+                if(h.Remote&&h.Source==""&&a.Hits.Any(x=>x!=h&&Libraries.Under(x.Root,h.Root)&&x.Issue==""))h.Issue="仅保护商品专属子目录，外层归属待确认";
                 if(only!=""&&only!=a.Id||h.Source!=""||h.Files==0||!h.Trusted||h.Issue!=""||!attach)continue;
-                if(a.Hits.Any(x=>x!=h&&Libraries.Under(h.Root,x.Root)&&(x.Source!=""||x.Trusted&&x.Issue=="")))continue;
+                if(a.Hits.Any(x=>x!=h&&(Libraries.Under(h.Root,x.Root)||Libraries.Under(x.Root,h.Root))&&x.Source!="")){h.Issue="已有重叠来源，请核对范围";continue;}
                 if(!library.Any(g=>g.Id==a.Id&&g.Enabled)){h.Issue="作品已停用";continue;}
                 try{
                     var key=await Agent.Track("save-group",h.Root,a.Id).ConfigureAwait(false);
