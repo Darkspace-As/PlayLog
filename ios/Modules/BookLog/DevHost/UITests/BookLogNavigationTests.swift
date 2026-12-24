@@ -186,14 +186,15 @@ final class BookLogNavigationTests:XCTestCase {
         enter("连接与导入", in: app)
         enter("备份与恢复", in: app)
         XCTAssertFalse(app.buttons["移除临时文件"].exists)
-        app.buttons["创建独立备份"].tap()
+        XCTAssertFalse(app.switches["book.backup.encrypt"].exists)
+        app.buttons["book.backup.create"].tap()
         let confirm = app.buttons["创建备份"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         confirm.tap()
         let discard = app.buttons["移除临时文件"]
         XCTAssertTrue(discard.waitForExistence(timeout: 12))
         discard.tap()
-        XCTAssertTrue(app.buttons["创建独立备份"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["book.backup.create"].waitForExistence(timeout: 8))
         XCTAssertFalse(discard.exists)
     }
 

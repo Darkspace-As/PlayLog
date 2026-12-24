@@ -56,6 +56,36 @@ public struct BookLogExchangeProtection: Sendable {
         }
     }
 
+    func protectBackup(_ source: TemporaryBookBackup, password: String, confirmation: String) async throws -> TemporaryBookBackup {
+        guard let normalized = accepted(password), normalized == confirmation.precomposedStringWithCanonicalMapping,
+              !source.isProtected else { throw ReedenError.invalidArchive }
+        guard source.bytes <= BookBackupEnvelope.limit else { throw ReedenError.sizeLimit }
+        let sealed = try await process {
+            let data = try BoundedLocalFile.read(source.file, maxBytes: BookBackupEnvelope.limit)
+            guard data.count == source.bytes, data.starts(with: BookBackupEnvelope.portableHeader)
+            else { throw ReedenError.invalidArchive }
+            let envelope = try seal(data, normalized)
+            guard envelope.count == data.count + BookBackupEnvelope.overhead,
+                  envelope.starts(with: BookBackupEnvelope.header), recognizes(envelope)
+            else { throw ReedenError.invalidArchive }
+            return envelope
+        }
+        return try source.protectedCopy(sealed, directory: FileManager.default.temporaryDirectory)
+    }
+
+    func unlockBackup(_ envelope: Data, password: String) async throws -> Data {
+        guard let normalized = accepted(password), envelope.count > BookBackupEnvelope.overhead,
+              envelope.count <= BookBackupEnvelope.limit + BookBackupEnvelope.overhead,
+              envelope.starts(with: BookBackupEnvelope.header), recognizes(envelope)
+        else { throw ReedenError.invalidArchive }
+        return try await process {
+            let data = try open(envelope, normalized)
+            guard data.count == envelope.count - BookBackupEnvelope.overhead,
+                  data.starts(with: BookBackupEnvelope.portableHeader) else { throw ReedenError.invalidArchive }
+            return data
+        }
+    }
+
     private func process(_ operation: @escaping @Sendable () throws -> Data) async throws -> Data {
         try Task.checkCancellation()
         let job = Task.detached(priority: .userInitiated) {
@@ -81,7 +111,17 @@ private struct BookLogExchangeProtectionKey: EnvironmentKey {
     static let defaultValue: BookLogExchangeProtection? = nil
 }
 
+private struct BookLogBackupProtectionKey: EnvironmentKey {
+    static let defaultValue: BookLogExchangeProtection? = nil
+}
+
 public extension EnvironmentValues {
+    /// Dedicated BOOKLOG1 key purpose. Never fall back to the sync provider.
+    var bookLogBackupProtection: BookLogExchangeProtection? {
+        get { self[BookLogBackupProtectionKey.self] }
+        set { self[BookLogBackupProtectionKey.self] = newValue }
+    }
+
     var bookLogExchangeProtection: BookLogExchangeProtection? {
         get { self[BookLogExchangeProtectionKey.self] }
         set { self[BookLogExchangeProtectionKey.self] = newValue }
