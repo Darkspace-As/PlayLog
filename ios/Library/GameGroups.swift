@@ -106,7 +106,7 @@ struct GroupSnapshotCache {
             error = ""
         } catch {
             needsReload = true
-            error = "版本分组暂时无法读取，已暂停写入并保留原数据。"
+            self.error = "版本分组暂时无法读取，已暂停写入并保留原数据。"
         }
     }
 
