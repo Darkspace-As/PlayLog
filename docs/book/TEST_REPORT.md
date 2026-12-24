@@ -118,3 +118,21 @@ git diff --check 12a3760..HEAD
 - iOS 源码语法解析及 Git 差异检查通过。Linux XCTest **127 项通过，0 失败**。最终规模测试导入 10,000 本书、100,000 条日记录和 50,000 条笔记，完整流程 8.498 秒，仅反映本次测试环境。
 - 新增 13 项核心用例，包含 6 项档案保护、3 项版本冲突及 4 项日历与轮次。额外独立执行并发恢复 20 次，每次均只有一份恢复选择生效，原库未改变，没有遗留失败一方的恢复副本。额外次数不计入 127。
 - DevHost 13 个 UI 用例中新增日历进入当日补录、重新打开最近轮次、临时分享取消清理。仅在明确测试启动参数下使用合成档案。未执行 Xcode 构建、原生 UI 用例、模拟器截图、设备锁屏、真实 WebDAV、文件提供器和系统分享。独立 HTTPS 回环交由总控隔离执行，未计入本次模块指令。
+
+## V12.3.1 · 2026-12-24 · Reeden 本地检查器
+
+源码 `c7fc77e3e26027668b850d22384ee087fa50a254`。基于 `c6904c722d767073b087a7c3f75fc1ac48fc1171` 复现合成包首次写入 5 条、重复 5 条后退出码 1。原检查要求至少有一个分类，样例合法地省略了可选分类表。修复后同一输入退出码 0，所有后续检查均实际执行。
+
+在模块目录使用 Swift 6.1.2 与 Linux x86_64 执行以下命令。
+
+```sh
+swift build --scratch-path /tmp/books3 -j 3 --product booklog-reeden-check
+/tmp/books3/debug/booklog-reeden-check DevHost/Fixtures/synthetic-ui.red
+python3 -B Tools/verify_reeden_check.py /tmp/books3/debug/booklog-reeden-check
+swift run --scratch-path /tmp/books3 -j 3 booklog-demo
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogUI/*.swift Sources/BookLogCore/*.swift DevHost/*.swift DevHost/UITests/*.swift
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/books3 -j 3 --skip LiveDAVLoopbackTests
+```
+
+- 合成 CLI 13 项通过，5 个有效样例和 8 个拒绝样例。包含缺省分类、空表、空分类、507 本书分页、三年日/小时与闰日记录。缺表、重复 ID、孤立日记录、缺失分类 ID、私密书籍、已删除书籍、非法闰日和损坏文件均拒绝。输出未发现合成私有标记或临时文件路径。
+- Demo 汇总 5,400 秒和 2 个原始事件。iOS 语法解析通过。XCTest 127 项通过，规模流程 8.837 秒。CLI 样例不计入 XCTest。未读取真实备份。独立 HTTPS 回环由总控另行记录，原生 SDK 与设备验证仍待执行。

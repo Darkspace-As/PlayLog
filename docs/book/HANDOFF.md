@@ -1,3 +1,9 @@
+## V12.3.1 · 2026-12-24 · Reeden 本地检查器
+
+最近的检查器与脚本提交 `c7fc77e3e26027668b850d22384ee087fa50a254`。请用 `python3 -B Tools/verify_reeden_check.py <检查器路径>` 执行 13 个离线用例。无需传入任何个人备份。CLI 和 127 项 XCTest 证据见[测试报告](TEST_REPORT.md)。未改数据库、App 根、宿主或真实导入协议。
+
+---
+
 ## V12.3 · 2026-12-24 · 阅读日历、重读与档案保护
 
 分支 `feat/book-prototype` 最新功能提交 `0d3bda6fe0fe7add244673cccc972e061fd0f197`。前一轮的 `BookLogRoot` 参数、BOOKLOG1、V9、摘要接口和目录约定不变。最新入口见[模块 README](../../ios/Modules/BookLog/README.md)。
