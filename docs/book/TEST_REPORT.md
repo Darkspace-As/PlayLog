@@ -206,3 +206,21 @@ git diff --check 714adac..HEAD
 - 覆盖双向更新、双份笔记、逐条确认删除、保留本机后回传、来源与其他账号排除、不同配对、轮次和重放保护、替换数据库、指纹一致性、断开、损坏文件、无效引用、每日总量回滚、并行重读、隐私保护、回执剔除和恢复前一份档案。再次验证已发文件可原样补存，内容变化后拒绝补存旧版本。本轮对进程往返、超限回滚和补存分别额外执行 10 次，30 次全部通过。
 - CLI 合成样例 13 项通过，5 个成功和 8 个预期拒绝。原始样例 5 行写入、5 行重复。Demo 汇总 5,400 秒。常规规模测试导入 10,000 本书、100,000 条日记录和 50,000 条笔记，总流程 9.634 秒。规模数字不代表同步文件容量或真机性能。
 - iOS 17 源码语法解析通过。DevHost 共 16 个原生用例，其中新增取消创建首个同步文件后仍未配对。未执行 Xcode 编译、原生界面、锁屏、文件提供器、低磁盘、两台真实设备、真实 WebDAV 及系统后台任务验证。HTTPS 回环单独交总控执行，未计入上述数字。
+
+## V12.6.1 · 2026-12-24 · 同步文件的可选密码保护
+
+验证 `55367fdc305e8ca2df8e7848834d05350748c414`，目录 `ios/Modules/BookLog`，Swift 6.1.2、Linux x86_64、合成数据。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogCore/*.swift Sources/BookLogUI/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift Tests/BookLogUITests/*.swift
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/books6 -j 3 --skip LiveDAVLoopbackTests
+python3 -B Tools/verify_reeden_check.py /tmp/books6/debug/booklog-reeden-check
+for i in {1..15}; do
+  /tmp/books6/debug/BookLogPackageTests.xctest BookLogUITests.ExchangeProtectionTests/testCancelledDetachedOperationDiscardsLateOutput || exit 1
+done
+swiftc -typecheck -swift-version 6 -I /tmp/books6/debug/Modules -Xcc -fmodule-map-file=Sources/BookLogSQLite/module.modulemap -Xcc -fmodule-map-file=Sources/CZlib/module.modulemap Sources/BookLogUI/BookLogExchangeProtection.swift
+```
+
+- 170 项 XCTest 通过，0 失败。新增 6 项覆盖密码边界与 NFC 确认、拒绝未保护或超限输出、输入与解锁后容量、取消后晚返回、两端失败重试和预览不推进游标、档案变更使草稿失效。取消用例额外 15 次均通过。
+- 合成规模流程 10,000 本书、100,000 条日记录、50,000 条笔记共 11.757 秒。离线 CLI 13 项通过，5 项合法、8 项预期拒绝。未访问私人服务。HTTPS 回环交总控另验。
+- iOS 语法解析通过。Linux Swift 6 严格类型检查仅验证保护适配器非 SwiftUI 部分。合成测试用固定字节回调验证调用和保护边界，真实加密算法、用途隔离及宿主注入需由总控单独验证。未运行 Xcode 构建、原生 UI、锁屏、文件提供器、真机跨端和后台调度验收。
