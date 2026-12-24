@@ -180,10 +180,20 @@ extension ReedenStore {
         }
     }
 
+    private func requireCurrentDraft(_ draft: BookExchangeDraft, account: String) throws {
+        guard try importCheckpoint(account: account) == draft.checkpoint,
+              try exchangeCursor(account)?.token == draft.previous else { throw BookExchangeError.stale }
+    }
+
+    /// Check again after password entry and encryption, before presenting Files.
+    /// Confirmation rechecks the same state atomically with the cursor write.
+    public func validateExchangeExport(_ draft: BookExchangeDraft, account: String) throws {
+        try withExchange(account) { try requireCurrentDraft(draft, account: account) }
+    }
+
     public func confirmExchangeExport(_ draft: BookExchangeDraft, account: String) throws {
         try withExchange(account, writing: true) {
-            guard try importCheckpoint(account: account) == draft.checkpoint,
-                  try exchangeCursor(account)?.token == draft.previous else { throw BookExchangeError.stale }
+            try requireCurrentDraft(draft, account: account)
             if draft.previous == draft.id { return }
             try saveExchange(draft.cursor, account: account)
             try exchangeEvent("EXCHANGE_SENT", account: account)

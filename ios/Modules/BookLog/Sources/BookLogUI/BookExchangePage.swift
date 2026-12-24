@@ -6,6 +6,7 @@ import BookLogCore
 @MainActor struct BookExchangeActions {
     let status: @MainActor () async throws -> BookExchangeStatus?
     let draft: @MainActor (Bool) async throws -> BookExchangeDraft
+    let validate: @MainActor (BookExchangeDraft) async throws -> Void
     let sent: @MainActor (BookExchangeDraft) async throws -> Void
     let preview: @MainActor (Data) async throws -> BookExchangePreview
     let commit: @MainActor (BookExchangePreview, [String: BookExchangeChoice], Bool) async throws -> BookExchangeResult
@@ -19,7 +20,7 @@ private struct ExchangeDocument: FileDocument {
     init(_ data: Data) { bytes = data }
     init(configuration: ReadConfiguration) throws {
         guard configuration.file.isRegularFile, let data = configuration.file.regularFileContents,
-              data.count <= BookExchangeFile.maximumBytes else { throw BookExchangeError.invalidFile }
+              data.count <= BookLogExchangeProtection.maximumBytes else { throw BookExchangeError.invalidFile }
         bytes = data
     }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
@@ -49,6 +50,12 @@ private func exchangeMessage(_ error: Error) -> String {
 @MainActor struct BookExchangePage: View {
     let actions: BookExchangeActions
     @Environment(\.scenePhase) private var phase
+    @Environment(\.bookLogExchangeProtection) private var protection
+    @State private var fileBytes: Data?
+    @State private var lockedFile: Data?
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var encrypt = true
     @State private var status: BookExchangeStatus?
     @State private var ready = false
     @State private var working = false
@@ -78,32 +85,24 @@ private func exchangeMessage(_ error: Error) -> String {
                         Label("尚未配对", systemImage: "arrow.left.arrow.right")
                     }
                 }
-                Section {
-                    if status?.waitingForReply != true {
-                        Button(status == nil ? "创建首个同步文件" : "生成回传文件") { prepare() }
-                            .accessibilityIdentifier("book.exchange.prepare")
+                if draft != nil || lockedFile != nil {
+                    if let protection {
+                        protectionSection(protection)
+                    } else {
+                        Button("取消准备") { discard() }
                     }
-                    if status?.waitingForReply == true {
-                        Button("补存本轮文件") { prepare(resend: true) }
-                    }
-                    if status?.waitingForReply != false {
-                        Button("接收同步文件") { importing = true }
-                            .accessibilityIdentifier("book.exchange.receive")
-                    }
-                } header: {
-                    Text("自建书库")
-                } footer: {
-                    Text("两台设备轮流传递文件。包含自建作品及其个人记录，不含 Reeden 作品和账号。")
+                } else {
+                    exchangeSection
                 }
             }
-            if working { ProgressView("正在核对…") }
+            if working { ProgressView("正在处理…") }
             if let message { Section { Text(message).foregroundStyle(.secondary) } }
-            if recoveryID != nil {
+            if recoveryID != nil && draft == nil && lockedFile == nil {
                 Section {
                     Button("切换到合并前副本") { confirmRecovery = true }
                 } footer: { Text("也可通过“备份与恢复”查看本机档案。") }
             }
-            if let status {
+            if let status, draft == nil, lockedFile == nil {
                 Section {
                     Button("断开本机配对", role: .destructive) { confirmReset = true }
                         .confirmationDialog("断开本机配对？", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -117,27 +116,42 @@ private func exchangeMessage(_ error: Error) -> String {
                 }
             }
         }
+        .disabled(working || phase != .active)
         .navigationTitle("设备间同步")
+        .toolbar {
+            if working && (draft != nil || lockedFile != nil) {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { discard() }
+                }
+            }
+        }
         .privacySensitive()
         .opacity(phase == .active ? 1 : 0)
         .accessibilityHidden(phase != .active)
-        .disabled(working || phase != .active)
         .task(id: phase) { if phase == .active && !working { await refresh() } }
+        .onDisappear {
+            clearSecrets()
+            if !exporting && !importing && preview == nil { discard() }
+        }
+        .onChange(of: protection != nil) { _, _ in
+            if !exporting { discard() }
+        }
         .onChange(of: phase) { _, phase in
             guard phase != .active else { return }
+            clearSecrets()
             if !exporting && !importing {
-                job?.cancel()
-                draft = nil
+                discard()
                 preview = nil
-                confirmExport = false
                 confirmRecovery = false
                 confirmReset = false
             }
         }
         .confirmationDialog("创建未加密的同步文件？", isPresented: $confirmExport,
-                            titleVisibility: .visible, presenting: draft) { _ in
-            Button("选择保存位置") { exporting = true }
-            Button("取消", role: .cancel) { draft = nil }
+                            titleVisibility: .visible, presenting: draft) { outgoing in
+            Button("选择保存位置") {
+                perform { try await presentFile(outgoing.data, draft: outgoing) }
+            }
+            Button("取消", role: .cancel) { discard() }
         } message: { draft in
             Text("本轮 \(draft.count) 条变动，含 \(draft.deletions) 条删除。可能包含私人笔记和阅读历史，请仅交给可信设备。")
         }
@@ -145,8 +159,9 @@ private func exchangeMessage(_ error: Error) -> String {
                             titleVisibility: .visible, presenting: recoveryID) { id in
             Button("切换档案") { perform { try await actions.recover(id) } }
         } message: { _ in Text("当前档案会保留。副本不继承同步配对、连接或阅读摘要授权。") }
-        .fileExporter(isPresented: $exporting, document: draft.map { ExchangeDocument($0.data) },
+        .fileExporter(isPresented: $exporting, document: fileBytes.map { ExchangeDocument($0) },
                       contentType: .data, defaultFilename: "BookLog-\(draft?.turn ?? 1).booklogsync") { result in
+            fileBytes = nil
             guard let outgoing = draft else {
                 if case .success = result { message = "本机未能确认本轮，请勿传递刚保存的文件。" }
                 return
@@ -183,6 +198,133 @@ private func exchangeMessage(_ error: Error) -> String {
         }
     }
 
+    private var exchangeSection: some View {
+        Section {
+            if status?.waitingForReply != true {
+                Button(status == nil ? "创建首个同步文件" : "生成回传文件") { prepare() }
+                    .accessibilityIdentifier("book.exchange.prepare")
+            }
+            if status?.waitingForReply == true {
+                Button("补存本轮文件") { prepare(resend: true) }
+            }
+            if status?.waitingForReply != false {
+                Button("接收同步文件") { importing = true }
+                    .accessibilityIdentifier("book.exchange.receive")
+            }
+        } header: {
+            Text("自建书库")
+        } footer: {
+            Text("两台设备轮流传递文件。包含自建作品及其个人记录，不含 Reeden 作品和账号。")
+        }
+    }
+
+    private func protectionSection(_ provider: BookLogExchangeProtection) -> some View {
+        Section {
+            if let draft {
+                LabeledContent("第 \(draft.turn) 轮", value: "\(draft.count) 条变动，删除 \(draft.deletions) 条")
+                Toggle("加密同步文件", isOn: $encrypt)
+                    .accessibilityIdentifier("book.exchange.encrypt")
+                    .onChange(of: encrypt) { _, _ in clearSecrets() }
+            }
+            if lockedFile != nil || encrypt {
+                SecureField("密码（至少 12 个字符）", text: $password)
+                    .accessibilityIdentifier("book.exchange.password")
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                if draft != nil {
+                    SecureField("再次输入密码", text: $confirmation)
+                        .accessibilityIdentifier("book.exchange.confirm")
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                if !password.isEmpty && provider.accepted(password) == nil {
+                    Text("至少 12 个字符，最多 1024 个 UTF-8 字节，不能全为空白或包含空字符。")
+                        .foregroundStyle(.secondary)
+                } else if !confirmation.isEmpty && confirmation != password {
+                    Text("两次输入的密码不同。").foregroundStyle(.secondary)
+                }
+                Button(lockedFile == nil ? "加密并选择保存位置" : "解锁并核对") {
+                    submitPassword(provider)
+                }
+                .accessibilityIdentifier("book.exchange.submit")
+                .disabled(provider.accepted(password) == nil || (draft != nil && confirmation != password))
+            } else {
+                Button("导出未加密文件") { confirmExport = true }
+            }
+            Button("取消", role: .cancel) { discard() }
+        } header: {
+            Text(lockedFile == nil ? "文件保护" : "加密的同步文件")
+        } footer: {
+            if lockedFile != nil { Text("解锁后仍需核对内容并确认合并。") }
+            else if encrypt { Text("密码无法找回。请与文件分开传递。") }
+            else { Text("持有文件的人可以查看其中的阅读历史和笔记。") }
+        }
+    }
+
+    private func clearSecrets() {
+        password = ""
+        confirmation = ""
+    }
+
+    private func discard() {
+        job?.cancel()
+        clearSecrets()
+        draft = nil
+        lockedFile = nil
+        fileBytes = nil
+        confirmExport = false
+        encrypt = true
+    }
+
+    private func submitPassword(_ provider: BookLogExchangeProtection) {
+        let pass = password, repeated = confirmation
+        clearSecrets()
+        if let outgoing = draft, encrypt {
+            perform {
+                let encrypted: Data
+                do {
+                    encrypted = try await provider.protectedData(outgoing.data, password: pass, confirmation: repeated)
+                } catch {
+                    if !Task.isCancelled { message = "加密未完成，请重新输入密码后再试。" }
+                    return
+                }
+                try await presentFile(encrypted, draft: outgoing)
+            }
+        } else if let lockedFile {
+            perform {
+                let data: Data
+                do {
+                    data = try await provider.unlocked(lockedFile, password: pass)
+                } catch {
+                    if !Task.isCancelled { message = "密码不正确或文件已损坏，请重试。" }
+                    return
+                }
+                try Task.checkCancellation()
+                self.lockedFile = nil
+                try await review(data)
+            }
+        }
+    }
+
+    private func presentFile(_ bytes: Data, draft outgoing: BookExchangeDraft) async throws {
+        try Task.checkCancellation()
+        do { try await actions.validate(outgoing) }
+        catch {
+            draft = nil
+            fileBytes = nil
+            throw error
+        }
+        try Task.checkCancellation()
+        guard phase == .active, draft?.id == outgoing.id else { return }
+        fileBytes = bytes
+        exporting = true
+    }
+
+    private func review(_ data: Data) async throws {
+        try Task.checkCancellation()
+        let reviewed = try await actions.preview(data)
+        try Task.checkCancellation()
+        if phase == .active { preview = reviewed }
+    }
+
     private func refresh() async {
         do {
             status = try await actions.status()
@@ -200,7 +342,7 @@ private func exchangeMessage(_ error: Error) -> String {
             defer { working = false; job = nil }
             do { try await work() }
             catch { if !Task.isCancelled { message = exchangeMessage(error) } }
-            if !Task.isCancelled { await refresh() }
+            if !Task.isCancelled && !exporting && preview == nil { await refresh() }
         }
     }
 
@@ -208,8 +350,9 @@ private func exchangeMessage(_ error: Error) -> String {
         perform {
             let prepared = try await actions.draft(resend)
             try Task.checkCancellation()
+            encrypt = true
             draft = prepared
-            confirmExport = true
+            confirmExport = protection == nil
         }
     }
 
@@ -218,12 +361,14 @@ private func exchangeMessage(_ error: Error) -> String {
             let data = try await Task.detached(priority: .userInitiated) {
                 let granted = url.startAccessingSecurityScopedResource()
                 defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                return try BoundedLocalFile.read(url, maxBytes: BookExchangeFile.maximumBytes)
+                return try BoundedLocalFile.read(url, maxBytes: BookLogExchangeProtection.maximumBytes)
             }.value
             try Task.checkCancellation()
-            let reviewed = try await actions.preview(data)
-            try Task.checkCancellation()
-            preview = reviewed
+            if protection?.recognizes(data) == true {
+                lockedFile = data
+            } else {
+                try await review(data)
+            }
         }
     }
 }
