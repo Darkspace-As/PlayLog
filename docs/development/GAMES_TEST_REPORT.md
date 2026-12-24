@@ -1,3 +1,40 @@
+# Games 第十九批 · 后台核对与多窗口撤权
+
+2026-12-24，起点 `78bf70304c0f6692a2c0792e3bc679fbbed47798`。Windows 隔离工作树，WSL Swift 6.1.2，仅用合成档案、临时目录与回环测试服务。
+
+| 提交 | 范围 |
+| --- | --- |
+| `cac358263b07c185dab69ec84c603d76632b9e30` | G-066 来源核对、配对通知及上传前检查 |
+| `c93edb54c3d81ccbb131685d5f31de0d2c41a1db` | G-067 发送、重试和投递确认 |
+| `d3208a17895d1bab4bc098a0134e1f2c660b6197` | G-068 后台接收预检及本机有序提交 |
+| `53bf9794e14e85e4402aac377cffa0cb087ce9e9` | G-069 按账号检查与多窗口撤权 |
+| `9858e994ecfde1ee37bf6836d0f5586788fc0697` | G-070 v1 校验复用及 10,001 条记录回归 |
+
+## 已执行
+
+九个入口共 73 组通过。
+
+| 命令 | 组数 |
+| --- | ---: |
+| `python3 -m tests.integration.game_cloud` | 17 |
+| `python3 -m tests.integration.game_public_updates` | 11 |
+| `python3 -m tests.integration.game_relay` | 8 |
+| `python3 -m tests.integration.game_folder_runner` | 8 |
+| `python3 -m tests.integration.game_recovery` | 12 |
+| `python3 -m tests.integration.game_accounts` | 4 |
+| `python3 -m tests.integration.game_peer_sync` | 4 |
+| `python3 -m tests.integration.game_journal` | 4 |
+| `python3 -m tests.integration.game_pc_receipts` | 5 |
+
+- 暂停后台读取，让主执行器模拟编辑、取消或撤销。初次发送、重发、收件和上传前校验均未放行陈旧结果，已拒绝的旧发包不会改判为可重试。手动恢复和结束交换各发一次失效通知。
+- 合成 10,001 条记录，原待发项仍然匹配时允许复核。靠近末尾的一条记录损坏时拒绝。两次执行期间主执行器的 5 毫秒循环分别执行 14 和 27 次，仅用于观察调度。另复验两端各含 12 MB 备注的合并超限。
+- `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过。136 项 Python、31 个 Node 脚本、DST、JS 语法、Linux 临时进程识别、回环 HTTP、队列、断网重试、性能采样及 Swift Foundation 契约。浏览器未启用。
+- `find ios ios-tests ios-ui-tests -name "*.swift" | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过。提取新增 XCTest、云端业务及账号逻辑，使用 Linux 服务替身执行 `swiftc -j 1 -typecheck` 通过。`git diff --check origin/Games..HEAD` 通过。
+
+## 未验收
+
+测试使用内存游戏库、确定性摘要和测试账号响应，未连接真实账号、WebDAV、密钥链或系统调度。没有 Xcode、模拟器或真机。未执行 iOS 构建、原生 XCTest、UI 截图、双机联网、后台系统到期或 Instruments 性能采样。本轮结果不能作为设备帧率、峰值内存和最终发行验收。
+
 # Games 第十八批 · 公开账号、配对保护与中断恢复
 
 2026-12-24。游戏分支起点 `121fb7d6caca124052c2c5ec35306eff85c3cca6`。Windows 独立工作树，WSL Swift 6.1.2，合成档案与临时目录。未访问实际玩家或第三方云端。

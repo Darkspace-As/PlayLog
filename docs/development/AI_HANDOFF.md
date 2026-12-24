@@ -1,5 +1,13 @@
 # PlayLog · AI 接手说明
 
+## Games · 第十九批（2026-12-24）
+
+从 78bf703 接续至 9858e99。原有 `GameRelayCloud` 四个异步入口的签名保持不变。读取、校验、合并比较和编码可暂停，主执行器在来源未变且授权有效时提交。宿主收到 `GameRelayCloud.pairingRevoked` 时应立即取消在途许可、冻结旧授权。`GameRelayCloud.RetryableChange` 仅表示后台核对期间来源发生变化，可在下一次调度中从头读取。原有拒绝、内容冲突、配对失效和中断回执继续执行各自的保护逻辑。
+
+账号页有两个以上可检查账号时，可以从“仅检查一个账号”点选。只更新该账号已入库的项目。批量关闭会先停止当前公开更新任务，再读取最新账本，保留其他窗口的编辑。失败时需核对实际开关状态。
+
+[测试与完整提交](GAMES_TEST_REPORT.md) · [待验收事项](NEXT_WORK_PLAN.md) · [并发与授权边界](../research/GAMES_RESEARCH.md)
+
 ## Games · 第十八批（2026-12-24）
 
 从 121fb7d 接续至 9668acd。宿主继续调用 `GameRelayCloud` 的 `binding`、`validate`、`step`、`validateOutgoing`，仅在用户配置时申请一次绑定。云端文件、手动文件和 v1 快照格式未变。新增的成员摘要、收件交易编号都只写入设备所在的交换状态文件。
