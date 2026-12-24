@@ -10,10 +10,10 @@
 |---|---|---|
 | games | Home() 通过 gameSwitcher 取得动作。今天、我的 → 设置 | 原 playlog-local.json、playlog-outbox.json、账号账本、PC vault 和缓存位置。Keychain 服务 app.darkspace.playlog.sync |
 | books | BookLogRoot(databaseURL:presentSwitcher:)。阅读、我的、读取失败与隐私暂停页 | Application Support/BookLog/Database/reeden-staging.sqlite。恢复档案指针由模块所有。偏好 booklog.*，Keychain 服务 app.darkspace.booklog.webdav.v1，按档案隔离 |
-| film | FilmLogRoot(presentSwitcher:)。片库、档案 → 设置 | Application Support/FilmLog/film.sqlite。偏好 FilmLog.*，独立海报内存缓存。TMDB 服务 app.darkspace.filmlog.tmdb，其他令牌限当前连接页面 |
+| film | FilmLogRoot(presentSwitcher:)。片库、档案 → 设置 | Application Support/FilmLog/film.sqlite。偏好 FilmLog.*，独立海报内存缓存。TMDB 服务 app.darkspace.filmlog.tmdb，Simkl 本机 Keychain，其他令牌限当前连接页面 |
 | music | 仅预留枚举，不注册 | 无目录、凭据或任务 |
 
-所有应用共享一个系统沙盒。隔离依赖显式路径、连接身份、数据库归属检查与模块权限约定。同步只使用发起模块的数据库、账号与来源，后台任务不可根据当前显示 ID 选择写入位置。宿主既不接收访问令牌，也不创建同步器。未注册外部链接或后台权限。小组件仍限开发原型。应用内的阅读摘要指令见下文。
+所有应用共享一个系统沙盒。隔离依赖显式路径、连接身份、数据库归属检查与模块权限约定。同步只使用发起模块的数据库、账号与来源，后台任务不可根据当前显示 ID 选择写入位置。宿主既不接收访问令牌，也不创建同步器。不注册外部链接。第五轮仅增加 BookLog 的系统后台刷新标识，详见下文。小组件仍限开发原型。应用内的阅读摘要指令见下文。
 
 ## 切换和恢复
 
@@ -61,3 +61,21 @@
 Trakt 位置文件包含敏感元数据，留在 FilmLog 档案目录，不能附在诊断或组合备份里。原地恢复使旧位置失效。清空连接页或本机位置不会撤销服务端授权。WebDAV 使用 Apple CryptoKit 生成回执键，非 Apple 测试构建的替代键不保证跨进程命中。
 
 [ScenePrivacy](../../ios/AppShell/ScenePrivacy.swift) 按场景观察失活、后台和重新激活，在应用自己窗口的内容上方覆盖不透明视图。不会关闭当前表单或清空草稿。范围不包括其他系统窗口，无法防止活跃时截屏。需要在真机核对应用切换预览、授权弹窗和多窗口。设计依据见 [Apple 后台界面准备指南](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)。
+
+## 第五轮后台调度与增量合同
+
+### 宿主和 BookLog
+
+[App 代理](../../ios/AppShell/BookWakeBridge.swift) 在应用启动结束前注册一次 `app.darkspace.playlog.books.refresh`。Info.plist 只声明 fetch 和该任务。宿主不得为不同模块复用此标识。书籍开发宿主默认隐藏后台选项。授权变更通知没有载荷，宿主只向模块查询当前授权状态。
+
+1. [调度器](../../ios/AppShell/BookWake.swift) 读取严格校验的切换设置并复核系统限制、全局与分应用暂停、书籍启用和设备保护状态。只有全部通过才询问 BookLog。无授权会取消排队，暂时无法读取时不视为授权或撤销。锁屏收到已安排的任务时不联网，允许延期。
+2. 仅在后台投递且授权有效时调用模块。前台抢占、锁定、撤权、暂停或到期时取消。完成回调按任务 ID 区分，迟到的回调不能结束新请求。模块 18 秒发起取消，宿主有 20 秒保护。连续失败按 30、60、120、240 分钟限制重试。系统可推迟或完全不唤醒。进程重启后复核最近一次任务结果和时间，拒绝过早投递。聚合状态不包含账号、标题、链接或错误正文。
+3. 书籍模块使用不可交互的设备 Keychain 连接，授权绑定档案、数据库文件、连接和本次同意。只读一个 HTTPS .red 资源，后台最多 12 MiB、50,000 行，和前台共用条件请求回执与互斥。变更后重新核对授权、数据库版本及隐私状态。详见[模块交接](../book/HANDOFF.md)。
+
+系统接线参考 [Apple 注册约束](https://developer.apple.com/documentation/backgroundtasks/bgtaskscheduler/register%28fortaskwithidentifier%3Ausing%3Alaunchhandler%3A%29)、[后台执行策略](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app)和[过期处理](https://developer.apple.com/documentation/backgroundtasks/bgtask/expirationhandler)。
+
+### 游戏和影视
+
+- 游戏目录按 v1 全量传输、在本机增量合并。检查点保留最近 32 份包的摘要和缺项摘要，按来源设备隔离。相同输入跳过，近期旧包拦截。单包上限 24 MB，收件最多 12 台设备及合计 48 MB。已提交的账号、游戏库与个人资料各自推进本机进度，进度文件与业务数据库没有跨库原子提交。中断后先检查当前记录。不得把近期窗口当作全部历史防重放保证。
+- FilmLog 的 [Simkl 设备授权](https://api.simkl.org/api-reference/oauth2-device) 只申请 media:read。设备码与批准链接仅临时展示。Keychain 服务 `app.darkspace.filmlog.simkl.oauth2` 存放按档案隔离的授权和确认位置。前台自动检查须单独开启。暂停时 Simkl 连接的授权轮询和手动读取一并暂停，断开及迟到授权清理独立处理。
+- 读取增量前核对账号、档案和本地位置，确认前再检查远端活动和本地版本。用户确认后提交，跳过项须明确同意。SQLite 写入与保存位置分步进行，位置未确认时应重新读取。账本缺失、移动或不匹配时需从头核对。远端移除不触发本机删除。仅凭媒体状态不新增历史。详见[影视交接](../film/HANDOFF.md)。

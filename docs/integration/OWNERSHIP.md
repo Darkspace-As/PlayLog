@@ -9,6 +9,8 @@
 
 总控拥有宿主 Info.plist、App Intent、组合备份、ShellBackupTests、StableBackupFile、game_backup_source、check_portable、双会话 Web 回归、verify_source.py 的静态测试服务器与跨应用原生证据检查。Games 拥有游戏互传验证规则、game_journal、game_recovery、game_accounts、game_pc_receipts 与游戏 Python 临时数据库测试夹具。BookLog 拥有摘要授权状态、日历、档案切换互斥和分享副本清理、只读快照验证与 WebDAV 取消。FilmLog 拥有播出日期、Trakt 分页、合并预览、冲突版本选择事务与开发宿主测试。模块分支不改宿主清单，宿主只通过公开接口校验模块快照。
 
+第五轮总控维护 App 入口的 UIApplicationDelegateAdaptor、Info.plist 和唯一 BGAppRefreshTask 注册、BookWake、BookWakeBridge、系统交互与 HTTPS 联合测试、Simkl 公开配置验证。Games 独占配对、目录接收、进度回执、game_peer_sync 和 game_folder_runner。BookLog 拥有后台授权、密钥读取、活动档案校验、Reeden 事务与摘要保护。FilmLog 拥有 Simkl 授权流、Keychain、账号及增量位置和入库预览。根入口接线与游戏业务分别提交。
+
 第四轮由总控维护 AutomaticChecks、AutomaticCheckControls、ScenePrivacy、HostLifecycleTests、跨模块 Incremental 联测与应用根的环境注入。各模块独占环境键定义、自动任务与本地数据。Games 维护 game_public_updates、PC 游标验证和多窗口游戏库通知。BookLog 维护前台授权、进度和导入校验。FilmLog 维护 Trakt 位置文件及 Jellyfin 身份核对。总控不读写三者的账号凭据、远端标记或任务队列。
 
 总控在游戏提交后协调 Home 接线。agent、CI、历史版本不随本次变更。只从复核的 SHA 增量合并。书籍实际从 d2a036c 的 V11 上传接续，未使用早期拟定的 feat/book 分支。后续接收其他历史输入时，先比较归属与祖先，不替换目录。

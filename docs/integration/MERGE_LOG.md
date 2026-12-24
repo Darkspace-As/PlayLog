@@ -108,3 +108,26 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | Games · a049b4396e8153bf874f1f83dac56c1de46bd068 | 326ef71b7d747425ce86963e9732cd6d2a7f60f7 |
 | 等待重载后的档案请求真正结束 | 97ccfc835be02767e87ba5ce234627d83d8e97b7 |
 | 偏好写入失败、重新打开与失活重挂载的保护 | 8847f3beeed64aa6931b2e23752b610b1f58df93 |
+
+## 第五轮合并与宿主开发
+
+起点 f166092d13891dc854088f9f3d189042aeda9277。按提交核对最新远端、祖先、归属、差异、合并树和暂存区。保留独立分支历史，主线和工作流未改。首轮三应用整合回归使用 1370f3c，最后两个 Swift 源文件的改动为自动检查说明与 VoiceOver 标签。最终 Linux 复测和预检使用 df7452adaa468a277f8f45a01d6e74ec8fa2ac77。后续只更新项目文档。
+
+| 输入分支和提交或宿主工作 | 整合提交 |
+|---|---|
+| 书籍后台调度状态、权限和时限 | 6b0043278bc89845aa7ed777b27335b424cee2a0 |
+| Games · 6fed46ead3f6a8d03782fa7aaae50d7590a9c96c | f6c6bb3317b91634351e3a82d6d19ca48fcdfee4 |
+| Games · 3c10cdb37139aea467dd8fe26f333c7db7bceec9 | 4fcabe552095033ede2e67a4ee4b52f1dbbdbf05 |
+| feat/book-prototype · b7783ff4996ca69d1b2f3d97ff43ac0e3dfdfcf2 | f2be7a669519022f2a83a4749f69db56f124c930 |
+| 系统注册、自动检查页面及宿主接线 | 81791a39035289e2c34d5bdde73d572202f11928 |
+| HTTPS 联合回归与条件读取 | 66a2d30851720ac0ce983cf399c1e4cd781d6bd8 |
+| 目录恢复及撤权测试接入 | 22c6793fac7fe4c28a035ff7f749b3eae86de26e |
+| feat/book-prototype · 714adac0e5b14b0eba8427aa6f347c268b42fd5f | fc91ecc86ea98acbe6186f212f0ec01d944affac |
+| feat/film-prototype · 51dd667e5b9ad62462d215a0435cf50af311ab21 | fa88ed7f1115ec139fdbdaf859e1c758da706cf2 |
+| 公开 OAuth 发现配置检查 | 36c1096ff8412024f4e77dcc4433338263f6cf4a |
+| 重启后拒绝过早投递与退避复测 | 370975b98792e4f47c428d4aba3873a665919dec |
+| feat/film-prototype · b37c5665771032447d4dbf113a9885455bbd671f | 91397fdc452883e3c2420d2349c3cbee62bc7b97 |
+| Games · 62a848ff5166117a8147700900278dc7608d13f3 | 1370f3cde09e02b1d7e4dd2375c0067efc036c99 |
+| Simkl 暂停范围说明与后台状态辅助功能 | c0957a6042b4b5e54bc82170ddfbb9a4b27a8f8d |
+| feat/film-prototype · 301bf982479ea7ecaac10ce1d78b4d110cf19e2c | 01ec94b9a90facf63ffde92ac1fc85bef368f875 |
+| Games · 8c0b3416eaf9ed60815910f74c5e0f196dffea80 | df7452adaa468a277f8f45a01d6e74ec8fa2ac77 |

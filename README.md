@@ -28,9 +28,9 @@ PlayLog 是一个以个人数据为中心的多应用项目，致力于整理游
 
 | 应用 | 产品定位 | 开发状态 |
 | --- | --- | --- |
-| **PlayLog · 游迹** | 游戏库、游玩记录、账号、成就、收藏、游戏日记与统计 | 逐账号授权刷新与 PC 回执核对已接入 |
-| **BookLog** | 书籍与小说管理、阅读进度、阅读历史、笔记与阅读统计 | 书架、书目检索、导入预览与前台条件读取已接入 |
-| **FilmLog** | 电影、电视剧、动漫片库、观看进度、追剧与个人观影档案 | 片库、逐集记录、Trakt 续读与 Jellyfin 身份核对已接入 |
+| **PlayLog · 游迹** | 游戏库、游玩记录、账号、成就、收藏、游戏日记与统计 | 账号授权刷新、PC 回执核对与跨设备分步恢复已接入 |
+| **BookLog** | 书籍与小说管理、阅读进度、阅读历史、笔记与阅读统计 | 书架、导入预览、前台与可选后台条件读取已接入 |
+| **FilmLog** | 电影、电视剧、动漫片库、观看进度、追剧与个人观影档案 | 逐集记录、Trakt 续读、Jellyfin 身份核对与 Simkl 授权已接入 |
 | **MusicLog** | 音乐记录与个人音乐档案 | 预留，需求待定 |
 
 PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，最终产品品牌、图标和命名将在整合阶段确定。
@@ -44,6 +44,8 @@ PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，
 
 游戏库可按标题、平台或商品 ID 查找。帮助页支持按问题与答案搜索。本机模式可逐个授权 Steam、GOG 公开资料前台刷新。账号变化、撤权或权限过期会阻止旧响应写入。新恢复的账号须在本机重新确认。平台累计时长不会生成游玩场次。可按全球解锁率筛选 Steam 成就并起草个人挑战，重命名智能列表或确认替换筛选条件。挑战草稿不会产生解锁记录。支持已有的文件互传、备份和同步机制，并通过独立 Agent 扩展电脑游戏活动记录。
 
+跨设备目录仍传送兼容的 v1 快照。收件端核对配对和回执，相同快照跳过，旧版本或冲突项提示核对。中断后按本机已完成的账号、游戏库和个人资料步骤恢复。撤销配对会使旧确认失效。文件可能包含私人笔记，请仅选择可信目录。
+
 [游戏开发分支](https://github.com/Darkspace-As/PlayLog/tree/Games) · [既有游戏文档](docs/README.md) · [平台能力边界](docs/architecture/PLATFORM_LIMITS.md)
 
 ### BookLog · 阅读
@@ -52,13 +54,17 @@ PlayLog 为当前仓库名称及游戏应用名称。其他模块名称暂定，
 
 可从在读轮次继续，按书名、版本和日期筛选手工阅读历史，从月报查看记录。日历分别展示来源统计、手工阅读和读完次数。可纠正最近一次结束的轮次，按月回顾重读。不同 ISBN 的版本需核对后处理。导入 Reeden 备份前可预览新增、重复和冲突。通过 HTTPS WebDAV 只读连接指定备份后，可选进入时刷新，或另行开启前台每 15 分钟检查。支持取消、条件读取和手动重新下载核对。无法解析的隐私状态会暂停访问。实际云端更新、删除与重读语义仍需验证。
 
+若需要后台刷新，在“我的 → 连接与导入 → WebDAV 备份同步”保存连接后，单独开启“允许系统后台检查”。默认关闭，按档案和连接授权。系统决定执行时间，锁屏时不读取。大备份可前台手动同步。
+
 在“我的 → 阅读偏好”可选择授权今日阅读摘要。整合宿主新增本机快捷指令，仅读取近期汇总，来源和手工时长分开显示。默认关闭，停用 BookLog 后不返回摘要。锁屏和 Siri 行为待真机验收。
 
 [书籍模块](ios/Modules/BookLog/README.md) · [来源研究](docs/book/RESEARCH.md) · [书籍交接](docs/book/HANDOFF.md)
 
 ### FilmLog · 影视
 
-片库、追踪、片单和档案分别承载电影、剧集及动漫。支持离线添加、逐集记录、重看、评价、日记、缓存播出日期和月年回顾。TMDB 需要用户配置令牌。可编辑本地播出日期，按日筛选追更中的未看单集。Trakt 可选择在本机保留续读位置，下次需重新授权并核对历史变化。Jellyfin 按个人令牌核对用户，Emby 由用户填写 ID。两者均提供分页预览。播放位置不推算为观看历史。Bangumi、Plex 和 Simkl 仍限预览。年报可逐月查看，未提供日期的观看记录不会分摊到某月。
+片库、追踪、片单和档案分别承载电影、剧集及动漫。支持离线添加、逐集记录、重看、评价、日记、缓存播出日期和月年回顾。TMDB 需要用户配置令牌。可编辑本地播出日期，按日筛选追更中的未看单集。Trakt 可选择在本机保留续读位置，下次需重新授权并核对历史变化。Jellyfin 按个人令牌核对用户，Emby 由用户填写 ID。两者均提供分页预览。播放位置不推算为观看历史。Bangumi 和 Plex 仍限预览。年报可逐月查看，未提供日期的观看记录不会分摊到某月。
+
+在“档案 → 设置 → 平台连接 → Simkl”输入已注册 AUTH V2 应用的公开 Client ID，在系统浏览器批准只读访问。首次核对并确认片库后，可选择回到影视时自动检查变化。导入仍需确认。远端移除仅提示，本机不会根据片库状态生成观看历史。可请求撤销授权或仅移除本机连接。详见[接入条件](docs/film/HANDOFF.md)。
 
 [影视模块](ios/Modules/FilmLog/) · [来源研究](docs/film/RESEARCH.md) · [影视交接](docs/film/HANDOFF.md)
 
@@ -76,7 +82,7 @@ Agent 与手机应用独立运行、构建和发行。既有交换协议继续�
 
 从游戏的“今天”、书籍的“阅读”、影视的“片库”或各自设置进入切换器。可调整顺序、启用或停用应用。新窗口默认回到上次使用的应用，也可固定启动应用。已有窗口优先恢复自己的选择。各模块保留独立导航、主题、数据库、账号与同步队列。停用不会删除档案。
 
-在“切换应用 → 自动检查”可暂停全部应用或单个应用的前台自动检查。更改立即作用于所有窗口，解除总暂停会保留单独暂停的选择。此操作不撤销平台授权。手动读取、设备间文件同步以及已保存的数据仍由各应用管理。需要断开账号时请在相应应用中操作。
+在“切换应用 → 自动检查”可暂停全部应用或单个应用，查看 BookLog 后台请求状态。更改立即作用于所有窗口，解除总暂停会保留单独暂停的选择。暂停覆盖书籍后台刷新及 Simkl 授权连接的手动读取，不会撤销平台授权或停止独立的设备文件同步。需要断开账号时请在相应应用中操作。
 
 ~~~text
 PlayLog.app  /  app.darkspace.playlog
@@ -160,7 +166,9 @@ python -m tests.integration.smoke
 python -m tests.integration.smoke --parallel
 ~~~
 
-原生验证需要 macOS、Xcode 26、XcodeGen 与专用模拟器。先用 xcrun simctl list devices available 确认模拟器标识，再传入其 UUID 与新结果目录。脚本在临时副本生成工程。三个方案分别运行，核对测试方法、结果包和主应用产物中的 Bundle ID、设备支持及多窗口声明。完整导航验收使用 iOS 26 iPhone 模拟器，iPad 与旧系统另做专项验证。
+可选运行 `python -m tests.integration.simkl_discovery` 核对 Simkl 的公开授权端点和只读范围。该命令需要联网，不提交 Client ID 或请求令牌。
+
+原生验证需要 macOS、Xcode 26、XcodeGen 与专用模拟器。先用 xcrun simctl list devices available 确认模拟器标识，再传入其 UUID 与新结果目录。脚本在临时副本生成工程。三个方案分别运行，核对测试方法、结果包和主应用产物中的 Bundle ID、设备支持、多窗口声明及唯一的后台刷新标识。完整导航验收使用 iOS 26 iPhone 模拟器，iPad 与旧系统另做专项验证。
 
 ~~~bash
 bash tests/integration/check_native.sh "$SIMULATOR_UDID" "$RESULTS_DIR"
@@ -200,7 +208,9 @@ Linux 进程、HTTPS 回环、浏览器回归和设备清单见 [测试矩阵](d
 | [Open Library](https://openlibrary.org/dev/docs/api/search) · [Reeden](https://docs.reeden.app/backup) · [BookWyrm](https://github.com/bookwyrm-social/bookwyrm) | 书目检索、授权备份和阅读管理研究 |
 | [Yamtrack](https://github.com/FuzzyGrim/Yamtrack) · [Ryot](https://github.com/ignisda/ryot) | 媒体进度、重复体验与个人记录 |
 | [Jellyfin SDK](https://typescript-sdk.jellyfin.org/interfaces/generated-client.UserItemDataDto.html) · [Trakt API](https://trakt.docs.apiary.io/reference/sync) | 观看状态、历史事件与授权同步研究 |
-| Plex、Emby、Simkl、TMDB、Bangumi | 媒体资料与授权接口，实际权限和配额待验 |
+| [Simkl AUTH V2](https://api.simkl.org/api-reference/oauth2-device) | 设备授权、增量片库读取与服务端撤销 |
+| [Apple Background Tasks](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app) | 系统后台刷新、取消与运行时限 |
+| Plex、Emby、TMDB、Bangumi | 媒体资料与授权接口，实际权限和配额待验 |
 
 ### 原生设计与技术
 

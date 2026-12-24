@@ -1,24 +1,23 @@
 # PlayLog 多应用开发交接
 
-2026-12-24 · 第四轮 · **可进入原生联调，未达到最终发行验收。** 本分支包含三个独立根界面与唯一宿主。实际切换、Liquid Glass、设备升级和真实授权仍须经过原生验收。
+2026-12-24 · 第五轮 · **可进入原生联调，未达到最终发行验收。** 本分支包含三个独立根界面与唯一宿主。实际切换、Liquid Glass、设备升级和真实授权仍须经过原生验收。
 
 ## 提交与范围
 
 | 分支 | 本轮已集成的模块提交 | 交接 |
 |---|---|---|
-| Games | a049b4396e8153bf874f1f83dac56c1de46bd068 | [游戏测试](../development/GAMES_TEST_REPORT.md) · [任务](../development/TASK_BOARD.md) |
-| feat/book-prototype | 30b958c25ebee275815434fc9f0348fb3ae85182 | [BookLog](../book/HANDOFF.md) · [就绪检查](../book/FINAL_READINESS.md) |
-| feat/film-prototype | bcb925e60a00a76a53d5c6b2764c19b2c60be625 | [FilmLog](../film/HANDOFF.md) · [测试](../film/TEST_REPORT.md) |
-| integration/multi-app | 8847f3beeed64aa6931b2e23752b610b1f58df93 | 最终被测代码，后续仅改文档，见[矩阵](TEST_MATRIX.md)。用 git rev-parse HEAD 获取当前文档版本 |
+| Games | 8c0b3416eaf9ed60815910f74c5e0f196dffea80 | [游戏测试](../development/GAMES_TEST_REPORT.md) · [任务](../development/TASK_BOARD.md) |
+| feat/book-prototype | 714adac0e5b14b0eba8427aa6f347c268b42fd5f | [BookLog](../book/HANDOFF.md) · [就绪检查](../book/FINAL_READINESS.md) |
+| feat/film-prototype | 301bf982479ea7ecaac10ce1d78b4d110cf19e2c | [FilmLog](../film/HANDOFF.md) · [测试](../film/TEST_REPORT.md) |
+| integration/multi-app | df7452adaa468a277f8f45a01d6e74ec8fa2ac77 | 最终被测代码，后续仅改文档，见[矩阵](TEST_MATRIX.md)。用 git rev-parse HEAD 获取当前文档版本 |
 | main | d0a4bc0def087dffe858d5c376ac1def0126105a | 未更新 |
 
-## 第四轮变化
+## 第五轮变化
 
-- 宿主在“切换应用 → 自动检查”管理暂停。按窗口传入许可，应用仍需自行核验授权。选择全局暂停不清除单项选择，恢复确认遇到新版本会失效。窗口失活时增加不透明保护，真机隐私效果未验。
-- 游戏本机的 Steam 和 GOG 公开资料刷新按账号调度，订单自动匹配、网页就绪自动读取也接受宿主暂停。保留主动操作与文件同步。PC 归档从全部回执核对游标，不调整 A8 协议。
-- 书籍沿用 [原上传交接](../book/CODEX_HANDOFF.md)。WebDAV 新增独立的持续前台授权和强制重读，识别迟到的 200 或 304，预览与写入检查同一版本。手工导入前可核对冲突与来源。
-- 影视新增 Trakt 选择性跨会话续读与 Jellyfin 个人身份复核。已写历史与续读位置分开提交。位置写入失败后重新核对，重复读取按事件去重。清除本机状态不能代替服务端撤权。
-- [Linux 联合回归](../../tests/integration/check_portable.sh) 与 [双会话回归](../../tests/integration/smoke.py) 在本轮运行。三套原生方案共 153 个方法只完成清点。[第三轮交接](https://github.com/Darkspace-As/PlayLog/blob/7c4c55ee02e6a0da6eeeff0bdd795a1c1faa1b66/docs/integration/HANDOFF.md) 保留原始记录。
+- [游戏任务](../development/TASK_BOARD.md) 的增量合并以原 v1 目录快照为输入。待接收事务新增阶段进度，已完成阶段不会在重试时覆盖后续本机删除。撤销配对使旧预览失效，可重新确认单次合并。不能保证跨存储写入与进度标记同时成功。
+- [BookLog](../book/HANDOFF.md) 新增单独授权的后台读取。只读指定 HTTPS 文件，锁屏不访问，不会给原有连接自动开通。大文件切回前台手动处理。宿主只管理任务，Keychain 由模块读取。
+- [FilmLog](../film/HANDOFF.md) 按 Simkl AUTH V2 设备授权的专门接口实现。只申请只读权限。自动检查默认关闭，导入须确认。暂停 FilmLog 会暂停此连接的手动读取。服务端撤销和仅移除本机分别操作。
+- [宿主](MODULE_CONTRACT.md) 只注册一项系统后台刷新。手动操作和文件同步各自保留原有权限。新增启动、任务过期及状态的原生测试。三套原生方案共 162 个方法未执行。对照[第四轮交接](https://github.com/Darkspace-As/PlayLog/blob/f166092d13891dc854088f9f3d189042aeda9277/docs/integration/HANDOFF.md)查看原有能力。
 
 ## 运行与恢复
 
@@ -30,4 +29,4 @@
 
 ## 仍需推进
 
-详见 [整合看板](TASK_BOARD.md)。优先在同一源码上完成 Apple SDK 编译，处理发现的类型、导航和视觉问题，核验真实授权和多设备恢复。尚未交付完整云同步、后台调度、第三方 OAuth 全自动采集、跨库事务恢复或生产 Widget。保留 MusicLog 接口，未创建音乐业务。未生成 IPA。
+详见 [整合看板](TASK_BOARD.md)。优先在同一源码上完成 Apple SDK 编译，处理发现的类型、导航和视觉问题，核验真实授权和多设备恢复。后台调度本轮仅覆盖已授权的 BookLog 连接，OAuth 增量预览仅覆盖 Simkl。未完成所有平台接入、双向云同步、超大影视片库拆分、跨库事务恢复或生产 Widget。保留 MusicLog 接口，未创建音乐业务。未生成 IPA。
