@@ -1,3 +1,4 @@
+from contextlib import closing
 from tests.python.test import server, url
 from unittest import TestCase
 from unittest.mock import patch
@@ -27,7 +28,7 @@ class Achievements(TestCase):
     app = '1337'
 
     def setUp(self):
-        with sqlite3.connect(server.DB) as db:
+        with closing(sqlite3.connect(server.DB)) as db, db:
             db.execute('delete from linked_steam')
             db.execute('delete from achievement_cache')
         server.link_steam(server.steam_login.records([dict(title='Fixture',platform='Steam',appId=self.app)],self.uid))
@@ -60,7 +61,7 @@ class Achievements(TestCase):
             self.assertEqual(first,second)
             self.assertFalse(first['stale'])
             fetch.assert_called_once_with(self.uid,self.app,'test')
-            with sqlite3.connect(server.DB) as db: db.execute('update achievement_cache set stamp=0')
+            with closing(sqlite3.connect(server.DB)) as db, db: db.execute('update achievement_cache set stamp=0')
             fetch.side_effect=OSError()
             with urlopen(Request(path,headers=headers)) as response: stale=json.load(response)
             self.assertTrue(stale['stale'])
@@ -72,7 +73,7 @@ class Achievements(TestCase):
     @patch.dict(server.os.environ,STEAM_WEB_KEY='test')
     def test_unlink_during_fetch(self):
         def fetch(*args):
-            with sqlite3.connect(server.DB) as db: db.execute('delete from linked_steam')
+            with closing(sqlite3.connect(server.DB)) as db, db: db.execute('delete from linked_steam')
             return []
         with patch.object(adapter,'fetch',side_effect=fetch):
             self.assertEqual(server.achievement_snapshot(self.uid,self.app)[0],409)

@@ -1,4 +1,5 @@
 """Steam catalogue / online sample / announcement fixtures (no live upstream calls)."""
+from contextlib import closing
 import json,sqlite3,time,unittest
 from unittest.mock import patch
 from urllib.request import Request,urlopen
@@ -8,7 +9,7 @@ from playlog_core import market_monitor as market, store_catalog as store
 
 class MarketTest(unittest.TestCase):
     def setUp(self):
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             for table in ('market_apps','market_samples','watches','price_history','price_alerts'):
                 c.execute('delete from '+table)
     def get(self,path,auth=True):
@@ -45,7 +46,7 @@ class MarketTest(unittest.TestCase):
             self.assertIsNone(missing['players']);self.assertEqual(missing['history'],[])
     def test_scheduler_and_rank_distinct_regions(self):
         now=int(time.time())
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             c.executemany('insert into watches(appid,region,name,image,added,generation) values(?,?,?,?,?,?)',[
                 (12,'cn','A','',now,'aa'),(12,'jp','A','',now,'bb'),(13,'cn','B','',now,'cc')])
         with patch.object(store,'players',side_effect=[{'players':900,'checked':now},{'players':1000,'checked':now}]) as call:
@@ -58,7 +59,7 @@ class MarketTest(unittest.TestCase):
         with patch.object(market,'LIMIT',2):
             for ident in (11,12,13):
                 market.record(server.DB,ident,{'players':30,'checked':now-100+ident})
-            with sqlite3.connect(server.DB) as c:
+            with closing(sqlite3.connect(server.DB)) as c, c:
                 self.assertEqual(c.execute('select count(*) from market_apps').fetchone()[0],2)
                 self.assertEqual(c.execute('select count(*) from market_samples').fetchone()[0],2)
     def test_news_auth_and_sanitization(self):

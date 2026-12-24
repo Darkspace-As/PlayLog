@@ -1,3 +1,4 @@
+from contextlib import closing
 import json,sqlite3,unittest
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
@@ -7,7 +8,7 @@ from library_sync import upload_snapshot,records
 
 class LibrarySnapshots(unittest.TestCase):
     def setUp(self):
-        with sqlite3.connect(server.DB) as db:db.execute('delete from library_sources')
+        with closing(sqlite3.connect(server.DB)) as db, db:db.execute('delete from library_sources')
         self.alias='snapshot-fixture'
         self.games=[dict(title='Example '+str(i),platform='GOG',appId='snapshot-'+str(i)) for i in range(205)]
 
@@ -22,7 +23,7 @@ class LibrarySnapshots(unittest.TestCase):
 
     def latest(self,item,account=None):
         uid=records([{**item,'account':account or self.alias}],account or self.alias)[0]['id']
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             row=c.execute('select body from events where id=? order by seq desc limit 1',(uid,)).fetchone()
             return json.loads(row[0]) if row else None
 

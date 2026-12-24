@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import sqlite3
 import uuid
@@ -8,7 +9,7 @@ from tests.python.test import server,url
 
 class TransferTests(TestCase):
     def setUp(self):
-        with sqlite3.connect(server.DB) as db: db.execute('delete from mobile_snapshots')
+        with closing(sqlite3.connect(server.DB)) as db, db: db.execute('delete from mobile_snapshots')
         self.uid=str(uuid.uuid4()).upper()
         self.route='/mobile/snapshots/'+self.uid
         self.packet=dict(format='playlog-mobile',version=1,device=self.uid,accounts=[],rows=[],
