@@ -71,7 +71,7 @@ struct BookBackgroundGrant: Codable, Sendable, Equatable {
             try session.check(window: session.generation, archive: id)
             guard FileManager.default.fileExists(atPath: try location.databaseURL(id: id).path),
                   let settings = try load(id) else { return false }
-            return try settings.allowsBackgroundRefresh(at: location)
+            return try settings.allowsBackgroundRefresh(at: location) && !settings.automaticAccessPaused(at: location)
         } catch { return nil }
     }
 
@@ -109,6 +109,7 @@ struct BookBackgroundGrant: Codable, Sendable, Equatable {
                 protect(session: session, window: window, archive: archive, digest: digest)
                 return .skipped
             }
+            guard try !connection.automaticAccessPaused(at: location) else { return .skipped }
             settings = connection
             store = try ReedenStore(path: url.path, existingOnly: true)
         } catch { return Task.isCancelled ? .cancelled : .unavailable }
@@ -148,7 +149,8 @@ struct BookBackgroundGrant: Codable, Sendable, Equatable {
                             guard try settings.backgroundGrant?.matchesFile(location: location) == true
                             else { throw CancellationError() }
                         }
-                    }, avoidCellular: !settings.allowsCellularForAutomatic)
+                    }, avoidCellular: !settings.allowsCellularForAutomatic,
+                    pauseKey: settings.automaticPauseKey, automatic: true)
             }
             guard let result else { return .skipped }
             if let digest, digest.isEnabled() {

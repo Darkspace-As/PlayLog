@@ -71,6 +71,15 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
         return try foregroundGrant.matches(location: location)
     }
 
+    // Persist only a local scope fingerprint, never an endpoint or credential.
+    var automaticPauseKey: String {
+        get throws { "booklog:reeden-denied:1:" + (try BookExchangeFile.fingerprint(Data(receiptScope.uuidString.utf8))) }
+    }
+
+    public func automaticAccessPaused(at location: BookArchiveLocation, account: String = "reeden.local-import") throws -> Bool {
+        try DatabaseBoundary.hasReceipt(location.activeURL(), account: account, resource: automaticPauseKey)
+    }
+
     /// Called from the writer immediately before COMMIT. Never prompt for
     /// access here. Revocation and re-enabling issue distinct consent nonces.
     func confirmAuthorization(current: Self?, at location: BookArchiveLocation, background: Bool) throws {

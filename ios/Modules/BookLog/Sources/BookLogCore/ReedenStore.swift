@@ -215,7 +215,8 @@ public actor ReedenStore {
                     try forgetSyncReceipts(account: account)
                 }
             }
-            if receipt != nil {
+            if let receipt {
+                try clearDeniedConnection(receipt.clearPause, account: account)
                 // Remove legacy receipt rows containing an endpoint after the
                 // first successful device refresh. They are never exported.
                 try exec("DELETE FROM sync_receipts WHERE account=? AND resource LIKE 'https://%'", [account])
@@ -287,7 +288,8 @@ extension ReedenStore {
 public struct SyncReceipt: Sendable {
     public let resource:String,etag:String
     // Created by the synchronizer after a successful validated response.
-    init(resource:String,etag:String){self.resource=resource;self.etag=etag}
+    let clearPause: String?
+    init(resource:String,etag:String,clearPause:String?=nil){self.resource=resource;self.etag=etag;self.clearPause=clearPause}
 }
 public enum ShelfFilter:String,CaseIterable,Sendable {case all, reading, finished, unread, notes}
 public enum ShelfSort:String,CaseIterable,Sendable {case title, time, recent}

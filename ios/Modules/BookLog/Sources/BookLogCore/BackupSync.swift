@@ -121,14 +121,16 @@ public actor BackupSynchronizer {
         return try await synchronizeChecked(dav: dav, segments: settings.path.components(separatedBy: "/"),
             account: account, credentials: credentials, receiptScope: settings.receiptScope, forceDownload: forceDownload,
             progress: progress, backgroundCheck: nil, commitCheck: check,
-            avoidCellular: automatic && !settings.allowsCellularForAutomatic)
+            avoidCellular: automatic && !settings.allowsCellularForAutomatic,
+            pauseKey: settings.automaticPauseKey, automatic: automatic)
     }
 
     func synchronizeChecked(dav: WebDAVReadOnly, segments: [String], account: String,
                             credentials: DAVCredentials?, receiptScope: UUID?, forceDownload: Bool,
                             progress: (@Sendable (BackupSyncProgress) -> Void)?,
                             backgroundCheck: (@Sendable () async throws -> Void)?,
-                            commitCheck: (@Sendable () throws -> Void)?, avoidCellular: Bool = false) async throws -> BackupSyncResult {
+                            commitCheck: (@Sendable () throws -> Void)?, avoidCellular: Bool = false,
+                            pauseKey: String? = nil, automatic: Bool = false) async throws -> BackupSyncResult {
         guard !active else{throw BackupSyncError.busy};active=true;defer{active=false}
         let background = backgroundCheck != nil
         do {
@@ -140,18 +142,31 @@ public actor BackupSynchronizer {
                 throw BackupSyncError.unsupportedResource
             }
             let key=Self.receiptKey(resource:resource,scope:receiptScope)
+            if let pauseKey, automatic, try await store.receipt(account: account, resource: pauseKey) != nil {
+                throw CancellationError()
+            }
             let previous=receiptScope == nil || forceDownload ? nil : try await store.receipt(account:account,resource:key)
             var request=try dav.download(segments:segments,etag:previous);credentials?.authorize(&request)
             if avoidCellular { request.allowsCellularAccess = false }
-            let response = try await fetch(request, account: account, progress: progress, backgroundCheck: backgroundCheck,
-                                           foregroundCheck: background ? nil : commitCheck)
+            let response: DAVResponse
+            do {
+                response = try await fetch(request, account: account, progress: progress,
+                                           backgroundCheck: backgroundCheck, foregroundCheck: background ? nil : commitCheck)
+            } catch BackupSyncError.httpStatus(let status) where status == 401 || status == 403 {
+                if let pauseKey, let commitCheck {
+                    try Task.checkCancellation()
+                    try await backgroundCheck?()
+                    try await store.pauseDeniedConnection(account: account, key: pauseKey, expected: checkpoint, check: commitCheck)
+                }
+                throw BackupSyncError.httpStatus(status)
+            }
             try Task.checkCancellation()
             try await backgroundCheck?()
             if !background { try commitCheck?() }
             if response.status == 304 {
                 guard let previous, response.data.isEmpty, response.etag.map({ $0 == previous }) ?? true
                 else { throw BackupSyncError.unexpectedNotModified }
-                try await store.acceptNotModified(account: account, key: key, etag: previous, expected: checkpoint, background: background, commitCheck: commitCheck)
+                try await store.acceptNotModified(account: account, key: key, etag: previous, expected: checkpoint, background: background, commitCheck: commitCheck, clearPause: automatic ? nil : pauseKey)
                 return .notModified
             }
             guard response.status==200 else{throw BackupSyncError.httpStatus(response.status)}
@@ -162,7 +177,7 @@ public actor BackupSynchronizer {
             try Task.checkCancellation()
             try await backgroundCheck?()
             let tag=response.etag.flatMap{v -> String? in (try? dav.download(segments:segments,etag:v))==nil ? nil:v}
-            let receipt=SyncReceipt(resource:key,etag:receiptScope == nil ? "" : (tag ?? ""))
+            let receipt=SyncReceipt(resource:key,etag:receiptScope == nil ? "" : (tag ?? ""), clearPause: automatic ? nil : pauseKey)
             let result = try await store.applyChecked(preview, account: account, receipt: receipt,
                                                       expected: checkpoint, background: background, commitCheck: commitCheck, progress: progress)
             return .imported(result)

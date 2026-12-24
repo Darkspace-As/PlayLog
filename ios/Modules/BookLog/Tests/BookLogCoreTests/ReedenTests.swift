@@ -1137,3 +1137,85 @@ extension ReedenTests {
         XCTAssertEqual(summary.books, 0)
     }
 }
+
+extension ReedenTests {
+    @MainActor func testBackgroundDenialSurvivesRestartAndExplicitValidManualCheckResumesOnlyExistingConsent() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let settings = try XCTUnwrap(env.connection).settingForegroundRefresh(true, whileOpen: true, location: env.location)
+        env.connection = settings
+        let network = MockDAV([.init(status: 401, etag: nil, data: Data()),
+                               .init(status: 200, etag: "\"ok\"", data: backup())])
+        let denied = await env.run(network)
+        XCTAssertEqual(denied, .failed)
+        XCTAssertEqual(env.allowed, false)
+        XCTAssertTrue(try settings.automaticAccessPaused(at: env.location))
+        XCTAssertFalse(try settings.automaticAccessPaused(at: env.location, account: "other"))
+        XCTAssertTrue(try settings.allowsBackgroundRefresh(at: env.location))
+        let different = try DAVConnectionSettings(root: settings.root, path: settings.path, user: "", password: "", autoRefresh: false)
+        XCTAssertFalse(try different.automaticAccessPaused(at: env.location))
+        try env.session.connectionChanged(window: env.session.generation, archive: "original")
+        let skipped = await env.run(network)
+        XCTAssertEqual(skipped, .skipped)
+        let reopened = try ReedenStore(path: env.location.original.path)
+        let client = BackupSynchronizer(store: reopened, transport: network)
+        do {
+            _ = try await client.synchronizeForeground(settings, location: env.location, account: env.account, load: { _ in settings })
+            XCTFail("Paused server was contacted")
+        } catch is CancellationError {}
+        let attempts = await network.captured()
+        XCTAssertEqual(attempts.count, 1)
+        _ = try await client.synchronizeSaved(settings, location: env.location, account: env.account, automatic: false,
+                                              forceDownload: false, load: { _ in settings })
+        XCTAssertFalse(try settings.automaticAccessPaused(at: env.location))
+        XCTAssertEqual(env.allowed, true)
+        XCTAssertEqual(settings, env.connection)
+        let requests = await network.captured()
+        XCTAssertEqual(requests.count, 2)
+    }
+
+    @MainActor func testManualRevalidationRequiresCorrect304AndDoesNotGrantAutomaticAccess() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        let settings = try XCTUnwrap(env.connection)
+        let network = MockDAV([.init(status: 200, etag: "\"ok\"", data: backup()),
+                               .init(status: 403, etag: nil, data: Data()),
+                               .init(status: 304, etag: "\"wrong\"", data: Data()),
+                               .init(status: 304, etag: "\"ok\"", data: Data())])
+        let client = BackupSynchronizer(store: env.store, transport: network)
+        func read() async throws {
+            _ = try await client.synchronizeSaved(settings, location: env.location, account: env.account,
+                                                  automatic: false, forceDownload: false, load: { _ in settings })
+        }
+        try await read()
+        do { try await read(); XCTFail() } catch BackupSyncError.httpStatus(403) {}
+        XCTAssertTrue(try settings.automaticAccessPaused(at: env.location))
+        do { try await read(); XCTFail() } catch BackupSyncError.unexpectedNotModified {}
+        XCTAssertTrue(try settings.automaticAccessPaused(at: env.location))
+        try await read()
+        XCTAssertFalse(try settings.automaticAccessPaused(at: env.location))
+        XCTAssertEqual(env.allowed, false)
+        XCTAssertFalse(try settings.allowsForegroundRefresh(at: env.location))
+        let summary = try await env.store.summary(account: env.account)
+        XCTAssertEqual(summary.seconds, 3600)
+    }
+
+    @MainActor func testRevokedOrTransientErrorNeverPausesReplacementAuthorization() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let cfg = try XCTUnwrap(env.connection)
+        let fresh = try cfg.settingBackgroundRefresh(true, location: env.location)
+        let late = await BookBackgroundWorker.run(location: env.location, digest: env.channel, load: env.load,
+            transport: MockDAV([.init(status: 403, etag: nil, data: Data())]), deadline: .seconds(4),
+            commitLoad: { _ in fresh })
+        XCTAssertEqual(late, .cancelled)
+        XCTAssertFalse(try cfg.automaticAccessPaused(at: env.location))
+        try env.session.connectionChanged(window: env.session.generation, archive: "original")
+        let failed = await env.run(MockDAV([.init(status: 503, etag: nil, data: Data())]))
+        XCTAssertEqual(failed, .failed)
+        XCTAssertFalse(try cfg.automaticAccessPaused(at: env.location))
+        XCTAssertEqual(env.allowed, true)
+    }
+}
