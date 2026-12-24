@@ -39,8 +39,12 @@ public actor FilmStore {
     }
     private func payload(_ s: OpaquePointer) throws -> Data { guard let p = sqlite3_column_blob(s,0) else { throw FilmError.storage("empty payload") }; return Data(bytes:p,count:Int(sqlite3_column_bytes(s,0))) }
     public func ingest(_ events: [WatchEvent]) throws -> [ImportResult] {
+        try ingest(events, version: nil)
+    }
+    private func ingest(_ events: [WatchEvent], version: StoreVersion?) throws -> [ImportResult] {
         try Self.exec(db,"BEGIN IMMEDIATE;")
         do {
+            if let version, try storeVersion() != version { throw FilmError.conflict }
             var results: [ImportResult] = []
             for event in events {
                 // Codable synthesis bypasses initializer validation; revalidate at trust boundary.
@@ -263,6 +267,29 @@ extension FilmStore {
         for id in ambiguous { episodes.removeValue(forKey:id) }
         return (movies, episodes)
     }
+    public func previewTraktHistory(_ batch: TraktHistorySync.Batch) throws -> TraktSelection {
+        let profile = batch.source.profile
+        try Self.exec(db, "BEGIN")
+        do {
+            let version = try storeVersion()
+            let targets = try providerTargets(profile: profile)
+            let preview = try TraktHistorySync.preview(batch.rows, source: batch.source,
+                                                       movies: targets.movies, episodes: targets.episodes)
+            let review = preview.needsReview(against: try events(profile: profile))
+            try Self.exec(db, "COMMIT")
+            return TraktSelection(batch: batch, preview: preview, review: review, version: version)
+        } catch {
+            try? Self.exec(db, "ROLLBACK")
+            throw error
+        }
+    }
+
+    public func importTraktHistory(_ selection: TraktSelection, profile: UUID, confirmOverlap: Bool) throws -> [ImportResult] {
+        guard selection.batch.source.profile == profile, !selection.preview.events.isEmpty,
+              selection.review.isEmpty || confirmOverlap else { throw FilmError.invalid }
+        return try ingest(selection.preview.events, version: selection.version)
+    }
+
     public func previewTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> TraktImportPreview {
         let (movies, episodes) = try providerTargets(profile: profile)
         return try TraktHistorySync.preview(data,source:Source(.trakt,connection:connection,profile:profile),movies:movies,episodes:episodes)
