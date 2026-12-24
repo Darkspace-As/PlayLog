@@ -13,6 +13,9 @@ public enum PortableBackup {
         guard url.isFileURL else { throw ReedenError.invalidArchive }
         let v=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]);guard v.isRegularFile==true,v.isSymbolicLink != true,let n=v.fileSize,n>0,n<=limit else{throw ReedenError.invalidArchive};return n
     }
+    static func selectedSize(_ url: URL) throws -> UInt64 {
+        UInt64(try size(url, limit: maxBytes + maxManifest + magic.count + 4))
+    }
     private static func exact(_ h:FileHandle,_ n:Int)throws->Data {var data=Data();while data.count<n {guard let part=try h.read(upToCount:n-data.count),!part.isEmpty else{throw ReedenError.invalidArchive};data.append(part)};return data}
     private static func transfer(_ h:FileHandle,bytes:Int,to output:FileHandle?)throws->UInt32 {
         var left=bytes,crc=crc32(0,nil,0)
@@ -100,10 +103,15 @@ extension ReedenStore {
     /// A portable snapshot contains every account in this file. An unresolved
     /// privacy hold in any of them must block a new share-sheet export.
     public func temporaryBackup(directory: URL) throws -> TemporaryBookBackup {
+        try temporaryBackup(directory: directory, capacity: { try BookCloudStorage.available($0) })
+    }
+
+    func temporaryBackup(directory: URL, capacity: BookCloudStorage.Capacity) throws -> TemporaryBookBackup {
         try Task.checkCancellation()
         guard try rows("SELECT 1 FROM source_holds_v8 LIMIT 1", [], { _ in true }).isEmpty else {
             throw ReedenError.sourceHeld
         }
+        try checkBackupStorage(directory: directory, available: capacity)
         let checkpoint = try importCheckpoint(account: "reeden.local-import")
         let export = try exportPortableBackup(directory: directory)
         do {
@@ -177,6 +185,9 @@ extension ArchiveRecoveryCoordinator {
     public func prepareUnlocked(_ bytes: Data, using current: ReedenStore) async throws -> RecoveryPreview {
         guard bytes.count <= BookBackupEnvelope.limit, bytes.starts(with: BookBackupEnvelope.portableHeader)
         else { throw ReedenError.invalidArchive }
+        // The authenticated plaintext remains until the ordinary restore preview returns.
+        try BookCloudStorage.preflight(bytes: UInt64(bytes.count), copies: 5,
+                                       directory: FileManager.default.temporaryDirectory, available: capacity)
         let folder = try BoundedLocalFile.privateFolder(in: FileManager.default.temporaryDirectory)
         defer { try? FileManager.default.removeItem(at: folder) }
         let input = folder.appendingPathComponent("BookLog.booklogbackup")

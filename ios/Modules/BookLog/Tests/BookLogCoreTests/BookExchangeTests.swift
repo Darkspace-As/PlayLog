@@ -53,6 +53,30 @@ private struct Peer {
 }
 
 final class BookExchangeTests: XCTestCase {
+    func testManualMergeWithoutSpaceKeepsCursorAndAllowsSamePreviewRetry() async throws {
+        let sender = try Peer("A"), receiver = try Peer("B")
+        defer { sender.clean(); receiver.clean() }
+        _ = try await sender.seed()
+        let draft = try await sender.send()
+        let plan = try await receiver.preview(draft)
+        let before = try receiver.location.choices()
+        do {
+            _ = try await receiver.store.commitExchange(plan, account: receiver.account,
+                location: receiver.location, choices: [:], trustNewPair: true, cloud: nil, capacity: { _ in 0 })
+            XCTFail()
+        } catch BookCloudStorageIssue.insufficient {}
+        XCTAssertEqual(try receiver.location.choices(), before)
+        let status = try await receiver.status()
+        XCTAssertNil(status)
+        let empty = try await receiver.store.works(account: receiver.account)
+        XCTAssertTrue(empty.isEmpty)
+        _ = try await receiver.store.commitExchange(plan, account: receiver.account, location: receiver.location,
+                                                    choices: [:], trustNewPair: true)
+        XCTAssertEqual(try receiver.location.choices().count, before.count + 1)
+        let works = try await receiver.store.works(account: receiver.account)
+        XCTAssertEqual(works.count, 1)
+    }
+
     func testTwoDevicesSendDeltasBothWaysAndRecoverPreviousArchive() async throws {
         let a = try Peer("PRIVATE_ACCOUNT_A"), b = try Peer("PRIVATE_ACCOUNT_B")
         defer { a.clean(); b.clean() }

@@ -1,3 +1,11 @@
+## V12.9 · 2026-12-24 · 大书库增量、旧配对保护与恢复空间
+
+从 `79a5f7688b02a50799a0f0a5ef7620988c756fdf` 继续。请先看[当前合同](HANDOFF.md)、[验收记录](TEST_REPORT.md)和[看板](TASK_BOARD.md)。SwiftPM 合成与规模用例已跑。保留 `BookLogCloud.pairingRevoked` 的提交后通知和每次绑定复验。断开只作用于当前档案，服务端授权仍须用户自行撤销。不要清理历史副本或把回执写入备份。
+
+下一步在宿主验证断开时阻止在途上传、恢复后重配对、后台切换蜂窝权限、双窗口自动检查及锁屏重试。DevHost UI 新增本机档案页取消新建的用例。`book.archive.current`、`book.archive.other`、`book.sync.cellular` 为新增可访问性标识。
+
+---
+
 ## V12.8 · 2026-12-24 · 独立备份保护、重读核对与授权复查
 
 从 `6802f09c99673f47d5a9a4961ae9bed74ca75f65` 接续。先读[模块交接](HANDOFF.md)、[授权和冲突边界](RESEARCH.md)和[测试结果](TEST_REPORT.md)。旧文档只写明文备份、禁止处理所有并行重读或仅检查前台开关的部分已由本版更新。

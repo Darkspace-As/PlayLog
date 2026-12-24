@@ -15,6 +15,17 @@ enum BookCloudStorage {
         return bytes.uint64Value
     }
 
+    /// Only count files concurrently needed in the destination volume.
+    /// No historical copies are candidates for reclamation.
+    static func preflight(bytes: UInt64, copies: UInt64, directory: URL,
+                          available: Capacity) throws {
+        try Task.checkCancellation()
+        let margin: UInt64 = 8 * 1024 * 1024
+        guard (1...5).contains(copies), bytes > 0,
+              bytes <= (UInt64.max - margin) / copies else { throw BookCloudStorageIssue.unavailable }
+        guard try available(directory) >= bytes * copies + margin else { throw BookCloudStorageIssue.insufficient }
+    }
+
     static func needed(pages: UInt64, pageSize: UInt64, incoming: Int, receipt: Int) throws -> UInt64 {
         guard pages > 0, pages <= UInt64(UInt32.max), (512...65_536).contains(pageSize),
               (0...BookExchangeFile.maximumBytes).contains(incoming),
@@ -30,16 +41,28 @@ enum BookCloudStorage {
 
 extension ReedenStore {
     /// Page counts include committed WAL data omitted by the base file size.
-    func checkCloudStorage(incoming: Int, preview: BookExchangePreview? = nil, available: BookCloudStorage.Capacity) throws {
+    private func databaseShape() throws -> (pages: UInt64, size: UInt64) {
         func scalar(_ pragma: String) throws -> UInt64 {
             guard let value = try rows(pragma, [], { int($0, 0) }).first ?? nil, value > 0
             else { throw BookCloudStorageIssue.unavailable }
             return UInt64(value)
         }
         try Task.checkCancellation()
+        let pages = try scalar("PRAGMA page_count"), size = try scalar("PRAGMA page_size")
+        guard pages <= UInt64(UInt32.max), (512...65_536).contains(size) else { throw BookCloudStorageIssue.unavailable }
+        return (pages, size)
+    }
+
+    func checkBackupStorage(directory: URL, available: BookCloudStorage.Capacity) throws {
+        let shape = try databaseShape()
+        try BookCloudStorage.preflight(bytes: shape.pages * shape.size, copies: 3,
+                                       directory: directory, available: available)
+    }
+
+    func checkCloudStorage(incoming: Int, preview: BookExchangePreview? = nil, available: BookCloudStorage.Capacity) throws {
+        let shape = try databaseShape()
         let receipt = try preview.map { try BookExchangeFile.encode($0.cursor).count } ?? 0
-        let required = try BookCloudStorage.needed(pages: scalar("PRAGMA page_count"),
-                                                  pageSize: scalar("PRAGMA page_size"),
+        let required = try BookCloudStorage.needed(pages: shape.pages, pageSize: shape.size,
                                                   incoming: incoming, receipt: receipt)
         let directory = URL(fileURLWithPath: archivePath).deletingLastPathComponent()
         guard try available(directory) >= required else { throw BookCloudStorageIssue.insufficient }

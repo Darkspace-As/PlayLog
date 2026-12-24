@@ -9,6 +9,61 @@ final class ArchiveProtectionTests: XCTestCase {
         return root
     }
 
+    func testCapacityFailureBlocksExportAndUnlockedRestoreWithoutRemovingArchives() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = BookArchiveLocation(original: root.appendingPathComponent("original.sqlite"))
+        let store = try ReedenStore(path: location.original.path)
+        _ = try await store.createWork(account: "A", title: "Synthetic")
+        let file = try await store.exportPortableBackup(directory: root)
+        let data = try Data(contentsOf: file)
+        let recovery = ArchiveRecoveryCoordinator(location: location, account: "A", capacity: { _ in 0 })
+        let before = try location.choices()
+        do { _ = try await store.temporaryBackup(directory: root, capacity: { _ in 0 }); XCTFail() }
+        catch BookCloudStorageIssue.insufficient {}
+        do { _ = try await recovery.prepareUnlocked(data, using: store); XCTFail() }
+        catch BookCloudStorageIssue.insufficient {}
+        do { _ = try await recovery.prepare(from: file, using: store); XCTFail() }
+        catch BookCloudStorageIssue.insufficient {}
+        XCTAssertEqual(try location.choices(), before)
+        XCTAssertEqual(try Data(contentsOf: file), data)
+        let works = try await store.works(account: "A")
+        XCTAssertEqual(works.map(\.title), ["Synthetic"])
+        XCTAssertThrowsError(try BookCloudStorage.preflight(bytes: .max, copies: 5, directory: root,
+                                                            available: { _ in .max }))
+        let exact = UInt64(data.count * 5 + 8 * 1024 * 1024)
+        try BookCloudStorage.preflight(bytes: UInt64(data.count), copies: 5, directory: root, available: { _ in exact })
+        XCTAssertThrowsError(try BookCloudStorage.preflight(bytes: UInt64(data.count), copies: 5,
+                                                            directory: root, available: { _ in exact - 1 }))
+    }
+
+    func testActivationRechecksSpaceAndInventoryNeverFollowsLinksOrDropsOriginal() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = BookArchiveLocation(original: root.appendingPathComponent("original.sqlite"))
+        let store = try ReedenStore(path: location.original.path)
+        let recovery = ArchiveRecoveryCoordinator(location: location, account: "A")
+        _ = try await recovery.createEmptyArchive()
+        try await recovery.switchTo("original")
+        let blocked = ArchiveRecoveryCoordinator(location: location, account: "A", capacity: { url in
+            url == location.recoveredDirectory ? 0 : UInt64.max
+        })
+        let link = location.recoveredDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+        let before = try await blocked.inventory()
+        XCTAssertEqual(before.choices.count, 2)
+        XCTAssertEqual(before.mainFileBytes.count, 2)
+        XCTAssertEqual(before.choices.filter(\.isActive).first?.id, "original")
+        XCTAssertEqual(before.mainFileBytes["original"], Int64(try Data(contentsOf: location.original).count))
+        let file = try await store.exportPortableBackup(directory: root)
+        let preview = try await blocked.prepare(from: file, using: store)
+        do { _ = try await blocked.activate(previewID: preview.id, using: store); XCTFail() }
+        catch BookCloudStorageIssue.insufficient {}
+        await blocked.cancel()
+        XCTAssertEqual(try location.choices(), before.choices)
+        XCTAssertEqual(try location.activeID(), "original")
+    }
+
     func testStalePreviewCannotReplaceAnotherWindowSelection() async throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
