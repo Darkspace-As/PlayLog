@@ -234,6 +234,16 @@ extension ReedenStore {
     /// Validate a user-selected V4–V9 SQLite snapshot without opening it as a writable store,
     /// and copy it into a new isolated directory. Never swaps or overwrites the active archive.
     public func stageRecovery(from input:URL,directory:URL)throws->URL {
+        try Self.stageSnapshot(from: input, directory: directory)
+    }
+
+    /// Host backup inspection needs no live BookLog connection. The caller
+    /// owns the returned temporary folder and must remove it after review.
+    public static func stageSnapshot(from input: URL, directory: URL) throws -> URL {
+        func str(_ statement: OpaquePointer, _ index: Int32) -> String? {
+            guard let bytes = sqlite3_column_text(statement, index) else { return nil }
+            return String(cString: bytes)
+        }
         let properties=try input.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey]);guard properties.isRegularFile==true,properties.isSymbolicLink != true,let size=properties.fileSize,size>0,size<=512*1024*1024 else{throw ReedenError.invalidArchive}
         // SQLite will not load WAL sidecars from the user's directory: first copy only the explicitly selected standalone file.
         let folder=directory.appendingPathComponent(UUID().uuidString,isDirectory:true);try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false);let staged=folder.appendingPathComponent("BookLog.sqlite")
