@@ -37,9 +37,9 @@ extension ReedenStore {
     /// Explicit local review only. Does not certify visibility at the source.
     /// The host must revoke any saved connection and summary consent beforehand.
     public func acknowledgeSourceHold(account: String, expected: SourcePrivacyHold) throws {
-        guard try sourcePrivacyHold(account:account)==expected else{throw ReedenError.stalePlan}
         try exec("BEGIN IMMEDIATE")
         do {
+            guard try sourcePrivacyHold(account: account) == expected else { throw ReedenError.stalePlan }
             try exec("DELETE FROM sync_receipts WHERE account=?",[account])
             try exec("DELETE FROM source_holds_v8 WHERE account=? AND token=?",[account,expected.token]);try exec("COMMIT")
         }catch{try? exec("ROLLBACK");throw error}

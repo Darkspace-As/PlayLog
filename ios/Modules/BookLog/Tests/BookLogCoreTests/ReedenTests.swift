@@ -305,3 +305,110 @@ extension ReedenTests {
         let final=try await s.summary(account:"a"),last=await transport.captured().last;XCTAssertEqual(before,final);XCTAssertNil(last?.value(forHTTPHeaderField:"If-None-Match"))
     }
 }
+
+extension ReedenTests {
+    func testTransientRetryUsesSameConditionalRequestAndAppliesOnce() async throws {
+        let store = try ReedenStore(path: ":memory:")
+        let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: "https://example.invalid/dav/")))
+        let transport = MockDAV([
+            DAVResponse(status: 200, etag: "\"first\"", data: backup()),
+            DAVResponse(status: 503, etag: nil, data: Data()),
+            DAVResponse(status: 200, etag: "\"next\"", data: backup(seconds: 4000, revision: "2026-01-02 00:00:00"))
+        ])
+        let sync = BackupSynchronizer(store: store, transport: transport)
+        let scope = UUID()
+        for _ in 0..<2 {
+            _ = try await sync.synchronize(dav: dav, segments: ["manifest.red"], account: "a", receiptScope: scope)
+        }
+        let requests = await transport.captured()
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "If-None-Match") }, [nil, "\"first\"", "\"first\""])
+        let summary = try await store.summary(account: "a")
+        XCTAssertEqual(summary.seconds, 4000)
+        let logs = try await store.diagnostics(account: "a")
+        XCTAssertEqual(logs.map(\.code), ["SYNC_OK","SYNC_OK"])
+    }
+
+    func testRetryBoundAndPrivacyChangeDuringBackoff() async throws {
+        let dav = try WebDAVReadOnly(root: XCTUnwrap(URL(string: "https://example.invalid/dav/")))
+        let busy = DAVResponse(status: 502, etag: nil, data: Data())
+        let transport = MockDAV([busy,busy,busy])
+        let store = try ReedenStore(path: ":memory:")
+        let sync = BackupSynchronizer(store: store, transport: transport)
+        do {
+            _ = try await sync.synchronize(dav: dav, segments: ["a.red"], account: "a")
+            XCTFail("failed request must not produce a result")
+        } catch BackupSyncError.httpStatus(502) {}
+        let sent = await transport.captured()
+        XCTAssertEqual(sent.count, 2)
+        let task = Task { try await sync.synchronize(dav: dav, segments: ["a.red"], account: "a") }
+        for _ in 0..<100 {
+            if await transport.captured().count >= 3 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await store.recordFailure(account: "a", code: "IMPORT_PRIVACY_UNSUPPORTED")
+        do { _ = try await task.value; XCTFail("must stop before retry") }
+        catch ReedenError.sourceHeld {}
+        let all = await transport.captured()
+        XCTAssertEqual(all.count, 3)
+    }
+
+    func testRetryNeverRepeatsOfflineAuthRateLimitsOrMalformedData() {
+        for error in [BackupSyncError.httpStatus(401), .httpStatus(403), .httpStatus(429), .redirect, .invalidResponse, .limit] {
+            XCTAssertFalse(BackupSynchronizer.canRetry(error))
+        }
+        XCTAssertFalse(BackupSynchronizer.canRetry(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(BackupSynchronizer.canRetry(URLError(.serverCertificateUntrusted)))
+        XCTAssertTrue(BackupSynchronizer.canRetry(URLError(.timedOut)))
+        XCTAssertTrue(BackupSynchronizer.canRetry(URLError(.networkConnectionLost)))
+        XCTAssertEqual(BackupSynchronizer.diagnosticCode(URLError(.notConnectedToInternet)), "SYNC_OFFLINE")
+    }
+
+    func testNoteReviewRequiresSameLocatorAndUnheldArchive() async throws {
+        let store = try ReedenStore(path: ":memory:")
+        _ = try await store.apply(ReedenBackup.read(backup()), account: "a")
+        func incoming(_ text: String, section: String = "") throws -> ReedenPreview {
+            let json = """
+            {"id":"n1","book_id":"b1","description":"\(text)","type":"highlight","update_at":"2026-01-01T10:00:00.000000 +00:00"\(section)}
+            """
+            return ReedenPreview(rows: [try ReedenBackup.decodeRow(table: "book_notes", payload: Data(json.utf8))])
+        }
+        _ = try await store.apply(incoming("Selected"), account: "a")
+        let conflicts = try await store.conflictDetails(account: "a")
+        let id = try XCTUnwrap(conflicts.first?.id)
+        let review = try await store.reviewConflict(account: "a", id: id)
+        XCTAssertTrue(review.canResolve)
+        XCTAssertEqual(review.bookTitle, "Synthetic book")
+        XCTAssertEqual(review.current?.excerpt, "Synthetic note")
+        XCTAssertEqual(review.incoming.excerpt, "Selected")
+        try await store.resolveConflict(account: "a", expected: review, choice: .acceptIncoming)
+        let notes = try await store.notes(account: "a")
+        XCTAssertEqual(notes.first?.text, "Selected")
+        _ = try await store.apply(incoming("Moved", section: ",\"paragraph_index\":3"), account: "a")
+        let moved = try await store.conflictDetails(account: "a")
+        let changed = try await store.reviewConflict(account: "a", id: XCTUnwrap(moved.first?.id))
+        XCTAssertFalse(changed.canResolve)
+        try await store.recordFailure(account: "a", code: "SYNC_PRIVACY_UNSUPPORTED")
+        do { _ = try await store.reviewConflict(account: "a", id: changed.id); XCTFail() }
+        catch ReedenError.sourceHeld {}
+        do { try await store.resolveConflict(account: "a", expected: changed, choice: .keepCurrent); XCTFail() }
+        catch ReedenError.sourceHeld {}
+    }
+
+    func testOlderReviewedConflictCanOnlyBeDismissedByKeepingNewerRecord() async throws {
+        let store = try ReedenStore(path: ":memory:")
+        _ = try await store.apply(ReedenBackup.read(backup()), account: "a")
+        _ = try await store.apply(ReedenBackup.read(backup(seconds: 4000)), account: "a")
+        _ = try await store.apply(ReedenBackup.read(backup(seconds: 8000, revision: "2026-01-02 00:00:00")), account: "a")
+        let items = try await store.conflictDetails(account: "a")
+        let review = try await store.reviewConflict(account: "a", id: XCTUnwrap(items.first?.id))
+        XCTAssertTrue(review.canKeepCurrent)
+        XCTAssertFalse(review.canResolve)
+        do { try await store.resolveConflict(account: "a", expected: review, choice: .acceptIncoming); XCTFail() }
+        catch ConflictReviewError.unmatched {}
+        try await store.resolveConflict(account: "a", expected: review, choice: .keepCurrent)
+        let summary = try await store.summary(account: "a")
+        XCTAssertEqual(summary.seconds, 8000)
+        let remaining = try await store.conflictDetails(account: "a")
+        XCTAssertTrue(remaining.isEmpty)
+    }
+}

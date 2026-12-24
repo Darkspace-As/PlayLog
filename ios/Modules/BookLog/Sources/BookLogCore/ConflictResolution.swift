@@ -13,10 +13,20 @@ public enum ConflictChoice:String,Sendable {case keepCurrent,acceptIncoming}
 public enum ConflictReviewError:Error,Equatable {case missing,stale,unmatched,identityChanged}
 public struct ConflictValue:Sendable,Equatable {
     public let revision:String,title:String?,author:String?,day:String?,hour:Int?,seconds:Int?,words:Int?,progress:Int?
-    init(_ row:SourceRow){revision=row.revision;title=row.title;author=row.author;day=row.day;hour=row.hour;seconds=row.seconds;words=row.words;progress=row.progress}
+    public let excerpt: String?
+    public let comment: String?
+    public let section: String?
+    init(_ row:SourceRow){
+        let payload = try? JSONSerialization.jsonObject(with: Data(row.payload.utf8)) as? [String:Any]
+        excerpt = row.table == "book_notes" ? payload?["description"] as? String : nil
+        comment = row.table == "book_notes" ? payload?["comment"] as? String : nil
+        section = row.table == "book_notes" ? payload?["section_name"] as? String : nil
+        revision=row.revision;title=row.title;author=row.author;day=row.day;hour=row.hour;seconds=row.seconds;words=row.words;progress=row.progress}
 }
 public struct ConflictReview:Sendable,Equatable {
     public let id:String,kind:String,current:ConflictValue?,incoming:ConflictValue,canResolve:Bool,changedFields:[String]
+    public let canKeepCurrent: Bool
+    public let bookTitle: String?
     // Opaque review snapshot prevents overwriting a changed row or recycled row ID.
     let account:String,sourceID:String,currentPayload:String?,incomingPayload:String
 }
@@ -31,30 +41,62 @@ extension ReedenStore {
         return !result.isEmpty
     }
     public func reviewConflict(account:String,id:String)throws->ConflictReview {
+        try requireSourceAvailable(account: account)
         guard let candidate=try rows("SELECT kind,id,revision,payload FROM conflicts WHERE account=? AND rowid=?",[account,id],{s in (str(s,0) ?? "",str(s,1) ?? "",str(s,2) ?? "",str(s,3) ?? "")}).first else{throw ConflictReviewError.missing}
         let incoming=try ReedenBackup.decodeRow(table:candidate.0,payload:Data(candidate.3.utf8))
         guard incoming.id==candidate.1,incoming.revision==candidate.2,incoming.payload==candidate.3 else{throw ReedenError.invalidMetadata}
         let old=try current(account,incoming)
         let currentRow=try old.map{try ReedenBackup.decodeRow(table:candidate.0,payload:Data($0.1.utf8))}
-        // First release supports only like-for-like daily/hourly corrections and books.
-        // Other kinds and logical collisions require specialized identity/relation review.
-        let allowed=["book","read_record","read_record_hourly"].contains(incoming.table)
-        let matches=currentRow.map{$0.id==incoming.id && $0.bookID==incoming.bookID && $0.day==incoming.day && $0.hour==incoming.hour && ReedenBackup.compareRevision($0.revision,incoming.revision) != .orderedDescending} ?? false
+        let sameIdentity = currentRow.map {
+            $0.id == incoming.id && $0.bookID == incoming.bookID && $0.day == incoming.day && $0.hour == incoming.hour
+        } ?? false
+        let bookTitle: String?
+        if let bookID = incoming.bookID {
+            bookTitle = try rows("SELECT title FROM source_rows WHERE account=? AND kind='book' AND id=?",
+                                 [account,bookID]) { str($0,0) }.first ?? nil
+        } else { bookTitle = nil }
         let a=try old.map{try JSONSerialization.jsonObject(with:Data($0.1.utf8)) as? [String:Any]} ?? nil
         let b=try JSONSerialization.jsonObject(with:Data(incoming.payload.utf8)) as? [String:Any] ?? [:]
         func canonical(_ value:Any?) -> Data? {value.flatMap{try? JSONSerialization.data(withJSONObject:$0,options:[.sortedKeys,.fragmentsAllowed])}}
         let changed=Set(a?.keys.map{$0} ?? []).union(b.keys).filter{canonical(a?[$0]) != canonical(b[$0])}.sorted()
         // Accept only values actually shown in the review UI. Other metadata must remain pending.
-        let visible=Set(["update_at","title","author","read_progress","read_seconds","word_count","date","hour"])
-        let canResolve=try allowed && matches && Set(changed).isSubset(of:visible) && !logicalCollision(account,incoming)
-        return ConflictReview(id:id,kind:candidate.0,current:currentRow.map(ConflictValue.init),incoming:ConflictValue(incoming),canResolve:canResolve,changedFields:changed,account:account,sourceID:candidate.1,currentPayload:old?.1,incomingPayload:candidate.3)
+        let visible: Set<String>
+        switch incoming.table {
+        case "book": visible = ["update_at","title","author","read_progress","word_count"]
+        case "read_record","read_record_hourly": visible = ["update_at","read_seconds","word_count","date","hour"]
+        case "book_notes": visible = ["update_at","description","comment"]
+        default: visible = []
+        }
+        let supported = !visible.isEmpty && Set(changed).isSubset(of: visible)
+        let textFields: Set<String> = ["description","comment","title","author"]
+        let safeValues = changed.allSatisfy { key in
+            [a?[key], b[key]].allSatisfy { item in
+                guard let item, !(item is NSNull) else { return true }
+                if textFields.contains(key) {
+                    guard let text = item as? String else { return false }
+                    return !text.contains("\0") && text.utf8.count <= 32_768
+                }
+                if key == "read_progress" { return ReedenBackup.integer([key:item],key).map { (0...10000).contains($0) } ?? false }
+                if key == "word_count" { return ReedenBackup.integer([key:item],key).map { $0 >= 0 } ?? false }
+                return true
+            }
+        }
+        let canKeep = try sameIdentity && supported && safeValues && !logicalCollision(account,incoming)
+        let canAccept = canKeep && currentRow.map {
+            ReedenBackup.compareRevision($0.revision,incoming.revision) != .orderedDescending
+        } == true
+        return ConflictReview(id: id, kind: candidate.0, current: currentRow.map(ConflictValue.init),
+                              incoming: ConflictValue(incoming), canResolve: canAccept,
+                              changedFields: changed, canKeepCurrent: canKeep,
+                              bookTitle: bookTitle, account: account, sourceID: candidate.1,
+                              currentPayload: old?.1, incomingPayload: candidate.3)
     }
     public func resolveConflict(account:String,expected:ConflictReview,choice:ConflictChoice)throws {
         guard expected.account==account else{throw ConflictReviewError.missing}
         try exec("BEGIN IMMEDIATE");do {
             let actual=try reviewConflict(account:account,id:expected.id)
             guard actual==expected else{throw ConflictReviewError.stale}
-            guard actual.canResolve,let old=actual.current,let oldPayload=actual.currentPayload else{throw ConflictReviewError.unmatched}
+            guard (choice == .keepCurrent ? actual.canKeepCurrent : actual.canResolve),let old=actual.current,let oldPayload=actual.currentPayload else{throw ConflictReviewError.unmatched}
             let incoming=try ReedenBackup.decodeRow(table:actual.kind,payload:Data(actual.incomingPayload.utf8))
             if choice == .acceptIncoming {
                 if let book=incoming.bookID {guard !(try rows("SELECT 1 FROM source_rows WHERE account=? AND kind='book' AND id=?",[account,book]){int($0,0)}).isEmpty else{throw ConflictReviewError.identityChanged}}
@@ -71,4 +113,11 @@ extension ReedenStore {
         }catch{try? exec("ROLLBACK");throw error}
     }
     public func conflictDecisionCount(account:String)throws->Int {try rows("SELECT COUNT(*) FROM conflict_decisions_v6 WHERE account=?",[account]){int($0,0) ?? 0}.first ?? 0}
+}
+
+extension ReedenStore {
+    public func pendingConflicts(account: String) throws -> Int {
+        try requireSourceAvailable(account: account)
+        return try rows("SELECT COUNT(*) FROM conflicts WHERE account=?", [account]) { int($0,0) ?? 0 }.first ?? 0
+    }
 }

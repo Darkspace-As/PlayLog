@@ -59,7 +59,7 @@ public actor BackupSynchronizer {
             let key=Self.receiptKey(resource:resource,scope:receiptScope)
             let previous=receiptScope == nil ? nil : try await store.receipt(account:account,resource:key)
             var request=try dav.download(segments:segments,etag:previous);credentials?.authorize(&request)
-            let response=try await transport.send(request);try Task.checkCancellation()
+            let response=try await fetch(request, account:account);try Task.checkCancellation()
             if response.status==304 {try await store.requireSourceAvailable(account:account);guard let previous,response.data.isEmpty,response.etag.map({$0==previous}) ?? true else{throw BackupSyncError.unexpectedNotModified};try await store.recordFailure(account:account,code:"SYNC_NOT_MODIFIED");return .notModified}
             guard response.status==200 else{throw BackupSyncError.httpStatus(response.status)}
             guard response.data.count<=BackupZIP.maxArchive else{throw BackupSyncError.limit}
@@ -70,9 +70,48 @@ public actor BackupSynchronizer {
             return .imported(result)
         }catch{try? await store.recordFailure(account:account,code:Self.diagnosticCode(error));throw error}
     }
+    // One restart of the same read-only object, before any decoding or writes.
+    // Do not retry offline, 429, auth, validation, certificate or redirect failures.
+    private func fetch(_ request: URLRequest, account: String) async throws -> DAVResponse {
+        for attempt in 0...1 {
+            try Task.checkCancellation()
+            try await store.requireSourceAvailable(account: account)
+            try Task.checkCancellation()
+            do {
+                let response = try await transport.send(request)
+                guard response.status == 200 || response.status == 304 else {
+                    throw BackupSyncError.httpStatus(response.status)
+                }
+                return response
+            } catch {
+                try Task.checkCancellation()
+                guard attempt == 0, Self.canRetry(error) else { throw error }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        throw BackupSyncError.invalidResponse
+    }
+
+    static func canRetry(_ error: Error) -> Bool {
+        if let network = error as? URLError {
+            return network.code == .timedOut || network.code == .networkConnectionLost
+        }
+        if let failure = error as? BackupSyncError, case .httpStatus(let code) = failure {
+            return [502, 503, 504].contains(code)
+        }
+        return false
+    }
+
     static func receiptKey(resource:String,scope:UUID?)->String {resource+"\n"+(scope?.uuidString ?? "uncached")}
-    static func diagnosticCode(_ error:Error)->String {
+    public static func diagnosticCode(_ error:Error)->String {
         if error is CancellationError || (error as? URLError)?.code == .cancelled{return "SYNC_CANCELLED"}
+        if let network = error as? URLError {
+            switch network.code {
+            case .notConnectedToInternet, .dataNotAllowed: return "SYNC_OFFLINE"
+            case .timedOut, .networkConnectionLost: return "SYNC_INTERRUPTED"
+            default: return "SYNC_FAILED"
+            }
+        }
         if let e=error as? ReedenError{return e == .unsupportedPrivacyState ? "SYNC_PRIVACY_UNSUPPORTED":e == .sourceHeld ? "SYNC_SOURCE_HELD":"SYNC_FORMAT_INVALID"};if error is DAVError{return "SYNC_CONFIG_INVALID"};if error is DAVDirectoryError{return "SYNC_DIRECTORY_INVALID"}
         guard let error=error as? BackupSyncError else{return "SYNC_FAILED"}
         switch error{case .httpStatus(401),.httpStatus(403):return "SYNC_AUTH_REQUIRED";case .httpStatus(404):return "SYNC_RESOURCE_MISSING";case .httpStatus(429):return "SYNC_RATE_LIMIT";case .httpStatus(let status) where (500...599).contains(status):return "SYNC_SERVER_ERROR";case .redirect:return "SYNC_REDIRECT_DENIED";case .limit:return "SYNC_DOWNLOAD_LIMIT";case .unsupportedResource,.invalidCredentials:return "SYNC_CONFIG_INVALID";default:return "SYNC_FAILED"}

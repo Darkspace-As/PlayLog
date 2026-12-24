@@ -42,6 +42,9 @@ import BookLogCore
             guard !Task.isCancelled else { return }
             await model.foregroundRefresh()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { model.stopDownload() }
+        }
         .fileImporter(isPresented:$importFile,allowedContentTypes:[UTType(filenameExtension:"red") ?? .data,.zip],allowsMultipleSelection:false){result in
             switch result{case .success(let urls):if let url=urls.first{Task{await model.prepare(url)}};case .failure:Task{await model.fail("IMPORT_READ_FAILED")}}
         }
@@ -109,6 +112,15 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     @Published var activeArchive="original"
     @Published var savedConnection=false
     @Published var automaticRefresh=false
+    @Published private(set) var downloading = false
+    @Published private(set) var connectionUnavailable = false
+    @Published private(set) var openConflicts = 0
+    @Published private(set) var syncStatus: String?
+    private var downloadTask: Task<BackupSyncResult, Error>?
+    private var limitedUntil: Date?
+    func stopDownload() { downloadTask?.cancel() }
+    var latestSync: DiagnosticEntry? { logs.first { $0.code.hasPrefix("SYNC_") } }
+
     @Published var digestStatus:ReadingDigestStatus = .disabled
     @Published var digestEnabled=false
     private let digestChannel:ReadingDigestChannel?
@@ -161,12 +173,16 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
                 do{try invalidateDigest(disable:true)}catch{message="摘要撤权失败，请勿使用旧摘要。"}
                 logs=(try? await s.diagnostics(account:account)) ?? [];return
             }
+            let nextOpen = try await s.pendingConflicts(account: account)
             let nextSummary=try await s.summary(account:account),nextBooks=try await s.books(account:account),nextDays=try await s.days(account:account),nextLogs=try await s.diagnostics(account:account),nextCategories=try await s.shelves(account:account),nextManual=try await s.manualSeconds(account:account),nextLocalCount=try await s.localWorkCount(account:account)
             guard token==reloadToken,archive==activeArchive else{return}
             if try await s.sourcePrivacyHold(account:account) != nil {guard token==reloadToken,archive==activeArchive else{return};await reload();return}
             guard token==reloadToken,archive==activeArchive else{return}
             currentHold=nil;visibility = .available;summary=nextSummary;books=nextBooks;days=nextDays;logs=nextLogs;categories=nextCategories;manualTotal=nextManual;localCount=nextLocalCount
-            let cfg=allowExternalConnections ? (try? ConnectionKeychain.load(archive:archive)):nil;savedConnection=cfg != nil;automaticRefresh=cfg?.autoRefresh ?? false;generation += 1;await refreshDigest()
+            openConflicts = nextOpen
+            readConnectionState()
+            generation += 1
+            await refreshDigest()
         }catch{if token==reloadToken{visibility = .unavailable;try? invalidateDigest(disable:true);message="无法读取本地档案。"}}
     }
     func prepare(_ url:URL) async {
@@ -314,6 +330,11 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         try invalidateDigest(disable:true);_ = try await recovery.createEmptyArchive();await changedArchive()
     }
     private func changedArchive() async {
+        openConflicts = 0
+        syncStatus = nil
+        savedConnection = false
+        automaticRefresh = false
+        limitedUntil = nil
         reloadToken=UUID();visibility = .checking;currentHold=nil;store=nil;books=[];days=[];logs=[];categories=[];summary=nil;manualTotal=nil;pending=nil;message=nil
         await reload();archiveGeneration += 1
     }
@@ -322,29 +343,93 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     func removeCover(_ workID:String) async throws {try await database().removeCover(account:account,workID:workID);await reload()}
     func snapshot() async throws->URL {try await database().exportPortableBackup(directory:FileManager.default.temporaryDirectory)}
     func currentConnection() throws -> DAVConnectionSettings? {guard allowExternalConnections else{return nil};let _=try database();return try ConnectionKeychain.load(archive:activeArchive)}
-    func discoverBackups(root:String,user:String,password:String) async throws->[DAVBackupFile] {
-        guard allowExternalConnections,!busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
+    func readConnectionState() {
         do {
+            let settings = try currentConnection()
+            savedConnection = settings != nil
+            automaticRefresh = settings?.autoRefresh ?? false
+            connectionUnavailable = false
+        } catch {
+            connectionUnavailable = true
+            automaticRefresh = false
+        }
+    }
+    func changeAutomaticRefresh(_ enabled: Bool) throws {
+        guard !busy, visibility == .available, let existing = try currentConnection() else {
+            throw ArchiveRecoveryError.busy
+        }
+        let changed = try DAVConnectionSettings(root: existing.root, path: existing.path,
+            user: existing.user, password: existing.password, autoRefresh: enabled,
+            receiptScope: existing.receiptScope)
+        try ConnectionKeychain.save(changed, archive: activeArchive)
+        automaticRefresh = enabled
+    }
+    func refreshSavedConnection() async {
+        guard !busy, visibility == .available else { return }
+        do {
+            guard let cfg = try currentConnection() else { readConnectionState(); return }
+            await synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
+                              receiptScope: cfg.receiptScope)
+        } catch { readConnectionState() }
+    }
+    func discoverBackups(root:String,user:String,password:String) async throws->[DAVBackupFile] {
+        guard visibility == .available,allowExternalConnections,!busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
+        do {
+            try await database().requireSourceAvailable(account: account)
             guard let url=URL(string:root) else{throw DAVError.invalidEndpoint}
             let dav=try WebDAVReadOnly(root:url),credentials=user.isEmpty && password.isEmpty ? nil:try DAVCredentials(username:user,password:password)
-            return try await DAVBackupDirectory().files(dav:dav,credentials:credentials)
+            try Task.checkCancellation()
+            let files = try await DAVBackupDirectory().files(dav:dav,credentials:credentials)
+            try Task.checkCancellation()
+            try await database().requireSourceAvailable(account: account)
+            return files
         }catch{if let s=try? database(){try? await s.recordFailure(account:account,code:"SYNC_DIRECTORY_FAILED");logs=(try? await s.diagnostics(account:account)) ?? logs};throw error}
     }
     func saveConnection(_ settings:DAVConnectionSettings) async throws->DAVConnectionSettings {
-        guard allowExternalConnections else{throw BackupSyncError.unsupportedResource};guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
-        let s=try database(),old=try ConnectionKeychain.load(archive:activeArchive),cfg=try settings.retainingScope(from:old)
-        if cfg.receiptScope != old?.receiptScope {try await s.forgetSyncReceipts(account:account)}
+        guard allowExternalConnections, visibility == .available else { throw BackupSyncError.unsupportedResource }
+        guard !busy, try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
+        busy = true
+        defer { busy = false }
+        let s = try database(), cfg = try settings.retainingScope(from: nil)
+        try await s.requireSourceAvailable(account: account)
+        try await s.forgetSyncReceipts(account:account)
+        try Task.checkCancellation()
+        guard try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
         try ConnectionKeychain.save(cfg,archive:activeArchive);savedConnection=true;automaticRefresh=cfg.autoRefresh;foregroundGate.forget(archive:activeArchive);return cfg
     }
-    func revokeConnection() async throws {guard allowExternalConnections else{throw BackupSyncError.unsupportedResource};guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};let s=try database();try ConnectionKeychain.remove(archive:activeArchive);savedConnection=false;automaticRefresh=false;foregroundGate.forget(archive:activeArchive);try await s.forgetSyncReceipts(account:account)}
+    func revokeConnection() async throws {guard allowExternalConnections else{throw BackupSyncError.unsupportedResource};guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};let s=try database();try ConnectionKeychain.remove(archive:activeArchive);savedConnection=false;automaticRefresh=false;syncStatus=nil;foregroundGate.forget(archive:activeArchive);try await s.forgetSyncReceipts(account:account)}
     func foregroundRefresh() async {guard !Task.isCancelled,pending == nil,visibility == .available,allowExternalConnections,!busy,let cfg=try? currentConnection(),foregroundGate.begin(archive:activeArchive,enabled:cfg.autoRefresh) else{return};await synchronize(root:cfg.root,path:cfg.path,user:cfg.user,password:cfg.password,quiet:true,receiptScope:cfg.receiptScope)}
     func synchronize(root:String,path:String,user:String,password:String,quiet:Bool=false,receiptScope:UUID?=nil) async {
         guard visibility == .available,allowExternalConnections,!busy else{return};busy=true;defer{busy=false}
+        guard limitedUntil.map({ $0 <= Date() }) ?? true else {
+            syncStatus = "请求过于频繁，请稍后再试。"
+            return
+        }
         if !quiet, receiptScope != nil { _ = foregroundGate.begin(archive: activeArchive, enabled: true) }
         do {guard let url=URL(string:root) else{throw DAVError.invalidEndpoint};let dav=try WebDAVReadOnly(root:url),s=try database(),sync=BackupSynchronizer(store:s),credentials=user.isEmpty && password.isEmpty ? nil:try DAVCredentials(username:user,password:password)
-            let result=try await sync.synchronize(dav:dav,segments:path.components(separatedBy:"/"),account:account,credentials:credentials,receiptScope:receiptScope);await reload()
-            if !quiet{switch result{case .notModified:message="已是最新备份";case .imported(let r):message="新增 \(r.inserted) · 更新 \(r.updated) · 冲突 \(r.conflicts)"}}
-        }catch{
+            let source = account
+            let task = Task {
+                try await sync.synchronize(dav: dav, segments: path.components(separatedBy: "/"),
+                                           account: source, credentials: credentials, receiptScope: receiptScope)
+            }
+            downloadTask = task
+            downloading = true
+            syncStatus = nil
+            defer { downloading = false; downloadTask = nil }
+            let result = try await withTaskCancellationHandler(operation: {
+                try await task.value
+            }, onCancel: { task.cancel() })
+            switch result {
+            case .notModified: syncStatus = "已是最新备份"
+            case .imported(let r):
+                syncStatus = "新增 \(r.inserted) · 更新 \(r.updated) · 冲突 \(r.conflicts)"
+            }
+            await reload()
+        } catch {
+            if let syncError = error as? BackupSyncError, syncError == .httpStatus(429) {
+                limitedUntil = Date().addingTimeInterval(60)
+            }
+            syncStatus = statusText(for: BackupSynchronizer.diagnosticCode(error))
             if (error as? ReedenError) == .unsupportedPrivacyState || (error as? ReedenError) == .sourceHeld {
                 visibility = .held;pending=nil;reloadToken=UUID();books=[];days=[];categories=[];summary=nil;manualTotal=nil
                 do{try invalidateDigest(disable:true)}catch{message="摘要撤权失败，请勿使用旧摘要。"}
@@ -352,7 +437,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
                 do{let s=try database();if try await s.sourcePrivacyHold(account:account)==nil {try await s.recordFailure(account:account,code:"SYNC_PRIVACY_UNSUPPORTED")};await reload()}
                 catch{visibility = .unavailable;message="无法持久化隐私保护状态，档案已停止展示。";return}
                 message="来源出现未支持的私密或删除标记，已暂停展示旧档案。"+(digestWriteBlocked ? " 摘要撤权失败，请勿使用旧摘要。":"")
-            }else{await reload();if !quiet{message="同步未完成，可查看运行日志。"}}
+            } else { await reload() }
         }
     }
 }
@@ -564,7 +649,7 @@ private struct ReadingAutomationPage:View {
 private struct DiagnosticsPage:View {
     @ObservedObject var model:BookModel
     private var export:String {(["BookLog diagnostics v1 (UTC)"]+model.logs.map{"\($0.date) \($0.code) inserted=\($0.inserted) updated=\($0.updated) conflicts=\($0.conflicts)"}).joined(separator:"\n")}
-    var body:some View {List {ForEach(model.logs){log in NavigationLink{List{LabeledContent("错误或事件代码",value:log.code);LabeledContent("时间 UTC",value:log.date);LabeledContent("新增",value:String(log.inserted));LabeledContent("更新",value:String(log.updated));LabeledContent("冲突",value:String(log.conflicts))}.navigationTitle("日志详情").bookDetail()}label:{VStack(alignment:.leading){Text(log.code=="CONFLICT_RESOLVED" ? "冲突已处理":log.code=="IMPORT_OK" ? "导入完成":log.code=="SYNC_OK" ? "同步完成":log.code=="SYNC_NOT_MODIFIED" ? "同步无变化":log.code.hasPrefix("SYNC_") ? "同步未完成":"导入失败");Text(log.date+" UTC").font(.caption).foregroundStyle(.secondary)}}}}.navigationTitle("运行日志").bookDetail().toolbar{ToolbarItem(placement:.topBarTrailing){ShareLink(item:export){Image(systemName:"square.and.arrow.up")}.accessibilityLabel("分享脱敏诊断")}}.overlay{if model.logs.isEmpty{ContentUnavailableView("暂无日志",systemImage:"doc.text")}}}
+    var body:some View {List {ForEach(model.logs){log in NavigationLink{List{LabeledContent("错误或事件代码",value:log.code);LabeledContent("时间 UTC",value:log.date);LabeledContent("新增",value:String(log.inserted));LabeledContent("更新",value:String(log.updated));LabeledContent("冲突",value:String(log.conflicts))}.navigationTitle("日志详情").bookDetail()}label:{VStack(alignment:.leading){Text(log.code=="CONFLICT_RESOLVED" ? "冲突已处理":log.code=="IMPORT_OK" ? "导入完成":log.code.hasPrefix("SYNC_") ? statusText(for: log.code):log.code == "UNKNOWN" ? "其他事件":"导入失败");Text(log.date+" UTC").font(.caption).foregroundStyle(.secondary)}}}}.navigationTitle("运行日志").bookDetail().toolbar{ToolbarItem(placement:.topBarTrailing){ShareLink(item:export){Image(systemName:"square.and.arrow.up")}.accessibilityLabel("分享脱敏诊断")}}.overlay{if model.logs.isEmpty{ContentUnavailableView("暂无日志",systemImage:"doc.text")}}}
 }
 
 private enum BookPalette {static let values:[(String,String,Color)]=[("pine","松间",Color(red:0.30,green:0.43,blue:0.35)),("paper","纸墨",Color(red:0.58,green:0.42,blue:0.25)),("violet","暮紫",Color(red:0.43,green:0.35,blue:0.66)),("rose","藏书阁",Color(red:0.62,green:0.28,blue:0.34)),("blue","月白",Color(red:0.24,green:0.43,blue:0.69)),("graphite","石墨",Color(red:0.39,green:0.40,blue:0.43))];static func color(_ id:String)->Color{values.first{$0.0==id}?.2 ?? values[0].2}}
@@ -605,36 +690,156 @@ private struct HomeLayoutPage: View {
     }
 }
 
-private struct SyncPage:View {
-    @ObservedObject var model:BookModel
-    @State private var root="",path="",user="",password="",confirm=false,save=false,auto=false,failed=false,showRevoke=false,showPicker=false
-    var body:some View {Form{
-        Section("连接") {
-            TextField("HTTPS WebDAV 目录",text:Binding(get:{root},set:{if root != $0{root=$0;path="";password="";confirm=false}})).textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            TextField("相对路径 / .red 文件",text:Binding(get:{path},set:{if path != $0{path=$0;confirm=false}})).textInputAutocapitalization(.never).autocorrectionDisabled()
-            TextField("用户名（可选）",text:Binding(get:{user},set:{if user != $0{user=$0;password="";confirm=false}})).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("密码（可选）",text:Binding(get:{password},set:{if password != $0{password=$0;confirm=false}}))
-            Button {showPicker=true} label:{Label("选择云端备份",systemImage:"folder")}.disabled(model.busy || root.isEmpty || !confirm)
-        }.disabled(model.busy)
-        Section("授权") {
-            Toggle("确认是同一 Reeden 书库",isOn:$confirm)
-            Toggle("在本机安全保存连接",isOn:$save)
-            if save{Toggle("进入应用时自动刷新",isOn:$auto)}
-            Button("同步备份"){Task{do{
-                var cfg=try DAVConnectionSettings(root:root,path:path,user:user,password:password,autoRefresh:auto && save)
-                if save{cfg=try await model.saveConnection(cfg)}else if model.savedConnection{try await model.revokeConnection()}
-                failed=false;await model.synchronize(root:cfg.root,path:cfg.path,user:cfg.user,password:cfg.password,receiptScope:save ? cfg.receiptScope:nil)
-                if !save{password="";confirm=false}
-            }catch{failed=true}}}.disabled(model.busy || !confirm || root.isEmpty || path.isEmpty)
-            if failed{Text("连接未保存，请检查设置。").foregroundStyle(.secondary)}
+private func statusText(for code: String) -> String {
+    switch code {
+    case "SYNC_OK": return "同步完成"
+    case "SYNC_NOT_MODIFIED": return "备份无变化"
+    case "SYNC_AUTH_REQUIRED": return "授权失效，请检查账号或重新连接。"
+    case "SYNC_RESOURCE_MISSING": return "未找到所选备份，请检查文件路径。"
+    case "SYNC_RATE_LIMIT": return "服务限流，请稍后再试。"
+    case "SYNC_OFFLINE": return "当前离线，可继续阅读本地档案。"
+    case "SYNC_INTERRUPTED": return "网络中断，请恢复连接后重试。"
+    case "SYNC_SERVER_ERROR": return "服务器暂不可用，稍后可重试。"
+    case "SYNC_CANCELLED": return "同步已停止"
+    case "SYNC_REDIRECT_DENIED": return "已拒绝地址跳转，请核对连接。"
+    case "SYNC_DOWNLOAD_LIMIT": return "文件过大，未导入。"
+    case "SYNC_PRIVACY_UNSUPPORTED","SYNC_SOURCE_HELD": return "来源保护已启用"
+    case "SYNC_CONFIG_INVALID": return "请检查服务器地址和连接设置。"
+    case "SYNC_DIRECTORY_FAILED": return "无法读取目录，请检查路径及权限。"
+    case "SYNC_FORMAT_INVALID": return "无法识别备份格式"
+    default: return "同步未完成，可查看运行日志。"
+    }
+}
+
+private struct SyncPage: View {
+    @ObservedObject var model: BookModel
+    @Environment(\.scenePhase) private var phase
+    @State private var root = "", path = "", user = "", password = ""
+    @State private var confirm = false, save = false, auto = false
+    @State private var failed = false, showRevoke = false, showPicker = false
+    @State private var endpoint: String?
+    @State private var file: String?
+
+    var body: some View {
+        Form {
+            if model.connectionUnavailable {
+                Section {
+                    Text("暂时无法访问已保存的连接，原设置已保留。")
+                    Button("重新读取") { readSettings() }
+                }
+            } else if model.savedConnection {
+                Section("已授权连接") {
+                    if let endpoint { LabeledContent("服务器", value: endpoint) }
+                    if let file { LabeledContent("备份文件", value: file) }
+                    Toggle("进入应用时自动刷新", isOn: Binding(get: {
+                        model.automaticRefresh
+                    }, set: { enabled in
+                        do { try model.changeAutomaticRefresh(enabled); failed = false }
+                        catch { failed = true; readSettings() }
+                    }))
+                    Button("立即同步") { Task { await model.refreshSavedConnection() } }
+                }.disabled(model.busy || phase != .active)
+            } else {
+                connection
+            }
+            Section("同步情况") {
+                if model.downloading {
+                    HStack { ProgressView("读取备份…"); Spacer(); Button("停止") { model.stopDownload() } }
+                } else if let text = model.syncStatus {
+                    Text(text)
+                } else if let stamp = model.latestSync {
+                    Text(statusText(for: stamp.code))
+                } else { Text("暂无同步记录").foregroundStyle(.secondary) }
+                if let stamp = model.latestSync { LabeledContent("最近尝试（UTC）", value: stamp.date) }
+                if failed { Text("设置未完成，请核对输入和设备权限。").foregroundStyle(.secondary) }
+                NavigationLink { ConflictPage(model: model) } label: {
+                    LabeledContent("待处理冲突", value: String(model.openConflicts))
+                }
+                NavigationLink("同步日志") { DiagnosticsPage(model: model) }
+            }
+            if model.savedConnection && !model.connectionUnavailable {
+                Section {
+                    Button("撤销已保存连接", role: .destructive) { showRevoke = true }.disabled(model.busy)
+                }
+            }
         }
-        if model.savedConnection{Section{Button("撤销已保存连接",role:.destructive){showRevoke=true}.disabled(model.busy)}}
-        Section{NavigationLink("同步日志"){DiagnosticsPage(model:model)}}
-    }.navigationTitle("WebDAV 同步").bookDetail()
-    .task{guard root.isEmpty else{return};do{if let cfg=try model.currentConnection(){root=cfg.root;path=cfg.path;user=cfg.user;password=cfg.password;save=true;auto=cfg.autoRefresh;confirm=true}}catch{failed=true}}
-    .sheet(isPresented:$showPicker){NavigationStack{DAVBackupPicker(model:model,root:root,user:user,password:password){name in if path != name{path=name;confirm=false}}}}
-    .onDisappear{if !showPicker{password="";confirm=false}}
-    .confirmationDialog("撤销连接？",isPresented:$showRevoke,titleVisibility:.visible){Button("撤销",role:.destructive){Task{do{try await model.revokeConnection();password="";confirm=false;save=false;auto=false;failed=false}catch{failed=true}}}}
+        .navigationTitle("WebDAV 同步").bookDetail()
+        .task { readSettings() }
+        .sheet(isPresented: $showPicker) {
+            NavigationStack {
+                DAVBackupPicker(model: model, root: root, user: user, password: password) { name in
+                    if path != name { path = name; confirm = false }
+                }
+            }
+        }
+        .onDisappear { if !showPicker { password = ""; confirm = false } }
+        .onChange(of: phase) { _, value in
+            if value != .active {
+                showPicker = false
+                showRevoke = false
+                password = ""
+                confirm = false
+            }
+        }
+        .confirmationDialog("撤销连接？", isPresented: $showRevoke, titleVisibility: .visible) {
+            Button("撤销", role: .destructive) {
+                Task {
+                    do {
+                        try await model.revokeConnection()
+                        root = ""; path = ""; user = ""; password = ""
+                        confirm = false; save = false; auto = false; failed = false
+                    } catch { failed = true }
+                    readSettings()
+                }
+            }
+        } message: { Text("仅移除本档案的连接授权和同步回执，书架及阅读记录保留。") }
+    }
+
+    @ViewBuilder private var connection: some View {
+        Section("连接") {
+            TextField("HTTPS WebDAV 目录", text: Binding(get: { root }, set: {
+                if root != $0 { root = $0; path = ""; password = ""; confirm = false }
+            })).textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("相对路径 / .red 文件", text: Binding(get: { path }, set: {
+                if path != $0 { path = $0; confirm = false }
+            })).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("用户名（可选）", text: Binding(get: { user }, set: {
+                if user != $0 { user = $0; password = ""; confirm = false }
+            })).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("密码（可选）", text: Binding(get: { password }, set: {
+                if password != $0 { password = $0; confirm = false }
+            }))
+            Button { showPicker = true } label: {
+                Label("选择云端备份",systemImage:"folder")
+            }.disabled(root.isEmpty || !confirm)
+        }.disabled(model.busy || phase != .active)
+        Section("授权") {
+            Toggle("确认是同一 Reeden 书库", isOn: $confirm)
+            Toggle("在本机安全保存连接", isOn: $save)
+            if save { Toggle("进入应用时自动刷新", isOn: $auto) }
+            Button(save ? "保存并同步" : "仅同步这一次") { Task { await connect() } }
+                .disabled(!confirm || root.isEmpty || path.isEmpty)
+        }.disabled(model.busy || phase != .active)
+    }
+
+    private func readSettings() {
+        model.readConnectionState()
+        let cfg = try? model.currentConnection()
+        endpoint = cfg.flatMap { URL(string: $0.root)?.host }
+        file = cfg?.path.components(separatedBy: "/").last
+    }
+
+    @MainActor private func connect() async {
+        do {
+            var cfg = try DAVConnectionSettings(root: root, path: path, user: user, password: password, autoRefresh: auto && save)
+            if save { cfg = try await model.saveConnection(cfg); readSettings() }
+            password = ""
+            confirm = false
+            failed = false
+            guard phase == .active else { return }
+            await model.synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
+                                    receiptScope: save ? cfg.receiptScope : nil)
+        } catch { failed = true; readSettings() }
     }
 }
 private struct DAVBackupPicker:View {
@@ -700,8 +905,14 @@ private func conflictKind(_ kind:String)->String {switch kind{case "book":return
 private struct ConflictReviewPage:View {
     let id:String;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
     @State private var review:ConflictReview?,choice:ConflictChoice?,failed=false,saving=false
-    var body:some View {List{if let review{Section("记录类型"){Text(conflictKind(review.kind))};Section("当前档案"){if let current=review.current{values(current)}else{Text("未匹配记录").foregroundStyle(.secondary)}};Section("新导入版本"){values(review.incoming)};if !review.changedFields.isEmpty{Section("变更字段"){Text(review.changedFields.joined(separator:" · ")).font(.footnote).foregroundStyle(.secondary)}};if review.canResolve{Section{Button("保留当前版本"){choice = .keepCurrent};Button("采用导入版本",role:.destructive){choice = .acceptIncoming}}.disabled(saving || model.busy)}else{Section{Label("需进一步核对，暂不覆盖",systemImage:"exclamationmark.shield").foregroundStyle(.secondary)}}}else if !failed{ProgressView()};if failed{Button("重新读取"){Task{await load()}}}}.navigationTitle("冲突详情").bookDetail().task{await load()}.confirmationDialog("确认处理此冲突？",isPresented:Binding(get:{choice != nil},set:{if !$0{choice=nil}}),titleVisibility:.visible,presenting:choice){selected in Button(selected == .keepCurrent ? "保留当前版本":"采用导入版本",role:selected == .acceptIncoming ? .destructive:nil){Task{guard let review else{return};saving=true;defer{saving=false};do{try await model.resolve(review,choice:selected);dismiss()}catch{failed=true;self.review=nil}}}}}
-    @ViewBuilder private func values(_ value:ConflictValue)->some View {LabeledContent("版本时间",value:value.revision);if let t=value.title{LabeledContent("书名",value:t)};if let a=value.author{LabeledContent("作者",value:a)};if let d=value.day{LabeledContent("日期",value:d)};if let h=value.hour{LabeledContent("小时",value:String(h))};if let s=value.seconds{LabeledContent("时长",value:"\(s) 秒")};if let w=value.words{LabeledContent("字数",value:w.formatted())};if let p=value.progress{LabeledContent("进度",value:progress(p))}}
+    var body:some View {List{if let review{Section("记录类型"){Text(conflictKind(review.kind));if let title=review.bookTitle{LabeledContent("作品",value:title)}};Section("当前档案"){if let current=review.current{values(current)}else{Text("未匹配记录").foregroundStyle(.secondary)}};Section("新导入版本"){values(review.incoming)};if !review.changedFields.isEmpty{Section("变更字段"){Text(review.changedFields.joined(separator:" · ")).font(.footnote).foregroundStyle(.secondary)}};if review.canKeepCurrent{Section{Button("保留当前版本"){choice = .keepCurrent};if review.canResolve{Button("采用导入版本",role:.destructive){choice = .acceptIncoming}}else{Text("此冲突早于当前版本。").foregroundStyle(.secondary)}}.disabled(saving || model.busy)}else{Section{Label("需进一步核对，暂不覆盖",systemImage:"exclamationmark.shield").foregroundStyle(.secondary)}}}else if !failed{ProgressView()};if failed{Button("重新读取"){Task{await load()}}}}.navigationTitle("冲突详情").bookDetail().task{await load()}.confirmationDialog("确认处理此冲突？",isPresented:Binding(get:{choice != nil},set:{if !$0{choice=nil}}),titleVisibility:.visible,presenting:choice){selected in Button(selected == .keepCurrent ? "保留当前版本":"采用导入版本",role:selected == .acceptIncoming ? .destructive:nil){Task{guard let review else{return};saving=true;defer{saving=false};do{try await model.resolve(review,choice:selected);dismiss()}catch{failed=true;self.review=nil}}}}}
+    @ViewBuilder private func values(_ value:ConflictValue)->some View {LabeledContent("版本时间",value:value.revision);if let t=value.title{LabeledContent("书名",value:t)};if let a=value.author{LabeledContent("作者",value:a)};if let d=value.day{LabeledContent("日期",value:d)};if let h=value.hour{LabeledContent("小时",value:String(h))};if let s=value.seconds{LabeledContent("时长",value:"\(s) 秒")};if let w=value.words{LabeledContent("字数",value:w.formatted())};if let p=value.progress{LabeledContent("进度",value:progress(p))};if let section=value.section{LabeledContent("章节",value:section)};if let text=value.excerpt{noteText("摘录", text)};if let comment=value.comment{noteText("想法", comment)}}
+    private func noteText(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: text).fixedSize(horizontal: false, vertical: true)
+        }
+    }
     private func load() async {do{review=try await model.conflictReview(id);failed=false}catch{review=nil;failed=true}}
 }
 
