@@ -14,6 +14,7 @@ SUITES = {
         "testRootTabsAndHelpHierarchy",
         "testModuleSwitchRestoresNavigationAndLastApplication",
         "testBackupCenterAndIndependentRoots",
+        "testDiscardModuleManagementDraft",
     ),
     "navigation-appearance": ("testAppearanceThirdLevelAndLibraryFilters",),
     "navigation-resilience": (

@@ -24,6 +24,8 @@ struct ShellPreferences: Codable, Equatable {
     private(set) var order: [String]
     private(set) var disabled: Set<String>
     private(set) var last: String
+    // Optional so v1 preferences and last-used behaviour survive the upgrade.
+    private(set) var launch: String?
 
     init(order: [String] = [], disabled: Set<String> = [], last: String = "") {
         self.order = order
@@ -38,6 +40,9 @@ struct ShellPreferences: Codable, Equatable {
         order = (order + ids).filter { ids.contains($0) && seen.insert($0).inserted }
         disabled.formIntersection(ids)
         if disabled.count == ids.count { disabled.remove(ModuleID.games.rawValue) }
+        if let launch, !order.contains(launch) || disabled.contains(launch) {
+            self.launch = nil
+        }
         if !order.contains(last) || disabled.contains(last) {
             last = order.first { !disabled.contains($0) } ?? ModuleID.games.rawValue
         }
@@ -52,8 +57,29 @@ struct ShellPreferences: Codable, Equatable {
     /// A second iPad window can keep its own route while sharing module availability.
     func forWindow(_ restored: String) -> Self {
         var copy = self
-        if let id = ModuleID(rawValue: restored) { copy.select(id) }
+        if let id = ModuleID(rawValue: restored), enabled(id) {
+            copy.select(id)
+        } else if let startup {
+            copy.select(startup)
+        }
         return copy
+    }
+
+    var startup: ModuleID? { launch.flatMap(ModuleID.init(rawValue:)) }
+
+    mutating func setStartup(_ id: ModuleID?) {
+        if let id, !enabled(id) { return }
+        launch = id?.rawValue
+    }
+
+    /// A single step has the same semantics for VoiceOver and keyboard users.
+    @discardableResult
+    mutating func step(_ id: ModuleID, up: Bool) -> Bool {
+        guard let index = order.firstIndex(of: id.rawValue) else { return false }
+        let target = index + (up ? -1 : 1)
+        guard order.indices.contains(target) else { return false }
+        order.swapAt(index, target)
+        return true
     }
 
     /// Apply only the edits from this window. Selecting an app in another scene is
@@ -67,6 +93,12 @@ struct ShellPreferences: Codable, Equatable {
         shared.disabled.formUnion(draft.disabled.subtracting(base.disabled))
         shared.disabled.subtract(base.disabled.subtracting(draft.disabled))
         guard shared.order.contains(where: { !shared.disabled.contains($0) }) else { return nil }
+        if draft.launch != base.launch {
+            guard launch == base.launch || launch == draft.launch else { return nil }
+            shared.launch = draft.launch
+        }
+        // A conflicting launch choice must not be silently dropped by normalize().
+        if let startup = shared.startup, !shared.enabled(startup) { return nil }
         shared.normalize()
         if let opening {
             guard shared.enabled(opening) else { return nil }

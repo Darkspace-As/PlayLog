@@ -178,6 +178,29 @@ final class NavigationUITests: XCTestCase {
         expectRoot(app, "今天")
     }
 
+    @MainActor func testDiscardModuleManagementDraft() {
+        let app = launch()
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.manage")
+        let startup = app.descendants(matching: .any)["shell.startup"].firstMatch
+        XCTAssertTrue(startup.waitForExistence(timeout: 10))
+        let film = app.switches["shell.enable.film"].firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 10))
+        film.tap()
+        evidence(app, "shell-management-unsaved")
+        app.navigationBars["管理应用"].buttons.element(boundBy: 0).tap()
+        tap(app, "shell.cancel")
+        let discard = app.buttons["放弃更改"].firstMatch
+        if discard.waitForExistence(timeout: 3) { discard.tap() }
+        else { tap(app, "shell.discard") }
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        XCTAssertTrue(app.buttons["shell.open.film"].waitForExistence(timeout: 10))
+        tap(app, "shell.cancel")
+        expectRoot(app, "今天")
+    }
+
     @MainActor func testRootTabsAndHelpHierarchy() {
         let app=launch()
         for title in rootTabs {

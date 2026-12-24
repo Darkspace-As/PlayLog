@@ -7,6 +7,7 @@ struct MultiAppShell<Root: View>: View {
     @SceneStorage("app.darkspace.shell.window.v1") private var windowSelection = ""
     @State private var mounted = Set<ModuleID>()
     @State private var presenting = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var pending: ShellPreferences?
     @State private var opening: ModuleID?
     @State private var editingBase: ShellPreferences?
@@ -65,14 +66,23 @@ struct MultiAppShell<Root: View>: View {
                 opening = target
                 presenting = false
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
             .presentationDragIndicator(.visible)
         }
     }
 }
 
 private struct ModuleSwitcher: View {
-    @State var draft: ShellPreferences
+    @State private var draft: ShellPreferences
+    private let original: ShellPreferences
+    @State private var showingDiscard = false
+    @ScaledMetric(relativeTo: .title2) private var iconWidth: CGFloat = 36
+
+    init(draft: ShellPreferences, apply: @escaping (ShellPreferences, ModuleID?) -> Void) {
+        original = draft
+        _draft = State(initialValue: draft)
+        self.apply = apply
+    }
     let apply: (ShellPreferences, ModuleID?) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -91,14 +101,22 @@ private struct ModuleSwitcher: View {
                         } label: {
                             HStack(spacing: 16) {
                                 Image(systemName: module.icon)
-                                    .font(.title2).frame(width: 36).foregroundStyle(.tint)
-                                Text(module.name).font(.headline).foregroundStyle(.primary)
+                                    .font(.title2).frame(width: iconWidth).foregroundStyle(.tint)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(module.name).font(.headline).foregroundStyle(.primary)
+                                    if module.id == draft.startup {
+                                        Label("启动应用", systemImage: "pin.fill")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                                 Spacer()
                                 if module.id == draft.current {
                                     Image(systemName: "checkmark").accessibilityLabel("当前应用")
                                 }
                             }.padding(.vertical, 6).contentShape(Rectangle())
-                        }.accessibilityIdentifier("shell.open." + module.id.rawValue)
+                        }
+                        .accessibilityAddTraits(module.id == draft.current ? .isSelected : [])
+                        .accessibilityIdentifier("shell.open." + module.id.rawValue)
                     }
                 }
                 Section {
@@ -119,16 +137,40 @@ private struct ModuleSwitcher: View {
             }
             .navigationTitle("切换应用").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        if draft == original { dismiss() } else { showingDiscard = true }
+                    }.accessibilityIdentifier("shell.cancel")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { apply(draft, nil) }.accessibilityIdentifier("shell.done")
                 }
             }
         }
+        .interactiveDismissDisabled(draft != original)
+        .confirmationDialog("放弃未保存的应用设置？", isPresented: $showingDiscard, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) { dismiss() }.accessibilityIdentifier("shell.discard")
+            Button("继续编辑", role: .cancel) {}
+        }
     }
 
     private var management: some View {
         List {
+            Section {
+                Picker("新窗口打开", selection: Binding(
+                    get: { draft.startup },
+                    set: { draft.setStartup($0) }
+                )) {
+                    Text("上次使用的应用").tag(nil as ModuleID?)
+                    ForEach(ordered.filter { draft.enabled($0.id) }) { module in
+                        Label(module.name, systemImage: module.icon).tag(Optional(module.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("shell.startup")
+            } footer: {
+                Text("恢复已有窗口时，优先回到该窗口上次打开的应用。")
+            }
             Section {
                 ForEach(ordered) { module in
                     Toggle(isOn: Binding(get: { draft.enabled(module.id) }, set: {
@@ -138,11 +180,21 @@ private struct ModuleSwitcher: View {
                     }
                     .disabled(draft.enabled(module.id) && draft.order.count - draft.disabled.count == 1)
                     .accessibilityIdentifier("shell.enable." + module.id.rawValue)
+                    .accessibilityActions {
+                        if draft.order.first != module.id.rawValue {
+                            Button("上移") { draft.step(module.id, up: true) }
+                        }
+                        if draft.order.last != module.id.rawValue {
+                            Button("下移") { draft.step(module.id, up: false) }
+                        }
+                    }
                 }.onMove { offsets, destination in
                     var ids = draft.order
                     ids.move(fromOffsets: offsets, toOffset: destination)
                     draft.reorder(ids)
                 }
+            } header: {
+                Text("显示与排序")
             } footer: {
                 Text("至少保留一个应用。停用会隐藏入口，所有记录仍保存在本机。")
             }

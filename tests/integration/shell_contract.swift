@@ -16,6 +16,45 @@ struct ShellContract {
         precondition(otherWindow.current == .books && initial.current == .games)
         precondition(repaired.forWindow("games").current == .film)
         precondition(repaired.forWindow("future").current == .film)
+        precondition(repaired.startup == nil)
+        var pinned = otherWindow
+        pinned.setStartup(.film)
+        let persisted = try JSONEncoder().encode(pinned)
+        let boot = ShellPreferences.restore(persisted)
+        precondition(boot.last == "books" && boot.forWindow("").current == .film)
+        precondition(boot.forWindow("games").current == .games)
+        precondition(boot.forWindow("unknown").current == .film)
+        // Opening elsewhere does not reset the default. Editing the default does not switch this scene.
+        let preserved = boot.applying(boot.forWindow("games"), from: boot, opening: .games)
+        precondition(preserved?.last == "games" && preserved?.startup == .film)
+        var changed = boot
+        changed.setStartup(.books)
+        let newSetting = boot.applying(changed, from: boot, opening: nil)
+        precondition(newSetting?.startup == .books && newSetting?.last == "books")
+        var concurrent = boot
+        concurrent.setStartup(.games)
+        precondition(concurrent.applying(changed, from: boot, opening: nil) == nil)
+        var unavailable = boot
+        unavailable.setEnabled(false, for: .books)
+        precondition(unavailable.applying(changed, from: boot, opening: nil) == nil)
+        precondition(changed.applying(unavailable, from: boot, opening: nil) == nil)
+        changed.setEnabled(false, for: .books)
+        precondition(changed.startup == nil && changed.enabled(changed.forWindow("").current))
+        changed.setStartup(.books)
+        changed.setStartup(.music)
+        precondition(changed.startup == nil)
+        let unsupported = Data(#"{"order":["games","books","film"],"last":"film","disabled":["books"],"launch":"books"}"#.utf8)
+        precondition(ShellPreferences.restore(unsupported).startup == nil)
+        precondition(ShellPreferences.restore(unsupported).last == "film")
+        var reordered = boot
+        precondition(!reordered.step(.games, up: true))
+        precondition(!reordered.step(.film, up: false))
+        precondition(!reordered.step(.music, up: true))
+        precondition(reordered.step(.film, up: true) && reordered.step(.film, up: true))
+        precondition(reordered.order == ["film","games","books"] && reordered.startup == .film)
+        precondition(reordered.step(.film, up: false) && reordered.step(.film, up: false))
+        precondition(reordered == boot)
+        print("PASS: v1 launch migration, independent restored routes, launch conflicts and accessible ordering")
         var left = otherWindow
         left.reorder(["film", "games", "books"])
         var right = initial
