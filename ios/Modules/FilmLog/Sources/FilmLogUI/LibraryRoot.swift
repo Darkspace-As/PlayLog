@@ -30,6 +30,7 @@ enum FilmCredential {
 }
 
 enum DiagnosticCode: String {
+    case mergeSaved = "已合并影视备份", mergeFailed = "备份合并未完成"
     case restoreSaved = "影视档案已恢复", restoreFailed = "恢复已拒绝或未完成"
     case cacheCleared = "海报缓存已清空"
     case backupSaved = "备份已导出", backupFailed = "备份未完成"
@@ -49,6 +50,7 @@ struct DiagnosticEntry: Identifiable {
 
 @MainActor final class LibraryModel: ObservableObject {
     @Published private(set) var entries: [LibraryEntry] = []
+    @Published private(set) var historyConflicts: [WatchEvent] = []
     @Published private(set) var events: [WatchEvent] = []
     @Published private(set) var ready = false
     @Published private(set) var busy = false
@@ -87,6 +89,31 @@ struct DiagnosticEntry: Identifiable {
         do { try await refresh() } catch { errorMessage = "已导入，请重新读取档案。" }
         return result
     }
+    func hasArchiveData() async throws -> Bool {
+        guard ready, let store else { throw FilmError.invalid }
+        return try await store.hasArchiveData()
+    }
+
+    func previewMerge(_ plan: FilmRestorePlan) async throws -> FilmMergePreview {
+        guard ready, !busy, let store else { throw FilmError.invalid }
+        return try await store.previewMerge(plan, profile: profile)
+    }
+
+    func commitMerge(_ preview: FilmMergePreview) async throws {
+        guard ready, !busy, let store else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        do { try await store.commitMerge(preview, profile: profile) }
+        catch { log(.mergeFailed); throw error }
+        log(.mergeSaved)
+        do { try await refresh() }
+        catch {
+            ready = false
+            log(.refreshFailed)
+            errorMessage = "已合并，请重新读取档案。"
+        }
+    }
+
     func restore(_ plan: FilmRestorePlan) async throws {
         guard ready, !busy, let store else { throw FilmError.invalid }
         busy = true
@@ -146,9 +173,14 @@ struct DiagnosticEntry: Identifiable {
     private func refresh() async throws {
         guard let store else { throw FilmError.invalid }
         let newEntries = try await store.library(profile: profile), newEvents = try await store.events(profile: profile)
-        personal = try await store.personalArchive(profile:profile)
-        snapshots = try await store.serverSnapshots(profile: profile)
-        entries = newEntries; events = newEvents
+        let archive = try await store.personalArchive(profile:profile)
+        let states = try await store.serverSnapshots(profile: profile)
+        let disputed = try await store.historyConflicts(profile: profile)
+        entries = newEntries
+        events = newEvents
+        personal = archive
+        snapshots = states
+        historyConflicts = disputed
     }
     func entry(for item: CatalogItem) -> LibraryEntry? { entries.first { $0.item.id == item.id } }
     func save(_ item: CatalogItem, status: LibraryStatus) async -> Bool {
@@ -256,6 +288,21 @@ extension MediaKind {
             NavigationStack { archivePage }.tabItem { Label("档案", systemImage: "chart.bar.xaxis") }.tag(3)
         }
     }
+    @ViewBuilder private var statusPicker: some View {
+        if dynamicType.isAccessibilitySize {
+            Picker("观看状态", selection: $status) {
+                ForEach(LibraryStatus.allCases, id: \.self) { item in Text(item.name).tag(item) }
+            }.pickerStyle(.menu)
+        } else {
+            HStack(spacing: 10) {
+                ForEach([LibraryStatus.completed, .watching, .planned], id: \.self) { item in
+                    Button { status = item } label: { Text(item.name).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10).background(status == item ? theme.tint.opacity(0.16) : Color.clear, in: Capsule()) }.buttonStyle(.plain).accessibilityAddTraits(status == item ? [.isSelected] : [])
+                }
+                Menu { ForEach([LibraryStatus.paused, .dropped], id: \.self) { item in Button(item.name) { status = item } } } label: { Image(systemName: "ellipsis.circle").font(.title2).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("其他观看状态")
+            }
+            if status == .paused || status == .dropped { Text(status.name).font(.headline) }
+        }
+    }
     private var libraryPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -264,13 +311,7 @@ extension MediaKind {
                     Spacer()
                     if let requestSwitch { Button(action: requestSwitch) { Image(systemName: "square.grid.2x2").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("切换应用").accessibilityIdentifier("shell.switch.film") }
                 }
-                HStack(spacing: 10) {
-                    ForEach([LibraryStatus.completed, .watching, .planned], id: \.self) { item in
-                        Button { status = item } label: { Text(item.name).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10).background(status == item ? theme.tint.opacity(0.16) : Color.clear, in: Capsule()) }.buttonStyle(.plain).accessibilityAddTraits(status == item ? [.isSelected] : [])
-                    }
-                    Menu { ForEach([LibraryStatus.paused, .dropped], id: \.self) { item in Button(item.name) { status = item } } } label: { Image(systemName: "ellipsis.circle").font(.title2) }.accessibilityLabel("其他观看状态")
-                }
-                if status == .paused || status == .dropped { Text(status.name).font(.headline) }
+                statusPicker
                 if !model.ready { if model.busy { ProgressView() } else { Button("重新读取档案") { Task { await model.load() } } } }
                 else {
                     let entries = order.shelf(model.entries, profile: model.profile, archive: model.personal,
@@ -511,26 +552,31 @@ private struct FilmRow: View {
 
 @MainActor private struct ManualPage: View {
     @ObservedObject var model: LibraryModel
-    let defaultStatus: LibraryStatus
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var kind = MediaKind.movie
-    @State private var status = LibraryStatus.planned
+    @State private var status: LibraryStatus
     @State private var draft: CatalogItem?
+    @State private var invalidTitle = false
+    init(model: LibraryModel, defaultStatus: LibraryStatus) {
+        self.model = model
+        _status = State(initialValue: defaultStatus)
+    }
     var body: some View {
         Form {
             Section("作品") { TextField("作品名称", text: $title); Picker("类型", selection: $kind) { ForEach([MediaKind.movie, .series, .anime], id: \.self) { Text($0.name).tag($0) } }; Picker("状态", selection: $status) { ForEach(LibraryStatus.allCases, id: \.self) { Text($0.name).tag($0) } } }
-            Section { Text("手动作品不会自动与同名影视合并；没有观看日期时只保存状态。 ").font(.caption) }
+            if invalidTitle { Text("请输入有效的作品名称。").foregroundStyle(.red) }
+            if let message = model.errorMessage { Text(message).foregroundStyle(.secondary) }
             Button("保存到片库") {
                 Task {
                     do {
                         let item = try draft ?? CatalogItem.manual(title: title, kind: kind)
                         draft = item
                         if await model.save(item, status: status) { dismiss() }
-                    } catch { model.errorMessage = "请输入有效的作品名称。" }
+                    } catch { invalidTitle = true }
                 }
             }.disabled(!model.ready || model.busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.navigationTitle("离线添加").onAppear { status = defaultStatus }.onChange(of: title) { _, _ in draft = nil }.onChange(of: kind) { _, _ in draft = nil }
+        }.navigationTitle("离线添加").onChange(of: title) { _, _ in draft = nil; invalidTitle = false }.onChange(of: kind) { _, _ in draft = nil }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
 }
@@ -538,13 +584,17 @@ private struct FilmRow: View {
 @MainActor struct WorkPage: View {
     @ObservedObject var model: LibraryModel
     let item: CatalogItem
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var showRecord = false
     private var current: LibraryEntry? { model.entry(for: item) }
     private var work: CatalogItem { current?.item ?? item }
     var body: some View {
         List {
             Section {
-                HStack(alignment: .top, spacing: 18) {
+                let layout = dynamicType.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                    : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+                layout {
                     FilmPoster(item: work).frame(width: 108, height: 162)
                     VStack(alignment: .leading, spacing: 9) { Text(work.title).font(.title2.bold()); if let original = work.originalTitle, original != work.title { Text(original).foregroundStyle(.secondary) }; Text([work.kind.name, work.year].compactMap { $0 }.joined(separator: " · ")).font(.subheadline); Text(current?.status.name ?? "未加入片库").font(.caption).foregroundStyle(.secondary) }
                 }.padding(.vertical, 8)
@@ -592,6 +642,7 @@ private struct FilmRow: View {
         Form {
             DatePicker("观看日期", selection: $date, in: ...Date())
             ViewingFields(details: $details)
+            if let message = model.errorMessage { Text(message).foregroundStyle(.secondary) }
             Button("保存观影记录") {
                 Task { if await model.record(entry, date: date, eventID: eventID, details: details) { dismiss() } }
             }.disabled(model.busy || !details.valid)
@@ -648,7 +699,11 @@ struct HistoryPage: View {
         List {
             Section("外观") { NavigationLink("主题与色彩") { ThemePage(theme: $theme, appearance: $appearance) }; Toggle("滚动时收起悬浮栏（iOS 26+）", isOn: $minimize) }
             Section("数据来源") { NavigationLink("TMDB 连接") { CredentialPage() }; NavigationLink("其他影视平台") { List { NavigationLink("Trakt") { TraktSyncPage(model:model) }; NavigationLink("Jellyfin") { ServerSyncPage(model:model,provider:.jellyfin) }; NavigationLink("Emby") { ServerSyncPage(model:model,provider:.emby) }; NavigationLink("Bangumi") { BangumiSyncPage() }; NavigationLink("Plex") { OtherProviderPage(provider:.plex) }; NavigationLink("Simkl") { OtherProviderPage(provider:.simkl) } }.navigationTitle("平台连接").toolbar(.hidden, for: .tabBar) } }
-            Section("数据管理") { NavigationLink("导入观看历史") { HistoryImportPage(model:model) }; NavigationLink("数据库备份") { FilmBackupPage(model:model) } }
+            Section("数据管理") {
+                NavigationLink("导入观看历史") { HistoryImportPage(model:model) }
+                NavigationLink("备份与恢复") { FilmBackupPage(model:model) }
+                NavigationLink("历史冲突") { FilmConflictPage(model: model) }
+            }
             Section("海报缓存") {
                 Button("清空内存缓存") {
                     FilmPosterImage.clearCache()
@@ -663,8 +718,11 @@ struct HistoryPage: View {
 private struct FilmHelpPage: View {
     var body: some View {
         List {
-            Section("搜索与入库") { Text("在 TMDB 连接页面保存访问令牌后即可搜索影视。选择想看、在看或已看即可自动保存到本地片库。离线时可手动添加。") }
+            Section("搜索与入库") { Text("在 TMDB 连接页面保存访问令牌后即可搜索影视。选择想看、在看或已看即可自动保存到本地片库。离线时可手动添加，同名作品不会自动合并。") }
             Section("观影记录") { Text("已看状态不会自动生成观看时间。电影的每次重看可在作品详情内单独记录。实看时长可选填，不填即为未知。离线添加的动漫按剧集管理。收藏可在片单中查看。") }
+            Section("备份与合并") {
+                Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突查看。其余未合并项目保留在来源文件。")
+            }
             Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 按页确认导入。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。续读位置仅在当前页面保留，服务器片库变化后请从头重读。其余平台只读预览。当前档案保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }
