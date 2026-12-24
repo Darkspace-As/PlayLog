@@ -1,0 +1,64 @@
+import Foundation
+
+enum ModuleID: String, CaseIterable, Identifiable {
+    case games, books, film, music
+    var id: String { rawValue }
+}
+
+struct ModuleDescriptor: Identifiable {
+    let id: ModuleID
+    let name: String
+    let icon: String
+    let backupLocation: String
+
+    static let installed = [
+        Self(id: .games, name: "PlayLog", icon: "gamecontroller.fill", backupLocation: "我的 · 数据管理与 PC 档案"),
+        Self(id: .books, name: "BookLog", icon: "books.vertical.fill", backupLocation: "阅读设置 · 备份与恢复"),
+        Self(id: .film, name: "FilmLog", icon: "film.stack.fill", backupLocation: "影视设置 · 数据备份")
+    ]
+}
+
+/// Decode individual identifiers tolerantly across upgrades and module removal.
+struct ShellPreferences: Codable, Equatable {
+    private(set) var order: [String]
+    private(set) var disabled: Set<String>
+    private(set) var last: String
+
+    init(order: [String] = [], disabled: Set<String> = [], last: String = "") {
+        self.order = order
+        self.disabled = disabled
+        self.last = last
+        normalize()
+    }
+
+    mutating func normalize() {
+        let ids = ModuleDescriptor.installed.map { $0.id.rawValue }
+        var seen = Set<String>()
+        order = (order + ids).filter { ids.contains($0) && seen.insert($0).inserted }
+        disabled.formIntersection(ids)
+        if disabled.count == ids.count { disabled.remove(ModuleID.games.rawValue) }
+        if !order.contains(last) || disabled.contains(last) {
+            last = order.first { !disabled.contains($0) } ?? ModuleID.games.rawValue
+        }
+    }
+
+    var current: ModuleID { ModuleID(rawValue: last) ?? .games }
+    func enabled(_ id: ModuleID) -> Bool {
+        order.contains(id.rawValue) && !disabled.contains(id.rawValue)
+    }
+    mutating func select(_ id: ModuleID) {
+        if enabled(id) { last = id.rawValue }
+    }
+    mutating func setEnabled(_ on: Bool, for id: ModuleID) {
+        guard order.contains(id.rawValue) else { return }
+        if on { disabled.remove(id.rawValue) }
+        else if order.contains(where: { $0 != id.rawValue && !disabled.contains($0) }) {
+            disabled.insert(id.rawValue)
+        }
+        normalize()
+    }
+    mutating func reorder(_ ids: [String]) {
+        order = ids
+        normalize()
+    }
+}
