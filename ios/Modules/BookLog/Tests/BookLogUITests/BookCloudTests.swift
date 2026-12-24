@@ -923,3 +923,79 @@ extension BookCloudTests {
         print("BOOK-STRUCTURAL \(count) works+editions, bytes=\(sizes), seconds=\(Date().timeIntervalSince(started))")
     }
 }
+
+private extension ReedenStore {
+    func removeLegacyDigest() throws {
+        try withExchange(local, writing: true) {
+            guard var cursor = try exchangeCursor(local) else { throw BookExchangeError.invalidFile }
+            cursor.packetStamp = nil
+            try saveExchange(cursor, account: local)
+        }
+    }
+}
+
+extension BookCloudTests {
+    func testManualReceiptDistinguishesDirectionChangedNotesAndStaleTurnWithoutWrites() async throws {
+        let a = try Device(), b = try Device()
+        let work = try await a.work("Receipt")
+        let note = try await a.store.createPersonalNote(account: local, workID: work.id, kind: .note, title: "Reader", body: "Synthetic")
+        let first = try await a.send()
+        try await b.receive(first)
+        let original = try await a.status(), remote = try await b.status()
+        let token = try XCTUnwrap(original?.token)
+        let before = try b.location.choices()
+        let sent = try await a.store.checkExchangeReceipt(first, expected: token, account: local)
+        let received = try await b.store.checkExchangeReceipt(first, expected: token, account: local)
+        XCTAssertEqual(sent, .sent(turn: 1))
+        XCTAssertEqual(received, .received(turn: 1))
+        try await a.store.deletePersonalNote(account: local, expected: note)
+        let stale = try await a.store.checkExchangeReceipt(first, expected: token, account: local)
+        XCTAssertEqual(stale, .sentBeforeLocalChanges(turn: 1))
+        let finalA = try await a.status(), finalB = try await b.status()
+        XCTAssertEqual(finalA, original)
+        XCTAssertEqual(finalB, remote)
+        XCTAssertEqual(try b.location.choices(), before)
+        await rejected(.cannotResend) { _ = try await a.store.prepareExchangeExport(account: local, resend: true) }
+        let reply = try await b.send()
+        await rejected(.unexpectedTurn) { _ = try await a.store.checkExchangeReceipt(reply, expected: token, account: local) }
+        await rejected(.stale) { _ = try await b.store.checkExchangeReceipt(first, expected: token, account: local) }
+    }
+
+    func testOlderManualReceiptRequiresOrderedRowsAndOriginalContentEvenWithValidChecksum() async throws {
+        let a = try Device()
+        _ = try await a.work("A")
+        _ = try await a.work("B")
+        let original = try await a.send()
+        let packet = try BookExchangeFile.unpack(original)
+        try await a.store.removeLegacyDigest()
+        let actual = try await a.store.checkExchangeReceipt(original, expected: packet.token, account: local)
+        XCTAssertEqual(actual, .sent(turn: 1))
+        let first = try XCTUnwrap(packet.changes.first)
+        let replacement = ExchangeRecord(kind: .work, id: first.id, fields: ["changed", nil])
+        for changes in [[replacement] + Array(packet.changes.dropFirst()), Array(packet.changes.reversed()), []] {
+            let forged = try BookExchangeFile.pack(.init(pair: packet.pair, turn: 1, token: packet.token,
+                                                         replyTo: nil, changes: changes))
+            await rejected(.invalidFile) {
+                _ = try await a.store.checkExchangeReceipt(forged, expected: packet.token, account: local)
+            }
+        }
+    }
+
+    func testVerifyingAnOutgoingPacketCannotMarkItDeliveredOrConvertAManualFileIntoAMailboxUpload() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        let second = try await b.store.prepareExchangeExport(account: local, resend: true)
+        await rejected(.stale) { _ = try await b.step(right, second.data) }
+        _ = try await a.work("New")
+        let packet = try await a.packet(left)
+        let before = try await a.status()
+        XCTAssertEqual(before?.cloudReadBack, false)
+        let token = try XCTUnwrap(before?.token)
+        let proof = try await a.store.checkExchangeReceipt(packet, expected: token, account: local)
+        XCTAssertEqual(proof, .sent(turn: 3))
+        let after = try await a.status()
+        XCTAssertEqual(before, after)
+        let repeated = try await a.packet(left)
+        XCTAssertEqual(packet, repeated)
+    }
+}

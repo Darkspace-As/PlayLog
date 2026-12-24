@@ -663,6 +663,9 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             storageWarning: { try await self.exchangeStore().cloudStorageWarning() },
             status: { try await self.exchangeStore().exchangeStatus(account: self.account) },
             draft: { resend in try await self.exchangeStore().prepareExchangeExport(account: self.account, resend: resend) },
+            inspect: { data, token in
+                try await self.exchangeStore().checkExchangeReceipt(data, expected: token, account: self.account)
+            },
             pending: { try await self.exchangeStore().pendingExchangeExport(account: self.account) },
             stage: { draft, file in
                 let result = try await self.exchangeStore().stageExchangeExport(draft, file: file, account: self.account)

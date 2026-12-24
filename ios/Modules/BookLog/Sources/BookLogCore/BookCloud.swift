@@ -102,7 +102,9 @@ private extension ReedenStore {
                 // reserving its reply. Manual conflict resolution also lands here.
                 return .send(previous: origin.token, predecessor: stamp)
             }
-            return origin.outbox?.readBack == false ? .readBack(origin.token) : .wait
+            // A manual file receipt is not an authorized cloud reservation.
+            guard let outbox = origin.outbox else { throw BookExchangeError.stale }
+            return !outbox.readBack ? .readBack(origin.token) : .wait
         }
         guard origin.sent else { throw BookExchangeError.unexpectedTurn }
         if packet.token == origin.replyTo, let outbox = origin.outbox {
