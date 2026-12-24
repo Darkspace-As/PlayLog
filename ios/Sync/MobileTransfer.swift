@@ -138,6 +138,13 @@ enum TransferKey {
     static func shelf(_ id:String)->String {"shelf|"+id}
 }
 
+struct GameRelayHeader:Codable,Equatable {
+    let session:UUID
+    let turn:Int
+    let recipient:UUID?
+    let parent:Data?
+}
+
 struct TransferMerge {
     var profiles:[BrowserProfile]
     var events=[Session]()
@@ -149,7 +156,8 @@ struct TransferMerge {
 
     // Keep independently edited local records. Only an explicitly paired peer
     // can update existing values, and only if they still match its prior export.
-    init(_ incoming:MobileTransfer,current:MobileTransfer,book:AccountLedger.Book,previous:MobileTransfer?,reappeared:Set<String>=[]) throws {
+    init(_ incoming:MobileTransfer,current:MobileTransfer,book:AccountLedger.Book,previous:MobileTransfer?,reappeared:Set<String>=[],
+         independentRevisions:Bool=false,unlinked:Set<[String]>=[]) throws {
         guard previous==nil || previous?.device==incoming.device else {throw TransferFailure.invalid}
         // Pending receptions and older local snapshots can be decoded separately
         // from a fresh file import. Refuse ambiguous keys before building indexes.
@@ -161,7 +169,8 @@ struct TransferMerge {
             }
         }
         profiles=book.accounts;personal=current.personal
-        var blocked=Set<[String]>()
+        var blocked=unlinked
+        if !unlinked.isEmpty {conflicts.append("账号关联已变化，已略过相关场次 · "+String(unlinked.count)+" 个账号")}
         var byKey=Dictionary(uniqueKeysWithValues:profiles.enumerated().map{([$0.element.site.rawValue,$0.element.alias],$0.offset)})
         for account in incoming.accounts {
             let old=previous?.accounts.first{$0.uid==account.uid}
@@ -198,7 +207,7 @@ struct TransferMerge {
         var knownLibrary=Set(current.rows.compactMap(\.libraryProductKey))
         for var row in incoming.rows {
             let local=localRows[row.id], old=oldRows[row.id]
-            if let old, row.rev < old.rev || (row.rev == old.rev && row != old) {
+            if let old,!independentRevisions,row.rev < old.rev || (row.rev == old.rev && row != old) {
                 throw TransferFailure.conflict
             }
             if same(local,row) || same(old,row) {continue}

@@ -24,6 +24,55 @@ final class TransferTests:XCTestCase {
         XCTAssertThrowsError(try TransferMerge(good,current:good,book:ledger,previous:nil))
     }
 
+    func testManualGameExchangeDoesNotEchoRevisionsAndRejectsReplays() throws {
+        let other=UUID()
+        let row=Session(id:"synthetic",title:"Unchanged",platform:"Steam",device:"A",start:5,end:8,rev:20)
+        let original=packet([row])
+        let fresh=GameRelay.State()
+        let first=try fresh.draft(original)
+        let data=try first.encode()
+        XCTAssertThrowsError(try MobileTransfer.decode(data))
+        XCTAssertThrowsError(try GameRelay.decode(original.encode()))
+        let sent=try fresh.advancing(first,owner:device,sending:true)
+        let received=try fresh.advancing(GameRelay.decode(data),owner:other,sending:false)
+        var local=MobileTransfer(device:other,accounts:[],rows:[row],personal:original.personal)
+        local.rows[0].rev=1
+        XCTAssertTrue(try received.draft(local).changes.rows.isEmpty)
+        local.rows[0].rev=2;local.rows[0].note="return"
+        let answer=try received.draft(local)
+        let second=try sent.advancing(answer,owner:device,sending:false)
+        XCTAssertEqual(second.link?.turn,2)
+        XCTAssertEqual(second.link?.partner,other)
+        XCTAssertThrowsError(try second.advancing(answer,owner:device,sending:false))
+        let (prior,known)=try sent.comparison(answer.changes,current:original)
+        let book=AccountLedger.Book(version:1,revision:0,accounts:[])
+        let merge=try TransferMerge(answer.changes,current:original,book:book,previous:prior,
+                                    reappeared:known,independentRevisions:true)
+        XCTAssertEqual(merge.events.first?.note,"return")
+        XCTAssertEqual(merge.events.first?.rev,20)
+        XCTAssertThrowsError(try received.closing().advancing(first,owner:other,sending:false))
+        let changed=String(decoding:data,as:UTF8.self).replacingOccurrences(of:"Unchanged",with:"Unexpected")
+        XCTAssertThrowsError(try GameRelay.decode(Data(changed.utf8)))
+    }
+
+    func testManualRelayResendAndStaleWriteProtection() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=GameRelay.Store(url:root.appendingPathComponent("relay.json"))
+        let start=try store.read(owner:device)
+        let first=try start.draft(packet())
+        let issued=try start.advancing(first,owner:device,sending:true)
+        try store.commit(issued,replacing:start,owner:device)
+        let next=try store.read(owner:device)
+        XCTAssertEqual(try next.draft(packet()).encode(),try first.encode())
+        XCTAssertThrowsError(try store.commit(issued,replacing:start,owner:device))
+        XCTAssertThrowsError(try store.read(owner:UUID()))
+        try store.commit(next.closing(),replacing:next,owner:device)
+        XCTAssertNil(try store.read(owner:device).link)
+        try FileManager.default.removeItem(at:store.url)
+        XCTAssertThrowsError(try store.read(owner:device))
+    }
+
     func testPairedCheckpointDoesNotResurrectAnOmittedRecord() throws {
         let row=Session(id:"old",title:"Retained",platform:"Steam",device:"A",start:4,end:6,rev:3)
         var sibling=row;sibling.id="new"
