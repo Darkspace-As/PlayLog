@@ -278,7 +278,16 @@ pub(crate) fn confirm(
         } else {
             None
         };
+    let package: Option<String> = if c.provider == "Xbox"
+        && requested_game.is_none()
+        && product_game.is_none()
+    {
+        tx.query_row("SELECT CASE WHEN COUNT(DISTINCT game_id)=1 THEN MIN(game_id) END FROM identities WHERE provider='MicrosoftStore' AND substr(product_id,1,instr(product_id,'_')-1)=?1",[&c.product],|r|r.get(0))?
+    } else {
+        None
+    };
     let wanted = requested_game
+        .or(package.as_deref())
         .or(product_game.as_deref())
         .or(residual.as_deref());
     if let Some(existing) = c.confirmed.as_deref() {

@@ -576,6 +576,26 @@ pub fn add_source(db: &Database, managed: &Path, spec: SourceSpec<'_>) -> Result
 }
 // Rules 2026.12-r1. Exact file consent is checked by add_source. Auto-discovered
 // residual folders have narrower signatures than a manually authorized save folder.
+fn container_root(root: &Path) -> bool {
+    root.parent().is_some_and(|p| {
+        p.ends_with("wgs") && p.parent().is_some_and(|d| d.ends_with("SystemAppData"))
+    })
+}
+fn container_file(relative: &str) -> bool {
+    if relative.eq_ignore_ascii_case("containers.index") {
+        return true;
+    }
+    let Some((dir, file)) = relative.split_once('/') else {
+        return false;
+    };
+    let guid = |s: &str| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit());
+    guid(dir)
+        && (guid(file)
+            || file
+                .to_ascii_lowercase()
+                .strip_prefix("container.")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())))
+}
 fn directory_match(root: &Path, rel: &str, kind: &str) -> bool {
     if kind != "save" {
         return allowed(rel, kind, false);
@@ -649,12 +669,25 @@ fn walk(
         let p = ent.path();
         let rel = relative(root, &p)?;
         let m = fs::symlink_metadata(&p)?;
+        if kind == "save" && container_root(root) {
+            ensure!(
+                !redirected(&m)
+                    && !sensitive(&rel)
+                    && ((m.is_dir()
+                        && rel.len() == 32
+                        && rel.bytes().all(|x| x.is_ascii_hexdigit()))
+                        || (m.is_file() && container_file(&rel) && allowed(&rel, kind, true))),
+                "unsupported or incomplete WGS container"
+            );
+        }
         if redirected(&m) || sensitive(&rel) {
             continue;
         }
         if m.is_dir() {
             walk(root, &p, kind, depth + 1, items, game, visited)?
-        } else if m.is_file() && directory_match(root, &rel, kind) {
+        } else if m.is_file()
+            && ((kind == "save" && container_root(root)) || directory_match(root, &rel, kind))
+        {
             let path = checked_path(root, &rel)?;
             if !save_kind(kind) && m.len() == 0 {
                 continue;
@@ -743,6 +776,10 @@ fn enumerate(db: &Database, s: &Source) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     if s.kind == "steam" {
         let index = steam_index(root);
+        // Steam can create a 760 index before the first screenshot directory.
+        if !root.join("remote").try_exists()? {
+            return Ok(items);
+        }
         let remote = checked_path(root, "remote")?;
         let mut visited = 0;
         for group in fs::read_dir(remote)? {
@@ -820,6 +857,31 @@ fn enumerate(db: &Database, s: &Source) -> Result<Vec<Item>> {
             });
         }
     }
+    if s.kind == "save" && container_root(root) {
+        ensure!(
+            s.selection.is_empty()
+                && items
+                    .iter()
+                    .any(|x| x.relative.eq_ignore_ascii_case("containers.index")),
+            "missing WGS index"
+        );
+        let mut sets = BTreeMap::new();
+        for item in &items {
+            ensure!(item.stamp.len > 0, "empty WGS item");
+            if let Some((group, name)) = item.relative.split_once('/') {
+                let flags = sets.entry(group).or_insert(0);
+                *flags |= if name.to_ascii_lowercase().starts_with("container.") {
+                    1
+                } else {
+                    2
+                };
+            }
+        }
+        ensure!(
+            !sets.is_empty() && sets.values().all(|n| *n == 3),
+            "incomplete WGS set"
+        );
+    }
     items.sort_by(|a, b| a.relative.cmp(&b.relative));
     ensure!(items.len() <= MAX_FILES, "source file limit");
     if save_kind(&s.kind) {
@@ -893,6 +955,7 @@ impl Collector {
                         self.seen.retain(|(id, _), _| id != &s.id);
                         self.snapshot_checks.remove(&s.id);
                         r.deferred = items.len();
+                        db.connection().execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value",params![format!("desktop.scan.{}",s.id),format!("busy:{}",r.discovered)])?;
                         reports.push(r);
                         continue;
                     }
@@ -988,7 +1051,7 @@ fn game_quiet(db: &Database, s: &Source) -> Result<bool> {
         // A trace-only work has no known executable. Permit stable snapshots only for
         // enabled traces that have never had an installation. Disabled games stay off.
         return Ok(s.profile_id.is_none() && s.installation_id.is_none() && db.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM games g JOIN meta m ON m.value=g.id AND m.key GLOB 'desktop.trace.*' WHERE g.enabled=1 AND g.id=?1 AND NOT EXISTS(SELECT 1 FROM installations i WHERE i.game_id=g.id) AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.game_id=g.id AND s.end_reason IS NULL))",
+            "SELECT EXISTS(SELECT 1 FROM games g WHERE (EXISTS(SELECT 1 FROM meta m WHERE m.value=g.id AND m.key GLOB 'desktop.trace.*') OR EXISTS(SELECT 1 FROM identities i WHERE i.game_id=g.id AND i.provider='MicrosoftStore')) AND g.enabled=1 AND g.id=?1 AND NOT EXISTS(SELECT 1 FROM installations i WHERE i.game_id=g.id) AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.game_id=g.id AND s.end_reason IS NULL))",
             [game],|r|r.get::<_,bool>(0))?);
     }
     if let Some(install) = &s.installation_id {

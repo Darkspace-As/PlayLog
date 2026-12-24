@@ -282,12 +282,55 @@ impl Database {
         Ok(result)
     }
 
+    /// A user-confirmed package entry is not an executable rule.
+    pub fn desktop_package(&mut self, product: &str, title: &str) -> Result<String> {
+        validate_label(title, "title", 512)?;
+        validate_label(product, "package", 240)?;
+        let (family, app) = product.split_once('!').context("missing entry")?;
+        let (name, publisher) = family.rsplit_once('_').context("missing publisher")?;
+        ensure!(
+            !name.is_empty()
+                && !app.is_empty()
+                && publisher.len() == 13
+                && family
+                    .bytes()
+                    .chain(app.bytes())
+                    .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)),
+            "invalid AUMID"
+        );
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Option<String>=tx.query_row("SELECT game_id FROM identities WHERE scope='' AND provider='MicrosoftStore' AND product_id=?1",[product],|r|r.get(0)).optional()?;
+        if let Some(id) = existing {
+            return Ok(id);
+        }
+        let xbox: Option<String>=tx.query_row("SELECT game_id FROM identities WHERE scope='' AND provider='Xbox' AND product_id=?1",[name],|r|r.get(0)).optional()?;
+        let game = if let Some(id) = xbox {
+            id
+        } else {
+            let id = Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO games(id,title,platform) VALUES(?1,?2,'MicrosoftStore')",
+                params![id, title],
+            )?;
+            id
+        };
+        tx.execute(
+            "INSERT INTO identities VALUES('MicrosoftStore',?1,'',?2)",
+            params![product, game],
+        )?;
+        tx.commit()?;
+        Ok(game)
+    }
+
     /// Confirmed local traces can create a work without granting it a process rule,
     /// session, entitlement or play time. Save signatures are not Steam identities.
     pub fn desktop_traces(
         &mut self,
         source: &str,
         ids: &str,
+        titles: &std::collections::BTreeMap<String, String>,
     ) -> Result<std::collections::BTreeMap<String, String>> {
         ensure!(
             matches!(source, "Steam" | "SaveRule") && ids.len() <= 8192,
@@ -325,13 +368,20 @@ impl Database {
             } else {
                 let game = Uuid::new_v4().to_string();
                 let title:Option<String>=tx.query_row("SELECT title FROM steam_installations WHERE app_id=?1 AND title!='' ORDER BY observed_at_unix DESC LIMIT 1",[n],|r|r.get(0)).optional()?;
-                let title = title.unwrap_or_else(|| {
-                    if known.is_empty() {
-                        format!("Steam #{id}")
-                    } else {
-                        known.to_owned()
-                    }
-                });
+                let title = title
+                    .or_else(|| {
+                        titles
+                            .get(id)
+                            .filter(|s| validate_label(s, "title", 512).is_ok())
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| {
+                        if known.is_empty() {
+                            format!("Steam #{id}")
+                        } else {
+                            known.to_owned()
+                        }
+                    });
                 validate_label(&title, "title", 512)?;
                 tx.execute(
                     "INSERT INTO games(id,title,platform) VALUES(?1,?2,?3)",

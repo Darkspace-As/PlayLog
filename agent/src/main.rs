@@ -64,6 +64,7 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   sync-now --target UUID | sync-now-all | sync-verify-ready --file READY_JSON
   webdav-credential --target UUID --username NAME | webdav-forget --target UUID
   desktop-steam --root PATH --local-paths yes [--account all|ID] (private desktop paths)
+  desktop-package --product AUMID --title NAME
   desktop-traces --origin Steam|SaveRule --apps APPID,...
   desktop-bind --platform NAME --product ID --root DIR --exe PATH --title NAME [--account ID] [--game-id UUID] [--old-owner UUID --replace PATH]
   desktop-watch --kind screenshot|recording|save|steam --root DIR [--game-id UUID] [--account ID] [--file FILENAME]
@@ -578,6 +579,7 @@ fn main_impl() -> Result<()> {
     // Open/create only for supported local commands.
     ensure!(
         [
+            "desktop-package",
             "desktop-traces",
             "desktop-bind",
             "desktop-watch",
@@ -636,11 +638,24 @@ fn main_impl() -> Result<()> {
     fs::create_dir_all(&dir)?;
     let mut db = Database::open(&dir.join("agent.db"))?;
     match command.as_str() {
+        "desktop-package" => {
+            check_flags(&args, &["--product", "--title"])?;
+            let product = flag(&args, "--product").context("missing package entry")?;
+            let title = flag(&args, "--title").context("missing display name")?;
+            print_json(&db.desktop_package(&product, &title)?)
+        }
         "desktop-traces" => {
-            check_flags(&args, &["--origin", "--apps"])?;
+            check_flags(&args, &["--origin", "--apps", "--labels"])?;
+            use base64::Engine;
+            let labels = match flag(&args, "--labels") {
+                Some(encoded) => serde_json::from_slice(
+                    &base64::engine::general_purpose::STANDARD.decode(encoded)?,
+                )?,
+                None => std::collections::BTreeMap::new(),
+            };
             let source = flag(&args, "--origin").context("missing origin")?;
             let apps = flag(&args, "--apps").context("no evidence IDs")?;
-            print_json(&db.desktop_traces(&source, &apps)?)
+            print_json(&db.desktop_traces(&source, &apps, &labels)?)
         }
         "desktop-bind" => {
             check_flags(
