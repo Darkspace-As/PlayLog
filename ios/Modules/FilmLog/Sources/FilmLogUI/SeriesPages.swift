@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import Combine
 import FilmLogCore
 
 @MainActor struct SeriesPage: View {
@@ -114,6 +115,9 @@ import FilmLogCore
     @ObservedObject var model: LibraryModel
     let entry: LibraryEntry
     let episode: StoredEpisode
+    @State private var edited: StoredEpisode?
+    @State private var showAirDate = false
+    private var current: StoredEpisode { edited ?? episode }
     @State private var date = Date()
     @State private var eventID = UUID()
     @State private var saved = false
@@ -122,6 +126,13 @@ import FilmLogCore
     var body: some View {
         List {
             Section { VStack(alignment:.leading,spacing:8) { Text("E\(episode.remote.number)").font(.title2.bold()).foregroundStyle(Color.accentColor); Text(episode.remote.title).font(.title.bold()); if let value = episode.remote.runtimeMinutes { Text("片长 \(value) 分钟").foregroundStyle(.secondary) } }.padding(.vertical,10) }
+            Section {
+                LabeledContent("播出日期", value: current.remote.airDate ?? "未知")
+                if entry.item.source == .manual && episode.active {
+                    Button("修改播出日期") { showAirDate = true }
+                        .disabled(model.busy)
+                }
+            }
             Section("我的记录") {
                 LabeledContent("观看记录",value:"\(history.count) 次")
                 NavigationLink("全部历史") { HistoryPage(events:history,entries:[entry]) }
@@ -141,6 +152,59 @@ import FilmLogCore
             }
         }.filmSurface().navigationTitle("单集详情").toolbar(.hidden,for:.tabBar)
             .onChange(of:date) { _,_ in eventID = UUID(); saved = false }
+            .sheet(isPresented: $showAirDate) {
+                NavigationStack {
+                    EditAirDatePage(model: model, entry: entry, episode: current) { edited = $0 }
+                }
+            }
+    }
+}
+
+@MainActor private struct EditAirDatePage: View {
+    @ObservedObject var model: LibraryModel
+    let entry: LibraryEntry
+    let episode: StoredEpisode
+    let saved: (StoredEpisode) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var date = Date()
+    @State private var message: String?
+    @State private var confirmClear = false
+
+    var body: some View {
+        Form {
+            LabeledContent("当前日期", value: episode.remote.airDate ?? "未知")
+            DatePicker("播出日期", selection: $date, displayedComponents: .date)
+            if episode.remote.airDate != nil {
+                Button("清除播出日期", role: .destructive) { confirmClear = true }
+                    .confirmationDialog("清除播出日期？", isPresented: $confirmClear) {
+                        Button("清除日期", role: .destructive) { Task { await update(nil) } }
+                    }
+            }
+            if let message { Text(message).foregroundStyle(.secondary) }
+        }.navigationTitle("播出日期")
+            .disabled(model.busy)
+            .onAppear {
+                guard let day = episode.remote.airDate, BroadcastDay.isValid(day) else { return }
+                let values = day.split(separator: "-").compactMap { Int($0) }
+                let calendar = Calendar(identifier: .gregorian)
+                if let existing = calendar.date(from: DateComponents(year: values[0], month: values[1], day: values[2], hour: 12)),
+                   BroadcastDay.label(for: existing) == day { date = existing }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(model.busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { Task { await update(BroadcastDay.label(for: date)) } }
+                        .disabled(model.busy || BroadcastDay.label(for: date) == episode.remote.airDate)
+                }
+            }
+    }
+    private func update(_ day: String?) async {
+        do {
+            let result = try await model.editAirDate(entry, expected: episode, day: day)
+            saved(result)
+            dismiss()
+        } catch FilmError.conflict { message = "单集资料已更改，请返回后重新打开。" }
+        catch { message = "保存失败，原有日期保留。" }
     }
 }
 
@@ -151,12 +215,16 @@ import FilmLogCore
     @State private var season = 1
     @State private var number = ""
     @State private var title = ""
+    @State private var includeAirDate = false
+    @State private var airDate = Date()
     @State private var message: String?
     var body: some View {
         Form {
             Stepper(season == 0 ? "特别篇" : "第 \(season) 季", value: $season, in: 0...10000)
             TextField("集数", text: $number).keyboardType(.numberPad)
             TextField("单集标题（选填）", text: $title)
+            Toggle("填写播出日期", isOn: $includeAirDate)
+            if includeAirDate { DatePicker("播出日期", selection: $airDate, displayedComponents: .date) }
             if let message { Text(message).foregroundStyle(.secondary) }
         }.navigationTitle("添加单集")
             .toolbar {
@@ -166,7 +234,8 @@ import FilmLogCore
                         guard let value = Int(number) else { return }
                         Task {
                             do {
-                                try await model.addLocalEpisode(entry, season: season, number: value, title: title)
+                                try await model.addLocalEpisode(entry, season: season, number: value, title: title,
+                                                                airDate: includeAirDate ? BroadcastDay.label(for: airDate) : nil)
                                 dismiss()
                             } catch FilmError.conflict { message = "此集已在片库中。" }
                             catch { message = "无法添加，请检查集数与标题。" }
@@ -179,54 +248,98 @@ import FilmLogCore
 
 @MainActor struct BroadcastPage: View {
     @ObservedObject var model: LibraryModel
-    @State private var dates: [String: [Broadcast]] = [:]
+    @Environment(\.timeZone) private var zone
+    @Environment(\.scenePhase) private var phase
+    @State private var rows: [Broadcast] = []
     @State private var loading = true
     @State private var failed = false
     @State private var animeOnly = false
+    @State private var hideSeen = false
+    @State private var window: BroadcastDay.Window = .all
+    @State private var today = Date()
     @State private var revision = UUID()
 
     var body: some View {
-        List {
-            Toggle("只看动漫", isOn: $animeOnly)
+        let watched = Set(model.events.filter {
+            $0.source.profile == model.profile && $0.source.provider == .manual
+        }.map(\.target))
+        let anime = Set(model.entries.filter { $0.item.kind == .anime }.map(\.id))
+        let visible = BroadcastDay.filter(rows, window: window, now: today, zone: zone).filter { item in
+            (!animeOnly || anime.contains(item.work)) && (!hideSeen || !watched.contains(target(item)))
+        }
+        let dates = Dictionary(grouping: visible, by: \.day)
+        return List {
+            Section {
+                Picker("播出范围", selection: $window) {
+                    Text("全部日期").tag(BroadcastDay.Window.all)
+                    Text("七天内（含今天）").tag(BroadcastDay.Window.week)
+                    Text("今天之前").tag(BroadcastDay.Window.earlier)
+                }
+                Toggle("只看动漫", isOn: $animeOnly)
+                    .accessibilityIdentifier("film.calendar.anime")
+                Toggle("隐藏已看单集", isOn: $hideSeen)
+                    .accessibilityIdentifier("film.calendar.hideSeen")
+            }
             if loading { ProgressView() }
             else if failed {
                 Button("读取失败，重试") { revision = UUID() }
-            } else if dates.isEmpty {
+            } else if rows.isEmpty {
                 ContentUnavailableView("暂无播出日期", systemImage: "calendar",
-                    description: Text("打开想看或在看的剧集，读取有播出日期的季集资料。"))
+                    description: Text("在想看或在看的作品中添加单集播出日期，或读取季集资料。"))
+                    .accessibilityIdentifier("film.calendar.empty")
+            } else if dates.isEmpty {
+                ContentUnavailableView {
+                    Label("没有符合筛选的单集", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text("试试其他播出范围或显示已看单集。")
+                } actions: {
+                    Button("重置筛选") { window = .all; hideSeen = false; animeOnly = false }
+                }
             } else {
-                ForEach(dates.keys.sorted(), id: \.self) { day in
-                    Section(day) {
-                        ForEach(dates[day] ?? []) { item in
-                            if let entry = model.entries.first(where: { $0.id == item.work }) {
-                                NavigationLink {
-                                    EpisodePage(model: model, entry: entry, episode: item.episode)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(entry.item.title).font(.headline)
-                                        Text("S\(item.season) E\(item.episode.remote.number) · \(item.episode.remote.title)")
-                                            .font(.subheadline).foregroundStyle(.secondary)
-                                    }
+                daySections(dates, watched: watched)
+            }
+        }.navigationTitle("追剧与新番日历").toolbar(.hidden, for: .tabBar)
+            .onChange(of: phase) { _, value in if value == .active { today = Date() } }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in today = Date() }
+            .task(id: revision) {
+                today = Date()
+                loading = true
+                failed = false
+                defer { if !Task.isCancelled { loading = false } }
+                do {
+                    let result = try await model.broadcasts()
+                    try Task.checkCancellation()
+                    rows = result
+                } catch { if !Task.isCancelled { failed = true } }
+            }
+    }
+
+    private func daySections(_ dates: [String:[Broadcast]], watched: Set<Target>) -> some View {
+        ForEach(dates.keys.sorted(), id: \.self) { day in
+            Section(day == BroadcastDay.label(for: today, zone: zone) ? "今天 · " + day : day) {
+                ForEach(dates[day] ?? []) { item in
+                    if let entry = model.entries.first(where: { $0.id == item.work }) {
+                        NavigationLink {
+                            EpisodePage(model: model, entry: entry, episode: item.episode)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(entry.item.title).font(.headline)
+                                Text("S\(item.season) E\(item.episode.remote.number) · \(item.episode.remote.title)")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                if watched.contains(target(item)) {
+                                    Label("已看", systemImage: "checkmark.circle.fill")
+                                        .font(.caption).foregroundStyle(.tint)
                                 }
                             }
                         }
                     }
                 }
-                Text("日期来自已缓存的 TMDB 资料，实际播出以平台为准。").font(.caption)
             }
-        }.navigationTitle("追剧与新番日历").toolbar(.hidden, for: .tabBar)
-            .onChange(of: animeOnly) { _,_ in revision = UUID() }
-            .task(id: revision) {
-                loading = true
-                failed = false
-                defer { if !Task.isCancelled { loading = false } }
-                do {
-                    let rows = try await model.broadcasts()
-                    try Task.checkCancellation()
-                    let anime = Set(model.entries.filter { $0.item.kind == .anime }.map(\.id))
-                    dates = Dictionary(grouping: rows.filter { !animeOnly || anime.contains($0.work) }, by: \.day)
-                } catch { if !Task.isCancelled { failed = true } }
-            }
+        }
+    }
+
+    private func target(_ item: Broadcast) -> Target {
+        Target(work: item.work, episode: item.episode.id)
     }
 }
 #endif

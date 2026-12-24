@@ -134,6 +134,20 @@ final class FilmLogDevUITests: XCTestCase {
         back(app, from: "Trakt 历史", to: "平台连接")
     }
 
+    @MainActor func testEmptyBroadcastCalendarAndNativeBack() {
+        let app = launch()
+        app.tabBars.buttons["追踪"].tap()
+        expect(app, page: "追踪")
+        tap(app, "film.tracking.calendar")
+        expect(app, page: "追剧与新番日历")
+        XCTAssertTrue(element(app, "film.calendar.empty").waitForExistence(timeout: 10))
+        tap(app, "film.calendar.anime")
+        tap(app, "film.calendar.hideSeen")
+        XCTAssertTrue(element(app, "film.calendar.empty").exists)
+        capture(app, "broadcast-empty")
+        back(app, from: "追剧与新番日历", to: "追踪")
+    }
+
     @MainActor func testAccessibleDarkEmptyLibrary() {
         let app = launch(accessible: true)
         capture(app, "accessible-dark-empty")

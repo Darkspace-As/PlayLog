@@ -197,11 +197,18 @@ struct DiagnosticEntry: Identifiable {
         let followed = Set(entries.filter { $0.status == .watching || $0.status == .planned }.map(\.id))
         return Broadcast.schedule(seasons: seasons, profile: profile, followed: followed)
     }
-    func addLocalEpisode(_ entry: LibraryEntry, season: Int, number: Int, title: String) async throws {
+    func addLocalEpisode(_ entry: LibraryEntry, season: Int, number: Int, title: String, airDate: String?) async throws {
         guard ready, !busy, let store, entry.profile == profile else { throw FilmError.invalid }
         busy = true
         defer { busy = false }
-        try await store.addLocalEpisode(work: entry.id, profile: profile, season: season, number: number, title: title)
+        try await store.addLocalEpisode(work: entry.id, profile: profile, season: season, number: number,
+                                        title: title, airDate: airDate)
+    }
+    func editAirDate(_ entry: LibraryEntry, expected: StoredEpisode, day: String?) async throws -> StoredEpisode {
+        guard ready, !busy, let store, entry.profile == profile else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        return try await store.updateLocalAirDate(work: entry.id, profile: profile, expected: expected, airDate: day)
     }
     func cachedSeasons(_ entry: LibraryEntry) async throws -> [StoredSeason] {
         guard let store, entry.profile == profile else { throw FilmError.invalid }; return try await store.seasons(work:entry.id,profile:profile)
@@ -365,6 +372,7 @@ extension MediaKind {
     private var trackingPage: some View {
         List {
             NavigationLink { BroadcastPage(model: model) } label: { Label("追剧与新番日历", systemImage: "calendar") }
+                .accessibilityIdentifier("film.tracking.calendar")
             if model.entries.filter({ $0.status == .watching }).isEmpty { ContentUnavailableView("暂无在看作品", systemImage: "play.circle") }
             ForEach(model.entries.filter { $0.status == .watching }) { entry in NavigationLink { WorkPage(model: model, item: entry.item) } label: { FilmRow(item: entry.item, status: entry.status) } }
         }.filmSurface().navigationTitle("追踪")
@@ -733,6 +741,9 @@ private struct FilmHelpPage: View {
         List {
             Section("搜索与入库") { Text("在 TMDB 连接页面保存访问令牌后即可搜索影视。选择想看、在看或已看即可自动保存到本地片库。离线时可手动添加，同名作品不会自动合并。") }
             Section("观影记录") { Text("已看状态不会自动生成观看时间。电影的每次重看可在作品详情内单独记录。实看时长可选填，不填即为未知。离线添加的动漫按剧集管理。收藏可在片单中查看。") }
+            Section("追剧日历") {
+                Text("日历只列出想看或在看作品中有明确播出日期的单集。日期来自手动录入或缓存的 TMDB 资料，保留原日期，不推测具体播出时间。今天和未来七天按设备当地日期计算。已看标记仅依据手动单集记录。")
+            }
             Section("备份与合并") {
                 Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突查看。其余未合并项目保留在来源文件。")
             }
