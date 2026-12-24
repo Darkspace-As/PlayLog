@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess as sp
 import tempfile
 import time
@@ -72,7 +73,7 @@ def until(check, timeout=25):
     raise TimeoutError("expected process state did not arrive")
 
 
-def run(t, exe, tray, seconds):
+def run(t, exe, tray, seconds, ludusavi):
     data = t / "PlayLogAgent"
     game = t / "合成 游戏.exe"
     link = t / "外部 快捷方式.lnk"
@@ -110,8 +111,24 @@ def run(t, exe, tray, seconds):
         folder = t / kind
         folder.mkdir()
         (folder / filename).write_bytes(content)
-        cli("capture-add", "--kind", kind, "--game-id", reg["game_id"],
-            "--installation-id", reg["installation_id"], "--root", folder)
+        binding = ["--game-id", reg["game_id"], "--installation-id", reg["installation_id"], "--root", folder]
+        if kind == "save" and ludusavi:
+            # Test an explicitly supplied portable Ludusavi in isolation, never its real config.
+            tool = t / "ludusavi.exe"
+            shutil.copy2(ludusavi, tool)
+            (t / "ludusavi.portable").touch()
+            (t / "manifest.yaml").write_text("{}\n", encoding="utf8")
+            config = dict(roots=[], backup=dict(path=(t/"unused").as_posix()),
+                          customGames=[dict(name="Fixture", files=[(folder / filename).as_posix()])])
+            (t / "config.yaml").write_text(json.dumps(config), encoding="utf8")
+            env["APPDATA"] = str(t)
+            sp.run([tool, "--version"], check=True, env=env, creationflags=HIDDEN)
+            preview = ["--exe", tool, "--title", "Fixture"]
+            assert cli("ludusavi-preview", *preview, "--root", folder)["selected_count"] == 1
+            cli("ludusavi-add", *preview, *binding)
+            print("Ludusavi single-game preview and explicit whitelist PASS")
+        else:
+            cli("capture-add", "--kind", kind, *binding)
     cli("capture-scan")
     args = [] if tray else ["--data-dir", data, "run"]
     proc = sp.Popen([exe, *args], env=env, creationflags=HIDDEN)
@@ -196,8 +213,9 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("--tray", action="store_true")
     parser.add_argument("--seconds", type=int, default=10)
+    parser.add_argument("--ludusavi", type=Path, help="trusted Windows Ludusavi 0.31.0 binary")
     args = parser.parse_args()
     if not 6 <= args.seconds <= 259200:
         parser.error("choose 6..259200 seconds")
     with tempfile.TemporaryDirectory(prefix="PlayLog-") as temp:
-        run(Path(temp), args.exe.resolve(strict=True), args.tray, args.seconds)
+        run(Path(temp), args.exe.resolve(strict=True), args.tray, args.seconds, args.ludusavi)
