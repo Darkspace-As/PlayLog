@@ -59,6 +59,36 @@ final class FilmLogDevUITests: XCTestCase {
         XCTAssertTrue(button.isSelected)
     }
 
+    @MainActor func testCloudPairingRequiresValidPeerAndExplicitConfirmation() {
+        let app = launch()
+        openArchive(app)
+        tap(app, "film.archive.settings")
+        tap(app, "film.settings.cloud")
+        expect(app, page: "设备配对与同步")
+        tap(app, "film.cloud.prepare")
+        XCTAssertTrue(element(app, "film.cloud.local").waitForExistence(timeout: 10))
+        let field = element(app, "film.cloud.peer")
+        let pair = element(app, "film.cloud.pair")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertFalse(pair.isEnabled)
+        field.tap()
+        field.typeText("00000000-0000-4000-8000-000000000010")
+        XCTAssertTrue(pair.isEnabled)
+        tap(app, "film.cloud.pair")
+        let confirm = app.buttons["确认配对"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        capture(app, "pair-review")
+        confirm.tap()
+        XCTAssertTrue(pair.waitForNonExistence(timeout: 10))
+        tap(app, "film.cloud.reset")
+        let reset = app.buttons["确认重置"]
+        XCTAssertTrue(reset.waitForExistence(timeout: 10))
+        reset.tap()
+        XCTAssertTrue(pair.waitForExistence(timeout: 10))
+        XCTAssertFalse(pair.isEnabled)
+        back(app, from: "设备配对与同步", to: "设置")
+    }
+
     @MainActor func testEmptyLibrarySettingsBackupAndNativeBack() {
         let app = launch()
         capture(app, "library-empty")

@@ -72,7 +72,7 @@ extension SimklOAuth {
         guard callback.absoluteString.utf8.count <= 8_192,
               callback.absoluteString.hasPrefix(redirect + "?"),
               let parts = URLComponents(url: callback, resolvingAgainstBaseURL: false),
-              parts.fragment == nil, let fields = parts.queryItems, fields.count == 3 else {
+              parts.fragment == nil, let fields = parts.queryItems, (3...4).contains(fields.count) else {
             throw SimklFailure.invalid
         }
         var values = [String:String]()
@@ -82,8 +82,14 @@ extension SimklOAuth {
             }
         }
         guard values["state"] == state, values["iss"] == "https://simkl.com" else { throw SimklFailure.invalid }
-        if values["error"] != nil { throw SimklFailure.denied }
-        guard let code = values["code"], validSecret(code) else { throw SimklFailure.invalid }
+        if values["error"] != nil {
+            guard values["code"] == nil, fields.count == 3 || values["error_description"] != nil else {
+                throw SimklFailure.invalid
+            }
+            // Server-provided descriptions never reach logs or the UI.
+            throw SimklFailure.denied
+        }
+        guard fields.count == 3, let code = values["code"], validSecret(code) else { throw SimklFailure.invalid }
         return code
     }
 }

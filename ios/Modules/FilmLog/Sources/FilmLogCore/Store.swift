@@ -28,6 +28,23 @@ public actor FilmStore {
         db = h
         archiveURL = url
     }
+    /// The scheduler must never recreate a missing archive or run migrations.
+    package init(cloudDatabaseURL url: URL) throws {
+        var handle: OpaquePointer?
+        guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]).isRegularFile == true,
+              try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
+              sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              let h = handle else { if let handle { sqlite3_close(handle) }; throw FilmError.invalid }
+        do {
+            try Self.exec(h, "PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=2000; PRAGMA foreign_keys=ON")
+            guard try FilmSchema.validate(h) == FilmSchema.migrations.count else { throw FilmError.invalid }
+        } catch {
+            sqlite3_close(h)
+            throw error
+        }
+        db = h
+        archiveURL = url
+    }
     deinit { sqlite3_close(db) }
     private static func exec(_ db: OpaquePointer, _ sql: String) throws { guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw FilmError.storage(String(cString: sqlite3_errmsg(db))) } }
     private func statement(_ sql: String, _ body: (OpaquePointer) throws -> Void) throws {
@@ -439,9 +456,17 @@ extension FilmStore {
     /// preview or failed row must leave every existing profile untouched.
     public func restoreIntoEmptyArchive(_ plan: FilmRestorePlan, profile: UUID) throws {
         guard plan.profile == profile else { throw FilmError.invalid }
+        let attached = FileManager.default.fileExists(atPath: cloudURL.path)
+        if attached { try attachCloud(create: false) }
+        defer { if attached { try? Self.exec(db, "DETACH DATABASE filmcloud") } }
         try Self.exec(db, "BEGIN IMMEDIATE")
         do {
             guard try !hasArchiveData() else { throw FilmError.conflict }
+            // Empty archives can already have an active pairing. Require explicit
+            // unpairing before importing another user's archive into this inode.
+            if attached {
+                guard try readCloud()?.peer == nil else { throw FilmError.conflict }
+            } else if FileManager.default.fileExists(atPath: cloudURL.path) { throw FilmError.conflict }
             try insertValidatedRows(profile: profile, works: plan.works, seasons: plan.seasons,
                                     events: plan.events, conflicts: plan.conflicts,
                                     snapshots: plan.snapshots, personal: plan.personal, merging: false)
@@ -810,5 +835,242 @@ extension FilmStore {
             return SimklCursor(profile: profile, account: account, activity: preview.batch.position,
                                archive: archive, anchor: anchor)
         } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+}
+
+// MARK: - Two-device exchange
+extension FilmStore {
+    private var cloudURL: URL { archiveURL.appendingPathExtension("cloud.sqlite") }
+
+    private func attachCloud(create: Bool) throws {
+        var url = cloudURL
+        if !FileManager.default.fileExists(atPath: url.path) {
+            guard create else { throw FilmError.conflict }
+            try Data().write(to: url, options: .withoutOverwriting)
+        }
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              (attrs[.referenceCount] as? NSNumber)?.intValue == 1,
+              (attrs[.systemFileNumber] as? NSNumber)?.uint64Value != (try simklArchiveID())
+        else { throw FilmError.invalid }
+        #if os(iOS)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+        #endif
+        try statement("ATTACH DATABASE ? AS filmcloud") { stmt in
+            try bind(stmt, 1, url.path)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("attach pairing") }
+        }
+        do {
+            // The rollback journal coordinates both files. Never silently
+            // switch WAL databases to a different journal configuration.
+            for name in ["main", "filmcloud"] {
+                try statement("PRAGMA \(name).journal_mode") { stmt in
+                    guard sqlite3_step(stmt) == SQLITE_ROW, let text = sqlite3_column_text(stmt, 0),
+                          ["persist", "truncate", "delete"].contains(String(cString: text))
+                    else { throw FilmError.conflict }
+                }
+            }
+            try Self.exec(db, "PRAGMA filmcloud.secure_delete=ON")
+        } catch { try? Self.exec(db, "DETACH DATABASE filmcloud"); throw error }
+    }
+
+    private func readCloud() throws -> FilmCloudState? {
+        // Interruption between exclusive file creation and schema commit
+        // can leave an empty sidecar. It has no pairing authority.
+        if try scalar("SELECT count(*) FROM filmcloud.sqlite_master") == 0 { return nil }
+        var result: FilmCloudState?
+        try statement("SELECT payload FROM filmcloud.pairing WHERE k=1") { stmt in
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_DONE { return }
+            guard rc == SQLITE_ROW, sqlite3_column_bytes(stmt, 0) <= 128_000_000 else { throw FilmError.invalid }
+            result = try JSONDecoder().decode(FilmCloudState.self, from: payload(stmt))
+        }
+        return result
+    }
+
+    private func cloudTransaction<T>(create: Bool = false, save: Bool = true,
+                                     authorize: @Sendable () throws -> Void = {},
+                                     _ body: (inout FilmCloudState) throws -> T) throws -> T {
+        try Task.checkCancellation()
+        try authorize()
+        try attachCloud(create: create)
+        defer { try? Self.exec(db, "DETACH DATABASE filmcloud") }
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            let archive = try simklArchiveID()
+            if create {
+                guard try scalar("SELECT count(*) FROM filmcloud.sqlite_master WHERE name!='pairing'") == 0
+                else { throw FilmError.invalid }
+                try Self.exec(db, "CREATE TABLE IF NOT EXISTS filmcloud.pairing(k INTEGER PRIMARY KEY CHECK(k=1),payload BLOB NOT NULL)")
+            }
+            let saved = try readCloud()
+            guard create || saved != nil else { throw FilmError.conflict }
+            var state = saved ?? FilmCloudState(archive: archive)
+            guard state.archive == archive else { throw FilmError.conflict }
+            let result = try body(&state)
+            if save {
+                let data = try FilmCloudState.data(state)
+                guard data.count <= 128_000_000 else { throw FilmError.invalid }
+                try statement("INSERT INTO filmcloud.pairing VALUES(1,?) ON CONFLICT(k) DO UPDATE SET payload=excluded.payload WHERE payload!=excluded.payload") { stmt in
+                    try bind(stmt, 1, data)
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("write pairing") }
+                }
+            }
+            guard try simklArchiveID() == archive else { throw FilmError.conflict }
+            try Task.checkCancellation()
+            try authorize()
+            try Self.exec(db, "COMMIT")
+            return result
+        } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+
+    private func cloudShelf() throws -> FilmCloudShelf {
+        let profile = FilmCloudShelf.profile
+        return try FilmCloudShelf(works: library(profile: profile), seasons: allSeasons(profile: profile),
+                                  personal: personalArchive(profile: profile), events: events(profile: profile))
+    }
+
+    private func writeCloudShelf(_ shelf: FilmCloudShelf) throws {
+        guard shelf.changed else { return }
+        let profile = FilmCloudShelf.profile
+        func upsert<T: Encodable>(_ table: String, _ index: String, _ first: String, _ second: String, _ value: T) throws {
+            try statement("INSERT INTO \(table) VALUES(?,?,?) ON CONFLICT(\(index)) DO UPDATE SET payload=excluded.payload") { stmt in
+                try bind(stmt, 1, first)
+                try bind(stmt, 2, second)
+                try bind(stmt, 3, encoder.encode(value))
+                guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("cloud row") }
+            }
+        }
+        for row in shelf.dirtyWorks {
+            try upsert("library", "profile,identity", profile.uuidString, row.item.id, row)
+        }
+        for season in shelf.dirtySeasons.values {
+            try RemoteSeason(id: season.remoteID, number: season.number, title: season.title,
+                             episodes: season.activeEpisodes.map(\.remote)).validate()
+            try writeSeason(season)
+        }
+        for event in shelf.dirtyEvents {
+            let source = String(decoding: try encoder.encode(event.source), as: UTF8.self)
+            try upsert("events", "source,external_id", source, event.externalID, event)
+        }
+        if shelf.dirtyPersonal {
+            var personal = shelf.personal
+            try personal.validate(works: Set(shelf.works.values.map(\.id)))
+            personal.revision = UUID()
+            try insertValidatedRows(profile: profile, works: [], seasons: [], events: [], conflicts: [],
+                                    snapshots: [], personal: personal, merging: true)
+        }
+        guard try FilmBackupInspector.fits(pageCount: scalar("PRAGMA main.page_count"),
+                                          pageSize: scalar("PRAGMA main.page_size")) else { throw FilmError.invalid }
+    }
+
+    package func prepareCloud() throws -> String {
+        try cloudTransaction(create: true) { $0.local.uuidString }
+    }
+
+    package func pairCloud(peer: UUID, expected: UUID? = nil) throws {
+        try cloudTransaction { state in
+            guard state.peer == nil, state.local != peer,
+                  expected == nil || expected == state.local else { throw FilmError.conflict }
+            state.peer = peer
+        }
+    }
+
+    package func unpairCloud(localID: UUID, expected: FilmCloudStatus? = nil) throws {
+        try cloudTransaction { state in
+            guard state.local == localID else { throw FilmError.conflict }
+            if let expected {
+                guard expected.local == localID, expected.peer == state.peer,
+                      expected.sent == state.sent, expected.received == state.received,
+                      expected.waiting == (state.pending != nil),
+                      expected.conflicts.count == state.conflicts.count,
+                      expected.conflicts.allSatisfy({ state.conflicts[$0.id] == $0.remote })
+                else { throw FilmError.conflict }
+            }
+            state = FilmCloudState(archive: state.archive)
+        }
+    }
+
+    package func cloudBinding() throws -> Data {
+        try cloudTransaction { state in
+            state.nonce = UUID()
+            return try state.binding()
+        }
+    }
+
+    package func cloudValid(binding: Data, outgoing: Data? = nil) throws -> Bool {
+        try cloudTransaction(save: false) { state in
+            guard try state.binding() == binding else { return false }
+            guard let outgoing else { return true }
+            return state.pending?.nonce == state.nonce && state.pending?.bytes == outgoing && state.pending?.observed == false
+        }
+    }
+
+    private func hasCloudFile() throws -> Bool {
+        guard FileManager.default.fileExists(atPath: cloudURL.path) else { return false }
+        let attrs = try FileManager.default.attributesOfItem(atPath: cloudURL.path)
+        guard attrs[.type] as? FileAttributeType == .typeRegular, let size = attrs[.size] as? NSNumber else {
+            throw FilmError.invalid
+        }
+        return size.uint64Value > 0
+    }
+
+    package func cloudConflictCount() throws -> Int {
+        guard try hasCloudFile() else { return 0 }
+        return try cloudTransaction(save: false) { state in
+            state.peer == nil ? 0 : state.conflicts.count
+        }
+    }
+
+    package func cloudStatus() throws -> FilmCloudStatus? {
+        guard try hasCloudFile() else { return nil }
+        return try cloudTransaction(save: false) { state in
+            let shelf = state.conflicts.isEmpty && state.previous == nil ? nil : try cloudShelf()
+            let rows = shelf?.rows ?? [:]
+            let titles = shelf?.works.mapValues { $0.item.title } ?? [:]
+            var previous: FilmCloudConflict?
+            if let row = state.previous, let current = rows[row.key], current != row, state.conflicts[row.key] == nil {
+                previous = FilmCloudConflict(id: row.key, localID: state.local, local: current, remote: row, previous: true)
+            }
+            let conflicts = state.conflicts.values.sorted { $0.key < $1.key }.map {
+                FilmCloudConflict(id: $0.key, localID: state.local, local: rows[$0.key], remote: $0)
+            }
+            return FilmCloudStatus(local: state.local, peer: state.peer, conflicts: conflicts,
+                                   previous: previous, titles: titles, sent: state.sent,
+                                   received: state.received, waiting: state.pending != nil)
+        }
+    }
+
+    package func resolveCloud(_ conflict: FilmCloudConflict, acceptRemote: Bool) throws {
+        try cloudTransaction { state in
+            var shelf = try cloudShelf()
+            guard state.local == conflict.localID, shelf.rows[conflict.id] == conflict.local else { throw FilmError.conflict }
+            if conflict.previous {
+                guard acceptRemote, state.previous == conflict.remote,
+                      state.conflicts[conflict.id] == nil else { throw FilmError.conflict }
+            } else {
+                guard state.conflicts[conflict.id] == conflict.remote else { throw FilmError.conflict }
+            }
+            if acceptRemote {
+                try shelf.apply(conflict.remote)
+                try writeCloudShelf(shelf)
+            }
+            state.previous = acceptRemote ? conflict.local : conflict.remote
+            state.conflicts[conflict.id] = nil
+        }
+    }
+
+    package func cloudStep(binding: Data, incoming: Data?,
+                           authorize: @Sendable () throws -> Void) throws -> (Data?, Bool) {
+        try cloudTransaction(authorize: authorize) { state in
+            guard try state.binding() == binding else { throw FilmError.conflict }
+            var shelf = try cloudShelf()
+            let result = try state.step(incoming: incoming, shelf: &shelf)
+            try writeCloudShelf(shelf)
+            return (result, shelf.changed)
+        }
     }
 }
