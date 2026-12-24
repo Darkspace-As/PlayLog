@@ -143,6 +143,12 @@ final class FilmLogDevUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 10), .completed)
         XCTAssertFalse(read.isEnabled)
         back(app, from: "Trakt 历史", to: "平台连接")
+        tap(app, "film.platform.jellyfin")
+        expect(app, page: "Jellyfin")
+        let preview = element(app, "film.server.preview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertFalse(preview.isEnabled)
+        back(app, from: "Jellyfin", to: "平台连接")
     }
 
     @MainActor func testEmptyBroadcastCalendarAndNativeBack() {

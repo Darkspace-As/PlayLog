@@ -62,7 +62,10 @@ public enum ServerSnapshotReader {
         return Preview(snapshots:snapshots,unmatched:unmatched,received:page.Items.count,total:page.TotalRecordCount)
     }
     public static func fetch(provider: Provider, base: URL, userID: String, token: String, start: Int = 0) async throws -> Data {
-        try await SyncTransport.read(request(provider:provider,base:base,userID:userID,token:token,start:start))
+        if provider == .jellyfin {
+            return try await SyncTransport.read(JellyfinAccount.request(base: base, token: token, userID: userID, start: start))
+        }
+        return try await SyncTransport.read(request(provider:provider,base:base,userID:userID,token:token,start:start))
     }
 }
 
