@@ -372,15 +372,35 @@ struct GameRelay:Codable {
                 if let known=entries[alias],try identity(profile) != known {throw TransferFailure.conflict}
             }
         }
-        func verifyCoverage(_ current:MobileTransfer) throws -> Index {
-            var local=Index()
-            _=try local.filter(current,changed:true)
-            guard entries.keys.allSatisfy({local.entries[$0] != nil}) else {throw TransferFailure.conflict}
+        // A legacy link has no child list. Only a known, unchanged parent
+        // proves that its products, challenges and completions still exist.
+        func verifyCoverage(_ current:MobileTransfer,legacy:Bool) throws {
             try verifyOwners(current.accounts)
-            return local
+            var missing=Set(entries.keys)
+            func visit(_ id:String) throws -> Data? {
+                try Task.checkCancellation()
+                let k=key(id)
+                missing.remove(k)
+                return entries[k]
+            }
+            for row in current.rows {_=try visit(TransferKey.row(row.id))}
+            for shelf in current.personal.shelves {_=try visit(TransferKey.shelf(shelf.id))}
+            for account in current.accounts {
+                _=try visit(TransferKey.alias(account))
+                if let old=try visit(TransferKey.account(account.uid)),legacy,
+                   try TransferFolder.fingerprint(GameRelay.bytes(account)) != old {throw TransferFailure.conflict}
+            }
+            for profile in current.personal.profiles {
+                if let old=try visit(TransferKey.profile(profile.identity)),legacy {
+                    var content=profile;content.revision=""
+                    guard try TransferFolder.fingerprint(GameRelay.bytes(content))==old else {throw TransferFailure.conflict}
+                }
+            }
+            guard missing.isEmpty else {throw TransferFailure.conflict}
         }
         mutating func filter(_ packet:MobileTransfer,changed:Bool) throws -> MobileTransfer {
             func include<T:Encodable>(_ id:String,_ value:T) throws -> Bool {
+                try Task.checkCancellation()
                 let k=key(id),digest=TransferFolder.fingerprint(try GameRelay.bytes(value))
                 let different=entries[k] != digest
                 if changed {entries[k]=digest}
@@ -422,6 +442,7 @@ struct GameRelay:Codable {
         static func members(_ packet:MobileTransfer) throws -> Set<Data> {
             var known=Set<Data>()
             func include(_ parts:[String]) throws {
+                try Task.checkCancellation()
                 guard known.count<80_000 else {throw TransferFailure.large}
                 known.insert(TransferFolder.fingerprint(try GameRelay.bytes(parts)))
             }
@@ -434,6 +455,15 @@ struct GameRelay:Codable {
                 for date in profile.completionDates {try include(["completion",key,String(date)])}
             }
             return known
+        }
+        // Keep manual transfers available past the automated child limit.
+        // In that case the stricter legacy parent check remains in force.
+        static func manualMembers(_ packet:MobileTransfer,previous:[Data]=[]) throws -> [Data]? {
+            do {
+                let all=try members(packet).union(previous)
+                guard all.count<=80_000 else {return nil}
+                return all.sorted{$0.lexicographicallyPrecedes($1)}
+            } catch TransferFailure.large {return nil}
         }
         init(binding:Data,expected:Data?,local:MobileTransfer) throws {
             self.approval=TransferFolder.fingerprint(binding);self.expected=expected
@@ -458,6 +488,9 @@ struct GameRelay:Codable {
         var index:Index
         let resend:GameRelay?
         var cloud:CloudReceipt?
+        // Local only. Optional so v1 state checksums and relay bytes survive.
+        var manualChildren:[Data]?
+        var children:[Data]? {cloud?.children ?? manualChildren}
         var waiting:Bool {resend != nil}
         private func challenge(_ nonce:Data) throws -> Data {
             guard let partner,partner != owner,turn>=2,nonce.count==16 else {throw TransferFailure.permission}
@@ -486,11 +519,15 @@ struct GameRelay:Codable {
             guard link.owner==owner,!retired.contains(link.session),link.partner != owner,
                   link.head.count==32,(1..<Int.max).contains(link.turn),link.index.valid,
                   link.partner != nil || (link.turn==1 && link.waiting) else {throw TransferFailure.invalid}
+            if let children=link.children {
+                guard link.cloud==nil || link.manualChildren==nil,children.count<=80_000,
+                      children.allSatisfy({$0.count==32}),Set(children).count==children.count else {
+                    throw TransferFailure.invalid
+                }
+            }
             if let cloud=link.cloud {
                 guard cloud.approval.count==32,link.partner != nil,link.turn>=3,
                       link.waiting || cloud.observed != true,
-                      cloud.children.count<=80_000,cloud.children.allSatisfy({$0.count==32}),
-                      Set(cloud.children).count==cloud.children.count,
                       cloud.expected.map({$0.count==32}) ?? true,
                       link.waiting ? (cloud.expected==nil || cloud.expected==link.resend?.header.parent)
                                    : cloud.expected==link.head else {throw TransferFailure.invalid}
@@ -842,6 +879,7 @@ struct ReceptionStore {
         let partner:UUID?
         let waiting:Bool
         let hasCloudReceipt:Bool
+        let legacyPairing:Bool
         let head:Data
     }
     struct RelayDraft {
@@ -854,7 +892,7 @@ struct ReceptionStore {
     func relayStatus() throws -> RelayStatus? {
         try relayStore.read(owner:MobileTransfer.deviceID).link.map {
             RelayStatus(id:$0.session,turn:$0.turn,partner:$0.partner,waiting:$0.waiting,
-                        hasCloudReceipt:$0.cloud != nil,head:$0.head)
+                        hasCloudReceipt:$0.cloud != nil,legacyPairing:$0.children==nil,head:$0.head)
         }
     }
     func relayDraft(_ personal:PlayerJournalModel) throws -> RelayDraft {
@@ -895,6 +933,8 @@ struct ReceptionStore {
                   mailbox==link.head || (mailbox==nil && link.cloud==nil) else {throw TransferFailure.changedPeer}
             next.link?.cloud=try GameRelay.CloudReceipt(binding:grant.binding,expected:mailbox,local:now)
             try grant.check()
+        } else {
+            next.link?.manualChildren=try GameRelay.CloudReceipt.manualMembers(now)
         }
         try relayStore.commit(next,replacing:state,owner:owner)
         generation=UUID()
@@ -1106,6 +1146,10 @@ struct ReceptionStore {
                 next.link?.cloud=try GameRelay.CloudReceipt(binding:grant.binding,expected:accepted.link?.head,
                                                            local:MobileTransfer.current())
                 try grant.check()
+            } else if old.link==nil || old.link?.children != nil {
+                // A received diff alone cannot establish coverage of an old
+                // manual session. Only a full local export can re-establish it.
+                next.link?.manualChildren=try GameRelay.CloudReceipt.manualMembers(peer,previous:old.link?.children ?? [])
             }
             try relayStore.commit(next,replacing:old,owner:MobileTransfer.deviceID)
             generation=UUID()
@@ -1200,13 +1244,17 @@ struct ReceptionStore {
     private struct Snapshot {
         let link:GameRelay.Link
         let current:MobileTransfer
-        let local:GameRelay.Index
+        let members:Set<Data>
 
         func verifies(_ data:Data) throws -> Bool {
             guard let receipt=link.cloud,receipt.observed != true,let pending=link.resend,try pending.encode()==data else {return false}
-            var index=local
-            let stale=try index.filter(pending.changes,changed:true)
-            return stale.accounts.isEmpty && stale.rows.isEmpty && !stale.personal.hasData
+            // Only values in this exact outbox must still match. Coverage was
+            // checked for the entire library without re-encoding every row.
+            let sent=pending.changes
+            let same=try GameRelay.State(link:link).comparison(sent,current:current).0
+            return same.accounts.count==sent.accounts.count && same.rows.count==sent.rows.count &&
+                same.personal.profiles.count==sent.personal.profiles.count &&
+                same.personal.shelves.count==sent.personal.shelves.count
         }
     }
 
@@ -1227,10 +1275,10 @@ struct ReceptionStore {
                                    rows:try LocalJournal.read(),personal:try PlayerJournalModel.checkedLocalBundle())
         _=try MobileTransfer.decode(current.encode())
         guard PlayerJournalModel.validTransferBundle(current.personal) else {throw TransferFailure.invalid}
-        let local=try link.index.verifyCoverage(current)
+        try link.index.verifyCoverage(current,legacy:link.children==nil)
         let present=try GameRelay.CloudReceipt.members(current)
-        if let receipt=link.cloud,!present.isSuperset(of:receipt.children) {throw TransferFailure.conflict}
-        return Snapshot(link:link,current:current,local:local)
+        if let children=link.children,!present.isSuperset(of:children) {throw TransferFailure.conflict}
+        return Snapshot(link:link,current:current,members:present)
     }
 
     static func binding() async throws -> Data {
@@ -1311,7 +1359,7 @@ struct ReceptionStore {
             // replacement. Compare the merged collections before any write.
             let result=MobileTransfer(device:link.owner,accounts:plan.0.profiles.map(PortableAccount.init),
                                       rows:[],personal:plan.0.personal)
-            guard try GameRelay.CloudReceipt.members(result).isSuperset(of:GameRelay.CloudReceipt.members(base.current))
+            guard try GameRelay.CloudReceipt.members(result).isSuperset(of:base.members)
             else {throw TransferFailure.conflict}
             try grant.check()
             _=try sync.receive(change,personal:personal,pair:false,review:plan.1,grant:grant)

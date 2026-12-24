@@ -89,7 +89,7 @@ final class Stop:@unchecked Sendable {
     let initial=Session(id:"synthetic",title:"A",platform:"Steam",device:"first",start:100,end:130,rev:5)
     a.rows=[initial]
     a.personal=PersonalBundle(profiles:[PersonalProfile(identity:PersonalIdentity(initial),revision:"v1",
-        challenges:[PersonalChallenge(title:"known")])],shelves:[])
+        completedAt:92,challenges:[PersonalChallenge(title:"known")],pastCompletions:[87])],shelves:[])
     a.boot()
     var account=BrowserProfile(site:.steam,alias:"Fixture",id:UUID())
     account.transferID=String(repeating:"e",count:64)
@@ -114,6 +114,44 @@ final class Stop:@unchecked Sendable {
     var changedNonce=secondConfiguration;changedNonce[0] ^= 1
     check(try await !GameRelayCloud.validate(binding:changedNonce))
     print("PASS: read-only cold start, reciprocal manual pairing required, no implicit manual publication")
+
+    let preserved=try a.state(),originalPersonal=a.personal
+    let relayStore=GameRelay.Store()
+    check(preserved.link?.manualChildren?.count==4)
+    check(try !FolderSync.shared.relayStatus()!.legacyPairing)
+    check(!String(decoding:first,as:UTF8.self).contains("manualChildren"))
+    var invalid=preserved
+    invalid.link?.manualChildren=[Data([0])]
+    await rejects {try relayStore.commit(invalid,replacing:preserved,owner:a.id)}
+    var legacy=preserved
+    legacy.link?.manualChildren=nil
+    try relayStore.commit(legacy,replacing:preserved,owner:a.id)
+    check(try FolderSync.shared.relayStatus()!.legacyPairing)
+    check(try !GameRelay.bytes(legacy).contains(Data("manualChildren".utf8)))
+    _=try await GameRelayCloud.binding()
+    a.personal.profiles[0].revision="another local version";a.boot()
+    _=try await GameRelayCloud.binding()
+    a.personal.profiles[0].challenges=[];a.boot()
+    await rejects {_=try await GameRelayCloud.binding()}
+    await rejects {_=try await a.step(nil)}
+    a.personal=originalPersonal;a.boot()
+    var removed=account
+    removed.games=[];removed.selectedIDs=[]
+    _=try ledger.commit([removed],at:ledger.read().revision)
+    await rejects {_=try await GameRelayCloud.binding()}
+    await rejects {_=try await a.step(nil)}
+    try relayStore.commit(preserved,replacing:legacy,owner:a.id)
+    await rejects {_=try await GameRelayCloud.binding()}
+    _=try ledger.commit([account],at:ledger.read().revision)
+    a.personal.profiles[0].pastCompletions=[];a.boot()
+    await rejects {_=try await GameRelayCloud.binding()}
+    await rejects {_=try await a.step(nil)}
+    a.personal=originalPersonal
+    a.personal.profiles[0].note="non-destructive change";a.boot()
+    _=try await GameRelayCloud.binding()
+    a.personal=originalPersonal
+    check(try a.state().link?.turn==2)
+    print("PASS: legacy parent proof, manual child digests, invalid markers and lost product, completion or challenge blocked")
 
     a.rows[0].note="A updated";a.rows[0].rev+=1
     await rejects {_=try await a.step(nil,check:{throw CancellationError()})}
