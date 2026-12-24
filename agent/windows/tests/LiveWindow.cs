@@ -12,6 +12,60 @@ using System.Linq;
 using System.Collections.Generic;
 
 class Controls{
+    static bool checkVault,recovered;
+    static void PrepareManaged(string root){
+        var engine=new Ludusavi();
+        string id=Agent.Read().Library.Single().Id;
+        var token=System.Threading.CancellationToken.None;
+        Directory.CreateDirectory(engine.Config);
+        File.WriteAllText(Path.Combine(engine.Config,"manifest.yaml"),"{}");
+        engine.Ensure(token);
+        var config=engine.Configuration();
+        string target=Path.Combine(root,"存档 文件","slot1.sav");
+        config["roots"]=new object[0];
+        config["customGames"]=new[]{new{name="Fixture",files=new[]{target.Replace('\\','/')}}};
+        engine.WriteConfig(config,token);engine.Bind("Fixture",id);
+        engine.Settings.Automatic.Add("Fixture");
+        engine.Settings.AutoOwners["Fixture"]=id;
+        engine.Settings.LastSessions["Fixture"]="";
+        engine.Settings.Reserved["Fixture"]=new[]{target};
+        engine.Persist();
+    }
+    static async Task CheckExit(){
+            string path=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"存档 文件");
+            Directory.CreateDirectory(path);
+            var slot=Path.Combine(path,"slot1.sav");
+            File.WriteAllText(slot,"active");
+            if(!Ludusavi.ReservedByEngine(path))throw new Exception("missing reservation");
+            await Agent.Cli("status");
+            await Task.Delay(2500);
+            if(Agent.Read().Library.Single().Saves!=0)throw new Exception("premature");
+            Console.WriteLine("PASS no backup while playing");
+            var exe=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"Fixture.exe");
+            using(var test=Process.GetProcessById(int.Parse(Environment.GetEnvironmentVariable("PLAYLOG_FIXTURE_PID")))){
+                if(test.MainModule.FileName!=exe)throw new Exception("not our fixture");
+                test.Kill();test.WaitForExit();
+            }
+            File.WriteAllText(slot,"finished");
+            Press("暂停记录");
+            await Until(()=>Idle()&&!Agent.Recording);
+            win.Close();
+            if(win.IsVisible)throw new Exception("tray close");
+            await Until(()=>Idle()&&new Ludusavi().Settings.LastSuccess!="");
+            var inspect=new Ludusavi();
+            var token=System.Threading.CancellationToken.None;
+            if(Agent.Read().Library.Single().Saves!=0||inspect.HistoryList(inspect.History,token).Count!=1)throw new Exception("duplicate");
+            var info=(Dictionary<string,object>)inspect.HistoryList(inspect.History,token)["Fixture"];
+            var v=(Dictionary<string,object>)Ludusavi.ArrayOf(info,"backups").Single();
+            var plan=inspect.Preview(inspect.History,"Fixture",Ludusavi.Str(v,"name"),token);
+            var area=Directory.CreateDirectory(Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"Test-Copies")).FullName;
+            inspect.Restore(plan,Path.Combine(area,"Restored"),false,Agent.Read().Library,token);
+            if(File.ReadAllText(Directory.GetFiles(area,"slot1.sav",SearchOption.AllDirectories).Single())!="finished")throw new Exception("stale");
+            recovered=true;Console.WriteLine("PASS automatic Ludusavi after process exit, immediate pause, tray, 1 native version restored, 0 overlapping legacy versions");
+            await Task.Delay(320);
+            typeof(Dashboard).GetField("quitting",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(win,true);
+            win.Close();
+    }
     static Dashboard win;
     static object Field(string key){return typeof(Dashboard).GetField(key,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(win);}
     static IEnumerable<DependencyObject> Find(DependencyObject node){
@@ -30,7 +84,7 @@ class Controls{
         Console.WriteLine("Activated "+key);
     }
     static async Task Until(Func<bool> fn){
-        for(int i=0;i<120;i++){
+        for(int i=0;i<(checkVault?600:120);i++){
             if(fn())return;
             await Task.Delay(125);
         }
@@ -90,6 +144,7 @@ class Controls{
             Press("游玩记录");Press("导出到手机");Press("设置");Press("常规与记录");await Until(Idle);
             Press("开始记录");await Until(()=>Agent.Recording&&Idle());
             await Until(()=>Agent.Read().Active.Any(g=>g.Ms>=1000));
+            if(checkVault){await CheckExit();return;}
             Press("游戏库");await Task.Delay(4300);
             var first=Find(win).OfType<TextBlock>().First(x=>x.Text.StartsWith("正在记录  ")).Text;
             bool ticked=false;
@@ -155,9 +210,12 @@ class Controls{
         if(!File.Exists(Path.Combine(root,"fixture")))return 3;
         Agent.Verify();Agent.Cli("status").GetAwaiter().GetResult();
         Agent.Register(Path.Combine(root,"Fixture.exe")).GetAwaiter().GetResult();
+        checkVault=args.Contains("--vault");
+        if(checkVault)PrepareManaged(root);
         new Preferences{Auto=false,Approved=false,Resume=false,Configured=true}.Save();
         var app=new Application();win=new Dashboard();win.Loaded+=(s,e)=>Run();app.Run(win);
         var snap=Agent.Read();
+        if(checkVault)return recovered&&!Agent.Recording&&snap.Active.Count==0&&snap.Total==1?0:5;
         if(Agent.Recording||snap.Total!=2||snap.Active.Count!=0||snap.Stale||snap.Recent.Any(r=>r.Ms==0))return 4;
         Console.WriteLine("WPF commands: navigation, start/pause/resume, exit during play, 2 sessions flushed PASS");
         return 0;

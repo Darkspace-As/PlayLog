@@ -293,7 +293,7 @@ public partial class Dashboard : Window {
         using(var f=typeof(Dashboard).Assembly.GetManifestResourceStream("twilight.png")){
             scene.BeginInit();scene.CacheOption=BitmapCacheOption.OnLoad;scene.StreamSource=f;scene.EndInit();scene.Freeze();
         }
-        Closing+=(o,e)=>{if(working||scanning||taking){e.Cancel=true;HideToTray();return;}if(!quitting&&tray!=null&&ready&&(Agent.Recording||prefs.Approved||data.Library.Any(g=>g.Protected>0))){e.Cancel=true;HideToTray();}};
+        Closing+=(o,e)=>{if(working||scanning||taking){e.Cancel=true;HideToTray();return;}if(!quitting&&tray!=null&&ready&&(Agent.Recording||prefs.Approved||data.Library.Any(g=>g.Protected>0)||VaultReady()&&vault.Settings.Automatic.Count>0)){e.Cancel=true;HideToTray();}};
         Closed+=(o,e)=>{timer.Stop();layoutDelay.Stop();if(!preview)SaveBoundsSafe();quitting=true;RestartExtras();Unhook();};
         timer.Tick+=(o,e)=>{PollVault();RunProtection();if(ready&&prefs.Auto&&!scanning&&!working&&DateTime.UtcNow>nextScan)ScanNow(false);Pump();if(IsVisible&&WindowState!=WindowState.Minimized)Refresh();};
         StateChanged+=(o,e)=>{if(WindowState!=WindowState.Minimized)Refresh();};

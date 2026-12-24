@@ -27,7 +27,8 @@ with tempfile.TemporaryDirectory(prefix="PL-Controls-") as tmp:
     child=sp.Popen([game,"/q","/d","/c","set /p name="],env=env,stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL,creationflags=sp.CREATE_NO_WINDOW)
     try:
         with tempfile.TemporaryFile() as out:
-            proc=sp.run([exe,"--background"],startupinfo=start,env=env,stdout=out,stderr=out,timeout=72,creationflags=sp.CREATE_NO_WINDOW)
+            env["PLAYLOG_FIXTURE_PID"]=str(child.pid)
+            proc=sp.run([exe,"--background",*sys.argv[2:]],startupinfo=start,env=env,stdout=out,stderr=out,timeout=180,creationflags=sp.CREATE_NO_WINDOW)
             out.seek(0)
             print(out.read().decode("utf-8-sig","replace"))
             proc.check_returncode()
