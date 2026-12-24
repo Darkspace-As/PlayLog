@@ -86,6 +86,11 @@ def run(t):
             *["/r:"+str(fx/(name+".dll")) for name in refs],Path(__file__).with_name("Enrichment.cs")], check=True)
     sp.run([enrichment],env=dict(os.environ,LOCALAPPDATA=str(isolated)),timeout=30,check=True)
     print("Steam/Wikidata identity, consent, two profiles, cache, goals and XML saves PASS",flush=True)
+    groups=t/"SaveRules.exe"
+    sp.run([fx/"csc.exe","/platform:x64","/nologo","/codepage:65001","/out:"+str(groups),"/r:"+str(app),
+            *["/r:"+str(fx/(name+".dll")) for name in refs],Path(__file__).with_name("SaveRules.cs")], check=True)
+    put(t/"isolated"/"synthetic-test","")
+    sp.run([groups],env=dict(os.environ,LOCALAPPDATA=str(t/"isolated")),timeout=120,check=True)
     journey=t/"Journey.exe"
     sp.run([fx/"csc.exe","/platform:x64","/nologo","/codepage:65001","/out:"+str(journey),"/r:"+str(app),
             *["/r:"+str(fx/(name+".dll")) for name in refs],Path(__file__).with_name("Journey.cs")], check=True)

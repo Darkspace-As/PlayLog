@@ -25,6 +25,7 @@ public sealed class Item {
     public long Space;
     public DateTime? LastSave;
     public int Protected;
+    public List<Watch> Watches=new List<Watch>();
     public int Shots,Videos,Saves;
     public int Count;
     public long Total;

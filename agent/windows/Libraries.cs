@@ -32,6 +32,8 @@ public class Detection {
 }
 public class Preferences{
     public int ScopeVersion;
+    public bool ExtendedSaves;
+    public List<string> GroupSources=new List<string>();
     public bool Residual,Inbox,StoreApps;
     public List<string> MediaRoots=new List<string>();
     public List<string> TraceSources=new List<string>();
@@ -57,6 +59,7 @@ public class Preferences{
     }
 }
 public sealed class Catalog {
+    public Dictionary<string,SaveAudit> Saves=new Dictionary<string,SaveAudit>();
     public bool MoreMedia;
     public List<StoreEntry> Packages=new List<StoreEntry>();
     public List<InboxFile> Inbox=new List<InboxFile>();

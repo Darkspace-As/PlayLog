@@ -45,6 +45,7 @@ public partial class Dashboard {
         if(legacy&&!Ask("另一版托盘记录器仍在运行。只退出当前窗口？请在旧版托盘中停止记录。"))return;
         working=true;
         try{
+            if(!legacy&&!await FinishProtection())return;
             if(!legacy&&Agent.Recording)await Agent.SetRecording(false);
             quitting=true;
         }catch(Exception e){RestoreWindow();Fail(e);}

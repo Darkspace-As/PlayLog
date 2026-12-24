@@ -357,7 +357,7 @@ public partial class Dashboard : Window {
     async void Job(Func<Task> task){
         if(working||preview||!ready||scanning){if(scanning)MessageBox.Show(this,"正在更新游戏库，请稍后重试。","PlayLog");return;}
         working=true;error="";Draw();
-        try{await task();}
+        try{await WaitProtection();await task();}
         catch(Exception e){Fail(e);}
         finally{working=false;Draw();Refresh();}
     }
@@ -394,7 +394,7 @@ public partial class Dashboard : Window {
     void Toggle(){
         if(!data.Library.Any(g=>g.Enabled)&&!data.Running){Go(5);Tell("请先登记或启用一款游戏");Draw();return;}
         bool on=!data.Running;
-        Job(async delegate{await Agent.SetRecording(on);prefs.Paused=!on;prefs.Resume=on;prefs.Save();Tell(on?"后台记录已启动":"已暂停记录和自动同步");});
+        Job(async delegate{await Agent.SetRecording(on);prefs.Paused=!on;prefs.Resume=on;prefs.Save();nextProtection=DateTime.MinValue;Tell(on?"后台记录已启动":"已暂停计时和同步，存档保护仍会收尾");});
     }
     void Export(string payload){
         if(working||preview||!ready)return;
@@ -442,7 +442,7 @@ public partial class Dashboard : Window {
             if(page==4)login=LoginStatus()||(bool)new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(await Agent.Cli("autostart-status"))["enabled"];
             if(working)return;
             bool changed=!ready||error!=""||data.Total!=next.Total||data.Library.Count!=next.Library.Count||data.Running!=next.Running||(page==0&&(next.Active.Count>0||data.Active.Count>0))||login!=previousLogin||page==3||message!=""||
-                next.Library.Where((g,i)=>data.Library[i].Title!=g.Title||data.Library[i].Enabled!=g.Enabled||data.Library[i].Shots!=g.Shots||data.Library[i].Saves!=g.Saves||data.Library[i].Videos!=g.Videos||data.Library[i].Protected!=g.Protected).Any();
+                next.Library.Where((g,i)=>data.Library[i].Title!=g.Title||data.Library[i].Enabled!=g.Enabled||data.Library[i].Shots!=g.Shots||data.Library[i].Saves!=g.Saves||data.Library[i].Videos!=g.Videos||data.Library[i].Protected!=g.Protected||SavesStatus(data.Library[i])!=SavesStatus(g)).Any();
             data=next;ready=true;error="";if(titles.Count>0)Decorate();
             if(changed&&!(page==5&&KeyboardFocusOnInput())){Draw();if(DateTime.Now>=reset)message="";}
         }catch(Exception e){error=e.Message;Draw();}
@@ -471,9 +471,9 @@ public partial class Dashboard : Window {
             scene.BeginInit();scene.CacheOption=BitmapCacheOption.OnLoad;scene.StreamSource=f;scene.EndInit();scene.Freeze();
         }
         surface.MouseLeftButtonDown+=(o,e)=>{var pt=e.GetPosition(surface);if(pt.Y<36&&pt.X<surface.Width-135){if(e.ClickCount==2)ToggleSize();else if(e.LeftButton==MouseButtonState.Pressed)DragMove();}};
-        Closing+=(o,e)=>{if(working||scanning||taking){e.Cancel=true;HideToTray();return;}if(!quitting&&tray!=null&&ready&&(Agent.Recording||prefs.Approved)){e.Cancel=true;HideToTray();}};
+        Closing+=(o,e)=>{if(working||scanning||taking){e.Cancel=true;HideToTray();return;}if(!quitting&&tray!=null&&ready&&(Agent.Recording||prefs.Approved||data.Library.Any(g=>g.Protected>0))){e.Cancel=true;HideToTray();}};
         Closed+=(o,e)=>{timer.Stop();quitting=true;RestartExtras();Unhook();};
-        timer.Tick+=(o,e)=>{if(ready&&prefs.Auto&&!scanning&&!working&&DateTime.UtcNow>nextScan)ScanNow(false);Pump();if(IsVisible&&WindowState!=WindowState.Minimized)Refresh();};
+        timer.Tick+=(o,e)=>{RunProtection();if(ready&&prefs.Auto&&!scanning&&!working&&DateTime.UtcNow>nextScan)ScanNow(false);Pump();if(IsVisible&&WindowState!=WindowState.Minimized)Refresh();};
         StateChanged+=(o,e)=>{if(WindowState!=WindowState.Minimized)Refresh();};
         if(!preview)Loaded+=(o,e)=>{Init();timer.Start();};
     }

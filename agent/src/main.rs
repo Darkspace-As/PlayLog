@@ -212,15 +212,23 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
     );
     // File collection runs independently of time sampling. A slow copy cannot
     // artificially stretch a game session; the worker owns its own connection.
+    let rescan = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wake = Arc::clone(&rescan);
     let capture_stop = Arc::clone(&stop);
     let capture_dir = dir.to_path_buf();
     let capture_request = request.clone();
     let collector = thread::spawn(move || {
         let mut collector = capture::Collector::new();
+        let mut quick = false;
         while !capture_stop.load(Ordering::SeqCst) && !capture_request.exists() {
             let result = (|| -> Result<()> {
                 let mut db = Database::open(&capture_dir.join("agent.db"))?;
-                let reports = collector.scan(&mut db, &capture_dir, None, unix_now()?)?;
+                let reports = collector.scan(
+                    &mut db,
+                    &capture_dir,
+                    if quick { Some("saves") } else { None },
+                    unix_now()?,
+                )?;
                 if reports.iter().any(|r| r.errors > 0) {
                     event(&capture_dir, "capture_warning");
                 }
@@ -232,7 +240,13 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
             if result.is_err() {
                 event(&capture_dir, "capture_warning");
             }
-            for _ in 0..(capture_poll_ms / 100) {
+            let delay = if quick { 23 } else { capture_poll_ms / 100 };
+            quick = false;
+            for _ in 0..delay {
+                if wake.swap(false, Ordering::SeqCst) {
+                    quick = true;
+                    break;
+                }
                 if capture_stop.load(Ordering::SeqCst) || capture_request.exists() {
                     break;
                 }
@@ -292,6 +306,9 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
             let sample = clock(start)?;
             let changes = engine.observe(sample, &snap, &rules);
             db.persist(&changes)?;
+            if changes.iter().any(|s| s.end_reason.is_some()) {
+                rescan.store(true, Ordering::SeqCst);
+            }
             // Responsive exit without busy-spinning or inferring extra playtime.
             let deadline = Instant::now() + Duration::from_millis(poll_ms);
             while Instant::now() < deadline {

@@ -28,6 +28,7 @@ public static partial class Organizer {
         }
         if(prefs.History)await TraceSteam(c,prefs).ConfigureAwait(false);
         if(prefs.Media)await Media(c,prefs,system).ConfigureAwait(false);
+        if(system&&prefs.ExtendedSaves)await new SaveSurvey(c,prefs).Scan(Agent.Read().Library,prefs.Media).ConfigureAwait(false);
         return c;
     }
     static async Task Attach(Catalog cat,Preferences prefs,List<Watch> watches,string kind,string dir,string game,string account="",string file=""){

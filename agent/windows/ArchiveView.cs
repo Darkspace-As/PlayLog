@@ -10,7 +10,7 @@ using Microsoft.Win32;
 using IOPath=System.IO.Path;
 
 public partial class Dashboard {
-    void GameInfo(Item g){
+    void GameInfo(Item g,int selectedTab=0){
         StackPanel p;var w=Popup(g.Display,755,725,out p);
         Profile(p,g);
         Actions(p,Act("编辑作品",()=>{w.Close();Edit(g);}),Act("成就与进度",()=>{w.Close();ShowFacts(g);}),Act("游玩回顾",()=>{w.Close();ResetHistory(g.Id);Go(2);}),Act("来源与诊断",()=>{w.Close();Diagnose(g);}));
@@ -18,7 +18,7 @@ public partial class Dashboard {
         Label(p,Protection(g),14,Dim);
         Label(p,g.Shots+" 张截图    ·    "+g.Videos+" 段录像    ·    "+g.Saves+" 个存档版本    ·    原件 "+SizeText(g.Space),15,Ink,true);
         Actions(p,Act("查看素材",()=>{w.Close();Gallery(g,"media");}),Act("存档与恢复",()=>{w.Close();Gallery(g,"save");}),Act("待整理",()=>{w.Close();Gallery(g,"pending");}));
-        Coverage(p,g);
+        Coverage(p,g);AuditRows(p,w,g);
         Label(p,"补充来源",16,Ink,true);
         Label(p,"选择只属于这款游戏的目录，或在混合目录内选择指定文件。后续会自动检查变化。",13);
         Actions(p,Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("存档目录",()=>{w.Close();AddWatch(g,"save");}),Act("指定存档文件",()=>{w.Close();AddWatch(g,"exact");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
@@ -50,6 +50,8 @@ public partial class Dashboard {
         var s=(w.Status??"").Split(':');
         string n=s.Length<2?"":s[1]+" 个文件 · ";
         switch(s[0]){
+            case "unsupported":return "成员受限或不支持，未提交部分版本";
+            case "unstable":return "文件被占用或继续写入，等待重新检查";
             case "offline":return "原件离线或已移动";
             case "denied":return "访问权限受限";
             case "limit":return "超出安全扫描上限，请缩小范围";
@@ -83,6 +85,7 @@ public partial class Dashboard {
     }
     int archivePage;
     void ArchivePage(){
+        Btn(surface,X+CW-609,45,137,40,"整库存档检查",null,AuditList);
         Btn(surface,X+CW-460,45,160,40,"素材收件箱 "+catalog.Inbox.Count(x=>x.Game==""),null,Inbox,true);
         Btn(surface,X+CW-289,45,133,40,"归档来源","folder",Sources);
         Btn(surface,X+CW-143,45,143,40,"管理自动化",null,Configure,true);
@@ -114,8 +117,8 @@ public partial class Dashboard {
         foreach(var game in visible){
             var g=game;int y=idx++*63;Box(panel,23,y,893,1,Line);
             Txt(panel,g.Display,23,y+20,15,Ink,true,276).ToolTip=g.Display;
-            Txt(panel,"截图 "+g.Shots+"    ·    录像 "+g.Videos+"    ·    存档 "+g.Saves,315,y+8,14,Ink,false,323);
-            Txt(panel,g.Protected==0?"未启用存档保护":g.LastSave.HasValue?"最近备份  "+g.LastSave.Value.ToString("yyyy-MM-dd HH:mm"):"已启用来源，等待稳定备份",315,y+33,12,g.Protected>0?Mint:Dim,false,323);
+            Txt(panel,"截图 "+g.Shots+"    ·    "+SaveSummary(g),315,y+8,14,Ink,false,323);
+            Txt(panel,SaveReason(g),315,y+33,12,g.Protected>0?Mint:Dim,false,323);
             Btn(panel,648,y+13,125,38,"管理来源",null,()=>GameInfo(g));
             Btn(panel,786,y+13,125,38,"查看与恢复",null,()=>Gallery(g));
         }
@@ -126,7 +129,7 @@ public partial class Dashboard {
         var view=new ScrollViewer{Width=CW-14,Height=627,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         var p=new StackPanel{Margin=new Thickness(26,16,31,18)};view.Content=p;
         string[][] info={
-            new[]{"0.3   ·   自动补全资料","从左侧「资料与进度 → 资料设置」开启。已确认的 Steam 游戏按编号查询，勾选名称搜索可为其他游戏找资料。同名匹配不会授予游戏所有权，识别错误可进「成就与进度 → 重新匹配」。中文名来自商店或 Wikidata，个人修改优先。"},
+            new[]{"0.5   ·   自动补全资料","从左侧「资料与进度 → 资料设置」开启。已确认的 Steam 游戏按编号查询，勾选名称搜索可为其他游戏找资料。同名匹配不会授予游戏所有权，识别错误可进「成就与进度 → 重新匹配」。中文名来自商店或 Wikidata，个人修改优先。"},
             new[]{"成就和进度怎样看？","开启本机读取，在作品档案点击「成就与进度」。按 Steam 账号分开展示解锁数量、缓存中的成就名和目标数值。找不到时可在 Steam 打开成就页，再点刷新。星露谷物语和蔚蓝支持部分明文存档，其他游戏不猜测章节。成就解锁率与剧情进度分开。"},
             new[]{"作品整理   ·   个人封面与别名","「游戏库」支持搜索名称、原名与别名，按最近游玩、名称或时长排序。点「查看档案 → 编辑作品」选择自己的封面、别名和收藏。优先显示自选封面，其次显示商店或本机封面，缺少时保留像素风景。更名会随档案导出，个人封面、分类和笔记保留在电脑。"},
             new[]{"移动游戏或认错本体怎么办？","先暂停记录。在「游戏库 → 查看档案 → 来源与诊断」选择重新定位、追加安装或纠正归属。原观察和商品身份保留。变更 EXE 不会挪动存档目录，请核对原来源。发现页也可把新找到的程序关联到已有作品。"},

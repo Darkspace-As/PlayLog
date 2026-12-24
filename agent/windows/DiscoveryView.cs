@@ -29,6 +29,7 @@ public partial class Dashboard {
         scanning=true;error="";Draw();
         try{
             bool hadGames=data.Library.Any(g=>g.Enabled);
+            await WaitProtection();
             var local=prefs.Copy();
             var result=await Task.Run(()=>Organizer.Run(local,true));
             prefs=local;prefs.Save();catalog=result;covers.Clear();images.Clear();scannedAt=DateTime.Now;
@@ -129,6 +130,9 @@ public partial class Dashboard {
         var media=Option(p,"自动备份已识别的游戏截图、成品录像和常见存档目录",prefs.Media);
         Label(p,"归档只复制原件。Steam 截图需要同时打开上面两项。包括已登记游戏的专属目录。Game Bar 素材由你在收件箱确认归属。停用自动归档时请先暂停记录。",13);
         var storeApps=Option(p,"枚举当前用户 Microsoft Store 应用入口，在设置中确认游戏",prefs.StoreApps);
+        Label(p,"存档保护",17,Mint,true);
+        var library=Option(p,"整库检查 · 商品规则、系统文档、Saved Games、LocalLow、ProgramData 及专属存档目录",prefs.ExtendedSaves);
+        Label(p,"开启后按作品查找。允许历史时同时检查各 Steam 用户的商品 remote。开启自动归档后保护可信文件组，暂停计时仍会收尾。关闭前请先暂停。",13);
         var residual=Option(p,"在文档及应用数据内按专属规则查找卸载游戏的存档并备份",prefs.Residual);
         var inbox=Option(p,"索引 Game Bar 和未识别的 Steam 素材，允许本机缓存缩略图",prefs.Inbox);
         Label(p,"这两项需开启自动归档。Steam 资料仍需授权历史读取。仅有存档、截图或平台历史也可建档，不生成场次。",13);
@@ -146,7 +150,7 @@ public partial class Dashboard {
             var changed=prefs.Copy();
             changed.Online=online.IsChecked==true;changed.NameLookup=names.IsChecked==true;changed.ReadProgress=progress.IsChecked==true;
             if((residual.IsChecked==true||inbox.IsChecked==true)&&media.IsChecked!=true){MessageBox.Show(w,"查找残留存档或索引收件箱需要自动归档。关闭归档时请同时取消这两项。");return;}
-            changed.StoreApps=storeApps.IsChecked==true;changed.Residual=residual.IsChecked==true;changed.Inbox=inbox.IsChecked==true;
+            changed.ExtendedSaves=library.IsChecked==true;changed.StoreApps=storeApps.IsChecked==true;changed.Residual=residual.IsChecked==true;changed.Inbox=inbox.IsChecked==true;
             changed.ScopeVersion=4;changed.Configured=true;changed.Approved=approve.IsChecked==true;changed.History=history.IsChecked==true;
             changed.Auto=auto.IsChecked==true;changed.Media=media.IsChecked==true;changed.Hotkey=hot.IsChecked==true;
             bool begin=changed.Approved&&!prefs.Approved;
@@ -158,16 +162,18 @@ public partial class Dashboard {
         if(working||scanning)return;
         working=true;Draw();
         try{
-            if(prefs.Media!=next.Media||prefs.History!=next.History||prefs.Residual!=next.Residual){
+            await WaitProtection();
+            if(prefs.ExtendedSaves!=next.ExtendedSaves||prefs.Media!=next.Media||prefs.History!=next.History||prefs.Residual!=next.Residual){
                 var sources=Agent.WatchList().Where(src=>prefs.Managed.Contains(src.Id)).ToList();
                 foreach(var source in sources){
-                    bool enable=next.Media&&(source.Kind!="steam"||next.History)&&(!prefs.TraceSources.Contains(source.Id)||next.Residual);
+                    bool userSource=prefs.GroupSources.Contains(source.Id)&&source.Root.IndexOf(@"\userdata\",StringComparison.OrdinalIgnoreCase)>=0;
+                    bool enable=next.Media&&(!prefs.GroupSources.Contains(source.Id)||next.ExtendedSaves)&&(!userSource||next.History)&&(source.Kind!="steam"||next.History)&&(!prefs.TraceSources.Contains(source.Id)||next.Residual);
                     if(enable==source.Enabled)continue;
                     if(Agent.Recording)throw new Exception("请先暂停，再重新启用或关闭已管理的来源。");
                     await Agent.Cli(enable?"capture-enable":"capture-disable","--source",source.Id);
                 }
             }
-            next.Save();prefs=next;if(!next.Inbox)catalog.Inbox.Clear();RestartExtras();SetHotkey();
+            next.Save();prefs=next;nextProtection=DateTime.MinValue;if(!next.Inbox)catalog.Inbox.Clear();RestartExtras();SetHotkey();
         }catch(Exception e){Fail(e);working=false;Draw();return;}
         working=false;page=5;filter="";ScanNow(begin);
     }

@@ -44,7 +44,7 @@ public static partial class Agent {
     }
     public static void Verify(){
         foreach(var dir in new[]{Runtime,Bin})if((Directory.CreateDirectory(dir).Attributes&FileAttributes.ReparsePoint)!=0)throw new Exception("运行缓存目录不能重定向。");
-        Extract("agent","playlog-agent.exe");Extract("licenses","THIRD-PARTY.txt");Extract("usage","USAGE.txt");
+        Extract("agent","playlog-agent.exe");Extract("manifest-license","Manifest-LICENSE.txt");Extract("licenses","THIRD-PARTY.txt");Extract("usage","USAGE.txt");
     }
     static void ReadOnly(string path,Action<IntPtr> action){
         IntPtr db=IntPtr.Zero;
@@ -136,6 +136,7 @@ public static partial class Agent {
         Query(db,"SELECT game_id,kind,count(*) FROM media GROUP BY game_id,kind",q=>apply(Text(q,0),g=>{if(Text(q,1)=="screenshot")g.Shots=(int)sqlite3_column_int64(q,2);if(Text(q,1)=="recording")g.Videos=(int)sqlite3_column_int64(q,2);}));
         Query(db,"SELECT game_id,count(*),MAX(created_at) FROM capture_versions GROUP BY game_id",q=>apply(Text(q,0),g=>{g.Saves=(int)Number(q,1);g.LastSave=LocalTime(Number(q,2));}));
         Query(db,"SELECT game_id,count(*) FROM capture_sources WHERE enabled=1 AND kind='save' GROUP BY game_id",q=>apply(Text(q,0),g=>g.Protected=(int)Number(q,1)));
+        Query(db,"SELECT id,game_id,root,enabled,selection_json,(SELECT value FROM meta WHERE key='desktop.scan.'||capture_sources.id) FROM capture_sources WHERE kind='save'",q=>apply(Text(q,1),g=>g.Watches.Add(new Watch{Kind="save",Id=Text(q,0),Game=g.Id,Root=Normal(Text(q,2)),Enabled=Number(q,3)!=0,Selection=Text(q,4),Status=Text(q,5)})));
         Query(db,"SELECT game_id,sum(bytes) FROM objects GROUP BY game_id",q=>apply(Text(q,0),g=>g.Space=Number(q,1)));
     }
     public static List<SavedObject> Related(string game,string session,DeskBook book){

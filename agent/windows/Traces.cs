@@ -28,7 +28,7 @@ public static partial class Agent {
     }
 }
 public static partial class Organizer {
-    public const string Rules="2026.12-r1";
+    public const string Rules="2026.12-r2";
     static IEnumerable<string> Dirs(string dir,Catalog cat){
         if(Libraries.Folder(dir)=="")return new string[0];
         try{return Directory.EnumerateDirectories(dir).Where(x=>Libraries.Folder(x)!="").ToArray();}
@@ -86,9 +86,22 @@ public static partial class Organizer {
             foreach(var player in Dirs(Path.Combine(local,@"Larian Studios\Baldur's Gate 3\PlayerProfiles"),cat))
                 foreach(var slot in Dirs(Path.Combine(player,@"Savegames\Story"),cat))match("1086940",slot,@"\.lsv$");
         }
-        var ids=await Agent.TraceIds("SaveRule",hits.Select(e=>e.Item1)).ConfigureAwait(false);
+        var library=Agent.Read().Library;
+        var links=new Dictionary<string,string>{{"413150","1453375253"},{"489830","1711230643"},{"377160","1998527297"},{"1086940","1456460669"}};
+        var ids=new Dictionary<string,string>();
+        var ambiguous=new HashSet<string>();
+        foreach(string key in hits.Select(x=>x.Item1).Distinct()){
+            var owners=library.Where(g=>g.SteamIds.Contains(key)||links.ContainsKey(key)&&g.Products.Any(v=>v.Equals("GOG · "+links[key],StringComparison.OrdinalIgnoreCase))||
+                watches.Any(w=>w.Kind=="save"&&w.Game==g.Id&&hits.Any(t=>t.Item1==key&&IC.Equals(t.Item2,w.Root)))).ToList();
+            string name=key=="413150"?"stardewvalley":key=="489830"?"skyrim":key=="377160"?"fallout4":key=="1245620"?"eldenring":"baldur";
+            if(owners.Count==1)ids[key]=owners[0].Id;
+            else if(owners.Count>1||library.Any(g=>!g.SteamIds.Any()&&Regex.Replace(g.Title+" "+string.Join(" ",g.Paths.Select(x=>Path.GetFileName(x))),"[^a-zA-Z0-9]","").ToLowerInvariant().Contains(name))){
+                ambiguous.Add(key);cat.Warn("残留存档可能属于已有版本，请在相应游戏指定位置 · "+key);
+            }
+        }
+        foreach(var pair in await Agent.TraceIds("SaveRule",hits.Select(e=>e.Item1).Where(id=>!ids.ContainsKey(id)&&!ambiguous.Contains(id))).ConfigureAwait(false))ids[pair.Key]=pair.Value;
         var enabled=new HashSet<string>(Agent.Read().Library.Where(g=>g.Enabled).Select(g=>g.Id));
-        foreach(var hit in hits)if(enabled.Contains(ids[hit.Item1])){
+        foreach(var hit in hits)if(ids.ContainsKey(hit.Item1)&&enabled.Contains(ids[hit.Item1])){
             int count=watches.Count;
             await Attach(cat,prefs,watches,"save",hit.Item2,ids[hit.Item1]).ConfigureAwait(false);
             if(count<watches.Count)prefs.TraceSources.Add(watches.Last().Id);

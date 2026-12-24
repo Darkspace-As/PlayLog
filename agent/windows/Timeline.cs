@@ -65,6 +65,7 @@ public partial class Dashboard {
         return i>=0?i:g.History.Count==1?0:-1;
     }
     string LibraryTime(Item g){
+        var now=data.Active.FirstOrDefault(r=>r.Game.Id==g.Id);if(now!=null)return TimeCode(now.Ms);
         int i=TimeSource(g);
         if(i>=0)return (g.History[i]/60)+" 小时 "+(g.History[i]%60)+" 分";
 
@@ -119,9 +120,9 @@ public partial class Dashboard {
             string sub=games?SourceName(g)+"    ·    "+(g.Installed?BuildLabel(g):"仅历史 / 离线"):r.Start.ToString("yyyy-MM-dd   HH:mm:ss")+"    ·    "+SourceName(g);
             Txt(panel,sub,91,y+43,13,Dim,false,304).ToolTip=sub;
             Txt(panel,games?LibraryTime(g):TimeCode(r.Ms),410,y+16,16,Ink,true,164);
-            Txt(panel,games?(TimeSource(g)>=0?(g.Count>0?"Steam 累计 · 本机 "+g.Count+" 场":"Steam 累计"):g.Count>0?"本机 · "+g.Count+" 场":g.History.Count>1?"按账号查看":"无计时证据"):note.Excluded?"已排除本机趋势":"观察运行时长",410,y+44,13,Dim,false,165);
-            string top=games?(!prefs.Media&&g.Shots+g.Videos+g.Saves==0?"自动归档未启用":g.Shots+" 图   "+g.Videos+" 录像   "+g.Saves+" 存档"):Reason(r);
-            string detail=games?(g.Protected>0?"保护中 · "+g.Protected+" 个存档目录":g.Saves>0?"有备份 · 未启用保护":"尚未找到存档来源"):note.Text!=""?note.Text:"已知前台 "+TimeCode(r.Front);
+            Txt(panel,games?Timing(g):note.Excluded?"已排除本机趋势":"观察运行时长",410,y+44,13,Dim,false,165);
+            string top=games?SaveSummary(g):Reason(r);
+            string detail=games?SaveReason(g):note.Text!=""?note.Text:"已知前台 "+TimeCode(r.Front);
             Txt(panel,top,586,y+17,14,games&&g.Protected>0?Mint:Ink,true,191).ToolTip=top;
             Txt(panel,detail,586,y+43,12,Dim,false,190).ToolTip=detail;
             Btn(panel,790,y+20,120,40,games?(g.Enabled?"查看档案":"已停用"):"本次回顾",null,()=>{if(games)GameInfo(g);else Review(r);});
