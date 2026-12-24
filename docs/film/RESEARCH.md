@@ -1,5 +1,13 @@
 # 研究记录
 
+## 2026-12-24 · F3/F8-28 跨会话续读和授权用户核对
+
+[Trakt 同步合同](https://github.com/trakt/trakt-api/blob/master/projects/api/src/contracts/sync/index.ts) 和[活动响应定义](https://github.com/trakt/trakt-api/blob/master/projects/api/src/contracts/sync/schema/response/lastActivitiesResponseSchema.ts) 给出已授权用户的活动时间。本机进度同时比较 movies.watched_at 和 episodes.watched_at，两者均须可读。历史存在补录，不按最后观看日期截断。读取前后和确认时复核活动，按[官方分页指南](https://github.com/trakt/trakt-api/blob/master/projects/developer/src/lib/guides/pagination.md) 校验服务端有效页长、数量和上页核对字段。已核对至末页且活动未变时省略历史请求。发生变化或想重试跳过项时可从头重新扫描。不能据此断言服务端没有任何变动。
+
+[Jellyfin 用户控制器](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/UserController.cs) 的 Users/Me 端点读取令牌用户，未绑定用户的令牌可能返回 400。[项目查询控制器](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/ItemsController.cs) 保留旧路径兼容，同时接受 Items 查询的 UserId。按[服务端授权处理](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Server.Implementations/Security/AuthorizationContext.cs) 使用 MediaBrowser 授权头。只使用用户自己提供的可信 HTTPS 服务。用户未提供旧 ID 时，只在已验证 GUID 的标准大小写和连字符形式中寻找唯一已存来源。存在多个来源时停止并要求核对旧 ID。
+
+位置文件按档案分开，位置条目按来源分开。本机数据库文件标识用于拒绝直接复制的位置文件。每次写位置时核对文件修订号，并与其他本机写入共用 SQLite 写锁。先提交历史，再单独原子保存位置。若中断则可能重读，不会提前跳过未提交历史。空档案原地恢复保持同一个数据库文件标识，须在恢复事务提交前另行使有效位置失效。若此后数据库提交失败，可能需要重新读取位置。两种存储不共享一个原子提交。
+
 ## 2026-12-24 · F3/F5/F7-27 历史续读、播出日期和可逆冲突选择
 
 [Trakt 官方分页指南](https://github.com/trakt/trakt-api/blob/master/projects/developer/src/lib/guides/pagination.md) 说明实际页长可能小于请求值，也提示个别端点可能提供占位总数。此实现仅针对 [同步历史合同](https://github.com/trakt/trakt-api/blob/master/projects/api/src/contracts/sync/index.ts) 中的只读历史。按响应中的有效页长核对页码、总页数、总项数与实际行数。缺失全部元数据时只允许预览已读单页，缺部分字段或数量矛盾则终止。总数及边界一致仍不能证明远端提供一致性快照。没有持久化游标，也未按观看日期截断旧记录。

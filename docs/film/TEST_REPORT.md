@@ -1,5 +1,19 @@
 # 测试报告
 
+## 2026-12-24 · F3/F8-28 跨会话续读和授权用户核对
+
+代码 520b46985abb4f8979a1b6f2b6be02656eed69c8。Windows 主机临时 WSL、Swift 6.1.2。在 ios/Modules/FilmLog 运行。
+
+    swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift Tests/FilmLogCoreTests/*.swift DevHost/App.swift DevHost/UITests/*.swift
+    swift test --scratch-path /tmp/film4 -j 3
+    git diff --cached --check
+
+首次运行时系统尚缺 sqlite3.h。SQLite 开发包就绪后复跑，最终 79 项 Linux XCTest 全部通过。iOS 源码和测试语法解析通过。
+
+新增 TraktResumeTests 八项，覆盖活动字段、令牌请求构造、关闭重开、完成后活动未变、重复导入、账号和档案隔离、位置文件复制、翻页前后及边界漂移、另一连接清除位置、跳过确认、错误位置元数据，以及空结果和跳过后在原 SQLite 文件恢复时的失效及失败回滚。JellyfinAccountTests 三项覆盖授权用户、旧键歧义、请求头、反向代理前缀和用户范围。
+
+原生 DevHost 沿用 F8-26 的 XcodeGen 命令。新增 testDiscoveryPausedOffersExplicitWeeklyRequest。扩展授权页面用例，检查续读开关、清空输入及 Jellyfin 空凭据时无法读取。现有 6 条用例、7 个预期附件，30 个 film.* 标识在源码中找到。未运行 Xcode、原生类型检查、XCUITest、模拟器、真实账号或网络请求。
+
 ## 2026-12-24 · F3/F5/F7-27 历史续读、播出日期和可逆冲突选择
 
 代码 dd64984a117fa767fd9f4df77077adae01cd53a8。临时 WSL、Swift 6.1.2、系统 SQLite，在 ios/Modules/FilmLog 执行。
