@@ -206,6 +206,14 @@ extension ReedenStore {
             let base = origin?.stamps ?? [:]
             var next = base
             let incoming = Dictionary(uniqueKeysWithValues: packet.changes.map { ($0.key, $0) })
+            var roundIDs: [String: String] = [:]
+            // Parallel starts on different devices can assign the same number
+            // to distinct UUIDs. A matching title or day cannot prove identity.
+            for item in local.values where item.kind == .round {
+                if let fields = item.fields, let edition = fields[0], let number = fields[1] {
+                    roundIDs[edition + "/" + number] = item.id
+                }
+            }
             var differences: [BookExchangeDifference] = []
             var inserted = 0, updated = 0, deleted = 0, unchanged = 0
             for record in packet.changes {
@@ -216,6 +224,11 @@ extension ReedenStore {
                 if let parent = record.parent {
                     guard base[parent] != nil || incoming[parent]?.fields != nil else { throw BookExchangeError.invalidHistory }
                     if let current, current.parent != parent { throw BookExchangeError.invalidHistory }
+                }
+                if record.kind == .round, let fields = record.fields, let edition = fields[0], let number = fields[1] {
+                    let slot = edition + "/" + number
+                    if let existing = roundIDs[slot], existing != record.id { throw BookExchangeError.parallelRounds }
+                    roundIDs[slot] = record.id
                 }
                 if record.kind == .round, let previousFields = current?.fields, let fields = record.fields,
                    previousFields[1] != fields[1] || previousFields[2] != fields[2] { throw BookExchangeError.invalidHistory }
