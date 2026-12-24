@@ -11,8 +11,8 @@ enum BookWake {
         case halfHour = 30, twoHours = 120, sixHours = 360, daily = 1440
         var seconds: TimeInterval { TimeInterval(rawValue * 60) }
 
-        static func read(_ defaults: UserDefaults) -> Self {
-            guard let value = defaults.object(forKey: intervalKey) else { return .halfHour }
+        static func read(_ defaults: UserDefaults, key: String = BookWake.intervalKey) -> Self {
+            guard let value = defaults.object(forKey: key) else { return .halfHour }
             guard let raw = value as? Int, let interval = Self(rawValue: raw) else { return .daily }
             return interval
         }
@@ -22,13 +22,13 @@ enum BookWake {
         case unsupported, restricted, invalid, disabled, paused, unauthorized, locked, ready
     }
 
-    static func permission(registered: Bool, systemAllows: Bool, preferences: Data?,
+    static func permission(module: ModuleID = .books, registered: Bool, systemAllows: Bool, preferences: Data?,
                            checks: AutomaticChecks, protectedData: Bool, grant: () -> Bool?) -> Gate {
         guard registered else { return .unsupported }
         guard systemAllows else { return .restricted }
         guard let selection = ShellPreferences.validated(preferences), !checks.needsRepair else { return .invalid }
-        guard selection.enabled(.books) else { return .disabled }
-        guard !checks.pauseAll, !checks.paused.contains(.books) else { return .paused }
+        guard selection.enabled(module) else { return .disabled }
+        guard !checks.pauseAll, !checks.paused.contains(module) else { return .paused }
         guard protectedData, let enabled = grant() else { return .locked }
         return enabled ? .ready : .unauthorized
     }
@@ -74,6 +74,8 @@ enum BookWake {
 @MainActor final class BookWakeDriver {
     typealias Result = BookWake.Result
     private let defaults: UserDefaults
+    private let logKey: String
+    private let intervalKey: String
     private let now: () -> Date
     private let permission: () -> BookWake.Gate
     private let background: () -> Bool
@@ -89,11 +91,13 @@ enum BookWake {
     private(set) var status: BookWake.Status
     var publish: (BookWake.Status) -> Void = { _ in }
 
-    init(defaults: UserDefaults, now: @escaping () -> Date = Date.init,
+    init(defaults: UserDefaults, job: WakeJob = .reading, now: @escaping () -> Date = Date.init,
          permission: @escaping () -> BookWake.Gate, background: @escaping () -> Bool,
          submit: @escaping (Date) throws -> Void, unschedule: @escaping () -> Void,
          budget: Duration = .seconds(20), operation: @escaping @MainActor () async -> Result) {
         self.defaults = defaults
+        logKey = job.logKey
+        intervalKey = job.intervalKey
         self.now = now
         self.permission = permission
         self.background = background
@@ -101,17 +105,17 @@ enum BookWake {
         self.unschedule = unschedule
         self.operation = operation
         self.budget = budget
-        self.status = BookWake.Status(interval: BookWake.Interval.read(defaults),
-            last: BookWake.Receipt.restore(defaults.data(forKey: BookWake.logKey), now: now()))
+        self.status = BookWake.Status(interval: BookWake.Interval.read(defaults, key: intervalKey),
+            last: BookWake.Receipt.restore(defaults.data(forKey: logKey), now: now()))
     }
 
     /// A stale picker in another window must not silently shorten a newer interval.
     @discardableResult
     func setInterval(_ interval: BookWake.Interval, seen: BookWake.Interval) -> Bool {
-        let actual = BookWake.Interval.read(defaults)
+        let actual = BookWake.Interval.read(defaults, key: intervalKey)
         let allowed = actual == seen && status.interval == seen
-        if allowed { defaults.set(interval.rawValue, forKey: BookWake.intervalKey) }
-        status.interval = BookWake.Interval.read(defaults)
+        if allowed { defaults.set(interval.rawValue, forKey: intervalKey) }
+        status.interval = BookWake.Interval.read(defaults, key: intervalKey)
         status.queued = nil
         reconcile()
         return allowed && status.interval == interval
@@ -139,7 +143,7 @@ enum BookWake {
             unschedule()
             status.queued = nil
             if gate == .unauthorized || gate == .disabled {
-                defaults.removeObject(forKey: BookWake.logKey)
+                defaults.removeObject(forKey: logKey)
                 status.last = nil
             }
             return
@@ -187,7 +191,7 @@ enum BookWake {
         // The actual outcome replaces the reservation without counting a second failure.
         let reservation = BookWake.Receipt(date: now(), result: .interrupted,
                                            failures: min(4, (status.last?.failures ?? 0) + 1))
-        defaults.set(try? JSONEncoder().encode(reservation), forKey: BookWake.logKey)
+        defaults.set(try? JSONEncoder().encode(reservation), forKey: logKey)
         // Keep the next wake scheduled even if iOS kills this process mid-run.
         plan(.ready, delivered: true)
         cutoff = Task { [weak self, budget] in
@@ -233,7 +237,7 @@ enum BookWake {
         }
         let receipt = BookWake.Receipt(date: now(), result: result, failures: failures)
         status.last = receipt
-        defaults.set(try? JSONEncoder().encode(receipt), forKey: BookWake.logKey)
+        defaults.set(try? JSONEncoder().encode(receipt), forKey: logKey)
     }
 
     private func finish(_ id: UUID, result: Result) {
@@ -249,5 +253,170 @@ enum BookWake {
         record(result)
         plan(permission(), delivered: true)
         callback?(result.successful)
+    }
+}
+
+enum WakeJob: String, CaseIterable, Sendable {
+    case reading, film, gameCloud, bookCloud
+    var module: ModuleID {
+        switch self {
+        case .reading, .bookCloud: return .books
+        case .gameCloud: return .games
+        case .film: return .film
+        }
+    }
+    var dueKey: String { logKey + ".due" }
+    var logKey: String {
+        self == .reading ? BookWake.logKey : "app.darkspace.shell.\(rawValue).wake.v1"
+    }
+    var intervalKey: String {
+        self == .reading ? BookWake.intervalKey : "app.darkspace.shell.\(rawValue).interval.v1"
+    }
+}
+
+/// iOS allows one pending refresh request per app. Combine dates, never
+/// credentials, outcomes or backoff. One delivery gets exactly one reply.
+@MainActor final class WakePool {
+    typealias Submit = (Date) throws -> Void
+    private var requests = [WakeJob: Date]()
+    private var submitted: Date?
+    private var active = [WakeJob: UUID]()
+    private var batch: UUID?
+    private var remaining = Set<WakeJob>()
+    private var success = true
+    private var reply: ((Bool) -> Void)?
+    private let submit: Submit
+    private let cancel: () -> Void
+    private let defaults: UserDefaults
+    private let now: () -> Date
+    private let gate: (WakeJob) -> BookWake.Gate
+    private let background: () -> Bool
+    private let operation: @MainActor (WakeJob) async -> BookWake.Result
+    private(set) var drivers = [WakeJob: BookWakeDriver]()
+    private(set) var submissionFailed = false
+    var publish: (WakeJob, BookWake.Status) -> Void = { _, _ in }
+
+    init(defaults: UserDefaults, now: @escaping () -> Date = Date.init,
+         gate: @escaping (WakeJob) -> BookWake.Gate, background: @escaping () -> Bool,
+         submit: @escaping Submit, cancel: @escaping () -> Void,
+         operation: @escaping @MainActor (WakeJob) async -> BookWake.Result) {
+        self.defaults = defaults
+        self.now = now
+        self.gate = gate
+        self.background = background
+        self.submit = submit
+        self.cancel = cancel
+        self.operation = operation
+        for job in WakeJob.allCases {
+            // Preserve first-run minimum intervals across early system wakes and relaunches.
+            if let saved = defaults.object(forKey: job.dueKey) as? Date,
+               saved.timeIntervalSince(now()) <= 86400 { requests[job] = saved }
+            let driver = BookWakeDriver(defaults: defaults, job: job, now: now,
+                permission: { gate(job) }, background: background,
+                submit: { [weak self] date in
+                    guard let self else { return }
+                    if self.batch == nil, self.requests[job] != nil { return }
+                    self.requests[job] = date
+                    defaults.set(date, forKey: job.dueKey)
+                },
+                unschedule: { [weak self] in
+                    self?.requests.removeValue(forKey: job)
+                    defaults.removeObject(forKey: job.dueKey)
+                },
+                operation: { [weak self] in
+                    // The two BookLog operations may use the same active archive.
+                    if job == .bookCloud {
+                        while self?.drivers[.reading]?.status.running == true ||
+                              self?.drivers[.reading]?.status.draining == true {
+                            do { try await Task.sleep(for: .milliseconds(40)) } catch { return .cancelled }
+                        }
+                    }
+                    guard !Task.isCancelled, gate(job) == .ready, background() else { return .cancelled }
+                    return await operation(job)
+                })
+            driver.publish = { [weak self] status in self?.publish(job, status) }
+            drivers[job] = driver
+        }
+    }
+
+    private func schedule() {
+        if let date = requests.values.min() {
+            guard submitted != date || submissionFailed else { return }
+            do {
+                try submit(date)
+                submitted = date
+                submissionFailed = false
+            } catch { submissionFailed = true }
+        } else if !drivers.values.contains(where: { $0.status.gate == .locked }) {
+            cancel()
+            submitted = nil
+            submissionFailed = false
+        }
+        for (job, driver) in drivers {
+            var visible = driver.status
+            visible.submissionFailed = submissionFailed && requests[job] != nil
+            publish(job, visible)
+        }
+    }
+
+    func reconcile(invalidate: Set<WakeJob> = []) {
+        for (job, driver) in drivers { driver.reconcile(invalidate: invalidate.contains(job)) }
+        schedule()
+    }
+
+    func setInterval(_ interval: BookWake.Interval, seen: BookWake.Interval, for job: WakeJob) -> Bool {
+        if drivers[job]?.status.interval == seen {
+            requests.removeValue(forKey: job)
+            defaults.removeObject(forKey: job.dueKey)
+            submitted = nil
+        }
+        let changed = drivers[job]?.setInterval(interval, seen: seen) == true
+        schedule()
+        return changed
+    }
+
+    @discardableResult
+    func deliver(_ completion: @escaping (Bool) -> Void) -> UUID? {
+        guard batch == nil else { completion(false); return nil }
+        let id = UUID()
+        batch = id
+        submitted = nil
+        success = true
+        let due = WakeJob.allCases.filter { job in
+            if let date = requests[job] { return date <= now() }
+            return false
+        }
+        remaining = Set(due)
+        if due.isEmpty {
+            batch = nil
+            reconcile()
+            completion(true)
+            return nil
+        }
+        reply = completion
+        for job in due {
+            let token = drivers[job]?.deliver { [weak self] ok in self?.finished(job, id, ok) }
+            if let token { active[job] = token }
+        }
+        // The reservation survives a process kill even before the first provider answers.
+        schedule()
+        return batch
+    }
+
+    private func finished(_ job: WakeJob, _ id: UUID, _ ok: Bool) {
+        guard batch == id, remaining.remove(job) != nil else { return }
+        active.removeValue(forKey: job)
+        success = success && ok
+        guard remaining.isEmpty else { return }
+        batch = nil
+        let callback = reply
+        reply = nil
+        schedule()
+        callback?(success)
+    }
+
+    func expire(_ id: UUID) {
+        guard id == batch else { return }
+        for (job, token) in Array(active) { drivers[job]?.expire(token) }
     }
 }

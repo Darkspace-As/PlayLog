@@ -58,6 +58,7 @@ import Foundation
     }
 
     static func main() async throws {
+        try await multiplexed()
         var combinations = 0
         for bits in 0..<128 {
             func set(_ bit: Int) -> Bool { (bits & (1 << bit)) != 0 }
@@ -236,5 +237,64 @@ import Foundation
             precondition(h.settings.data(forKey: BookWake.logKey) == nil)
         }
         print("PASS: cancellation on pause, foreground, expiry, changed grant, lock and time budget; one completion")
+    }
+}
+
+@MainActor private extension CheckBookWake {
+    static func multiplexed() async throws {
+        let h = Harness()
+        defer { h.clear() }
+        var jobs = [WakeJob]()
+        var gates: [WakeJob: BookWake.Gate] = [.film: .paused]
+        let pool = WakePool(defaults: h.settings, now: { h.time }, gate: { gates[$0] ?? .ready },
+            background: { h.background }, submit: { date in
+                if h.refused { throw CocoaError(.fileWriteNoPermission) }
+                h.requests.append(date)
+            }, cancel: { h.cancelled += 1 }, operation: { job in
+                jobs.append(job)
+                if h.wait { do { try await Task.sleep(for: .seconds(5)) } catch { return .cancelled } }
+                return job == .gameCloud ? .failed : .completed
+            })
+        h.refused = true
+        pool.reconcile()
+        precondition(pool.submissionFailed)
+        h.refused = false
+        pool.reconcile()
+        precondition(h.requests == [h.time.addingTimeInterval(1800)])
+        precondition(pool.setInterval(.daily, seen: .halfHour, for: .reading))
+        precondition(pool.setInterval(.twoHours, seen: .halfHour, for: .bookCloud))
+        precondition(h.requests.last == h.time.addingTimeInterval(1800) && pool.drivers[.gameCloud]?.status.interval == .halfHour)
+        h.time = h.requests.last!
+        let token = pool.deliver { h.replies.append($0) }!
+        precondition(pool.deliver { h.replies.append($0) } == nil)
+        try await until { h.replies.count == 2 }
+        precondition(h.replies == [false, false] && jobs == [.gameCloud])
+        precondition(pool.drivers[.gameCloud]?.status.last?.failures == 1)
+        precondition(pool.drivers[.bookCloud]?.status.last == nil)
+        precondition(h.settings.data(forKey: WakeJob.film.logKey) == nil)
+        jobs.removeAll()
+        gates[.film] = .ready
+        pool.reconcile()
+        h.time = h.requests.last!
+        pool.deliver { h.replies.append($0) }
+        pool.expire(token)
+        try await until { h.replies.count == 3 }
+        precondition(Set(jobs) == [.gameCloud, .film])
+        precondition(h.requests.last == h.time.addingTimeInterval(1800))
+        h.wait = true
+        jobs.removeAll()
+        h.time = h.requests.last!
+        let active = pool.deliver { h.replies.append($0) }!
+        try await until { jobs == [.film] }
+        pool.expire(active)
+        pool.expire(active)
+        precondition(h.replies.count == 4 && h.replies.last == false)
+        precondition(pool.drivers[.film]?.status.last?.result == .expired)
+        precondition(pool.drivers[.gameCloud]?.status.last?.failures == 2)
+        gates = Dictionary(uniqueKeysWithValues: WakeJob.allCases.map { ($0, .unauthorized) })
+        pool.reconcile()
+        precondition(h.cancelled > 0)
+        precondition(WakeJob.allCases.allSatisfy { h.settings.data(forKey: $0.logKey) == nil })
+        print("PASS: one system refresh, four isolated gates, receipts and intervals, earliest request, expiry and retry")
     }
 }
