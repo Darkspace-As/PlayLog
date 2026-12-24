@@ -269,6 +269,12 @@ mod windows {
     const MENU_EXPORT: usize = 11;
     const MENU_MANAGE: usize = 12;
     const WELCOME: u32 = WM_APP + 32;
+    // Modal dialogs run a nested message loop. Keep close intent outside the
+    // mutable state so the nested window procedure can safely defer a close.
+    struct Controller {
+        state: std::cell::RefCell<State>,
+        close_pending: std::cell::Cell<bool>,
+    }
     struct State {
         root: PathBuf,
         child: Option<Child>,
@@ -602,11 +608,17 @@ mod windows {
             PostQuitMessage(0);
             return 0;
         }
-        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const std::cell::RefCell<State>;
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Controller;
         if ptr.is_null() {
             return DefWindowProcW(hwnd, msg, w, l);
         }
-        let Ok(mut guard) = (&*ptr).try_borrow_mut() else {
+        let controller = &*ptr;
+        let Ok(mut guard) = controller.state.try_borrow_mut() else {
+            if msg == WM_CLOSE {
+                // DefWindowProc would destroy this window and orphan the worker.
+                controller.close_pending.set(true);
+                return 0;
+            }
             return DefWindowProcW(hwnd, msg, w, l);
         };
         let s = &mut *guard;
@@ -626,6 +638,9 @@ mod windows {
                 0
             }
             WM_TIMER => {
+                if controller.close_pending.replace(false) {
+                    stop(s, true);
+                }
                 match tick(s) {
                     Ok(true) => {
                         drop(guard);
@@ -658,16 +673,19 @@ mod windows {
         let root = std::path::absolute(root)?;
         let _lock = lock_file(&root, "tray.lock")?;
         let welcome = Database::open(&root.join("agent.db"))?.games()?.is_empty();
-        let s = Box::new(std::cell::RefCell::new(State {
-            root,
-            child: None,
-            icon_added: false,
-            sync_job: None,
-            stopping: false,
-            quitting: false,
-            stop_attempts: 0,
-            error: None,
-        }));
+        let s = Box::new(Controller {
+            close_pending: std::cell::Cell::new(false),
+            state: std::cell::RefCell::new(State {
+                root,
+                child: None,
+                icon_added: false,
+                sync_job: None,
+                stopping: false,
+                quitting: false,
+                stop_attempts: 0,
+                error: None,
+            }),
+        });
         let class = wide("PlayLogAgentTrayWindow");
         unsafe {
             let h = GetModuleHandleW(null());
@@ -692,19 +710,15 @@ mod windows {
                 null(),
             );
             ensure!(!hwnd.is_null(), "create tray window failed");
-            SetWindowLongPtrW(
-                hwnd,
-                GWLP_USERDATA,
-                (&*s as *const std::cell::RefCell<State>) as isize,
-            );
-            icon(hwnd, &mut s.borrow_mut(), false);
-            if !s.borrow().icon_added {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&*s as *const Controller) as isize);
+            icon(hwnd, &mut s.state.borrow_mut(), false);
+            if !s.state.borrow().icon_added {
                 DestroyWindow(hwnd);
                 bail!("tray notification icon unavailable")
             }
             FreeConsole();
             ensure!(SetTimer(hwnd, 1, 1000, None) != 0, "无法启动托盘计时器");
-            start(&mut s.borrow_mut())?;
+            start(&mut s.state.borrow_mut())?;
             if welcome {
                 PostMessageW(hwnd, WELCOME, 0, 0);
             }
@@ -715,7 +729,7 @@ mod windows {
                     break;
                 }
                 if r < 0 {
-                    let _ = request_stop(&s.borrow().root);
+                    let _ = request_stop(&s.state.borrow().root);
                     DestroyWindow(hwnd);
                     bail!("tray message loop failed")
                 }

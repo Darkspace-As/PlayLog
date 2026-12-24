@@ -75,6 +75,49 @@ def until(check, timeout=25):
     raise TimeoutError("expected process state did not arrive")
 
 
+def check_welcome_close(t, exe):
+    """WM_CLOSE can arrive inside the modal welcome dialog's nested message loop."""
+    env = dict(os.environ, LOCALAPPDATA=str(t))
+    state = t / "PlayLogAgent" / "run.state"
+    user = c.windll.user32
+    dialog = []
+
+    @c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def match(hwnd, _):
+        owner = w.DWORD()
+        h = w.HWND(hwnd)
+        user.GetWindowThreadProcessId(h, c.byref(owner))
+        if owner.value == proc.pid and user.IsWindowVisible(h) and user.GetDlgItem(h, 7):
+            name = c.create_unicode_buffer(128)
+            user.GetClassNameW(h, name, len(name))
+            if name.value == "#32770":
+                dialog.append(h)
+        return True
+
+    def ready():
+        user.EnumWindows(match, 0)
+        return bool(dialog)
+
+    proc = sp.Popen([exe], env=env, creationflags=HIDDEN)
+    try:
+        until(state.exists)
+        until(ready)
+        time.sleep(.5)
+        close_tray(proc.pid)
+        time.sleep(.5)
+        assert proc.poll() is None and state.exists(), "nested close orphaned recorder"
+        assert user.PostMessageW(dialog[0], 0x111, 7, 0)  # WM_COMMAND / IDNO
+        assert proc.wait(15) == 0 and not state.exists()
+        print("PASS welcome dialog deferred shutdown and recorder drained")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(10)
+        if state.exists():
+            sp.run([exe, "stop"], env=env, creationflags=HIDDEN, timeout=10)
+            until(lambda: not state.exists())
+
+
 def run(t, exe, tray, seconds, ludusavi, external_parent):
     data = t / "PlayLogAgent"
     game = t / "合成 游戏.exe"
@@ -235,8 +278,12 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--ludusavi", type=Path, help="trusted Windows Ludusavi 0.31.0 binary")
     parser.add_argument("--external-parent", action="store_true")
+    parser.add_argument("--check-welcome", action="store_true", help="also test closing during first-run prompt on desktop")
     args = parser.parse_args()
     if not 6 <= args.seconds <= 259200:
         parser.error("choose 6..259200 seconds")
+    if args.check_welcome:
+        with tempfile.TemporaryDirectory(prefix="PlayLog-welcome-") as temp:
+            check_welcome_close(Path(temp), args.exe.resolve(strict=True))
     with tempfile.TemporaryDirectory(prefix="PlayLog-") as temp:
         run(Path(temp), args.exe.resolve(strict=True), args.tray, args.seconds, args.ludusavi, args.external_parent)

@@ -39,13 +39,13 @@ Pop-Location
 $exe = "agent/target/portable/playlog-agent.exe"
 python tests/integration/agent_a8_exchange.py $exe
 node --test tests/javascript/agent-exchange.test.js
-python agent/scripts/verify_windows.py $exe --tray --seconds 60
+python agent/scripts/verify_windows.py $exe --tray --check-welcome --seconds 60
 # 在交互式桌面上另行执行长稳，可加 --ludusavi 指向受信任的 0.31.0 程序
 python agent/scripts/verify_windows.py $exe --tray --seconds 86400
 python agent/scripts/verify_windows.py $exe --tray --seconds 259200
 ```
 
-Windows Server 构建机上 WScript.Shell 创建 .lnk 失败，改用 `--external-parent` 独立启动进程和直接 EXE 重叠验证，启动器本身未登记。桌面默认继续使用实际 .lnk 和直接 EXE。只在 Windows 11 桌面验证托盘。脚本对独立目录和合成进程操作。长稳预期机器正常保持唤醒，另测锁屏与休眠。使用秒表、系统进程累计 CPU、采样工作集；导入脚本调用原有 JS 只读协议源码。WSL 可在仓库根执行以下命令。
+Windows Server 构建机上 WScript.Shell 创建 .lnk 失败，改用 `--external-parent` 独立启动进程和直接 EXE 重叠验证，启动器本身未登记。桌面默认继续使用实际 .lnk 和直接 EXE。只在 Windows 11 桌面验证托盘。可选的 --check-welcome 在临时档案唤起首次使用对话框，模拟主窗口提前收到关闭消息并选择「否」，核实记录器没有遗留。脚本对独立目录和合成进程操作。长稳预期机器正常保持唤醒，另测锁屏与休眠。使用秒表、系统进程累计 CPU、采样工作集；导入脚本调用原有 JS 只读协议源码。WSL 可在仓库根执行以下命令。
 
 ```sh
 python3 -m tests.integration.game_pc_receipts
