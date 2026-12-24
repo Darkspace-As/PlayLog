@@ -74,7 +74,25 @@ struct SimklService {
     private var pendingReviewID: UUID?
     private var visibleReviewID: UUID?
     private var backgroundPermission: (@MainActor () -> Bool)?
-    private var canRequest: Bool { available && !Task.isCancelled && (backgroundPermission?() ?? true) }
+    private(set) var checkingAutomatically = false
+    private var foregroundStopped = false
+    private static var foregroundStops = [String: () -> Void]()
+    private var canRequest: Bool {
+        available && !foregroundStopped && !Task.isCancelled && (backgroundPermission?() ?? true)
+    }
+
+    /// A refresh, response or preview may finish after the keychain slot has
+    /// changed. Never replace later credentials or resurrect a revoked switch.
+    private func checkRead(_ expected: Session) throws {
+        guard canRequest, let current = try session(), current.id == expected.id,
+              current.grant == expected.grant, current.account == expected.account,
+              current.suspended != true, current.cursor == expected.cursor,
+              current.requiresFullScan == expected.requiresFullScan,
+              current.review?.id == expected.review?.id,
+              current.automatic == expected.automatic, current.background == expected.background,
+              !checkingAutomatically || current.automatic,
+              backgroundPermission == nil || current.permitsBackground else { throw CancellationError() }
+    }
     private static var backgroundStops = [String: () -> Void]()
     private var lastCheck = Date.distantPast
     private let slot: String
@@ -287,14 +305,22 @@ struct SimklService {
     }
 
     func setAutomatic(_ enabled: Bool) {
-        guard !Self.operations.contains(slot) else { return }
+        guard !Self.operations.contains(slot) || (!enabled && Self.foregroundStops[slot] != nil) else {
+            message = "另一个窗口正在操作此连接，请稍后重试。"
+            return
+        }
         do {
             guard var active = try session() else { throw SimklFailure.disconnected }
             guard active.id == visibleSession else { throw FilmError.conflict }
             guard active.suspended != true, !enabled || (active.cursor != nil && active.requiresFullScan != true) else { throw FilmError.invalid }
+            if !enabled { Self.foregroundStops[slot]?() }
             active.automatic = enabled
             try persist(active)
-        } catch { message = "未能保存自动检查设置。" }
+            message = enabled ? "已允许前台自动检查。" : "已关闭前台自动检查。"
+        } catch {
+            load()
+            message = "未能保存前台自动检查设置，请解锁后重试。"
+        }
     }
 
     func discard() {
@@ -305,15 +331,17 @@ struct SimklService {
     }
 
     private func renew(_ current: Session) async throws -> Session {
-        guard canRequest else { throw CancellationError() }
+        try checkRead(current)
         var value = current
-        value.grant = try await service.refresh(current.grant)
-        try Task.checkCancellation()
-        guard canRequest else { throw CancellationError() }
+        do { value.grant = try await service.refresh(current.grant) }
+        catch { try checkRead(current); throw error }
+        try checkRead(current)
         // Simkl invalidates the previous access token immediately.
-        guard try await service.identify(value.grant) == current.account else { throw SimklFailure.disconnected }
-        try Task.checkCancellation()
-        guard canRequest else { throw CancellationError() }
+        let account: Int64
+        do { account = try await service.identify(value.grant) }
+        catch { try checkRead(current); throw error }
+        try checkRead(current)
+        guard account == current.account else { throw SimklFailure.disconnected }
         try persist(value)
         return value
     }
@@ -325,11 +353,18 @@ struct SimklService {
         guard canRequest else { throw CancellationError() }
         let expiring = active.grant.expires.timeIntervalSinceNow < 86400
         if expiring { active = try await renew(active) }
-        do { return try await operation(active) }
+        func perform(_ value: Session) async throws -> T {
+            do { return try await operation(value) }
+            catch {
+                // An error from an old request must not suspend the live grant.
+                try checkRead(value)
+                throw error
+            }
+        }
+        do { return try await perform(active) }
         catch SyncReadError.unauthorized where !expiring {
-            try Task.checkCancellation()
             let replacement = try await renew(active)
-            return try await operation(replacement)
+            return try await perform(replacement)
         }
     }
 
@@ -346,6 +381,13 @@ struct SimklService {
 
     func read(_ model: any SimklArchive, restart: Bool, automatically: Bool = false) async {
         await run {
+            defer {
+                if checkingAutomatically {
+                    Self.foregroundStops.removeValue(forKey: slot)
+                    checkingAutomatically = false
+                    foregroundStopped = false
+                }
+            }
             if automatically {
                 guard available, var active = try session(), active.id == visibleSession,
                       active.automatic, active.suspended != true, active.cursor != nil,
@@ -353,6 +395,11 @@ struct SimklService {
                 try Task.checkCancellation()
                 active.automaticCheckedAt = Date()
                 try persist(active)
+                checkingAutomatically = true
+                Self.foregroundStops[slot] = { [weak self] in
+                    self?.foregroundStopped = true
+                    self?.automatic = false
+                }
             }
             lastCheck = Date()
             discard()
@@ -364,19 +411,19 @@ struct SimklService {
             if let cursor {
                 do { try await model.checkSimkl(cursor, account: previous.account) }
                 catch FilmError.conflict {
+                    try checkRead(previous)
                     try archiveChanged(previous)
                     message = "片库已更换，请从头重新核对。"
                     return
                 }
             }
-            try Task.checkCancellation()
+            try checkRead(previous)
             try await authenticated { active in
                 guard previous.id == active.id, previous.cursor == active.cursor else { throw FilmError.conflict }
                 let result = try await service.fetch(active.grant, active.account, model.profile, cursor) {
-                    await MainActor.run { self.available }
+                    await MainActor.run { (try? self.checkRead(active)) != nil }
                 }
-                try Task.checkCancellation()
-                guard available else { throw CancellationError() }
+                try checkRead(active)
                 switch result {
                 case .unchanged:
                     if active.review != nil {
@@ -387,8 +434,7 @@ struct SimklService {
                     message = "片库活动没有变化。"
                 case .review(let batch):
                     let value = try await model.previewSimkl(batch)
-                    try Task.checkCancellation()
-                    guard available, try session()?.id == active.id else { throw FilmError.conflict }
+                    try checkRead(active)
                     pendingReviewID = active.review?.id
                     pendingSession = active.id
                     pendingCursor = active.cursor
@@ -410,6 +456,7 @@ struct SimklService {
                       active.review?.id == pendingReviewID else { throw FilmError.conflict }
                 do { try await service.verify(active.grant, active.account, pending) }
                 catch FilmError.conflict {
+                    try checkRead(active)
                     // Never resurrect a known stale staged result after relaunch.
                     discard()
                     if active.review != nil {
@@ -421,7 +468,8 @@ struct SimklService {
                     return
                 }
                 try Task.checkCancellation()
-                guard available, try session()?.id == active.id, self.pending?.id == pending.id else {
+                try checkRead(active)
+                guard self.pending?.id == pending.id else {
                     throw FilmError.conflict
                 }
                 let cursor: SimklCursor
@@ -432,7 +480,7 @@ struct SimklService {
                     // Rebuild against the new snapshot without replaying consent.
                     let revised = try await model.previewSimkl(pending.batch)
                     try Task.checkCancellation()
-                    guard available, try session()?.id == active.id else { throw FilmError.conflict }
+                    try checkRead(active)
                     self.pending = revised
                     message = "本机片库有变化或未能保存。已重新核对，请重新选择状态更新。"
                     return
@@ -563,12 +611,12 @@ extension SimklConnection {
             visibleSession = active.id
             do { try await check(cursor, active.account) }
             catch FilmError.conflict {
-                guard canRequest else { return .cancelled }
+                try checkRead(active)
                 try archiveChanged(active)
                 return .unavailable
             }
             try Task.checkCancellation()
-            guard available, permitted(), try session()?.id == active.id else { return .cancelled }
+            try checkRead(active)
             active.automaticCheckedAt = Date()
             try persist(active)
             return try await authenticated { latest in
@@ -576,17 +624,19 @@ extension SimklConnection {
                     throw FilmError.conflict
                 }
                 let result = try await service.fetch(latest.grant, latest.account, profile, cursor) {
-                    await MainActor.run { self.available && permitted() && !Task.isCancelled }
+                    await MainActor.run { (try? self.checkRead(latest)) != nil }
                 }
+                guard (try? checkRead(latest)) != nil else { return .cancelled }
                 try Task.checkCancellation()
                 guard available, permitted() else { return .cancelled }
                 do { try await check(cursor, latest.account) }
                 catch FilmError.conflict {
-                    guard canRequest else { return .cancelled }
+                    try checkRead(latest)
                     try archiveChanged(latest)
                     return .unavailable
                 }
                 try Task.checkCancellation()
+                try checkRead(latest)
                 guard available, permitted(), var current = try session(), current.id == latest.id,
                       current.permitsBackground, current.cursor == cursor, current.review == nil else { return .cancelled }
                 switch result {

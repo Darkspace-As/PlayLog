@@ -18,7 +18,7 @@ public struct SimklDevice {
 
 /// Store only in FilmLog's device-only Keychain slot. Never include this in
 /// a database backup, diagnostics, defaults or navigation state.
-public struct SimklGrant: Codable {
+public struct SimklGrant: Codable, Equatable {
     public let clientID: String
     public let expires: Date
     let access: String

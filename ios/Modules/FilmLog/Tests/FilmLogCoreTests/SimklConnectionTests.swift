@@ -576,4 +576,114 @@ extension SimklConnectionTests {
         XCTAssertEqual(works.count, 1)
     }
 }
+extension SimklConnectionTests {
+    @MainActor func testForegroundWithdrawalAcrossWindowsBlocksLatePageAndPreview() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        var api = deltaService()
+        let fetch = api.fetch
+        var calls = 0
+        api.fetch = { grant, account, profile, cursor, permitted in
+            calls += 1
+            let result = try await fetch(grant, account, profile, cursor, permitted)
+            owner.setAutomatic(false)
+            let allowed = await permitted()
+            XCTAssertFalse(allowed)
+            return result
+        }
+        let worker = SimklConnection(vault: vault, service: api)
+        worker.available = true
+        await worker.foreground(model)
+        XCTAssertFalse(worker.checkingAutomatically)
+        XCTAssertFalse(worker.automatic)
+        XCTAssertNil(worker.pending)
+        XCTAssertTrue(worker.backgroundAuthorized)
+        let next = SimklConnection(vault: vault, service: api)
+        next.available = true
+        await next.foreground(model)
+        XCTAssertFalse(next.automatic)
+        XCTAssertEqual(calls, 1)
+        let library = try await model.store.library(profile: model.profile)
+        XCTAssertEqual(library.count, 1)
+    }
+
+    @MainActor func testCancelledAutomaticReadDoesNotRenewAfterLateUnauthorized() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        var api = deltaService()
+        var refresh = 0
+        api.fetch = { _,_,_,_,_ in
+            owner.setAutomatic(false)
+            throw SyncReadError.unauthorized
+        }
+        api.refresh = { value in refresh += 1; return value }
+        let worker = SimklConnection(vault: vault, service: api)
+        worker.available = true
+        await worker.foreground(model)
+        XCTAssertEqual(refresh, 0)
+        owner.load()
+        XCTAssertTrue(owner.connected && owner.backgroundAuthorized)
+        XCTAssertFalse(owner.automatic || owner.suspended)
+    }
+
+    @MainActor func testReplacementGrantDuringRenewalCannotBeOverwrittenOrUsed() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        var api = deltaService()
+        var identities = 0
+        var calls = 0
+        api.fetch = { _,_,_,_,_ in calls += 1; throw SyncReadError.unauthorized }
+        api.refresh = { value in
+            let original = try XCTUnwrap(vault.data)
+            let changed = String(decoding: original, as: UTF8.self)
+                .replacingOccurrences(of: "fixture-a", with: "fixture-replacement")
+            XCTAssertNotEqual(original, Data(changed.utf8))
+            vault.data = Data(changed.utf8)
+            return value
+        }
+        api.identify = { _ in identities += 1; return 1 }
+        let worker = SimklConnection(vault: vault, service: api)
+        worker.available = true
+        await worker.foreground(model)
+        XCTAssertEqual(identities, 0)
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(String(decoding: try XCTUnwrap(vault.data), as: UTF8.self).contains("fixture-replacement"))
+        XCTAssertNil(worker.pending)
+    }
+
+    @MainActor func testLateScopeFailureAfterForegroundStopDoesNotSuspendBackground() async throws {
+        let (vault, model, owner) = try await authorized()
+        owner.setAutomatic(true)
+        var api = deltaService()
+        api.fetch = { _,_,_,_,_ in
+            owner.setAutomatic(false)
+            throw SimklFailure.scope
+        }
+        let worker = SimklConnection(vault: vault, service: api)
+        worker.available = true
+        await worker.foreground(model)
+        owner.load()
+        XCTAssertFalse(owner.automatic || owner.suspended)
+        XCTAssertTrue(owner.backgroundAuthorized)
+    }
+
+    @MainActor func testBackgroundStopsBeforeNextPageWhenSlotChanges() async throws {
+        let (vault, model, _) = try await authorized()
+        var api = deltaService()
+        let original = api.fetch
+        api.fetch = { grant, account, profile, cursor, permitted in
+            let delta = try await original(grant, account, profile, cursor, permitted)
+            vault.data = nil
+            let allowed = await permitted()
+            XCTAssertFalse(allowed)
+            return delta
+        }
+        let worker = SimklConnection(vault: vault, service: api)
+        let result = await background(worker, model)
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertNil(vault.data)
+        XCTAssertNil(worker.pending)
+        XCTAssertFalse(worker.backgroundAuthorized)
+    }
+}
 #endif
