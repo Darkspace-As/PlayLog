@@ -7,6 +7,6 @@
 | feat/film-prototype | C | ios/Modules/FilmLog、docs/film |
 | integration/multi-app | 总控 | ios/AppShell、ios/project.yml、唯一入口与切换适配、公共测试、README、docs/integration |
 
-总控拥有宿主 Info.plist、App Intent、组合备份、ShellBackupTests 与跨应用原生证据检查。Games 拥有游戏互传验证规则、game_journal、game_recovery 与游戏 Python 临时数据库测试夹具。BookLog 拥有摘要授权状态、档案切换、只读快照验证与 WebDAV 取消。FilmLog 拥有合并预览、事务与开发宿主测试。模块分支不改宿主清单，宿主只通过公开接口校验模块快照。
+总控拥有宿主 Info.plist、App Intent、组合备份、ShellBackupTests、StableBackupFile、game_backup_source、check_portable、双会话 Web 回归、verify_source.py 的静态测试服务器与跨应用原生证据检查。Games 拥有游戏互传验证规则、game_journal、game_recovery、game_accounts、game_pc_receipts 与游戏 Python 临时数据库测试夹具。BookLog 拥有摘要授权状态、日历、档案切换互斥和分享副本清理、只读快照验证与 WebDAV 取消。FilmLog 拥有播出日期、Trakt 分页、合并预览、冲突版本选择事务与开发宿主测试。模块分支不改宿主清单，宿主只通过公开接口校验模块快照。
 
 总控在游戏提交后协调 Home 接线。agent、CI、历史版本不随本次变更。只从复核的 SHA 增量合并。书籍实际从 d2a036c 的 V11 上传接续，未使用早期拟定的 feat/book 分支。后续接收其他历史输入时，先比较归属与祖先，不替换目录。

@@ -19,17 +19,17 @@
 
 [注册中心](../../ios/AppShell/ModuleRegistry.swift) 决定可用集合，未知 ID 及重复项在加载时移除，缺项按注册顺序补全。至少启用一个应用。偏好损坏回到游戏。禁用当前应用时按排序选择下一个可用入口。停用只隐藏入口，数据库、授权与历史均保留。
 
-[宿主](../../ios/AppShell/MultiAppShell.swift) 以 SwiftUI 原生 sheet 显示切换器。取消或下滑关闭会放弃设置草稿。完成后存放统一的版本化偏好，窗口单独记忆选择。[场景声明](../../ios/AppShell/Info.plist) 启用 iPad 多窗口，UI 根按窗口保存选择。提交时只合并相对原草稿修改过的启停项和排序。仅管理应用不会改写另一窗口最近打开的应用。排序冲突、合并后全部关闭或所选应用已被另一窗口停用时，放弃本次提交并提示重新打开。应用根按首次使用延迟挂载，排序与切换不会更换根身份。隐藏根不参与触控或辅助功能，收到 inactive，游戏暂停轮询，书籍按授权及时间限制刷新。各应用单独控制色彩与导航。运行中保留的导航栈或草稿不保证在系统终止后恢复。
+[宿主](../../ios/AppShell/MultiAppShell.swift) 以 SwiftUI 原生 sheet 显示切换器。存在修改时禁止下滑关闭，点取消需确认放弃。新窗口默认沿用最近打开的应用，可通过可选字段 launch 固定启动入口。旧 v1 数据可直接读取。已有窗口优先恢复可用的场景选择。完成后存放统一的版本化偏好，窗口单独记忆选择。[场景声明](../../ios/AppShell/Info.plist) 启用 iPad 多窗口，UI 根按窗口保存选择。提交时只合并相对原草稿修改过的启停项、启动偏好和排序。仅管理应用不会改写另一窗口最近打开的应用。排序或启动偏好冲突、合并后全部关闭或所选应用已被另一窗口停用时，放弃本次提交并提示重新打开。应用根按首次使用延迟挂载，排序与切换不会更换根身份。隐藏根不参与触控或辅助功能，收到 inactive，游戏暂停轮询，书籍按授权及时间限制刷新。各应用单独控制色彩与导航。运行中保留的导航栈或草稿不保证在系统终止后恢复。
 
 添加新模块须同时补描述符、工厂、包依赖、命名空间审查与切换测试。工厂不读取业务文件。打开数据库失败的状态在模块内提供重试或切换，不静默重建。没有动态下载代码或全局业务底栏。
 
 ## 本地阅读摘要
 
-[宿主快捷指令](../../ios/AppShell/BookLogSummary.swift) 复用 BookLogCore 的 ReadingDigestChannel，独立目录为 Application Support/BookLog/Automation。App Intent 要求本机解锁，仅读取汇总文件，不启动同步、不打开数据库、不使用 App Group。用户先在 BookLog 授权。模块未启用、偏好缺失或损坏、未授权、失效或撤权时不返回数值。跨日、跨时区或满两小时须重新生成。隐藏入口不会撤销同一档案的授权，撤权在书籍设置内操作。档案切换前须完成撤权。源隐私暂停时旧窗口的导入预览和发布权限失效。
+[宿主快捷指令](../../ios/AppShell/BookLogSummary.swift) 复用 BookLogCore 的 ReadingDigestChannel，独立目录为 Application Support/BookLog/Automation。App Intent 要求本机解锁，仅读取汇总文件，不启动同步、不打开数据库、不使用 App Group。用户先在 BookLog 授权。模块未启用、偏好缺失或损坏、未授权、失效或撤权时不返回数值。摘要入口对 v1 偏好执行严格检查。重复字段、重复或未知应用、失效的启动项和未知字段均不返回数值，不能沿用切换器对损坏配置的容错修复。跨日、跨时区或满两小时须重新生成。隐藏入口不会撤销同一档案的授权，撤权在书籍设置内操作。档案切换前须完成撤权。源隐私暂停时旧窗口的导入预览和发布权限失效。
 
 ## 备份边界
 
-[备份中心](../../ios/AppShell/BackupCenter.swift) 接收用户主动选择的已导出文件。PlayLog 互传 JSON、BOOKLOG1 便携备份和带校验的 FilmLog/1 各最多一份。组合上限为 64,000,000 字节，更大的文件继续用模块入口。PlayLogSet/1 带长度受限的 JSON 清单和每份文件的 SHA-256，拒绝错标、重复、截断、损坏和尾随数据。文件未加密，校验和不能认证来源。不得加入密钥、原始账号导出、实时数据库或 Cookie。
+[备份中心](../../ios/AppShell/BackupCenter.swift) 接收用户主动选择的已导出文件。PlayLog 互传 JSON、BOOKLOG1 便携备份和带校验的 FilmLog/1 各最多一份。组合上限为 64,000,000 字节，更大的文件继续用模块入口。PlayLogSet/1 带长度受限的 JSON 清单和每份文件的 SHA-256，拒绝重复字段、重复模块、错标、截断和尾随数据。整包读取要求所有成员通过。交互审阅仅在清单及边界完整时允许勾选通过外层和内层校验的文件。损坏成员、已有同类文件不可选。取消审阅不会写入应用。文件未加密，校验和不能认证来源。不得加入密钥、原始账号导出、实时数据库或 Cookie。
 
 [组合备份](../../ios/AppShell/BackupSet.swift) 只接受当前客户端原始游戏互传输出。用 MobileTransfer 解码、个人资料规则和同格式重新编码比对，拒绝多余字段。书籍由 PortableBackup.unpack 核对清单、长度和 CRC，再由 ReedenStore.stageSnapshot 检查结构、关联与隐私条件。影视核对内部摘要，再由 FilmBackupInspector 只读检查库结构。检查在各自临时目录中完成，结束清理。宿主不实现任何模块的 SQL。分批添加与拆包失败保留旧选择。外层文件摘要正确也必须通过内层检查。
 
@@ -38,3 +38,10 @@
 ## 原生行为参考
 
 [环境生命周期](https://developer.apple.com/documentation/swiftui/environmentvalues/scenephase) · [外观偏好传播](https://developer.apple.com/documentation/swiftui/view/preferredcolorscheme(_:)) · [iPad 窗口](https://developer.apple.com/documentation/swiftui/windowgroup) · [本机解锁策略](https://developer.apple.com/documentation/appintents/intentauthenticationpolicy/requireslocaldeviceauthentication) · [快捷指令注册](https://developer.apple.com/documentation/appintents/appshortcutsprovider) · [测试矩阵](TEST_MATRIX.md)
+
+## 第三轮读写约束
+
+- 选择文件后使用 [NSFileCoordinator](https://developer.apple.com/documentation/foundation/nsfilecoordinator/coordinate%28readingitemat%3Aoptions%3Aerror%3Abyaccessor%3A%29) 提供的 URL 读取。[StableBackupFile](../../ios/AppShell/StableBackupFile.swift) 拒绝末级符号链接及非普通文件，按块读取，复核描述符、路径身份、长度和时间。临时目录及宿主写出的校验文件分别限制为 0700 与 0600。iOS 请求完整文件保护，设备锁定和真实文件提供器行为待验。
+- 游戏导入不继承设备登录授权，拒绝重复选择和不唯一的索引。iOS 端复核 PC 完成标记、重复内容和游标缺口。独立 Agent 和交换格式不变。
+- 书籍激活预览须与当前档案指针一致。同进程内核对旧值和原子替换指针共用一把锁。前提为应用是唯一写入进程。任何账号存在来源隐私暂停时阻断新分享副本。已导出的外部副本由用户管理。
+- 影视导入确认绑定授权身份和本地版本，跨页校验连续性。清除连接页凭据仅影响本次会话。只有同来源、同事件的冲突副本可以替换当前统计版本。事务同时保留原始字节，失败回滚。此操作不能撤销整次导入。

@@ -54,3 +54,34 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | Games · d64020c3de879c614eb6143e22843b4b870a277e | b82eec9b001b17019c70f073ca9b69df54b1153c |
 
 复核发现旧备份中心未验证书籍 CRC，影视只比对摘要及文件头。现调用各模块公开校验接口。追加错误文件不再丢失之前的选择。并发逻辑测试还覆盖了旧授权、来源保护状态变化与非空影视合并并发冲突。Windows 单跑发现测试库句柄占用，修复范围仅在测试夹具。详见 [验证矩阵](TEST_MATRIX.md)。
+
+## 第三轮合并与宿主开发
+
+从 4816252b71c1e3caa8c1c85592aeba963c5c705b 继续。各模块基线见[第二轮交接](https://github.com/Darkspace-As/PlayLog/blob/4816252b71c1e3caa8c1c85592aeba963c5c705b/docs/integration/HANDOFF.md)。每批先获取远端引用、核对祖先和目录、执行差异检查与合并树预演。正式合并时比对暂存树和预演结果。未替换目录、未改主线或工作流。合并后的脚本与模块验证见[本轮矩阵](TEST_MATRIX.md)。
+
+| 模块输入或宿主改动 | 整合分支提交 |
+|---|---|
+| 新窗口启动、辅助排序和未保存提醒 | b0a63310621e336485d2c635296d230ec048ca90 |
+| 稳定文件读取、逐件审阅和真实互传编解码联测 | 36e8719428acc7dd1428676998664acd8ef419c5 |
+| Games · aad946b904cf78b07c319c5f5c26a6a0355e1de7 | dc7d86c225399284c67aa095801ec162407c4ddd |
+| feat/film-prototype · 18781563e3e612a70a3711c5d4296968ea4d2c5a | 216a5b1a4df781a79626ad2199f8f626696cb3da |
+| feat/book-prototype · 154f0102837c1f38ab2001ab3accfeccf272cce6 | e72dadb46fbc70035f2f8d6f7e9a9214c4d3be28 |
+| feat/film-prototype · dd64984a117fa767fd9f4df77077adae01cd53a8 | 8bcb2f6a112e3a8d8cf1f277afdfe7b075cfaee3 |
+| feat/film-prototype · a0ecea6e4b711d7886e4139606e835a111b04811 | 1af52774c70c51bc205464dcb66a37af3554f1e1 |
+| 摘要偏好、清单字段和临时文件保护 | fefed1eb2c0d6ba5d90cc6effa898aed2ce2ee4a |
+| Games · 38e0e20495dd20096d17b6597df10d42b1008c86 | b5de8082328ccf5c227bd61c15f92b989aabfe1b |
+| Games · ab228c88c8f4f0753e006b9a4660e2259ff2b4be | 118cc8234aaaa0f7f2977307a16565c596d98f66 |
+| feat/book-prototype · 0d3bda6fe0fe7add244673cccc972e061fd0f197 | 50c7c020f9a6d815e8f53358d06f3ab7ad78bd1a |
+| iOS 文件读取、拒绝损坏成员与帮助页返回用例 | a3a65ad5ebf337a61734cf503c966d5b45b12dd0 |
+| feat/book-prototype · c6904c722d767073b087a7c3f75fc1ac48fc1171 | da3da65ba60a39fcdb26c567431489e4392f445a |
+| Games · 2ae3f6015b0d67bdf913568efc5983c8d87ca652 | 8d69afce3756081f7cb23404cb783e61257dbd9c |
+| Linux 联合回归入口 | 56fd182b436eed430d2fd18806cbaa82e0f7c03f |
+| Games · dc15ea745ec458f205c88d28a097ad91c1e4c6ba | b3ba337aede0b8dc10791aa52bbcb324b162f375 |
+| 双浏览器同步与笔记回写回归 | 6794b2fdfbb7dd29f7c2f09772f452cae8e1a60d |
+| 加入书籍示例与无分类 Reeden 样本的命令行回归 | 340570aefd4852041d9b50ff81cec4e3266d706f |
+| feat/book-prototype · c7fc77e3e26027668b850d22384ee087fa50a254 | 62b687f8a025f0748aa7cf1e001103e9192dd897 |
+| 联测纳入 13 个 CLI 分类、隐私、跨年和分页样本 | c421af11c33fc9a11f570e511e3e31a41f0cb2c4 |
+| feat/book-prototype · e21e3455d9485a928748fbece444c89710017c16 | f98a936d98f9c408a7f27333378e893dea587ec1 |
+| 首屏资源失败诊断及并行双会话回归 | ab40641be0ecc0c53c5cf4465d9805a2611dbaf1 |
+| Games · 6e8cf2126322b6299b1ea751eb53a2274f5cbc75 | d65b237aed6f38f9539d41e47f208a90ad3c1a40 |
+| Games · 848f332c1624b6a951a32a8da7f89c564c91fafe | 5a1b3c9532070e8afc955ffa4b8c501470ada13c |
