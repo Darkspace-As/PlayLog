@@ -49,6 +49,11 @@ final class TransferTests:XCTestCase {
         XCTAssertThrowsError(try store.complete(expected:another))
         XCTAssertFalse(item.mayResume(enabled:true,folder:"folder",authorization:UUID()))
         XCTAssertTrue(try XCTUnwrap(store.read()).matches(item))
+        let advanced=try store.advance(item,through:.journal)
+        XCTAssertThrowsError(try store.complete(expected:item))
+        XCTAssertEqual(try store.read()?.through,.journal)
+        try store.complete(expected:advanced)
+        XCTAssertNil(try store.read())
     }
 
     func testStaleRecoveryDialogCannotDiscardLaterReception() throws {

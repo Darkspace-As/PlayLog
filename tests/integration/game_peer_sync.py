@@ -111,7 +111,10 @@ rejects {try pendingStore.complete(expected:oldPending)}
 check(fresh.mayResume(enabled:true,folder:folder,authorization:approved))
 check(!fresh.mayResume(enabled:true,folder:UUID().uuidString,authorization:approved))
 check(!fresh.mayResume(enabled:true,folder:folder,authorization:UUID()))
-try pendingStore.complete(expected:fresh)
+let advanced=try pendingStore.advance(fresh,through:.journal)
+rejects {try pendingStore.complete(expected:fresh)}
+check(try pendingStore.read()?.through == .journal)
+try pendingStore.complete(expected:advanced)
 print("PASS: legacy pending packet, identical later transaction, changed folder and revoked consent")
 """,
     ]

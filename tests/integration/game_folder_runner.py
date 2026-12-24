@@ -60,9 +60,15 @@ enum LocalJournal {
 struct PlayerJournalModel {
     var canMergeLocal=true
     func reloadCache()->Bool {true}
-    func validBundle(_ data:PersonalBundle)->Bool {data.version==1 && !data.hasData}
-    static func checkedLocalBundle() throws -> PersonalBundle {PersonalBundle(profiles:[],shelves:[])}
-    func applyTransfer(_ value:PersonalBundle) throws {fatalError("unexpected personal write")}
+    static var fail=false
+    static var value=PersonalBundle(profiles:[],shelves:[])
+    static var writes=0
+    func validBundle(_ data:PersonalBundle)->Bool {data.version==1 && data.profiles.count<=1 && data.shelves.isEmpty}
+    static func checkedLocalBundle() throws -> PersonalBundle {value}
+    func applyTransfer(_ value:PersonalBundle) throws {
+        if Self.fail {throw TransferFailure.busy}
+        Self.value=value;Self.writes+=1
+    }
 }
 @propertyWrapper struct Published<Value> {var wrappedValue:Value}
 protocol ObservableObject {}
@@ -186,6 +192,36 @@ enum TransferFolder {
     }
     precondition(!sync.enabled && sync.peers.isEmpty && !sync.paired(device))
     print("PASS: UI cancellation, parent task cancellation and folder revocation stop in-flight work")
+
+    var later=try packet(4)
+    later.rows[0].id="added"
+    later.personal.profiles=[PersonalProfile(identity:PersonalIdentity(later.rows[0]),
+        revision:String(repeating:"1",count:32),note:"fixture")]
+    var profile=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())
+    profile.transferID=String(repeating:"c",count:64)
+    later.accounts=[PortableAccount(profile)]
+    let start=try sync.plan(later,personal:personal,useBaseline:false).1
+    PlayerJournalModel.fail=true
+    do {
+        _=try sync.receive(later,personal:personal,pair:false,review:start)
+        fatalError("injected personal failure ignored")
+    } catch TransferFailure.busy {}
+    let partial=try sync.recovery()!
+    precondition(partial.through == .journal && LocalJournal.rows.count==2)
+    LocalJournal.rows.removeAll{$0.id=="added"}
+    let ledger=AccountLedger(scope:"local")
+    let book=try ledger.read()
+    precondition(book.accounts.count==1)
+    _=try ledger.commit([],at:book.revision)
+    let restarted=FolderSync()
+    PlayerJournalModel.fail=false
+    let retry=try restarted.plan(later,personal:personal,useBaseline:false)
+    precondition(retry.0.changedAccounts==0 && retry.0.events.isEmpty && retry.0.changedPersonal==1)
+    _=try restarted.receive(later,personal:personal,pair:false,review:retry.1)
+    let after=try ledger.read()
+    precondition(after.accounts.isEmpty && !restarted.needsRecovery && LocalJournal.rows.count==1)
+    precondition(LocalJournal.writes==3 && PlayerJournalModel.writes==1)
+    print("PASS: resume only unfinished stores after account and session removal during personal write failure")
 }
 try await exercise()
 """,
