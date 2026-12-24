@@ -1,5 +1,9 @@
 # 测试报告
 
+## 2026-12-24 · F3/F8-31 Simkl 系统登录与 PKCE
+
+验证 89822609d2404cabc34c6a1a7872496a43b9a800。沿用下节 iOS 17 解析命令与 swift test --scratch-path /tmp/film6 -j 3 -Xswiftc -warnings-as-errors，解析通过，Linux XCTest 125 项通过，0 失败。新增 4 项授权协议和 1 项连接回滚测试，覆盖回调绑定、拒绝、过期、取消、权限扩大、暂停和钥匙串失败。Linux 使用合成固定摘要核对请求构造，未执行 CryptoKit 与 AuthenticationServices。开发宿主共 9 项，36 个标识静态对应，预计 9 张截图，原生均未执行。未发起真实授权。
+
 ## 2026-12-24 · F3/F8-30 Simkl 分段增量与 Jellyfin 临时配对
 
 验证版本 ad8fb64ef6a53982bc6adfcd39b9f1c3f4ca2da7，工作目录 ios/Modules/FilmLog。临时 WSL Swift 6.1.2 和 SQLite 开发库。最终执行以下命令。
