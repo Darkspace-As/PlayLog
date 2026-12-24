@@ -179,3 +179,17 @@ extension FilmStore {
         } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
     }
 }
+
+extension FilmStore {
+    public func importHistoryJSON(_ data: Data, profile: UUID, connection: UUID) throws -> [ImportResult] {
+        var targets = Set<Target>()
+        for entry in try library(profile:profile) {
+            if entry.item.isFilm { targets.insert(Target(work:entry.id)) }
+            for season in try seasons(work:entry.id,profile:profile) {
+                for episode in season.episodes { targets.insert(Target(work:entry.id,episode:episode.id)) }
+            }
+        }
+        let source = Source(.file,connection:connection,profile:profile)
+        return try ingest(HistoryImport.decodeJSON(data,source:source,allowedTargets:targets))
+    }
+}

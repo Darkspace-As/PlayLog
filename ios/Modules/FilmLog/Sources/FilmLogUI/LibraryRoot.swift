@@ -55,6 +55,13 @@ struct DiagnosticEntry: Identifiable {
     }
     private let directory: URL?
     private var store: FilmStore?
+    func importHistory(_ data: Data, connection: UUID) async throws -> [ImportResult] {
+        guard ready, !busy, let store else { throw FilmError.invalid }
+        busy = true; defer { busy = false }
+        let result = try await store.importHistoryJSON(data,profile:profile,connection:connection)
+        do { try await refresh() } catch { log(.refreshFailed); errorMessage = "导入已保存，请重新读取档案。" }
+        return result
+    }
     @Published private(set) var personal = PersonalArchive()
     func savePersonal(_ draft: PersonalArchive) async -> Bool {
         guard ready, !busy, let store else { return false }
@@ -429,6 +436,7 @@ struct HistoryPage: View {
         List {
             Section("外观") { NavigationLink("主题与色彩") { ThemePage(theme: $theme, appearance: $appearance) }; Toggle("滚动时收起悬浮栏（iOS 26+）", isOn: $minimize) }
             Section("数据来源") { NavigationLink("TMDB 连接") { CredentialPage() }; NavigationLink("其他影视平台") { List { ForEach(["Jellyfin", "Plex", "Emby", "Trakt", "Simkl", "Bangumi"], id: \.self) { LabeledContent($0, value: "待接入") } }.navigationTitle("自动同步").toolbar(.hidden, for: .tabBar) } }
+            Section("数据管理") { NavigationLink("导入观看历史") { HistoryImportPage(model:model) } }
             Section("帮助与维护") { NavigationLink("帮助与常见问题") { FilmHelpPage() }; NavigationLink("操作日志") { FilmDiagnosticsPage(model: model) } }
             Section("应用") { if let requestSwitch { Button("切换应用", action: requestSwitch) }; NavigationLink("关于 FilmLog") { List { Text("独立影视档案开发版"); Text("资料来源 TMDB。This product uses the TMDB API but is not endorsed or certified by TMDB."); Link("TMDB API 说明", destination: URL(string: "https://developer.themoviedb.org/docs/faq")!) }.navigationTitle("关于").toolbar(.hidden, for: .tabBar) } }
         }.navigationTitle("设置").toolbar(.hidden, for: .tabBar)
