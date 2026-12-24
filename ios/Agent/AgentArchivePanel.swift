@@ -85,18 +85,23 @@ struct AgentArchivePanel:View {
             if !items.isEmpty || pendingMarkers>0 {
                 Section("同步目录") {
                     ForEach(items){item in
-                        let received=index.receipts[item.ready.device_id+":"+item.ready.package_id] != nil
+                        let state=AgentFolderReceiptState.resolve(index.receipts[item.ready.device_id+":"+item.ready.package_id],marker:item.ready)
                         Button{Task{await folderItem(item)}} label:{
                             VStack(alignment:.leading,spacing:5){
                                 HStack{
                                     Text(String(item.ready.device_id.prefix(8))).font(.headline)
                                     Spacer()
-                                    if received {Label("已接收",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary)}
+                                    switch state {
+                                    case .received: Label("已接收",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                                    case .metadataOnly: Label("仅索引",systemImage:"doc.text").font(.caption).foregroundStyle(.secondary)
+                                    case .conflict: Label("包冲突",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                                    case .new: EmptyView()
+                                    }
                                 }
                                 Text((item.ready.from_cursor==nil ? "全量":"增量")+" · "+String(item.ready.through_cursor)+" · "+agentBytes(Int64(item.ready.bytes))).font(.caption).foregroundStyle(.secondary)
                                 Text("范围 "+String(item.ready.scope_sha256.prefix(8))).font(.caption2).foregroundStyle(.secondary)
                             }
-                        }.disabled(received || busy)
+                        }.disabled(state == .received || state == .conflict || busy)
                     }
                     if pendingMarkers>0 {Text("\(pendingMarkers) 个标记尚未下载或无法验证，请检查后刷新。").font(.caption)}
                 }
@@ -116,6 +121,11 @@ struct AgentArchivePanel:View {
                     }
                 }
                 LabeledContent("已校验数据包",value:String(index.receipts.count))
+            }
+            Section("档案维护") {
+                NavigationLink {
+                    AgentBackupPage()
+                }label:{Label("档案备份与校验",systemImage:"externaldrive.badge.checkmark")}
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"PC 游戏档案"))
         .disabled(busy && prepared==nil)
@@ -159,6 +169,111 @@ struct AgentArchivePanel:View {
                     .toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){Task{await vault.discard(item);prepared=nil}}.disabled(busy)}}
             }.interactiveDismissDisabled()
         }
+    }
+}
+
+private struct AgentBackupPage:View {
+    private enum Selection {case export,inspect}
+    @State private var audit:AgentVaultAudit?
+    @State private var inspection:AgentBackupInspection?
+    @State private var selection:Selection = .export
+    @State private var choosing=false
+    @State private var busy=false
+    @State private var message=""
+    @State private var repairConfirmation=false
+    @State private var sourceBookmark:Data?
+    private let vault=AgentVault.shared
+
+    @MainActor private func check() async {
+        guard !busy else{return}
+        busy=true;message="";audit=nil;defer{busy=false}
+        do {audit=try await vault.audit()}
+        catch{message=error.localizedDescription}
+    }
+    @MainActor private func selected(_ folder:URL,action:Selection) async {
+        guard !busy else{return}
+        busy=true;message="";inspection=nil;sourceBookmark=nil;audit=nil;defer{busy=false}
+        do {
+            switch action {
+            case .export:
+                let name=try await vault.exportBackup(to:folder)
+                message="已导出 "+name
+            case .inspect:
+                let access=folder.startAccessingSecurityScopedResource()
+                defer{if access{folder.stopAccessingSecurityScopedResource()}}
+                guard access else{throw AgentImportError.unavailable}
+                let bookmark=try folder.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
+                let result=try await vault.inspectBackup(folder)
+                inspection=result;sourceBookmark=bookmark
+            }
+        }catch{message=error.localizedDescription}
+    }
+    @MainActor private func repair() async {
+        guard !busy,let inspection,inspection.matchesLocal,let bookmark=sourceBookmark else{return}
+        busy=true;message="";defer{busy=false}
+        do {
+            var stale=false
+            let folder=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
+            guard !stale,folder.startAccessingSecurityScopedResource() else{throw AgentImportError.unavailable}
+            defer{folder.stopAccessingSecurityScopedResource()}
+            let restored=try await vault.repairBackup(folder,expected:inspection)
+            self.inspection=nil;sourceBookmark=nil
+            audit=try await vault.audit()
+            message="已补回 \(restored) 个缺失文件，未替换已有文件或索引。"
+        }catch{
+            // Some verified objects may already have been installed. Re-audit
+            // before offering any further repair, never promise a rollback.
+            self.inspection=nil;sourceBookmark=nil;audit=nil
+            message=error.localizedDescription+" 请重新校验本机档案。"
+        }
+    }
+    var body:some View {
+        List {
+            Section("本机完整性") {
+                if let audit {
+                    PlayLogDetailMetrics(values:[
+                        (String(audit.verified),"校验通过"),
+                        (String(audit.missing),"缺失对象"),
+                        (String(audit.invalid),"异常对象"),
+                        (String(audit.metadataOnly),"未含原件的索引")
+                    ]).modifier(PlayLogModuleRow())
+                    LabeledContent("已校验文件大小",value:agentBytes(audit.bytes))
+                }
+                Button{Task{await check()}}label:{Label("校验本机档案",systemImage:"checkmark.shield")}
+                    .accessibilityIdentifier("agent.backup.audit")
+            }
+            Section {
+                Button{selection = .export;choosing=true}label:{Label("导出到文件夹",systemImage:"folder.badge.plus")}
+                    .accessibilityIdentifier("agent.backup.export")
+                Button{selection = .inspect;choosing=true}label:{Label("选择并校验备份文件夹",systemImage:"doc.text.magnifyingglass")}
+                    .accessibilityIdentifier("agent.backup.inspect")
+            }header:{Text("本机档案备份")}footer:{Text("备份包含已接收索引及其引用的本地对象，未加密。仅索引记录不会凭空生成原件。每次创建新目录，索引与对象最多 8 GiB。")}
+            if let inspection {
+                Section {
+                    Label("清单与文件摘要一致",systemImage:"checkmark.seal").foregroundStyle(.secondary)
+                    Text("摘要用于完整性校验，不证明来源可信。").font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("对象",value:String(inspection.manifest.objects.count))
+                    LabeledContent("大小",value:agentBytes(inspection.manifest.totalBytes))
+                    LabeledContent("与本机索引",value:inspection.matchesLocal ? "完全相同":"不同")
+                    if inspection.matchesLocal {
+                        LabeledContent("可补回缺失对象",value:String(inspection.missingLocal))
+                        Button("补回缺失文件"){repairConfirmation=true}
+                            .disabled(inspection.missingLocal==0)
+                    }
+                }header:{Text("备份校验结果")}footer:{Text("仅相同索引允许补回缺失对象；不会覆盖现有文件，也不会用外部索引替换本机档案。新设备仍需导入原 Agent 包。")}
+            }
+            if busy {ProgressView("正在校验或复制…")}
+            if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"档案备份与校验"))
+        .disabled(busy)
+        .fileImporter(isPresented:$choosing,allowedContentTypes:[.folder]) { result in
+            do {let folder=try result.get(),action=selection;Task{await selected(folder,action:action)}}
+            catch{message=error.localizedDescription}
+        }
+        .alert("补回缺失的档案对象？",isPresented:$repairConfirmation) {
+            Button("补回"){Task{await repair()}}
+            Button("取消",role:.cancel){}
+        }message:{Text("重新校验备份与本机索引，仅添加经过校验的缺失文件，不修改已有记录。")}
     }
 }
 
