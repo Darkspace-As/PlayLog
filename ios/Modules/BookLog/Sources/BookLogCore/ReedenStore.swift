@@ -132,7 +132,8 @@ public actor ReedenStore {
         return try statement("SELECT COUNT(DISTINCT CASE WHEN seconds>0 THEN book_id END),COUNT(DISTINCT CASE WHEN seconds>0 THEN day END),SUM(seconds),SUM(words) FROM source_rows WHERE account=? AND kind='read_record'",[account]){s in guard sqlite3_step(s)==SQLITE_ROW else{throw ReedenError.database};return SourceSummary(books:books,readBooks:int(s,0) ?? 0,days:int(s,1) ?? 0,seconds:int(s,2),words:int(s,3),finished:done,notes:notes,hourlySeconds:hourly)}
     }
     public func books(account:String)throws->[SourceBook] {
-        try statement("SELECT b.id,b.title,b.author,b.progress,d.total FROM source_rows b LEFT JOIN (SELECT book_id,SUM(seconds) total FROM source_rows WHERE account=? AND kind='read_record' GROUP BY book_id) d ON d.book_id=b.id WHERE b.account=? AND b.kind='book' ORDER BY b.title COLLATE NOCASE,b.id",[account,account]){s in var out:[SourceBook]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return out;case SQLITE_ROW:guard let id=str(s,0),let title=str(s,1) else{throw ReedenError.database};out.append(SourceBook(id:id,title:title,author:str(s,2),progress:int(s,3),seconds:int(s,4)));default:throw ReedenError.database}}}
+        try requireSourceAvailable(account: account)
+        return try statement("SELECT b.id,b.title,b.author,b.progress,d.total FROM source_rows b LEFT JOIN (SELECT book_id,SUM(seconds) total FROM source_rows WHERE account=? AND kind='read_record' GROUP BY book_id) d ON d.book_id=b.id WHERE b.account=? AND b.kind='book' ORDER BY b.title COLLATE NOCASE,b.id",[account,account]){s in var out:[SourceBook]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return out;case SQLITE_ROW:guard let id=str(s,0),let title=str(s,1) else{throw ReedenError.database};out.append(SourceBook(id:id,title:title,author:str(s,2),progress:int(s,3),seconds:int(s,4)));default:throw ReedenError.database}}}
     }
     // A restored archive may contain arbitrary legacy text. Keep it out of
     // exported diagnostics even when the SQLite file itself is well formed.
@@ -153,10 +154,12 @@ public struct SourceNote: Identifiable, Sendable {
 }
 extension ReedenStore {
     public func days(account:String,bookID:String?=nil)throws->[DayTotal] {
+        try requireSourceAvailable(account: account)
         let sql="SELECT day,SUM(seconds),SUM(words) FROM source_rows WHERE account=? AND kind='read_record'"+(bookID==nil ? "":" AND book_id=?")+" GROUP BY day ORDER BY day DESC"
         return try statement(sql,bookID==nil ? [account]:[account,bookID]){s in var out:[DayTotal]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return out;case SQLITE_ROW:guard let day=str(s,0),let seconds=int(s,1) else{throw ReedenError.database};out.append(DayTotal(day:day,seconds:seconds,words:int(s,2)));default:throw ReedenError.database}}}
     }
     public func notes(account:String,bookID:String?=nil,query:String="",limit:Int=200,offset:Int=0)throws->[SourceNote] {
+        try requireSourceAvailable(account: account)
         guard (1...500).contains(limit),offset>=0,query.utf8.count<=2048 else{throw ReedenError.invalidMetadata}
         var sql="SELECT id,book_id,payload FROM source_rows WHERE account=? AND kind='book_notes'"+(bookID==nil ? "":" AND book_id=?")
         var args:[String?]=bookID==nil ? [account]:[account,bookID]
@@ -187,9 +190,11 @@ extension ReedenStore {
     func rows<T>(_ sql:String,_ args:[String?],_ decode:(OpaquePointer)throws->T)throws->[T] {try statement(sql,args){s in var result:[T]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return result;case SQLITE_ROW:result.append(try decode(s));default:throw ReedenError.database}}}}
     private func json(_ value:String?)throws->[String:Any] {guard let value,let p=try JSONSerialization.jsonObject(with:Data(value.utf8)) as? [String:Any] else {throw ReedenError.database};return p}
     public func shelves(account:String)throws->[ShelfCategory] {
-        try rows("SELECT c.id,json_extract(c.payload,'$.name'),COUNT(b.id) FROM source_rows c LEFT JOIN source_rows b ON b.account=c.account AND b.kind='book' AND json_extract(b.payload,'$.category_id')=c.id WHERE c.account=? AND c.kind='category' GROUP BY c.id ORDER BY json_extract(c.payload,'$.name'),c.id",[account]){s in ShelfCategory(id:str(s,0) ?? "",name:str(s,1) ?? "未命名",count:int(s,2) ?? 0)}
+        try requireSourceAvailable(account: account)
+        return try rows("SELECT c.id,json_extract(c.payload,'$.name'),COUNT(b.id) FROM source_rows c LEFT JOIN source_rows b ON b.account=c.account AND b.kind='book' AND json_extract(b.payload,'$.category_id')=c.id WHERE c.account=? AND c.kind='category' GROUP BY c.id ORDER BY json_extract(c.payload,'$.name'),c.id",[account]){s in ShelfCategory(id:str(s,0) ?? "",name:str(s,1) ?? "未命名",count:int(s,2) ?? 0)}
     }
     public func searchBooks(account:String,query:String="",filter:ShelfFilter = .all,sort:ShelfSort = .title,category:String?=nil,limit:Int=100,offset:Int=0)throws->[SourceBook] {
+        try requireSourceAvailable(account: account)
         guard (1...500).contains(limit),offset>=0,query.utf8.count<=2048 else{throw ReedenError.invalidMetadata}
         var sql="SELECT b.id,b.title,b.author,b.progress,d.total FROM source_rows b LEFT JOIN (SELECT book_id,SUM(seconds) total,MAX(day) recent FROM source_rows WHERE account=? AND kind='read_record' GROUP BY book_id) d ON d.book_id=b.id WHERE b.account=? AND b.kind='book'";var args:[String?]=[account,account]
         if !query.isEmpty {sql += " AND (instr(lower(b.title),lower(?))>0 OR instr(lower(COALESCE(b.author,'')),lower(?))>0 OR instr(COALESCE(json_extract(b.payload,'$.isbn'),''),?)>0 OR EXISTS(SELECT 1 FROM source_rows r JOIN source_rows t ON t.account=r.account AND t.kind='book_tag' AND t.id=json_extract(r.payload,'$.tag_id') WHERE r.account=b.account AND r.kind='book_tag_relation' AND r.book_id=b.id AND instr(lower(json_extract(t.payload,'$.name')),lower(?))>0))";args += [query,query,query,query]}
@@ -199,6 +204,7 @@ extension ReedenStore {
         return try rows(sql,args){s in guard let id=str(s,0),let title=str(s,1) else{throw ReedenError.database};return SourceBook(id:id,title:title,author:str(s,2),progress:int(s,3),seconds:int(s,4))}
     }
     public func statistics(account:String,from:String?=nil,to:String?=nil,limit:Int=30,filter:ReadingStatisticsFilter = .all)throws->PeriodStatistics {
+        try requireSourceAvailable(account: account)
         guard (1...100).contains(limit),from.map({ReedenBackup.dateValid($0,day:true)}) ?? true,to.map({ReedenBackup.dateValid($0,day:true)}) ?? true,from==nil || to==nil || from!<=to! else{throw ReedenError.invalidMetadata}
         var predicate="account=? AND kind=?";var bounds:[String?]=[]
         if let from{predicate += " AND day>=?";bounds.append(from)};if let to{predicate += " AND day<=?";bounds.append(to)}
@@ -215,14 +221,21 @@ extension ReedenStore {
         return PeriodStatistics(seconds:totals.0,words:totals.1,days:daily.filter{$0.seconds>0}.count,books:totals.2,finished:finished,maximumDay:daily.map(\.seconds).max(),hourlySeconds:hours.isEmpty ? nil:hours.reduce(0){$0+$1.seconds},hours:hours,ranking:rank,daily:daily)
     }
     public func profile(account:String,id:String)throws->BookProfile? {
+        try requireSourceAvailable(account: account)
         let p=try statement("SELECT payload FROM source_rows WHERE account=? AND kind='book' AND id=?",[account,id]){s -> [String:Any]? in switch sqlite3_step(s){case SQLITE_ROW:return try json(str(s,0));case SQLITE_DONE:return nil;default:throw ReedenError.database}}
         guard let p else{return nil};let tags=try rows("SELECT json_extract(t.payload,'$.name') FROM source_rows r JOIN source_rows t ON t.account=r.account AND t.kind='book_tag' AND t.id=json_extract(r.payload,'$.tag_id') WHERE r.account=? AND r.kind='book_tag_relation' AND r.book_id=? ORDER BY 1",[account,id]){str($0,0) ?? ""}
         let category=try statement("SELECT json_extract(payload,'$.name') FROM source_rows WHERE account=? AND kind='category' AND id=?",[account,p["category_id"] as? String]){s in switch sqlite3_step(s){case SQLITE_ROW:return str(s,0);case SQLITE_DONE:return nil;default:throw ReedenError.database}}
         return BookProfile(format:p["type"] as? String,isbn:p["isbn"] as? String,publisher:p["publisher"] as? String,chapters:(p["section_num"] as? Int).flatMap{$0>=0 ? $0:nil},chapterIndex:(p["last_read_section_index"] as? Int).flatMap{$0>=0 ? $0:nil},wordCount:(p["word_count"] as? Int).flatMap{$0>=0 ? $0:nil},lastRead:p["last_read_time"] as? String,finished:p["read_finish_time"] as? String,review:p["reviews"] as? String,description:p["description"] as? String,category:category,tags:tags)
     }
-    public func characters(account:String,bookID:String)throws->[NovelCharacter] {try rows("SELECT id,payload FROM source_rows WHERE account=? AND kind='book_character' AND book_id=? ORDER BY json_extract(payload,'$.sort_order'),id",[account,bookID]){s in let p=try json(str(s,1));return NovelCharacter(id:str(s,0) ?? "",name:p["name"] as? String ?? "未命名",aliases:p["aliases"] as? String,comment:p["comment"] as? String)}}
-    public func relations(account:String,bookID:String)throws->[NovelRelation] {try rows("SELECT r.id,json_extract(a.payload,'$.name'),json_extract(b.payload,'$.name'),json_extract(r.payload,'$.relation_type'),json_extract(r.payload,'$.comment') FROM source_rows r JOIN source_rows a ON a.account=r.account AND a.kind='book_character' AND a.book_id=r.book_id AND a.id=json_extract(r.payload,'$.from_role_id') JOIN source_rows b ON b.account=r.account AND b.kind='book_character' AND b.book_id=r.book_id AND b.id=json_extract(r.payload,'$.to_role_id') WHERE r.account=? AND r.kind='book_character_relation' AND r.book_id=? ORDER BY r.id",[account,bookID]){s in NovelRelation(id:str(s,0) ?? "",from:str(s,1) ?? "",to:str(s,2) ?? "",kind:str(s,3),comment:str(s,4))}}
-    public func outline(account:String,bookID:String)throws->[NovelOutline] {try rows("SELECT id,json_extract(payload,'$.title'),json_extract(payload,'$.char_offset') FROM source_rows WHERE account=? AND kind='custom_outline' AND book_id=? AND json_type(payload,'$.title')='text' ORDER BY json_extract(payload,'$.char_offset'),id",[account,bookID]){s in NovelOutline(id:str(s,0) ?? "",title:str(s,1) ?? "",offset:int(s,2))}}
+    public func characters(account:String,bookID:String)throws->[NovelCharacter] {
+        try requireSourceAvailable(account: account)
+        return try rows("SELECT id,payload FROM source_rows WHERE account=? AND kind='book_character' AND book_id=? ORDER BY json_extract(payload,'$.sort_order'),id",[account,bookID]){s in let p=try json(str(s,1));return NovelCharacter(id:str(s,0) ?? "",name:p["name"] as? String ?? "未命名",aliases:p["aliases"] as? String,comment:p["comment"] as? String)}}
+    public func relations(account:String,bookID:String)throws->[NovelRelation] {
+        try requireSourceAvailable(account: account)
+        return try rows("SELECT r.id,json_extract(a.payload,'$.name'),json_extract(b.payload,'$.name'),json_extract(r.payload,'$.relation_type'),json_extract(r.payload,'$.comment') FROM source_rows r JOIN source_rows a ON a.account=r.account AND a.kind='book_character' AND a.book_id=r.book_id AND a.id=json_extract(r.payload,'$.from_role_id') JOIN source_rows b ON b.account=r.account AND b.kind='book_character' AND b.book_id=r.book_id AND b.id=json_extract(r.payload,'$.to_role_id') WHERE r.account=? AND r.kind='book_character_relation' AND r.book_id=? ORDER BY r.id",[account,bookID]){s in NovelRelation(id:str(s,0) ?? "",from:str(s,1) ?? "",to:str(s,2) ?? "",kind:str(s,3),comment:str(s,4))}}
+    public func outline(account:String,bookID:String)throws->[NovelOutline] {
+        try requireSourceAvailable(account: account)
+        return try rows("SELECT id,json_extract(payload,'$.title'),json_extract(payload,'$.char_offset') FROM source_rows WHERE account=? AND kind='custom_outline' AND book_id=? AND json_type(payload,'$.title')='text' ORDER BY json_extract(payload,'$.char_offset'),id",[account,bookID]){s in NovelOutline(id:str(s,0) ?? "",title:str(s,1) ?? "",offset:int(s,2))}}
     public func integrity(account:String)throws->IntegrityReport {
         let check=try rows("PRAGMA quick_check",[]){str($0,0) ?? ""};let foreign=try rows("PRAGMA foreign_key_check",[]){str($0,0) ?? ""}
         let orphans=try statement("SELECT COUNT(*) FROM source_rows r WHERE account=? AND book_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_rows b WHERE b.account=r.account AND b.kind='book' AND b.id=r.book_id)",[account]){s in guard sqlite3_step(s)==SQLITE_ROW else{throw ReedenError.database};return int(s,0) ?? 0}
@@ -231,9 +244,10 @@ extension ReedenStore {
     }
     /// Snapshot all BookLog accounts using SQLite's online backup. Never copy a live WAL database.
     public func exportSnapshot(directory:URL)throws->URL {
-        let folder=directory.appendingPathComponent(UUID().uuidString,isDirectory:true);try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false);let url=folder.appendingPathComponent("BookLog.sqlite")
+        let folder=try BoundedLocalFile.privateFolder(in:directory);let url=folder.appendingPathComponent("BookLog.sqlite")
         do {var dest:OpaquePointer?;guard sqlite3_open_v2(url.path,&dest,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,nil)==SQLITE_OK,let dest else{if let dest{sqlite3_close(dest)};throw ReedenError.database};defer{sqlite3_close(dest)}
-            guard let backup=sqlite3_backup_init(dest,"main",db,"main") else{throw ReedenError.database};let step=sqlite3_backup_step(backup,-1),finish=sqlite3_backup_finish(backup);guard step==SQLITE_DONE,finish==SQLITE_OK else{throw ReedenError.database};guard sqlite3_exec(dest,"PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; DELETE FROM sync_receipts; VACUUM;",nil,nil,nil)==SQLITE_OK else{throw ReedenError.database};return url
+            try BoundedLocalFile.protect(url)
+            guard let backup=sqlite3_backup_init(dest,"main",db,"main") else{throw ReedenError.database};let step=sqlite3_backup_step(backup,-1),finish=sqlite3_backup_finish(backup);guard step==SQLITE_DONE,finish==SQLITE_OK else{throw ReedenError.database};guard sqlite3_exec(dest,"PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; DELETE FROM sync_receipts; VACUUM;",nil,nil,nil)==SQLITE_OK else{throw ReedenError.database};try Task.checkCancellation();return url
         }catch{try? FileManager.default.removeItem(at:folder);throw error}
     }
 }
@@ -252,11 +266,17 @@ extension ReedenStore {
             guard let bytes = sqlite3_column_text(statement, index) else { return nil }
             return String(cString: bytes)
         }
+        guard input.isFileURL else { throw ReedenError.invalidArchive }
         let properties=try input.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey]);guard properties.isRegularFile==true,properties.isSymbolicLink != true,let size=properties.fileSize,size>0,size<=512*1024*1024 else{throw ReedenError.invalidArchive}
         // SQLite will not load WAL sidecars from the user's directory: first copy only the explicitly selected standalone file.
-        let folder=directory.appendingPathComponent(UUID().uuidString,isDirectory:true);try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false);let staged=folder.appendingPathComponent("BookLog.sqlite")
+        let folder=try BoundedLocalFile.privateFolder(in:directory);let staged=folder.appendingPathComponent("BookLog.sqlite")
         do {
             try FileManager.default.copyItem(at:input,to:staged)
+            guard (try? FileManager.default.destinationOfSymbolicLink(atPath: staged.path)) == nil,
+                  try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize == size
+            else { throw ReedenError.invalidArchive }
+            try BoundedLocalFile.protect(staged)
+            try Task.checkCancellation()
             var source:OpaquePointer?;guard sqlite3_open_v2(staged.path,&source,SQLITE_OPEN_READONLY|SQLITE_OPEN_FULLMUTEX,nil)==SQLITE_OK,let source else{if let source{sqlite3_close(source)};throw ReedenError.invalidArchive};defer{sqlite3_close(source)}
             guard sqlite3_exec(source,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;",nil,nil,nil)==SQLITE_OK else{throw ReedenError.invalidArchive}
             func read(_ handle:OpaquePointer,_ sql:String)throws->[[String?]]{var s:OpaquePointer?;guard sqlite3_prepare_v2(handle,sql,-1,&s,nil)==SQLITE_OK,let s else{throw ReedenError.invalidArchive};defer{sqlite3_finalize(s)};var result:[[String?]]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return result;case SQLITE_ROW:result.append((0..<sqlite3_column_count(s)).map{str(s,$0)});default:throw ReedenError.invalidArchive}}}
@@ -271,20 +291,91 @@ extension ReedenStore {
                 // Enforce one-to-one source identities; do not let a modified snapshot relink personal histories.
                 guard try read(source,"SELECT COUNT(*) FROM source_rows b WHERE b.kind='book' AND (NOT EXISTS(SELECT 1 FROM works_v5 w WHERE w.account=b.account AND w.id='source:'||b.id AND w.source_book_id=b.id) OR NOT EXISTS(SELECT 1 FROM editions_v5 e WHERE e.account=b.account AND e.id='source:'||b.id AND e.work_id='source:'||b.id AND e.source_book_id=b.id))")==[["0"]],try read(source,"SELECT COUNT(*) FROM works_v5 w WHERE w.source_book_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_rows b WHERE b.account=w.account AND b.kind='book' AND b.id=w.source_book_id)")==[["0"]],try read(source,"SELECT COUNT(*) FROM editions_v5 e WHERE e.source_book_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_rows b WHERE b.account=e.account AND b.kind='book' AND b.id=e.source_book_id)")==[["0"]] else{throw ReedenError.invalidMetadata}
                 guard try read(source,"SELECT COUNT(*) FROM manual_entries_v5 e JOIN runs_v5 r ON r.account=e.account AND r.id=e.run_id WHERE e.day<r.started OR (r.ended IS NOT NULL AND e.day>r.ended)")==[["0"]] else{throw ReedenError.invalidMetadata}
+                // A valid SQLite file can still contain contradictory reading rounds.
+                // Never activate a history the normal editor would refuse to create.
+                guard try read(source, """
+                    SELECT COUNT(*) FROM runs_v5 r
+                    LEFT JOIN runs_v5 earlier ON earlier.account=r.account
+                      AND earlier.edition_id=r.edition_id AND earlier.number=r.number-1
+                    WHERE typeof(r.number)<>'integer' OR (r.number>1 AND
+                        (earlier.ended IS NULL OR r.started<earlier.ended))
+                    """) == [["0"]],
+                    try read(source, """
+                    SELECT COUNT(*) FROM (
+                        SELECT 1 FROM manual_entries_v5 GROUP BY account,day,zone
+                        HAVING SUM(seconds)>86400
+                    )
+                    """) == [["0"]]
+                else { throw ReedenError.invalidMetadata }
+                for row in try read(source, "SELECT started FROM runs_v5 UNION SELECT ended FROM runs_v5 WHERE ended IS NOT NULL") {
+                    try Task.checkCancellation()
+                    guard let date = row[0], ReedenBackup.dateValid(date,day:true) else { throw ReedenError.invalidMetadata }
+                }
                 var coverStmt:OpaquePointer?;guard sqlite3_prepare_v2(source,"SELECT jpeg FROM covers_v5",-1,&coverStmt,nil)==SQLITE_OK,let coverStmt else{throw ReedenError.invalidArchive};defer{sqlite3_finalize(coverStmt)}
                 while true {let rc=sqlite3_step(coverStmt);if rc==SQLITE_DONE{break};guard rc==SQLITE_ROW,let raw=str(coverStmt,0),let data=Data(base64Encoded:raw),PersonalCover.valid(data) else{throw ReedenError.invalidMetadata}}
                 let dates=try read(source,"SELECT DISTINCT day,zone FROM manual_entries_v5")
                 guard dates.allSatisfy({row in guard let day=row[0],let zone=row[1] else{return false};return ReedenBackup.dateValid(day,day:true) && TimeZone(identifier:zone) != nil}) else{throw ReedenError.invalidMetadata}
             }
+            guard try read(source, """
+                SELECT COUNT(*) FROM conflicts
+                WHERE NOT json_valid(payload) OR length(CAST(payload AS BLOB))>2097152
+                """) == [["0"]],
+                  try read(source, """
+                SELECT COUNT(*) FROM conflicts
+                WHERE id IS NOT json_extract(payload,'$.id') OR revision IS NOT json_extract(payload,'$.update_at')
+                   OR (kind='book' AND (COALESCE(json_extract(payload,'$.is_private'),0)<>0
+                                  OR COALESCE(json_extract(payload,'$.is_deleted'),0)<>0))
+                   OR (kind='book_tag' AND COALESCE(json_extract(payload,'$.private'),0)<>0)
+                """) == [["0"]]
+            else { throw ReedenError.invalidMetadata }
             if version >= 6 {
                 guard try read(source,"SELECT COUNT(*) FROM conflict_decisions_v6 WHERE NOT json_valid(current_payload) OR NOT json_valid(received_payload)")==[["0"]] else{throw ReedenError.invalidMetadata}
             }
+            try Task.checkCancellation()
             return staged
         }catch{try? FileManager.default.removeItem(at:folder);throw error}
     }
 }
 
-public struct ImportConflict: Identifiable,Sendable {public let id:String,kind:String,sourceID:String,receivedRevision:String,currentRevision:String?}
+public enum ConflictFilter: String, Sendable, CaseIterable {
+    case all, books, reading, notes, other
+}
+
+public struct ImportConflict: Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let sourceID: String
+    public let receivedRevision: String
+    public let currentRevision: String?
+    public let bookTitle: String?
+}
+
 extension ReedenStore {
-    public func conflictDetails(account:String,limit:Int=100,offset:Int=0)throws->[ImportConflict] {try requireSourceAvailable(account:account);guard (1...500).contains(limit),offset>=0 else{throw ReedenError.invalidMetadata};return try rows("SELECT c.rowid,c.kind,c.id,c.revision,s.revision FROM conflicts c LEFT JOIN source_rows s ON s.account=c.account AND s.kind=c.kind AND s.id=c.id WHERE c.account=? ORDER BY c.rowid DESC LIMIT ? OFFSET ?",[account,String(limit),String(offset)]){r in ImportConflict(id:str(r,0) ?? "",kind:str(r,1) ?? "",sourceID:str(r,2) ?? "",receivedRevision:str(r,3) ?? "",currentRevision:str(r,4))}}
+    public func conflictDetails(account: String, limit: Int = 100, offset: Int = 0,
+                                filter: ConflictFilter = .all, query: String = "") throws -> [ImportConflict] {
+        try requireSourceAvailable(account: account)
+        guard (1...500).contains(limit), offset >= 0, query.utf8.count <= 2048, !query.contains("\0")
+        else { throw ReedenError.invalidMetadata }
+        let predicate: String
+        switch filter {
+        case .all: predicate = "1"
+        case .books: predicate = "c.kind='book'"
+        case .reading: predicate = "c.kind IN ('read_record','read_record_hourly')"
+        case .notes: predicate = "c.kind='book_notes'"
+        case .other: predicate = "c.kind NOT IN ('book','read_record','read_record_hourly','book_notes')"
+        }
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try rows("""
+            SELECT c.rowid,c.kind,c.id,c.revision,s.revision,b.title FROM conflicts c
+            LEFT JOIN source_rows s ON s.account=c.account AND s.kind=c.kind AND s.id=c.id
+            LEFT JOIN source_rows b ON b.account=c.account AND b.kind='book'
+              AND b.id=CASE WHEN c.kind='book' THEN c.id ELSE json_extract(c.payload,'$.book_id') END
+            WHERE c.account=? AND \(predicate)
+              AND (?='' OR instr(lower(b.title),lower(?))>0 OR instr(c.revision,?)>0)
+            ORDER BY c.rowid DESC LIMIT ? OFFSET ?
+            """, [account,search,search,search,String(limit),String(offset)]) { r in
+            ImportConflict(id: str(r,0) ?? "", kind: str(r,1) ?? "", sourceID: str(r,2) ?? "",
+                           receivedRevision: str(r,3) ?? "", currentRevision: str(r,4), bookTitle: str(r,5))
+        }
+    }
 }

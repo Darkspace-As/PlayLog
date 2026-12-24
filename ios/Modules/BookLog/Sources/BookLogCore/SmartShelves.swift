@@ -22,6 +22,7 @@ extension ReedenStore {
         return cleaned
     }
     public func smartShelves(account:String)throws->[SmartShelf] {
+        try requireSourceAvailable(account: account)
         guard validShelfText(account,limit:512) else{throw SmartShelfError.invalid}
         return try rows("SELECT id,name,query,filter,sort,category_id FROM smart_shelves_v7 WHERE account=? ORDER BY name COLLATE NOCASE,id",[account]){s in
             guard let id=str(s,0),let name=str(s,1),let query=str(s,2),let f=ShelfFilter(rawValue:str(s,3) ?? ""),let order=ShelfSort(rawValue:str(s,4) ?? "") else{throw SmartShelfError.invalid}
@@ -29,6 +30,7 @@ extension ReedenStore {
         }
     }
     public func saveSmartShelf(account:String,expected:SmartShelf?=nil,name:String,query:String,filter:ShelfFilter,sort:ShelfSort,categoryID:String?=nil)throws->SmartShelf {
+        try requireSourceAvailable(account: account)
         let cleaned=try validatedShelf(account:account,name:name,query:query,categoryID:categoryID),existing=try smartShelves(account:account)
         if let expected {guard let current=existing.first(where:{$0.id==expected.id}) else{throw SmartShelfError.missing};guard current==expected else{throw SmartShelfError.changed}}
         let id=expected?.id ?? UUID().uuidString

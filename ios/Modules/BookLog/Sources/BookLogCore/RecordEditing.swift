@@ -7,7 +7,8 @@ extension ReedenStore {
         !value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && value.utf8.count<=limit && !value.contains("\0")
     }
     public func workByID(account:String,id:String)throws->LibraryWork? {
-        try rows("SELECT id,title,author,source_book_id FROM works_v5 WHERE account=? AND id=?",[account,id]){s in LibraryWork(id:str(s,0) ?? "",title:str(s,1) ?? "",author:str(s,2),sourceBookID:str(s,3))}.first
+        try requireSourceAvailable(account: account)
+        return try rows("SELECT id,title,author,source_book_id FROM works_v5 WHERE account=? AND id=?",[account,id]){s in LibraryWork(id:str(s,0) ?? "",title:str(s,1) ?? "",author:str(s,2),sourceBookID:str(s,3))}.first
     }
     public func editWork(account:String,expected:LibraryWork,title:String,author:String?)throws {
         guard editText(title),author.map({editText($0)}) ?? true else{throw RecordEditError.invalid}

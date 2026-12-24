@@ -11,6 +11,7 @@ public struct AnnualReview:Sendable {
 }
 extension ReedenStore {
     public func annualReview(account:String,year:Int,limit:Int=20)throws->AnnualReview {
+        try requireSourceAvailable(account: account)
         guard (1900...9999).contains(year),(1...100).contains(limit) else{throw ReedenError.invalidMetadata}
         let prefix=String(year),from=prefix+"-01-01",to=prefix+"-12-31"
         let stats=try statistics(account:account,from:from,to:to,limit:limit)
