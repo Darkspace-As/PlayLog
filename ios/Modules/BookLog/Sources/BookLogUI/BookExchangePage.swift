@@ -85,59 +85,67 @@ private func exchangeMessage(_ error: Error) -> String {
     @State private var recoveryID: String?
     @State private var job: Task<Void, Never>?
 
-    var body: some View {
+    @ViewBuilder private var pairingStatus: some View {
+        Section("当前档案") {
+            if let status {
+                LabeledContent("本机进度", value: "第 \(status.turn) 轮")
+                if status.deferredRecords > 0 {
+                    Label("上次发送时还有 \(status.deferredRecords) 条书库变动待后续轮次核对",
+                          systemImage: "books.vertical")
+                        .accessibilityIdentifier("book.exchange.deferredRecords")
+                }
+                if status.deferredNotes > 0 {
+                    Label("上次发送时还有 \(status.deferredNotes) 条笔记待后续轮次核对",
+                          systemImage: "square.stack.3d.up")
+                        .accessibilityIdentifier("book.exchange.deferred")
+                }
+                if let verified = status.cloudReadBack {
+                    Label(verified ? "云端文件已核对，等待回传" : "已预留发送轮次，尚未从云端读回",
+                          systemImage: verified ? "checkmark.icloud" : "icloud.and.arrow.up")
+                        .accessibilityIdentifier("book.exchange.cloud.state")
+                } else {
+                    Label(status.waitingForReply ? "等待另一台设备回传" : "可以生成回传文件",
+                          systemImage: status.waitingForReply ? "tray.and.arrow.down" : "tray.and.arrow.up")
+                }
+            } else {
+                Label("尚未配对", systemImage: "arrow.left.arrow.right")
+            }
+        }
+    }
+
+    @ViewBuilder private var exchangeControls: some View {
+        if draft != nil || lockedFile != nil {
+            if let protection {
+                protectionSection(protection)
+            } else {
+                Button("取消准备") { discard() }
+            }
+        } else if let pending {
+            pendingSection(pending)
+        } else {
+            exchangeSection
+            if cloudSupported {
+                Section("加密云同步") {
+                    if (status?.turn ?? 0) < 2 {
+                        Text("先手动发送并接收一次回传，完成两台设备的配对。")
+                    } else {
+                        cloudStorageSection
+                        Text("从应用切换器进入“加密云同步”。出现冲突时可取回文件，在此核对。手动收发新轮次后需重新授权。")
+                    }
+                }
+                .accessibilityIdentifier("book.exchange.cloud")
+            }
+        }
+    }
+
+    private var exchangeList: some View {
         List {
             if !ready {
                 if message == nil { ProgressView("检查档案…") }
                 else { Button("重试") { Task { await refresh() } } }
             } else {
-                Section("当前档案") {
-                    if let status {
-                        LabeledContent("本机进度", value: "第 \(status.turn) 轮")
-                        if status.deferredRecords > 0 {
-                            Label("上次发送时还有 \(status.deferredRecords) 条书库变动待后续轮次核对",
-                                  systemImage: "books.vertical")
-                                .accessibilityIdentifier("book.exchange.deferredRecords")
-                        }
-                        if status.deferredNotes > 0 {
-                            Label("上次发送时还有 \(status.deferredNotes) 条笔记待后续轮次核对",
-                                  systemImage: "square.stack.3d.up")
-                                .accessibilityIdentifier("book.exchange.deferred")
-                        }
-                        if let verified = status.cloudReadBack {
-                            Label(verified ? "云端文件已核对，等待回传" : "已预留发送轮次，尚未从云端读回",
-                                  systemImage: verified ? "checkmark.icloud" : "icloud.and.arrow.up")
-                                .accessibilityIdentifier("book.exchange.cloud.state")
-                        } else {
-                            Label(status.waitingForReply ? "等待另一台设备回传" : "可以生成回传文件",
-                                  systemImage: status.waitingForReply ? "tray.and.arrow.down" : "tray.and.arrow.up")
-                        }
-                    } else {
-                        Label("尚未配对", systemImage: "arrow.left.arrow.right")
-                    }
-                }
-                if draft != nil || lockedFile != nil {
-                    if let protection {
-                        protectionSection(protection)
-                    } else {
-                        Button("取消准备") { discard() }
-                    }
-                } else if let pending {
-                    pendingSection(pending)
-                } else {
-                    exchangeSection
-                    if cloudSupported {
-                        Section("加密云同步") {
-                            if (status?.turn ?? 0) < 2 {
-                                Text("先手动发送并接收一次回传，完成两台设备的配对。")
-                            } else {
-                                cloudStorageSection
-                                Text("从应用切换器进入“加密云同步”。出现冲突时可取回文件，在此核对。手动收发新轮次后需重新授权。")
-                            }
-                        }
-                        .accessibilityIdentifier("book.exchange.cloud")
-                    }
-                }
+                pairingStatus
+                exchangeControls
             }
             if working { ProgressView("正在处理…") }
             if let message { Section { Text(message).foregroundStyle(.secondary) } }
@@ -172,6 +180,10 @@ private func exchangeMessage(_ error: Error) -> String {
         .privacySensitive()
         .opacity(phase == .active ? 1 : 0)
         .accessibilityHidden(phase != .active)
+    }
+
+    private var observedList: some View {
+        exchangeList
         .task(id: phase) { if phase == .active && !working { await refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: .init("BookLog.exchangeChanged"))
             .merge(with: NotificationCenter.default.publisher(for: BookLogCloud.cursorChanged))) { _ in
@@ -196,6 +208,10 @@ private func exchangeMessage(_ error: Error) -> String {
                 confirmReset = false
             }
         }
+    }
+
+    private var confirmedList: some View {
+        observedList
         .confirmationDialog("创建未加密的同步文件？", isPresented: $confirmExport,
                             titleVisibility: .visible, presenting: draft) { outgoing in
             Button("选择保存位置") {
@@ -209,6 +225,10 @@ private func exchangeMessage(_ error: Error) -> String {
                             titleVisibility: .visible, presenting: recoveryID) { id in
             Button("切换档案") { perform { try await actions.recover(id) } }
         } message: { _ in Text("当前档案会保留。副本不继承同步配对、连接或阅读摘要授权。") }
+    }
+
+    var body: some View {
+        confirmedList
         .fileExporter(isPresented: $exporting, document: fileBytes.map { ExchangeDocument($0) },
                       contentType: .data, defaultFilename: "BookLog-\(draft?.turn ?? 1).booklogsync") { result in
             fileBytes = nil
