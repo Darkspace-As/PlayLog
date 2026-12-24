@@ -37,6 +37,11 @@ struct SimklService {
         let count: Int
         var data: Data?
     }
+    enum ForegroundInterval: Int, CaseIterable, Codable {
+        case quarterHour = 900, hour = 3600, sixHours = 21600, day = 86400
+        var title: String { self == .quarterHour ? "15 分钟" : "\(rawValue / 3600) 小时" }
+    }
+
     private struct Session: Codable {
         let id: UUID
         var grant: SimklGrant
@@ -45,6 +50,17 @@ struct SimklService {
         var automatic = false
         // Optional fields preserve grants created by the first V2 client.
         var automaticCheckedAt: Date?
+        var foregroundInterval: ForegroundInterval?
+        var retryLevel: Int?
+
+        // Both readers share an attempt timestamp and transient backoff.
+        // Only foreground reads use the user's foreground interval.
+        func earliest(foreground: Bool, now: Date) -> Date? {
+            guard let last = automaticCheckedAt, last <= now else { return nil }
+            let preferred = foreground ? (foregroundInterval ?? .quarterHour).rawValue : 900
+            let delay = 900 << min(4, max(0, retryLevel ?? 0))
+            return last.addingTimeInterval(TimeInterval(max(preferred, delay)))
+        }
         var suspended: Bool?
         var background: Bool?
         var review: Review?
@@ -89,19 +105,27 @@ struct SimklService {
               current.suspended != true, current.cursor == expected.cursor,
               current.requiresFullScan == expected.requiresFullScan,
               current.review?.id == expected.review?.id,
+              current.foregroundInterval == expected.foregroundInterval,
+              current.retryLevel == expected.retryLevel, current.automaticCheckedAt == expected.automaticCheckedAt,
               current.automatic == expected.automatic, current.background == expected.background,
               !checkingAutomatically || current.automatic,
               backgroundPermission == nil || current.permitsBackground else { throw CancellationError() }
     }
     private static var backgroundStops = [String: () -> Void]()
+    private(set) var foregroundInterval = ForegroundInterval.quarterHour
+    private(set) var lastAutomaticAttempt: Date?
+    private(set) var earliestForeground: Date?
+    private(set) var retrying = false
     private var lastCheck = Date.distantPast
+    private let now: () -> Date
     private let slot: String
     private static var operations = Set<String>()
 
     private let vault: any SimklVault
     private let service: SimklService
 
-    init(vault: any SimklVault, service: SimklService = SimklService()) {
+    init(vault: any SimklVault, service: SimklService = SimklService(), now: @escaping () -> Date = Date.init) {
+        self.now = now
         self.slot = vault.slot
         self.vault = vault
         self.service = service
@@ -111,7 +135,7 @@ struct SimklService {
         guard let bytes = try vault.read() else { return nil }
         let saved = try JSONDecoder().decode(Session.self, from: bytes)
         try saved.grant.validate()
-        guard saved.account > 0 else { throw SimklFailure.invalid }
+        guard saved.account > 0, (0...4).contains(saved.retryLevel ?? 0) else { throw SimklFailure.invalid }
         return saved
     }
     private func persist(_ value: Session, new: Bool = false) throws {
@@ -248,21 +272,36 @@ struct SimklService {
     }
 
     func disconnect(remote: Bool) async {
-        if Self.backgroundStops[slot] != nil {
-            setBackground(false)
-            // Disabling the persisted permission also asks the host to cancel
-            // the wake. Allow its in-flight token operation to drain first.
-            for _ in 0..<40 where Self.backgroundStops[slot] != nil {
+        let requestedSession = visibleSession
+        if Self.backgroundStops[slot] != nil || Self.foregroundStops[slot] != nil {
+            // Suspend both readers before waiting. A stale window must not
+            // cancel a replacement user's operation, even for the same slot.
+            do {
+                guard var active = try session(), active.id == visibleSession else { throw FilmError.conflict }
+                active.suspended = true
+                active.automatic = false
+                active.background = false
+                active.review = nil
+                Self.foregroundStops[slot]?()
+                Self.backgroundStops[slot]?()
+                try persist(active)
+                discard()
+            } catch {
+                load()
+                message = "未能暂停连接，请核对当前账号后重试。"
+                return
+            }
+            for _ in 0..<40 where Self.operations.contains(slot) {
                 do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
             }
-            guard Self.backgroundStops[slot] == nil else {
-                message = "正在停止后台读取，尚未断开。请稍后重试。"
+            guard !Self.operations.contains(slot) else {
+                message = "已暂停读取，尚未断开。请稍后重试。"
                 return
             }
         }
         await run {
             guard var active = try session() else { load(); return }
-            guard active.id == visibleSession else { throw FilmError.conflict }
+            guard active.id == requestedSession, active.id == visibleSession else { throw FilmError.conflict }
             // Record the user's choice before awaiting the network. A retry,
             // another window or relaunch cannot silently resume collection.
             active.automatic = false
@@ -301,6 +340,20 @@ struct SimklService {
             hasCursor = false
             needsRestart = false
             message = remote ? "撤销请求已受理，本机连接已移除。" : "仅移除本机连接，请在 Simkl 核对远端授权。"
+        }
+    }
+
+    func setForegroundInterval(_ interval: ForegroundInterval) {
+        do {
+            guard !Self.operations.contains(slot), var active = try session(),
+                  active.id == visibleSession, active.automatic, active.suspended != true,
+                  (active.foregroundInterval ?? .quarterHour) == foregroundInterval else { throw FilmError.conflict }
+            active.foregroundInterval = interval == .quarterHour ? nil : interval
+            try persist(active)
+            message = nil
+        } catch {
+            load()
+            message = "连接或检查间隔已变化，请核对后重试。"
         }
     }
 
@@ -352,7 +405,6 @@ struct SimklService {
         guard active.suspended != true else { throw SimklFailure.disconnected }
         guard canRequest else { throw CancellationError() }
         let expiring = active.grant.expires.timeIntervalSinceNow < 86400
-        if expiring { active = try await renew(active) }
         func perform(_ value: Session) async throws -> T {
             do { return try await operation(value) }
             catch {
@@ -361,10 +413,31 @@ struct SimklService {
                 throw error
             }
         }
-        do { return try await perform(active) }
-        catch SyncReadError.unauthorized where !expiring {
-            let replacement = try await renew(active)
-            return try await perform(replacement)
+        do {
+            if expiring { active = try await renew(active) }
+            do { return try await perform(active) }
+            catch SyncReadError.unauthorized where !expiring {
+                active = try await renew(active)
+                return try await perform(active)
+            }
+        } catch {
+            // Retry only transient automatic reads. A cancellation, changed slot
+            // or auth rejection must never rewrite a later permission.
+            if checkingAutomatically || backgroundPermission != nil {
+                let temporary: Bool
+                switch error {
+                case SyncReadError.rateLimited, SimklFailure.rateLimited, SimklFailure.unavailable: temporary = true
+                case SyncReadError.response(let code): temporary = (500...599).contains(code)
+                case let network as URLError: temporary = network.code != .cancelled
+                default: temporary = false
+                }
+                if temporary {
+                    try checkRead(active)
+                    active.retryLevel = min(4, (active.retryLevel ?? 0) + 1)
+                    try persist(active)
+                }
+            }
+            throw error
         }
     }
 
@@ -375,7 +448,8 @@ struct SimklService {
             return
         }
         guard available, automatic, hasCursor, !needsRestart, pending == nil, !busy, !model.busy, !Task.isCancelled,
-              Date().timeIntervalSince(lastCheck) >= 900 else { return }
+              (lastCheck > now() || now().timeIntervalSince(lastCheck) >= 900),
+              (earliestForeground ?? .distantPast) <= now() else { return }
         await read(model, restart: false, automatically: true)
     }
 
@@ -391,9 +465,9 @@ struct SimklService {
             if automatically {
                 guard available, var active = try session(), active.id == visibleSession,
                       active.automatic, active.suspended != true, active.cursor != nil,
-                      Date().timeIntervalSince(active.automaticCheckedAt ?? .distantPast) >= 900 else { return }
+                      (active.earliest(foreground: true, now: now()) ?? .distantPast) <= now() else { return }
                 try Task.checkCancellation()
-                active.automaticCheckedAt = Date()
+                active.automaticCheckedAt = now()
                 try persist(active)
                 checkingAutomatically = true
                 Self.foregroundStops[slot] = { [weak self] in
@@ -401,7 +475,7 @@ struct SimklService {
                     self?.automatic = false
                 }
             }
-            lastCheck = Date()
+            lastCheck = now()
             discard()
             guard canRequest else { throw CancellationError() }
             guard let previous = try session(), previous.id == visibleSession else { throw SimklFailure.disconnected }
@@ -426,15 +500,21 @@ struct SimklService {
                 try checkRead(active)
                 switch result {
                 case .unchanged:
-                    if active.review != nil {
+                    if active.review != nil || active.retryLevel != nil {
                         var updated = active
                         updated.review = nil
+                        updated.retryLevel = nil
                         try persist(updated)
                     }
                     message = "片库活动没有变化。"
                 case .review(let batch):
                     let value = try await model.previewSimkl(batch)
                     try checkRead(active)
+                    if active.retryLevel != nil {
+                        var updated = active
+                        updated.retryLevel = nil
+                        try persist(updated)
+                    }
                     pendingReviewID = active.review?.id
                     pendingSession = active.id
                     pendingCursor = active.cursor
@@ -508,6 +588,10 @@ extension SimklConnection {
     }
 
     private func showReview(_ value: Session?) {
+        foregroundInterval = value?.foregroundInterval ?? .quarterHour
+        lastAutomaticAttempt = value?.automaticCheckedAt
+        earliestForeground = value?.earliest(foreground: true, now: now())
+        retrying = (value?.retryLevel ?? 0) > 0
         backgroundEnabled = value?.permitsBackground == true
         canEnableBackground = value?.cursor?.supportsDelta == true && value?.suspended != true
             && value?.requiresFullScan != true
@@ -571,7 +655,12 @@ extension SimklConnection {
                 throw FilmError.conflict
             }
             do { try await model.checkSimkl(cursor, account: active.account) }
-            catch FilmError.conflict { try archiveChanged(active); throw FilmError.conflict }
+            catch FilmError.conflict {
+                try checkRead(active)
+                try archiveChanged(active)
+                throw FilmError.conflict
+            }
+            try checkRead(active)
             guard let data = review.data else {
                 message = "待核对内容较多，请重新读取完整变化。"
                 return
@@ -579,7 +668,7 @@ extension SimklConnection {
             let batch = try SimklBatch.resume(data, cursor: cursor, received: review.count)
             let value = try await model.previewSimkl(batch)
             try Task.checkCancellation()
-            guard available, try session()?.review?.id == review.id else { throw FilmError.conflict }
+            try checkRead(active)
             pendingSession = active.id
             pendingCursor = cursor
             pendingReviewID = review.id
@@ -607,7 +696,7 @@ extension SimklConnection {
         do {
             guard var active = try session(), active.permitsBackground, active.review == nil,
                   let cursor = active.cursor,
-                  Date().timeIntervalSince(active.automaticCheckedAt ?? .distantPast) >= 900 else { return .skipped }
+                  (active.earliest(foreground: false, now: now()) ?? .distantPast) <= now() else { return .skipped }
             visibleSession = active.id
             do { try await check(cursor, active.account) }
             catch FilmError.conflict {
@@ -617,7 +706,7 @@ extension SimklConnection {
             }
             try Task.checkCancellation()
             try checkRead(active)
-            active.automaticCheckedAt = Date()
+            active.automaticCheckedAt = now()
             try persist(active)
             return try await authenticated { latest in
                 guard latest.id == active.id, latest.permitsBackground, latest.cursor == cursor else {
@@ -640,8 +729,14 @@ extension SimklConnection {
                 guard available, permitted(), var current = try session(), current.id == latest.id,
                       current.permitsBackground, current.cursor == cursor, current.review == nil else { return .cancelled }
                 switch result {
-                case .unchanged: return .unchanged
+                case .unchanged:
+                    if current.retryLevel != nil {
+                        current.retryLevel = nil
+                        try persist(current)
+                    }
+                    return .unchanged
                 case .review(let delta):
+                    current.retryLevel = nil
                     current.review = Review(id: UUID(), date: Date(), count: delta.received,
                                             data: try delta.staged(for: cursor))
                     // Avoid unbounded password items on the device. When the
