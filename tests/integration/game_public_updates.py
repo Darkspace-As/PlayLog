@@ -329,6 +329,65 @@ enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new ga
     } catch LedgerError.stale {}
     precondition(book.accounts[0].publicRefreshEnabled && writes==afterRevoke)
     print("PASS: revocation cancels another viewer, preserves newer edits, skips repeats and fails visibly on stale commit")
+
+    let suite="games-delay-fixture-"+UUID().uuidString
+    let service=UserDefaults(suiteName:suite)!
+    defer {service.removePersistentDomain(forName:suite)}
+    precondition(GOGPublic.recordDelay(status:401,retryAfter:"99",defaults:service,now:now)==nil)
+    let delayed=GOGPublic.recordDelay(status:429,retryAfter:"120",defaults:service,now:now)!
+    precondition(delayed.until==now.addingTimeInterval(120))
+    let shorter=GOGPublic.recordDelay(status:503,retryAfter:"12",defaults:service,now:now)!
+    precondition(shorter.until==delayed.until && GOGPublic.cooldown(defaults:service,now:delayed.until)==nil)
+    let malformed=GOGPublic.recordDelay(status:429,retryAfter:"-10",defaults:service,now:now)!
+    precondition(malformed.until==now.addingTimeInterval(300))
+    let httpDate=GOGPublic.recordDelay(status:503,retryAfter:"Thu, 01 Jan 1970 01:00:00 GMT",defaults:service,now:now)!
+    precondition(httpDate.until==Date(timeIntervalSince1970:3600))
+    let future=GOGPublic.recordDelay(status:503,retryAfter:"Tue, 01 Jan 2030 00:00:00 GMT",defaults:service,now:now)!
+    precondition(future.until==now.addingTimeInterval(86_400))
+    let stored=service.persistentDomain(forName:suite)!
+    precondition(stored.count==1 && stored.values.first as? Date==future.until)
+    service.removePersistentDomain(forName:suite)
+    print("PASS: provider delay accepts seconds, HTTP dates and a conservative malformed-header fallback; stores only one date")
+    let maximum=now.addingTimeInterval(86_400)
+    let huge=GOGPublic.recordDelay(status:429,retryAfter:String(repeating:"9",count:120),defaults:service,now:now)
+    precondition(huge?.until==maximum)
+    service.set(Date.distantFuture,forKey:stored.keys.first!)
+    precondition(GOGPublic.cooldown(defaults:service,now:now)?.until==maximum)
+    let reopened=UserDefaults(suiteName:suite)!
+    precondition(GOGPublic.cooldown(defaults:reopened,now:now.addingTimeInterval(3600))?.until==maximum)
+    let retained=GOGPublic.recordDelay(status:503,retryAfter:"30",defaults:reopened,now:now.addingTimeInterval(3600))
+    precondition(retained?.until==maximum && GOGPublic.cooldown(defaults:reopened,now:maximum)==nil)
+    service.removePersistentDomain(forName:suite)
+    print("PASS: a one-day ceiling repairs old delays once across reopened defaults, clamps overflow and preserves a longer valid delay")
+
+    runner.unregister(activeWindow);runner.unregister(otherWindow)
+    failCommit=false
+    var another=BrowserProfile(site:.gog,alias:"GOG2",id:UUID(),externalID:"sample",publicPlayerID:"88",automatic:true)
+    try another.receive([game],owner:"sample",now:now)
+    book.accounts=[gog,another,authorized]
+    var limited=store
+    limited.gogAvailableAfter={GOGPublic.cooldown(defaults:service)?.until}
+    requests=[]
+    let delayedRun=try await runner.run(viewer:nil,manual:false,store:limited,active:{true},
+                                       progress:{_,_,_ in}) {profile,owner in
+        requests.append(profile.alias)
+        if profile.site == .gog {
+            throw GOGPublic.recordDelay(status:429,retryAfter:"3600",defaults:service)!
+        }
+        return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+    }
+    precondition(requests==["GOG1","Steam1"] && delayedRun?.checked==2 && delayedRun?.failed==1)
+    precondition(delayedRun?.gogAvailableAfter != nil && book.accounts[1].lastAttempt==now && book.accounts[0].lastRead==now)
+    let noBypass=try await runner.run(viewer:nil,manual:true,target:GamePublicRunner.Target(another),
+                      store:limited,active:{true},progress:{_,_,_ in}) {_,_ in fatalError("cooldown bypassed")}
+    precondition(noBypass?.checked==0 && noBypass?.gogAvailableAfter != nil)
+    service.removePersistentDomain(forName:suite)
+    let recovered=try await runner.run(viewer:nil,manual:true,target:GamePublicRunner.Target(another),
+                      store:limited,active:{true},progress:{_,_,_ in}) {profile,owner in
+        return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+    }
+    precondition(recovered?.checked==1 && book.accounts[1].publicRefreshEnabled)
+    print("PASS: GOG rate limit holds the next GOG account and explicit refresh, keeps Steam active and allows later retry")
 }
 try await exercise()
 """,

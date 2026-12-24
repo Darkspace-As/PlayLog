@@ -18,6 +18,7 @@ struct GamePublicStore {
     let commit:([BrowserProfile],Int) throws -> Int
     let read:() throws -> [Session]
     let save:([Session]) throws -> Void
+    var gogAvailableAfter:()->Date? = {nil}
 }
 
 /// Serialize account reads across windows and stop the invisible Home poller
@@ -45,8 +46,14 @@ struct GamePublicStore {
 
     struct Summary {
         var checked=0,updated=0,failed=0,paused=0
+        var gogAvailableAfter:Date?
         var description:String {
-            "已检查 \(checked) 个账号 · 更新 \(updated) 款 · 待重试 \(failed) 个 · 暂停 \(paused) 个"
+            var summary="已检查 \(checked) 个账号 · 更新 \(updated) 款 · 待重试 \(failed) 个 · 暂停 \(paused) 个"
+            if let date=gogAvailableAfter {
+                if checked==0 {summary=""} else {summary+="\n"}
+                summary+="GOG 可在 "+date.formatted(date:.abbreviated,time:.standard)+" 后重试"
+            }
+            return summary
         }
     }
     func register(_ viewer:Viewer,editing:Bool=false) {
@@ -110,6 +117,10 @@ struct GamePublicStore {
         for (offset,profile) in due.enumerated() {
             try check()
             guard let scope=GamePublicRequest(profile,revision:revision,manual:manual,now:now) else {continue}
+            if profile.site == .gog,let wait=store.gogAvailableAfter(),wait>Date() {
+                result.gogAvailableAfter=wait
+                continue
+            }
             // Another window can revoke a later account during an earlier fetch.
             _=try scope.index(in:store.load())
             progress(profile,offset+1,due.count)
@@ -145,6 +156,7 @@ struct GamePublicStore {
             } catch is CancellationError {throw CancellationError()}
             catch {
                 let reason=ProfileAccess.reason(for:error)
+                if profile.site == .gog {result.gogAvailableAfter=store.gogAvailableAfter()}
                 if reason.requiresConfirmation {result.paused+=1} else {result.failed+=1}
                 next.failed(reason,message:reason.requiresConfirmation
                     ? "自动更新已暂停，请手动核对账号后重新开启。"
@@ -180,7 +192,8 @@ extension GamePublicRunner {
     var localStore:GamePublicStore {
         let ledger=AccountLedger(scope:"local")
         return GamePublicStore(load:ledger.read,commit:{try ledger.commit($0,at:$1)},
-                               read:LocalJournal.read,save:{_=try LocalJournal.save($0)})
+                               read:LocalJournal.read,save:{_=try LocalJournal.save($0)},
+                               gogAvailableAfter:{GOGPublic.cooldown(defaults:.standard)?.until})
     }
     func refresh(viewer:Viewer?=nil,manual:Bool=false,target:Target?=nil,active:()->Bool,
                  progress:(BrowserProfile,Int,Int)->Void={_,_,_ in}) async throws -> Summary? {
@@ -203,14 +216,20 @@ struct GamePublicStatusLabel:View {
     let account:BrowserProfile
     @Environment(\.gameAutomaticRefreshAllowed) private var allowed
     var body:some View {
-        switch account.publicStatus(allowed:allowed) {
-        case .unavailable: EmptyView()
-        case .needsConfirmation: Label("需手动核对账号",systemImage:"lock.circle").foregroundStyle(.orange)
-        case .off: Text("已关闭自动更新")
-        case .paused: Label("自动检查已暂停",systemImage:"pause.circle")
-        case .ready: Text("等待前台检查")
-        case .waiting(let date):
-            Text("下次检查不早于 \(date.formatted(date:.omitted,time:.shortened))")
+        if allowed,account.site == .gog,account.publicRefreshEnabled,
+           let delay=GOGPublic.cooldown(defaults:.standard) {
+            Label("GOG 暂停至 "+delay.until.formatted(date:.abbreviated,time:.standard),systemImage:"clock")
+                .accessibilityIdentifier("accounts.public.gogDelay")
+        } else {
+            switch account.publicStatus(allowed:allowed) {
+            case .unavailable: EmptyView()
+            case .needsConfirmation: Label("需手动核对账号",systemImage:"lock.circle").foregroundStyle(.orange)
+            case .off: Text("已关闭自动更新")
+            case .paused: Label("自动检查已暂停",systemImage:"pause.circle")
+            case .ready: Text("等待前台检查")
+            case .waiting(let date):
+                Text("下次检查不早于 \(date.formatted(date:.omitted,time:.shortened))")
+            }
         }
     }
 }
@@ -890,8 +909,9 @@ struct Accounts: View {
                 progress="正在更新 "+profile.alias+" · \(index)/\(count)"
             }
             guard current() else {return}
-            if let result,result.checked>0 {
+            if let result,result.checked>0 || result.gogAvailableAfter != nil {
                 progress=result.description
+                if result.checked==0 {return}
             } else {
                 if manual {progress=result==nil ? "其他窗口正在更新。":"暂无可刷新的已授权账号。"}
                 return
