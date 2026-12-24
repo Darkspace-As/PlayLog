@@ -1,5 +1,15 @@
 # 研究记录
 
+## 2026-12-24 · F7/F8-34 增量同步开销与影视备份保护
+
+[SQLite 文件格式的变更计数器](https://sqlite.org/fileformat2.html#file_change_counter) 会在回滚日志模式下随数据库变更更新。[PRAGMA data_version](https://www.sqlite.org/pragma.html#pragma_data_version) 只适合比较同一连接上的前后值。跨进程和冷启动检查采用 SQLite 现有文件句柄，在同一写事务持锁时通过 [SQLITE_FCNTL_FILE_POINTER](https://www.sqlite.org/c3ref/c_fcntl_begin_atomic_write.html) 和 VFS xRead 读取 100 字节文件头，同时核对文件号、文件大小、修改时间以及头部计数器的一致性。该信息只作本机缓存条件，业务包的授权、顺序和回执仍单独验证。未读到可靠头部时重新扫描。WAL 仍因跨文件事务限制拒绝接入。
+
+文件未变且上次扫描已覆盖全部候选时，重复回执和相同远端包可省去档案扫描。双方首次交换、未覆盖的下一批、收到新数据或人工选版会使先前缓存不适用。收到业务包后若本轮写入主库，不保存写入前的文件状态。仅以文件时间判断会在时间粒度不足时漏报。已有待发包的相同输入重试只需读取本机预约并重新检查发送者、收件人、序号和回执。
+
+已确认记录逐条进入独立侧库的 baseline 表，原 pairing 保留轻量控制、当前交换包和需复核的候选版本。首次有权写入时，同一事务把旧 JSON 内的已确认记录转入索引。回滚时旧记录和绑定完整保留。控制结构升级后，旧版客户端会因不认识新封装而拒绝操作，避免把索引误判为空。用户档案表、迁移号、备份和线上协议均保持兼容。该优化适用于本模块由首版开始按固定顺序编码的手动来源主键，避免把平台事件内容加载到同步快照中。
+
+封装使用已有 [CryptoKit SHA256](https://developer.apple.com/documentation/cryptokit/sha256) 校验 FilmLog/1 便携文件，由宿主提供独立用途的认证加密。密文解锁后仍须核对完整便携文件和 SQLite 结构。选择用户文件时按 [安全作用域 URL](https://developer.apple.com/documentation/foundation/url/startaccessingsecurityscopedresource()) 配对申请和释放访问。临时 SQLite 文件从创建起使用 [完整文件保护](https://developer.apple.com/documentation/foundation/nsdata/writingoptions/completefileprotection)，完成后清理。真机突然终止后的系统暂存目录和文件提供方行为尚未实测。
+
 ## 2026-12-24 · F7/F8-33 双设备增量同步与授权保护
 
 [SQLite ATTACH](https://www.sqlite.org/lang_attach.html) 说明了跨文件事务在主库为内存数据库或使用 WAL 时的崩溃一致性限制。这里仅打开已有的磁盘档案，主库与同目录配对侧库都必须使用 DELETE、PERSIST 或 TRUNCATE 回滚日志。使用同一连接的 BEGIN IMMEDIATE 和一次提交保存业务记录与交换进度。拒绝不合条件的库，保持用户已有日志模式。主库备份只包含 main，侧库仅在显式准备时创建，iOS 设置完整文件保护并排除系统备份。

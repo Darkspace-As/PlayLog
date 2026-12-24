@@ -1,5 +1,29 @@
 # 测试报告
 
+## 2026-12-24 · F7/F8-34 增量同步开销与影视备份保护
+
+在影视模块目录使用临时 Linux Swift 6.1.2 和 SQLite。均为合成数据。
+
+| 命令或检查 | 结果 |
+|---|---|
+| swift test --scratch-path /tmp/r9film -j 3 -Xswiftc -warnings-as-errors | 91a0845 共 172 项，0 失败。含 20 项 FilmCloudTests、6 项 Linux 备份保护用例和总控新增 5 项 Simkl 用例 |
+| swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift Tests/FilmLogCoreTests/*.swift DevHost/App.swift DevHost/UITests/*.swift | 全部通过，仅语法检查 |
+| swiftc -typecheck -warnings-as-errors -package-name filmlog | 从界面抽取冲突版本的中文格式化逻辑，以真实 FilmLogCore 模块进行类型检查，通过 |
+| 临时副本的 Swift Crypto 适配检查 | 只将保护源码中的 CryptoKit 模块名替换为 Crypto，链接 Swift Crypto 与 FilmLogCore。对真实合成 SQLite 快照测试 SHA-256 封装及解封、损坏校验拒绝、仅显式允许旧裸库，均通过。该检查未调用 Apple 系统 CryptoKit |
+| 静态 UI 标识核查 | FilmLogDevUITests 12 项用例、45 个辅助功能标识均有实现、12 个预期截图调用。原生测试未执行 |
+
+云测试覆盖两库交换、撤权、升级中断回滚、重新打开配对状态、错误收件人、无效基线、257 行超限、相同包重复输入、缺失或变更的文件检查信息、早期冲突保留和最近 10 项切回。以禁止读取业务快照的测试闭包验证重复投递、等待回执和未变化空闲路径。超限导出在创建文件前拒绝，已有文件不被覆盖。模块的主机边界单测只校验用途、容量、口令、取消和拒绝回退。真实认证加密需以宿主联合测试为准。
+
+**合成采样** 使用 testLargeArchiveIdleAndRetry，单部作品、2,048 条手动观影，每条日记 700 个 ASCII 字符，按原协议分批发送。基线为 7c50937 业务代码加同一测试方法。最终版本以 /tmp/r9film/debug/FilmLogPackageTests.xctest FilmLogCoreTests.FilmCloudTests/testLargeArchiveIdleAndRetry 单独执行三次。
+
+| 指标 | 基线单次 | 最终三次中位数 |
+|---|---|---|
+| 两次等待合计 | 90 ms | 34 ms |
+| 三次空闲合计 | 264 ms | 24 ms |
+| 主体传输 | 1.66 s | 1.58 s |
+
+仅供本地调试参考，无绝对性能承诺。共享环境负载显著影响耗时，最后全套回归中的三次空闲合计曾达到 590 ms。正确性以无读取断言和数据一致性为准。仍需双真机、接近容量上限的大档案、低存储空间、锁屏和真实文件提供方验收。
+
 ## 2026-12-24 · F7/F8-33 双设备增量同步与授权保护
 
 在模块目录用临时 Linux Swift 6.1.2 和 SQLite 执行。仅使用合成数据和临时目录。
