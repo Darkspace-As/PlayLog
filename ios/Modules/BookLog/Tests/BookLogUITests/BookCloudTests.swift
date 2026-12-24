@@ -108,6 +108,8 @@ final class BookCloudTests: XCTestCase {
         XCTAssertNil(echoAgain)
         let receipt = try await a.status()
         XCTAssertEqual(receipt?.cloudReadBack, true)
+        let recent = try await a.store.diagnostics(account: local)
+        XCTAssertEqual(recent.prefix(2).map(\.code), ["CLOUD_VERIFIED", "CLOUD_RESERVED"])
         await rejected(.stale) { try await a.step(left) }
         let reply = try await b.packet(right, first)
         let retriedReply = try await b.packet(right, first)
@@ -394,6 +396,43 @@ final class BookCloudTests: XCTestCase {
         let warning = try await device.store.cloudStorageWarning()
         XCTAssertNil(warning)
         try await device.store.checkCloudStorage(incoming: 1, available: { _ in UInt64.max })
+    }
+
+    func testCloudFreezesConcurrentRereadsUntilManualConsentThenRequiresFreshAuthorization() async throws {
+        let a = try Device(), b = try Device()
+        let work = try await a.work("重读")
+        let edition = try await a.store.createEdition(account: local, workID: work.id, label: "合成版本")
+        let first = try await a.store.startRound(account: local, editionID: edition.id, day: "2026-01-01")
+        try await a.store.closeRound(account: local, runID: first.id, day: "2026-01-02", state: .finished)
+        let (left, right) = try await a.pair(with: b)
+        let sent = try await a.store.startRound(account: local, editionID: edition.id, day: "2026-01-03")
+        let unsent = try await b.store.startRound(account: local, editionID: edition.id, day: "2026-01-03")
+        let initial = try b.location.choices()
+        let packet = try await a.packet(left)
+        await rejected(.parallelRounds) { try await b.step(right, packet) }
+        XCTAssertEqual(try b.location.choices(), initial)
+        let reviewed = try await b.store.reviewParallelExchange(packet, account: local)
+        let alignment = try XCTUnwrap(reviewed.conflicts.first)
+        XCTAssertTrue(alignment.alignsRound)
+        try await b.store.addManualEntry(account: local, entry: .init(runID: unsent.id, day: "2026-01-04",
+                                                                       zone: "Asia/Shanghai", seconds: 540))
+        await rejected(.stale) {
+            try await b.store.commitExchange(reviewed, account: local, location: b.location,
+                                               choices: [alignment.id: .acceptPeer])
+        }
+        let fresh = try await b.store.reviewParallelExchange(packet, account: local)
+        _ = try await b.store.commitExchange(fresh, account: local, location: b.location,
+                                              choices: [alignment.id: .acceptPeer])
+        let old = try await b.valid(right)
+        XCTAssertFalse(old)
+        let reply = try await b.packet(b.bind(), packet)
+        _ = try await a.packet(left, reply)
+        for d in [a, b] {
+            let history = try await d.store.rounds(account: local, editionID: edition.id)
+            XCTAssertEqual(history.first?.id, sent.id)
+            XCTAssertEqual(history.first?.seconds, 540)
+            XCTAssertEqual(history.count, 2)
+        }
     }
 
     func testAppliedChangeSuspendsOnlyAuthorizedDigest() async throws {
