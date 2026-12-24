@@ -294,9 +294,25 @@ extension FilmStore {
     }
 
     public func saveServerSnapshots(_ data: Data, source: Source, capturedAt: Date, expected: [StateSnapshot]? = nil) throws -> ServerSnapshotReader.Preview {
+        try commitSnapshots(source: source, expected: expected) {
+            try previewServerSnapshots(data, source: source, capturedAt: capturedAt)
+        }
+    }
+
+    public func previewServerSnapshots(_ batch: ServerSnapshotReader.Batch) throws -> ServerSnapshotReader.Preview {
+        let targets = try providerTargets(profile: batch.source.profile)
+        return try batch.preview(movies: targets.movies, episodes: targets.episodes)
+    }
+
+    public func saveServerSnapshots(_ batch: ServerSnapshotReader.Batch, expected: [StateSnapshot]) throws -> ServerSnapshotReader.Preview {
+        try commitSnapshots(source: batch.source, expected: expected) { try previewServerSnapshots(batch) }
+    }
+
+    private func commitSnapshots(source: Source, expected: [StateSnapshot]?,
+                                 resolve: () throws -> ServerSnapshotReader.Preview) throws -> ServerSnapshotReader.Preview {
         try Self.exec(db,"BEGIN IMMEDIATE;")
         do {
-            let preview = try previewServerSnapshots(data, source: source, capturedAt: capturedAt)
+            let preview = try resolve()
             if let expected, expected != preview.snapshots { throw FilmError.conflict }
             let key = String(decoding:try encoder.encode(source),as:UTF8.self)
             for snapshot in preview.snapshots {
