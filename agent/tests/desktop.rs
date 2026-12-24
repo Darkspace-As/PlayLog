@@ -61,8 +61,9 @@ fn additive_media_sources_reuse_same_config_and_refuse_cross_game_overlap() {
     let mut db = Database::open(&root.join("agent.db")).unwrap();
     let one = db.register(Some("Game"), None, None, "fixture").unwrap();
     let two = db.register(Some("Other"), None, None, "other").unwrap();
-    let add =
-        |game: &str| capture::watch_directory(&db, &root, &dir, "recording", Some(game), None);
+    let add = |game: &str| {
+        capture::watch_directory(&db, &root, &dir, "recording", Some(game), None, None)
+    };
     assert_eq!(add(&one.game_id).unwrap().id, add(&one.game_id).unwrap().id);
     assert!(add(&two.game_id).is_err());
     assert_eq!(capture::list_sources(&db).unwrap().len(), 1);

@@ -65,7 +65,7 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   webdav-credential --target UUID --username NAME | webdav-forget --target UUID
   desktop-steam --root PATH --local-paths yes [--account all|ID] (private desktop paths)
   desktop-bind --platform NAME --product ID --root DIR --exe PATH --title NAME [--account ID] [--game-id UUID]
-  desktop-watch --kind screenshot|recording|save|steam --root DIR [--game-id UUID] [--account ID]
+  desktop-watch --kind screenshot|recording|save|steam --root DIR [--game-id UUID] [--account ID] [--file MEDIA_FILENAME]
   tray | autostart-status | autostart-enable | autostart-disable
   enable UUID | disable UUID
   run [--poll-ms 500..10000] [--capture-poll-ms 2000..60000] | stop
@@ -656,7 +656,10 @@ fn main_impl() -> Result<()> {
             print_json(&bound)
         }
         "desktop-watch" => {
-            check_flags(&args, &["--kind", "--root", "--game-id", "--account"])?;
+            check_flags(
+                &args,
+                &["--kind", "--root", "--game-id", "--account", "--file"],
+            )?;
             let root = PathBuf::from(flag(&args, "--root").context("root required")?);
             let kind = flag(&args, "--kind").context("kind required")?;
             let account = flag(&args, "--account")
@@ -669,6 +672,7 @@ fn main_impl() -> Result<()> {
                 &kind,
                 flag(&args, "--game-id").as_deref(),
                 account,
+                flag(&args, "--file"),
             )?;
             event(&dir, "capture_source");
             print_json(&source)

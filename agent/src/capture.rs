@@ -1498,7 +1498,7 @@ pub fn restore_copy(
 }
 
 /// The running collector reloads sources on each pass. This operation can
-/// only attach an entire new scope, never replace an existing selection.
+/// only attach a folder or a single media file, never replace a save selection.
 /// Serialize overlap validation and insertion together with other writers.
 pub fn watch_directory(
     db: &Database,
@@ -1507,7 +1507,12 @@ pub fn watch_directory(
     kind: &str,
     game: Option<&str>,
     account: Option<u32>,
+    file: Option<String>,
 ) -> Result<Source> {
+    ensure!(
+        file.is_none() || matches!(kind, "recording" | "screenshot"),
+        "only media can be individually selected"
+    );
     let tx = rusqlite::Transaction::new_unchecked(
         db.connection(),
         rusqlite::TransactionBehavior::Immediate,
@@ -1517,7 +1522,7 @@ pub fn watch_directory(
         add_steam_source(
             db,
             managed,
-            root,
+            &crate::discovery::steam::resolve_root(Some(root))?,
             account.context("Steam account required")?,
         )?
     } else {
@@ -1531,7 +1536,7 @@ pub fn watch_directory(
                 profile: None,
                 installation: None,
                 root,
-                selected: vec![],
+                selected: file.into_iter().collect(),
             },
         )?
     };
