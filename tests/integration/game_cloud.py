@@ -176,7 +176,10 @@ final class Stop:@unchecked Sendable {
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
     await rejects {_=try await a.step(nil)}
     a.rows[0].note="A updated"
-    check(try await a.step(third)==nil)
+    let idleReads=LocalJournal.reads
+    for _ in 0..<3 {check(try await a.step(third)==nil)}
+    check(LocalJournal.reads==idleReads)
+    print("PASS: repeated GET of the exact issued bundle skips full local library scans")
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
     await rejects {_=try await a.step(nil)}
     print("PASS: first PUT, pre-authorization failure, local commit before transport, exact retry and stale upload gate")
@@ -188,7 +191,23 @@ final class Stop:@unchecked Sendable {
     check(try b.state().link?.turn==3)
     check(b.rows[0].note=="A updated" && b.rows[0].rev==2)
     let mergedWrites=LocalJournal.writes
+    let committed=try ReceptionStore().read()!
+    let committedLink=try b.state().link!
+    check(committed.through == .journal && committed.transaction != nil)
+    check(committedLink.cloud?.acceptedTransaction==committed.transaction)
+    await rejects {_=try await b.step(nil)}
+    await rejects {_=try await b.step(manual)}
+    let originalGrant=b.key
+    b.key=try committedLink.binding()
+    await rejects {_=try await b.step(third)}
+    b.key=originalGrant
+    let beforeCleanup=Stop()
+    await rejects {_=try await b.step(third,check:{try beforeCleanup.after(2)})}
+    check(try ReceptionStore().read()!.matches(committed))
+    check(LocalJournal.writes==mergedWrites)
     let fourth=try await b.step(third)!
+    check(try ReceptionStore().read()==nil && !FolderSync.shared.needsRecovery)
+    print("PASS: only exact committed transaction, mailbox and live grant may clear interrupted cleanup")
     check(b.rows[0].note=="A updated" && b.rows[0].rev==2 && mergedWrites==LocalJournal.writes)
     print("PASS: interruption after durable receive before reply does not reapply an accepted journal")
     check(try GameRelay.decode(fourth).changes.rows.map(\.id)==["B-new"])
@@ -217,6 +236,23 @@ final class Stop:@unchecked Sendable {
     await rejects {_=try await b.step(fifth)}
     check(try b.state().link?.turn==4)
     b.rows=before
+    var localLarge=initial
+    localLarge.id="local-large"
+    localLarge.note=String(repeating:"a",count:12_000_000)
+    var remoteLarge=localLarge
+    remoteLarge.id="remote-large"
+    b.rows.append(localLarge)
+    var large=try GameRelay.decode(fifth)
+    large.changes.rows=[remoteLarge]
+    let priorWrites=LocalJournal.writes
+    do {
+        _=try await b.step(large.encode())
+        fatalError("merged record would exceed the v1 snapshot limit")
+    } catch TransferFailure.large {}
+    check(try b.state().link?.turn==4 && LocalJournal.writes==priorWrites)
+    check(try ReceptionStore().read()==nil)
+    b.rows=before
+    print("PASS: two valid 12 MB additions exceed 24 MB together, rejected before journal or receipt writes")
     let prior=b.personal
     b.personal.profiles[0].challenges=[]
     await rejects {_=try await b.step(fifth)}

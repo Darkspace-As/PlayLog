@@ -44,7 +44,8 @@ enum LocalJournal {
     static var rows=[Session]()
     static var fail=false
     static var writes=0
-    static func read() throws -> [Session] {rows}
+    static var reads=0
+    static func read() throws -> [Session] {reads+=1;return rows}
     static func save(_ input:[Session]) throws -> [Session] {
         if fail {throw TransferFailure.busy}
         for var row in input {
