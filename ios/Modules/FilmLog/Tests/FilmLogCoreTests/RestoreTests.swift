@@ -92,3 +92,34 @@ final class RestoreTests: XCTestCase {
         XCTAssertEqual(events.count, 1)
     }
 }
+
+extension RestoreTests {
+    func testRejectForeignStoresWithoutMutationBeforeMigration() throws {
+        let dir = try directory()
+        for version in 0...5 {
+            let file = dir.appendingPathComponent("foreign-\(version).sqlite")
+            try execute("CREATE TABLE reading_log (profile TEXT); INSERT INTO reading_log VALUES('synthetic'); PRAGMA user_version=\(version)", at: file)
+            let original = try Data(contentsOf: file)
+            XCTAssertThrowsError(try FilmStore(url: file))
+            XCTAssertEqual(try Data(contentsOf: file), original)
+        }
+        let file = dir.appendingPathComponent("spoof.sqlite")
+        try execute("CREATE TABLE events (wrong INT); CREATE TABLE conflicts (wrong INT); PRAGMA user_version=1", at: file)
+        let original = try Data(contentsOf: file)
+        XCTAssertThrowsError(try FilmStore(url: file))
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testOpenAndReopenAllHistoricalSchemas() async throws {
+        let dir = try directory()
+        for version in 0...5 {
+            let file = dir.appendingPathComponent("v\(version).sqlite")
+            let sql = FilmSchema.migrations.prefix(version).flatMap { $0 }.joined(separator: ";")
+            try execute(sql + ";PRAGMA user_version=\(version)", at: file)
+            _ = try FilmStore(url: file)
+            let reopened = try FilmStore(url: file)
+            let entries = try await reopened.library(profile: UUID())
+            XCTAssertTrue(entries.isEmpty)
+        }
+    }
+}

@@ -11,16 +11,18 @@ public actor FilmStore {
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let h = handle else { if let handle { sqlite3_close(handle) }; throw FilmError.storage("open") }
         do {
             try Self.exec(h, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")
-            var s: OpaquePointer?
-            guard sqlite3_prepare_v2(h, "PRAGMA user_version", -1, &s, nil) == SQLITE_OK else { throw FilmError.storage("version") }
-            let rc = sqlite3_step(s); let v = sqlite3_column_int(s, 0); sqlite3_finalize(s)
-            guard rc == SQLITE_ROW, (0...5).contains(v) else { throw FilmError.storage("unsupported schema") }
-            if v == 0 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE events (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id)); CREATE TABLE conflicts (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id,payload)); PRAGMA user_version=1; COMMIT;") }
-            if v < 2 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE library (profile TEXT NOT NULL, identity TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,identity)); PRAGMA user_version=2; COMMIT;") }
-            if v < 3 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE season_catalog (profile TEXT NOT NULL, work TEXT NOT NULL, number INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,work,number)); PRAGMA user_version=3; COMMIT;") }
-            if v < 4 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE personal_archive (profile TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL); PRAGMA user_version=4; COMMIT;") }
-            if v < 5 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE source_snapshots (source TEXT NOT NULL, item TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,item)); PRAGMA user_version=5; COMMIT;") }
-        } catch { sqlite3_close(h); throw error }
+            try Self.exec(h, "PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE;")
+            let version = try FilmSchema.validate(h)
+            for (index, migration) in FilmSchema.migrations.enumerated().dropFirst(version) {
+                for sql in migration { try Self.exec(h, sql) }
+                try Self.exec(h, "PRAGMA user_version=\(index + 1)")
+            }
+            try Self.exec(h, "COMMIT")
+        } catch {
+            try? Self.exec(h, "ROLLBACK")
+            sqlite3_close(h)
+            throw error
+        }
         db = h
     }
     deinit { sqlite3_close(db) }
