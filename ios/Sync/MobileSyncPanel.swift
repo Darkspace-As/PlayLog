@@ -16,6 +16,7 @@ struct MobileSyncPanel:View {
     @State private var notice=""
     @State private var restoringReception=false
     @State private var discardReception=false
+    @State private var recoveryPreview:PendingReception?
 
     private func preview(_ packet:MobileTransfer,fromFolder:Bool,recovery:Bool=false) {
         do {
@@ -66,7 +67,12 @@ struct MobileSyncPanel:View {
                             document=try TransferFile(item.packet.encode());exporting=true
                         }catch {notice=error.localizedDescription}
                     }
-                    Button("保留本机现状，结束恢复",role:.destructive) {discardReception=true}
+                    Button("保留本机现状，结束恢复",role:.destructive) {
+                        do {
+                            guard let item=try sync.recovery() else {throw TransferFailure.stalePreview}
+                            recoveryPreview=item;discardReception=true
+                        } catch {notice=error.localizedDescription}
+                    }
                 }.disabled(sync.working)
             }
             if !sync.peers.isEmpty && !sync.needsRecovery {
@@ -110,12 +116,13 @@ struct MobileSyncPanel:View {
             if !(restoringReception && fromFolder) {Button("仅合并一次"){accept(packet,pair:false)}}
             Button("取消",role:.cancel){}
         } message:{_ in Text(details+"\n冲突保留本机记录，不传播删除。")}
-        .alert("结束恢复？",isPresented:$discardReception) {
+        .alert("结束恢复？",isPresented:$discardReception,presenting:recoveryPreview) { item in
             Button("结束恢复",role:.destructive) {
-                do {try sync.finishRecovery()} catch {notice=error.localizedDescription}
+                defer {recoveryPreview=nil}
+                do {try sync.finishRecovery(item)} catch {notice=error.localizedDescription}
             }
-            Button("取消",role:.cancel){}
-        } message:{Text("已经写入本机的部分会保留。此操作删除应用内暂存的接收文件，建议先另存原文件。")}
+            Button("取消",role:.cancel){recoveryPreview=nil}
+        } message:{ item in Text("设备 "+item.packet.label+" · "+item.packet.summary+"\n保留已写入的内容，并删除应用内暂存的接收文件。建议先另存原文件。")}
         .task {
             do {_=try sync.recovery()} catch {notice="恢复记录无法读取。"+error.localizedDescription}
         }

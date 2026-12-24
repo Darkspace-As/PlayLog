@@ -13,6 +13,38 @@ struct TransferFile:FileDocument {
     func fileWrapper(configuration:WriteConfiguration) throws -> FileWrapper {FileWrapper(regularFileWithContents:data)}
 }
 
+/// Bound reads at the handle as well as at preflight. A dangling link must
+/// not be treated as permission to create or replace a missing marker.
+enum TransferDisk {
+    static func readIfPresent(_ url:URL,limit:Int) throws -> Data? {
+        let fm=FileManager.default
+        let attributes:[FileAttributeKey:Any]
+        do {attributes=try fm.attributesOfItem(atPath:url.path)}
+        catch let e as NSError where e.domain==NSCocoaErrorDomain &&
+            (e.code==NSFileReadNoSuchFileError || e.code==NSFileNoSuchFileError) {return nil}
+        guard attributes[.type] as? FileAttributeType == .typeRegular,
+              let size=(attributes[.size] as? NSNumber)?.intValue,size>0 else {throw TransferFailure.invalid}
+        guard size<=limit else {throw TransferFailure.large}
+        let file=try FileHandle(forReadingFrom:url)
+        defer {try? file.close()}
+        var result=Data()
+        while let bytes=try file.read(upToCount:min(size-result.count+1,256*1024)),!bytes.isEmpty {
+            guard bytes.count<=size-result.count else {throw TransferFailure.changedFile}
+            result.append(bytes)
+        }
+        let final=try fm.attributesOfItem(atPath:url.path)
+        guard result.count==size,final[.type] as? FileAttributeType == .typeRegular,
+              final[.size] as? NSNumber == attributes[.size] as? NSNumber,
+              final[.systemFileNumber] as? NSNumber == attributes[.systemFileNumber] as? NSNumber,
+              final[.modificationDate] as? Date == attributes[.modificationDate] as? Date else {throw TransferFailure.changedFile}
+        return result
+    }
+    static func read(_ url:URL,limit:Int) throws -> Data {
+        guard let data=try readIfPresent(url,limit:limit) else {throw TransferFailure.offline}
+        return data
+    }
+}
+
 /// Local write-ahead receipt. Only digests are stored, never the exported file.
 /// A crash may leave either the exact prior file or the intended replacement.
 /// Once verified, narrow acceptance to the new file even if defaults are stale.
@@ -27,13 +59,10 @@ struct OutgoingReceipt {
     }
 
     func permits(_ actual: Data?, legacy: Data?) throws -> Bool {
-        let bytes: Data
-        do { bytes = try Data(contentsOf: url) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            // Legacy installs may select a fresh empty folder.
-            return actual == nil || actual == legacy
+        guard let bytes=try TransferDisk.readIfPresent(url,limit:1024) else {
+            // Only a fresh folder without a prior receipt may start empty.
+            return actual == legacy
         }
-        guard bytes.count <= 1024 else { throw TransferFailure.invalid }
         let marker = try JSONDecoder().decode(Marker.self, from: bytes)
         guard marker.device == device, marker.intended.count == 32,
               marker.previous.map({ $0.count == 32 }) ?? true else { throw TransferFailure.invalid }
@@ -41,6 +70,7 @@ struct OutgoingReceipt {
     }
 
     func stage(previous: Data?, intended: Data) throws {
+        guard intended.count==32,previous.map({$0.count==32}) ?? true else {throw TransferFailure.invalid}
         let marker = Marker(device: device, previous: previous, intended: intended)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(marker).write(to: url, options: [.atomic, .completeFileProtection])
@@ -64,7 +94,7 @@ enum TransferFolder {
         var problem:NSError?
         var result:Result<Data,Error> = .failure(TransferFailure.offline)
         NSFileCoordinator().coordinate(readingItemAt:file,options:[],error:&problem) {url in
-            result=Result {try Data(contentsOf:url)}
+            result=Result {try TransferDisk.read(url,limit:MobileTransfer.limit)}
         }
         if let problem {throw problem}
         let data=try result.get()
@@ -101,8 +131,17 @@ enum TransferFolder {
                     }
                     guard values.isRegularFile==true,values.isSymbolicLink != true,values.ubiquitousItemHasUnresolvedConflicts != true,
                           (values.fileSize ?? Int.max)<=MobileTransfer.limit else {throw TransferFailure.conflict}
-                    let prior=try Data(contentsOf:url)
-                    if prior==encoded {try receipt?.confirm(digest);return}
+                }
+                if let prior=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit) {
+                    if prior==encoded {
+                        if let receipt {
+                            // An identical file can be adopted on first use. Never
+                            // overwrite a damaged or foreign pending receipt.
+                            guard try receipt.permits(digest,legacy:previous ?? digest) else {throw TransferFailure.changedFile}
+                            try receipt.confirm(digest)
+                        }
+                        return
+                    }
                     actual=fingerprint(prior)
                     guard try MobileTransfer.decode(prior).device==packet.device else {throw TransferFailure.conflict}
                 }
@@ -111,18 +150,21 @@ enum TransferFolder {
                     try receipt.stage(previous:actual,intended:digest)
                 } else if actual != nil && actual != previous { throw TransferFailure.changedFile }
                 try encoded.write(to:url,options:.atomic)
-                guard try Data(contentsOf:url)==encoded else {throw TransferFailure.conflict}
+                guard try TransferDisk.read(url,limit:MobileTransfer.limit)==encoded else {throw TransferFailure.conflict}
                 try receipt?.confirm(digest)
             }
         }
         if let problem {throw problem}
         try result.get()
         var peers=[MobileTransfer](),skipped=0,bytes=0
-        for file in files where file.lastPathComponent.hasPrefix("PlayLog-") && file.pathExtension=="json" && file.lastPathComponent != packet.fileName {
+        let ordered=files.sorted{$0.lastPathComponent<$1.lastPathComponent}
+        for file in ordered where file.lastPathComponent.hasPrefix("PlayLog-") && file.pathExtension=="json" && file.lastPathComponent != packet.fileName {
             guard UUID(uuidString:String(file.deletingPathExtension().lastPathComponent.dropFirst(8))) != nil else {continue}
             do {
                 guard peers.count<12,bytes<48_000_000 else {throw TransferFailure.large}
-                let data=try read(file);bytes+=data.count
+                let data=try read(file)
+                guard data.count<=48_000_000-bytes else {throw TransferFailure.large}
+                bytes+=data.count
                 let peer=try MobileTransfer.decode(data)
                 guard peer.fileName==file.lastPathComponent,peer.device != packet.device else {throw TransferFailure.invalid}
                 peers.append(peer)
@@ -143,10 +185,7 @@ struct PendingReception:Codable {
 struct ReceptionStore {
     var url:URL = URL.applicationSupportDirectory.appendingPathComponent("mobile-reception.v1.json")
     func read() throws -> PendingReception? {
-        let bytes:Data
-        do {bytes=try Data(contentsOf:url)}
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile {return nil}
-        guard bytes.count<=MobileTransfer.limit+2048 else {throw TransferFailure.large}
+        guard let bytes=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit+2048) else {return nil}
         let item=try JSONDecoder().decode(PendingReception.self,from:bytes)
         _=try MobileTransfer.decode(item.packet.encode())
         if item.paired && item.folderID==nil {throw TransferFailure.invalid}
@@ -165,7 +204,11 @@ struct ReceptionStore {
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try bytes.write(to:url,options:[.atomic,.completeFileProtection])
     }
-    func complete() throws {
+    func complete(expected:PendingReception?=nil) throws {
+        if let expected {
+            guard let current=try read(),current.folderID==expected.folderID,current.paired==expected.paired,
+                  try current.packet.encode()==expected.packet.encode() else {throw TransferFailure.stalePreview}
+        }
         do {try FileManager.default.removeItem(at:url)}
         catch let error as CocoaError where error.code == .fileNoSuchFile {}
     }
@@ -197,9 +240,9 @@ struct ReceptionStore {
     func canResumePair(_ item:PendingReception)->Bool {
         item.paired && enabled && folderID != nil && folderID==item.folderID
     }
-    func finishRecovery() throws {
+    func finishRecovery(_ reviewed:PendingReception) throws {
         guard !working else {throw TransferFailure.busy}
-        try reception.complete()
+        try reception.complete(expected:reviewed)
         needsRecovery=false
         status="已保留当前本机内容。目录和原始备份未更改。"
     }
@@ -269,7 +312,7 @@ struct ReceptionStore {
         guard personal.validBundle(now.personal) else {throw TransferFailure.invalid}
         var old:MobileTransfer?
         if useBaseline && paired(peer.device) {
-            let known=try MobileTransfer.decode(Data(contentsOf:baseline(peer.device)))
+            let known=try MobileTransfer.decode(TransferDisk.read(baseline(peer.device),limit:MobileTransfer.limit))
             guard personal.validBundle(known.personal) else {throw TransferFailure.invalid}
             old=known
         }
@@ -290,7 +333,13 @@ struct ReceptionStore {
         } else {
             guard pair && paired(peer.device) else {throw TransferFailure.stalePreview}
         }
-        if pair {guard enabled,folderID != nil else {throw TransferFailure.permission}}
+        if pair {
+            guard enabled,folderID != nil else {throw TransferFailure.permission}
+            if !needsRecovery {
+                guard let latest=peers.first(where:{$0.device==peer.device}),
+                      try latest.encode()==peer.encode() else {throw TransferFailure.stalePreview}
+            }
+        }
         try reception.begin(PendingReception(packet:peer,folderID:pair ? folderID:nil,paired:pair))
         needsRecovery=true
         // Refresh the UI even when an earlier store was written and a later
