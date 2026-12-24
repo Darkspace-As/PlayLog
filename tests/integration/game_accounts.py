@@ -9,11 +9,11 @@ import subprocess
 from tests.integration.game_recovery import ROOT, declaration
 
 
-def main():
+def model_sources():
     ledger = (ROOT / "AccountLedger.swift").read_text(encoding="utf-8")
     transfers = (ROOT / "Sync/MobileTransfer.swift").read_text(encoding="utf-8")
     profiles = (ROOT / "Journal/PlayerJournal.swift").read_text(encoding="utf-8")
-    parts = [
+    return [
         (ROOT / "Session.swift").read_text(encoding="utf-8"),
         (ROOT / "StoreSearch.swift").read_text(encoding="utf-8"),
         """
@@ -33,6 +33,11 @@ enum PlayerJournalModel {
         declaration("Sync/FolderSync.swift", "enum TransferDisk "),
         declaration("Sync/FolderSync.swift", "struct PendingReception:"),
         declaration("Sync/FolderSync.swift", "struct ReceptionStore "),
+    ]
+
+
+def main():
+    parts = model_sources() + [
         declaration("Accounts/PlayerShelf.swift", "struct AccountLibraryOverview "),
         declaration("Accounts/PlayerShelf.swift", "enum AccountLibraryQuery "),
         r"""
