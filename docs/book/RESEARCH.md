@@ -83,3 +83,9 @@ V11 local TLS experiment confirms actual URLSession handling: untrusted test cer
 - 根据 [W3C EPUB 3.3 容器与包文档](https://www.w3.org/TR/epub-33/)，只检查本次授权的 ZIP32、mimetype、META-INF/container.xml 和唯一的包文档。提取首个可用 dc:title、dc:creator、dc:publisher 和明确标为 urn:isbn 的标识。字段仅作为用户可改的候选，未作出版物真伪或 ISBN 校验位认证。拒绝有加密描述、多包文档、DTD、异常路径或过大元数据的输入。正文、目录和图片不解包，不绕过访问权限。
 - v11 的数据打开顺序会在判断 user_version 前修改错误库的日志模式。v12 先以只读连接比较 application_id、user_version 和完整 sqlite_master 定义，再对实际句柄重复核验，最后启用 WAL 与迁移。自建合成交换库同样受检。未授权的外部表、索引或触发器会导致保守拒绝。预检用于防止误接库，无法证明归档真实性。
 - 收藏以账号和作品为键，位置以账号和轮次为键。手工页码不能推算真实阅读时长，来源日汇总不和手工记录相加。月度重读数仅统计编号大于 1 且已明确读完的轮次。
+
+## V12.1 · 2026-12-24 · 在线书目检索
+
+依据 [Open Library Search API](https://openlibrary.org/dev/docs/api/search)、[作品与版本](https://openlibrary.org/dev/docs/api/books)、[使用规则与限流](https://openlibrary.org/developers/api)。采用面向使用者的低频查询，固定 HTTPS /search.json，指定有限字段，最多十个结果。作品作者与版本的出版社、ISBN 分开读取。以标题 Pride and Prejudice 和公开 ISBN 9780141439518 各发起一次 GET，观察到作品下的 editions.docs 版本与 ISBN；未保存完整响应。
+
+不提供批量查询、自动补全或后台书架上传。内存中只保留当前页面结果，不持久化查询历史。请求间隔至少两秒，同一时间一个请求，HTTP 429 后暂停一分钟。未申请提高额度，未捏造联系信息。正式发行前应由维护者复核应用登记、联系信息、元数据使用与流量政策。
