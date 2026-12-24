@@ -89,7 +89,8 @@ extension ReedenStore {
         let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: true,
                                     stamps: fresh.cursor.stamps, sentKeys: fresh.cursor.sentKeys,
                                     replyTo: packet.replyTo, cloudCopies: fresh.cursor.cloudCopies,
-                                    deferredNotes: fresh.cursor.deferredNotes)
+                                    deferredNotes: fresh.cursor.deferredNotes,
+                                    deferredRecords: fresh.cursor.deferredRecords)
         let recovered = BookExchangeDraft(id: packet.token, turn: packet.turn, count: fresh.count,
                                           deletions: fresh.deletions, data: plaintext, cursor: cursor,
                                           previous: staged.previous, checkpoint: fresh.checkpoint)

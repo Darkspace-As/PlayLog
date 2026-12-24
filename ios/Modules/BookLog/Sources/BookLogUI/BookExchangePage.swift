@@ -40,7 +40,7 @@ private func exchangeMessage(_ error: Error) -> String {
     case .parallelRounds: return "同一编号的轮次存在日期重叠、状态差异或身份冲突。请保留两端档案，先核对重读日期和记录。"
     case .cannotResend: return "相关记录已变化，无法补存原文件。请使用上次保存的文件，或在两端断开后重新配对。"
     case .unavailable: return "当前设备无法核验同步记录。"
-    case .tooLarge: return "作品、阅读历史或回执超出单轮容量，请先创建独立备份。长笔记可自动分批。"
+    case .tooLarge: return "单个历史组、回执或总行数超过同步上限。请先创建独立备份，当前轮次未完成。"
     case .wrongPair: return "文件不属于当前配对。首次连接需使用第 1 轮文件。"
     case .unexpectedTurn: return "同步轮次不匹配，请先接收另一台设备的最新回传。"
     case .repeatedFile: return "文件已处理、已过期或来自已断开的配对。请核对发送端的配对和轮次。"
@@ -92,6 +92,11 @@ private func exchangeMessage(_ error: Error) -> String {
                 Section("当前档案") {
                     if let status {
                         LabeledContent("本机进度", value: "第 \(status.turn) 轮")
+                        if status.deferredRecords > 0 {
+                            Label("上次发送时还有 \(status.deferredRecords) 条书库变动待后续轮次核对",
+                                  systemImage: "books.vertical")
+                                .accessibilityIdentifier("book.exchange.deferredRecords")
+                        }
                         if status.deferredNotes > 0 {
                             Label("上次发送时还有 \(status.deferredNotes) 条笔记待后续轮次核对",
                                   systemImage: "square.stack.3d.up")
@@ -319,12 +324,16 @@ private func exchangeMessage(_ error: Error) -> String {
         } header: {
             Text("自建书库")
         } footer: {
-            Text("两台设备轮流传递文件。只含自建作品及其个人记录。笔记较多时，收到回传后继续发送下一批。")
+            Text("两台设备轮流传递文件。只含自建作品及其个人记录。书库较大时，收到回传后继续发送下一批。")
         }
     }
 
     private func batchHint(_ draft: BookExchangeDraft) -> String {
-        draft.deferredNotes > 0 ? "还有 \(draft.deferredNotes) 条笔记待回传后核对。" : ""
+        var pending: [String] = []
+        if draft.deferredRecords > 0 { pending.append("\(draft.deferredRecords) 条书库变动") }
+        if draft.deferredNotes > 0 { pending.append("\(draft.deferredNotes) 条笔记") }
+        guard !pending.isEmpty else { return "" }
+        return "还有" + pending.joined(separator: "和") + "待回传后核对。"
     }
 
     private func protectionSection(_ provider: BookLogExchangeProtection) -> some View {
@@ -332,7 +341,7 @@ private func exchangeMessage(_ error: Error) -> String {
             if let draft {
                 LabeledContent("第 \(draft.turn) 轮", value: "\(draft.count) 条变动，删除 \(draft.deletions) 条")
                 LabeledContent("加密前大小", value: ByteCountFormatter.string(fromByteCount: Int64(draft.data.count), countStyle: .file))
-                if draft.deferredNotes > 0 {
+                if draft.deferredNotes > 0 || draft.deferredRecords > 0 {
                     Text(batchHint(draft)).foregroundStyle(.secondary)
                 }
                 Toggle("加密同步文件", isOn: $encrypt)

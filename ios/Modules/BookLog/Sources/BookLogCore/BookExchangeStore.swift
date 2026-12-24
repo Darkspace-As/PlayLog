@@ -24,8 +24,14 @@ private extension BookExchangeKind {
     // Local works only. Even user notes attached to source identities are
     // excluded so that no receiving device needs to infer a source mapping.
     var query: String { query(keysOnly: false) }
-    func query(keysOnly: Bool) -> String {
-        let selected = ([primary] + (keysOnly ? [] : columns)).map { "x." + $0 }.joined(separator: ",")
+    var isHistory: Bool { self == .round || self == .entry || self == .position }
+
+    func query(keysOnly: Bool, context: Bool = false) -> String {
+        var selected = ([primary] + (keysOnly ? [] : columns)).map { "x." + $0 }.joined(separator: ",")
+        if keysOnly && context {
+            if self == .work { selected += ",substr(x.title,1,120)" }
+            if self == .edition { selected += ",substr(x.label,1,120),x.work_id" }
+        }
         let base = "SELECT \(selected) FROM \(table) x "
         let work = "JOIN works_v5 w ON w.account=x.account AND w.id="
         let edition = "JOIN editions_v5 e ON e.account=x.account AND e.id="
@@ -87,6 +93,7 @@ extension ReedenStore {
               let value = try? JSONDecoder().decode(ExchangeCursor.self, from: Data(data.utf8)),
               (1...1_000_000).contains(value.turn), (0...value.turn).contains(value.cloudCopies ?? 0),
               (0...BookExchangeFile.maximumRows).contains(value.deferredNotes ?? 0),
+              (0...BookExchangeFile.maximumRows).contains(value.deferredRecords ?? 0),
               value.stamps.count <= BookExchangeFile.maximumRows
         else { throw BookExchangeError.invalidFile }
         return value
@@ -130,7 +137,7 @@ extension ReedenStore {
     /// Retry and post-encryption validation only need the identities promised
     /// in this packet. Keep all original joins and account/source predicates.
     private func localExchangeRows(_ account: String, restricting keys: [String]? = nil,
-                                   excludingNotes: Bool = false) throws -> [String: ExchangeRecord] {
+                                   historyOnly: Bool = false) throws -> [String: ExchangeRecord] {
         var records: [String: ExchangeRecord] = [:]
         var wanted: [BookExchangeKind: [String]] = [:]
         if let keys {
@@ -146,7 +153,7 @@ extension ReedenStore {
         let dates = ExchangeDateValidation()
         var bytes = 0
         for kind in BookExchangeKind.allCases {
-            if excludingNotes && kind == .note { continue }
+            if historyOnly && !kind.isHistory { continue }
             let count = kind.columns.count
             let ids = wanted[kind] ?? []
             if keys != nil && ids.isEmpty { continue }
@@ -176,23 +183,38 @@ extension ReedenStore {
         return records
     }
 
-    /// Keep the same account/source joins while avoiding a second in-memory copy
-    /// of every note body. Identity is still required to detect local deletions.
-    private func localNoteKeys(_ account: String, alongside count: Int) throws -> Set<String> {
-        var keys = Set<String>()
-        let _: [Void] = try rows(BookExchangeKind.note.query(keysOnly: true), [account]) { row in
-            if keys.count.isMultiple(of: 128) { try Task.checkCancellation() }
-            guard keys.count + count < BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
-            guard let id = str(row, 0), UUID(uuidString: id)?.uuidString == id,
-                  keys.insert("note|" + id).inserted else { throw BookExchangeError.invalidHistory }
-        }
-        return keys
+    /// The inventory holds identifiers and bounded display labels only. All
+    /// queries use the same account, work and edition source predicates.
+    private struct ExchangeIndex {
+        var keys: Set<String>
+        var labels: [String: (title: String, parent: String?)] = [:]
     }
 
-    private func visitNotes(_ account: String, _ visit: (ExchangeRecord) throws -> Void) throws {
+    private func exchangeIndex(_ account: String, history: [String: ExchangeRecord],
+                               context: Bool = false) throws -> ExchangeIndex {
+        var index = ExchangeIndex(keys: Set(history.keys))
+        for kind in BookExchangeKind.allCases where !kind.isHistory {
+            let _: [Void] = try rows(kind.query(keysOnly: true, context: context), [account]) { row in
+                if index.keys.count.isMultiple(of: 128) { try Task.checkCancellation() }
+                guard index.keys.count < BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
+                guard let id = str(row, 0) else { throw BookExchangeError.invalidHistory }
+                let uuid = kind == .note ? id : String(id.dropFirst(6))
+                let key = kind.rawValue + "|" + id
+                guard (kind == .note || id.hasPrefix("local:")), UUID(uuidString: uuid)?.uuidString == uuid,
+                      index.keys.insert(key).inserted else { throw BookExchangeError.invalidHistory }
+                if context, kind == .work || kind == .edition, let label = str(row, 1) {
+                    let parent = kind == .edition ? str(row, 2).map { "work|" + $0 } : nil
+                    index.labels[key] = (label, parent)
+                }
+            }
+        }
+        return index
+    }
+
+    private func visitRecords(_ kind: BookExchangeKind, account: String,
+                              _ visit: (ExchangeRecord) throws -> Void) throws {
         let dates = ExchangeDateValidation()
-        let kind = BookExchangeKind.note
-        let _: [Void] = try rows(kind.query + " ORDER BY x.id", [account]) { row in
+        let _: [Void] = try rows(kind.query + " ORDER BY x." + kind.primary, [account]) { row in
             try Task.checkCancellation()
             guard let id = str(row, 0) else { throw BookExchangeError.invalidHistory }
             let fields = kind.columns.indices.map { str(row, Int32($0 + 1)) }
@@ -227,7 +249,7 @@ extension ReedenStore {
             }
             guard (origin?.sent == true) == resend else { throw BookExchangeError.unexpectedTurn }
             let checkpoint = try importCheckpoint(account: account)
-            let records = try localExchangeRows(account, restricting: resend ? origin?.sentKeys : nil, excludingNotes: !resend)
+            let records = try localExchangeRows(account, restricting: resend ? origin?.sentKeys : nil, historyOnly: !resend)
             if resend, let origin {
                 guard let keys = origin.sentKeys else { throw BookExchangeError.cannotResend }
                 var changes: [ExchangeRecord] = []
@@ -244,58 +266,32 @@ extension ReedenStore {
                     cursor: origin, previous: origin.token, checkpoint: checkpoint)
             }
             let base = origin?.stamps ?? [:]
-            let noteKeys = try localNoteKeys(account, alongside: records.count)
-            var stamps = base, changes: [ExchangeRecord] = []
-            var deletions = 0, deferredNotes = 0
+            let index = try exchangeIndex(account, history: records)
             let turn = (origin?.turn ?? 0) + 1
             guard turn <= 1_000_000 else { throw BookExchangeError.tooLarge }
             let pair = origin?.pair ?? UUID(), token = UUID()
             let empty = ExchangePacket(pair: pair, turn: turn, token: token, replyTo: origin?.token, changes: [])
-            var bytes = try BookExchangeFile.pack(empty).count
-            // The array brackets already exist in the empty packet. Account for
-            // exactly one comma per additional row and canonical JSON escaping.
-            func append(_ row: ExchangeRecord) throws -> Bool {
-                guard changes.count < BookExchangeFile.maximumRows else { return false }
-                let size = try BookExchangeFile.encode(row).count + (changes.isEmpty ? 0 : 1)
-                guard size <= BookExchangeFile.maximumBytes - bytes else { return false }
-                changes.append(row)
-                bytes += size
-                return true
+            var batch = try ExchangeBatch(packet: empty, base: base, local: index.keys)
+            // Previously shared revisions cannot be split across day/zone
+            // totals. Every deletion is visible to the cloud freeze check.
+            try batch.prepareHistory(records)
+            for kind in [BookExchangeKind.work, .edition] {
+                try visitRecords(kind, account: account) { try batch.append($0) }
             }
-            // History and tombstones are indivisible. Never hide a pending
-            // deletion from the cloud guard by pushing it to a later batch.
-            for key in Set(records.keys).union(base.keys).subtracting(noteKeys).sorted() {
-                try Task.checkCancellation()
-                if let row = records[key] {
-                    let stamp = try row.stamp()
-                    if stamp != base[key] {
-                        guard try append(row) else { throw BookExchangeError.tooLarge }
-                    }
-                    stamps[key] = stamp
-                } else {
-                    guard try append(.tombstone(key)) else { throw BookExchangeError.tooLarge }
-                    stamps[key] = nil
-                    deletions += 1
-                }
+            try batch.includeNewHistory()
+            for kind in [BookExchangeKind.favorite, .note] {
+                try visitRecords(kind, account: account) { try batch.append($0) }
             }
-            // All work parents are already shared or included above. Stream notes
-            // in stable order and only advance the baseline of transmitted rows.
-            try visitNotes(account) { row in
-                let key = row.key, stamp = try row.stamp()
-                guard stamp != base[key] else { return }
-                if try append(row) { stamps[key] = stamp }
-                else { deferredNotes += 1 }
-            }
-            guard !changes.isEmpty || deferredNotes == 0 else { throw BookExchangeError.tooLarge }
-            changes.sort { $0.key < $1.key }
-            let cursor = ExchangeCursor(pair: pair, turn: turn, token: token, sent: true, stamps: stamps,
+            let changes = try batch.orderedChanges()
+            let cursor = ExchangeCursor(pair: pair, turn: turn, token: token, sent: true, stamps: batch.stamps,
                                         sentKeys: changes.map(\.key), replyTo: origin?.token, cloudCopies: origin?.cloudCopies,
-                                        deferredNotes: deferredNotes > 0 ? deferredNotes : nil)
+                                        deferredNotes: batch.deferredNotes > 0 ? batch.deferredNotes : nil,
+                                        deferredRecords: batch.deferredRecords > 0 ? batch.deferredRecords : nil)
             guard try BookExchangeFile.encode(cursor).count <= BookExchangeFile.maximumBytes else {
                 throw BookExchangeError.tooLarge
             }
             let packet = ExchangePacket(pair: cursor.pair, turn: turn, token: cursor.token, replyTo: origin?.token, changes: changes)
-            return BookExchangeDraft(id: cursor.token, turn: turn, count: changes.count, deletions: deletions,
+            return BookExchangeDraft(id: cursor.token, turn: turn, count: changes.count, deletions: batch.deletions,
                 data: try BookExchangeFile.pack(packet), cursor: cursor, previous: stored?.token, checkpoint: checkpoint)
         }
     }
@@ -357,12 +353,16 @@ extension ReedenStore {
                 }
             }
             let checkpoint = try importCheckpoint(account: account)
-            var local = try localExchangeRows(account, excludingNotes: true)
-            let noteKeys = try localNoteKeys(account, alongside: local.count)
-            // Only notes compared in this preview need their original bodies.
-            let compared = packet.changes.filter { $0.kind == .note }.map(\.key)
-            let notes = try localExchangeRows(account, restricting: compared)
-            local.merge(notes) { original, _ in original }
+            var local = try localExchangeRows(account, historyOnly: true)
+            let index = try exchangeIndex(account, history: local, context: !packet.changes.isEmpty)
+            var compared = Set(packet.changes.filter { !$0.kind.isHistory }.map(\.key))
+            if manualReview {
+                // Matching parallel rounds additionally requires the complete
+                // previously shared edition, never just its displayed label.
+                compared.formUnion(packet.changes.compactMap { $0.kind == .round ? $0.parent : nil })
+            }
+            let relevant = try localExchangeRows(account, restricting: Array(compared.intersection(index.keys)))
+            local.merge(relevant) { original, _ in original }
             let base = origin?.stamps ?? [:]
             var next = base
             let incoming = Dictionary(uniqueKeysWithValues: packet.changes.map { ($0.key, $0) })
@@ -415,7 +415,13 @@ extension ReedenStore {
                 var parent = record.parent ?? current?.parent
                 var title = ""
                 for _ in 0..<4 {
-                    guard let p = parent, let item = local[p] ?? incoming[p] else { break }
+                    guard let p = parent else { break }
+                    if let context = index.labels[p] {
+                        title = title.isEmpty ? context.title : context.title + " · " + title
+                        parent = context.parent
+                        continue
+                    }
+                    guard let item = local[p] ?? incoming[p] else { break }
                     if let fields = item.fields {
                         var part: String?
                         switch item.kind {
@@ -436,11 +442,11 @@ extension ReedenStore {
             guard next.count <= BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
             let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: false,
                                         stamps: next, cloudCopies: origin?.cloudCopies, packetStamp: try BookExchangeFile.fingerprint(data),
-                                        deferredNotes: origin?.deferredNotes)
+                                        deferredNotes: origin?.deferredNotes, deferredRecords: origin?.deferredRecords)
             return BookExchangePreview(turn: packet.turn, inserted: insertionKeys.count, updated: updated, deleted: deleted,
                 unchanged: unchanged, differences: differences, changes: packet.changes,
-                localRecordCount: local.count - notes.count + noteKeys.count, insertionKeys: insertionKeys,
-                pendingLocalDeletion: base.keys.contains { local[$0] == nil && !noteKeys.contains($0) },
+                localRecordCount: index.keys.count, insertionKeys: insertionKeys,
+                pendingLocalDeletion: base.keys.contains { !index.keys.contains($0) },
                 roundAliases: matches.mapValues(\.localID), cursor: cursor, checkpoint: checkpoint)
         }
     }
