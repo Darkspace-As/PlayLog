@@ -1,0 +1,197 @@
+"""Exercise the Games mailbox adapter as two independent cold-start devices.
+
+Run python3 -m tests.integration.game_cloud. No server, credential or provider.
+Both sides execute the same controller and store. The active test directory,
+device identity, player cache and process singleton switch on each cold boot.
+"""
+from tests.integration.game_folder_runner import execute, runner_sources
+from tests.integration.game_recovery import declaration
+
+
+def main():
+    parts = runner_sources()
+    parts = [s.replace("static let root=FileManager", "static var root=FileManager")
+             .replace("static let shared=FolderSync()", "static var shared=FolderSync()")
+             for s in parts]
+    parts += [
+        declaration("Sync/FolderSync.swift", "@MainActor enum GameRelayCloud "),
+        r"""
+func check(_ ok:Bool) {precondition(ok)}
+@MainActor func rejects(_ block:() async throws -> Void) async {
+    do {try await block();fatalError("unexpected success")} catch {}
+}
+
+@MainActor final class Side {
+    let id=UUID()
+    let directory:URL
+    var rows=[Session]()
+    var personal=PersonalBundle(profiles:[],shelves:[])
+    var key=Data()
+    init(_ root:URL) throws {
+        directory=root.appendingPathComponent(id.uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+    }
+    func boot() {
+        Fixture.defaults.set(id.uuidString,forKey:"mobile.device.v1")
+        Fixture.root=directory
+        PlayerJournalModel.value=personal
+        LocalJournal.rows=rows
+        FolderSync.shared=FolderSync()
+    }
+    func save() {
+        rows=LocalJournal.rows
+        personal=PlayerJournalModel.value
+    }
+    func step(_ data:Data?,check:@escaping @Sendable () throws -> Void={}) async throws -> Data? {
+        boot();defer {save()}
+        return try await GameRelayCloud.step(binding:key,incoming:data,authorize:check)
+    }
+    func previewManual(_ data:Data) throws -> FolderSync.Review {
+        let packet=try GameRelay.decode(data)
+        return try FolderSync.shared.plan(packet.changes,personal:PlayerJournalModel(),useBaseline:false,relay:packet.header).1
+    }
+    func importManual(_ data:Data) throws {
+        boot();defer {save()}
+        let packet=try GameRelay.decode(data)
+        _=try FolderSync.shared.receive(packet.changes,personal:PlayerJournalModel(),pair:false,review:previewManual(data))
+    }
+    func exportManual() throws -> Data {
+        boot();defer {save()}
+        let target=FolderSync.shared,model=PlayerJournalModel()
+        return try target.issueRelay(target.relayDraft(model),personal:model)
+    }
+    func state() throws -> GameRelay.State {
+        try GameRelay.Store(url:directory.appendingPathComponent("game-relay.v1.json")).read(owner:id)
+    }
+}
+final class Stop:@unchecked Sendable {
+    private var calls=0
+    private let lock=NSLock()
+    func after(_ n:Int) throws {
+        lock.lock();defer {lock.unlock()}
+        calls+=1
+        if calls>n {throw CancellationError()}
+    }
+}
+
+@MainActor func exercise() async throws {
+    let root=Fixture.root
+    try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+    defer {
+        Fixture.defaults.removePersistentDomain(forName:Fixture.suite)
+        try? FileManager.default.removeItem(at:root)
+    }
+    let a=try Side(root),b=try Side(root)
+    Fixture.root=a.directory
+    await rejects {_=try await GameRelayCloud.binding()}
+    check(Fixture.defaults.string(forKey:"mobile.device.v1")==nil)
+    check(try FileManager.default.contentsOfDirectory(atPath:a.directory.path).isEmpty)
+    let initial=Session(id:"synthetic",title:"A",platform:"Steam",device:"first",start:100,end:130,rev:5)
+    a.rows=[initial]
+    a.personal=PersonalBundle(profiles:[PersonalProfile(identity:PersonalIdentity(initial),revision:"v1",
+        challenges:[PersonalChallenge(title:"known")])],shelves:[])
+    let first=try a.exportManual()
+    await rejects {_=try await GameRelayCloud.binding()}
+    try b.importManual(first)
+    await rejects {_=try await GameRelayCloud.binding()}
+    let manual=try b.exportManual()
+    b.key=try await GameRelayCloud.binding()
+    check(try await b.step(nil)==nil)
+    check(try await !GameRelayCloud.validateOutgoing(binding:b.key,data:manual))
+    try a.importManual(manual)
+    a.key=try await GameRelayCloud.binding()
+    check(a.key != b.key && a.key.count==32 && b.key.count==32)
+    check(try await !GameRelayCloud.validate(binding:b.key))
+    print("PASS: read-only cold start, reciprocal manual pairing required, no implicit manual publication")
+
+    a.rows[0].note="A updated";a.rows[0].rev+=1
+    await rejects {_=try await a.step(nil,check:{throw CancellationError()})}
+    check(try a.state().link?.turn==2)
+    let third=try await a.step(nil)!
+    check(try GameRelay.decode(third).header.turn==3)
+    check(try await GameRelayCloud.validateOutgoing(binding:a.key,data:third))
+    check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:manual))
+    check(try await a.step(nil)==third)
+    check(try await a.step(third)==nil)
+    a.rows[0].note="edited after encryption";a.boot()
+    check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
+    await rejects {_=try await a.step(nil)}
+    a.rows[0].note="A updated"
+    print("PASS: first PUT, pre-authorization failure, local commit before transport, exact retry and stale upload gate")
+
+    var added=initial;added.id="B-new";added.title="B";added.rev=1
+    b.rows.append(added)
+    let fourth=try await b.step(third)!
+    check(b.rows[0].note=="A updated" && b.rows[0].rev==2)
+    check(try GameRelay.decode(fourth).changes.rows.map(\.id)==["B-new"])
+    check(try await b.step(third)==fourth)
+    check(try await b.step(fourth)==nil)
+    await rejects {_=try await b.step(nil)}
+    await rejects {_=try await b.step(first)}
+    check(try b.state().link?.turn==4)
+    let fifth=try await a.step(fourth)!
+    check(a.rows.count==2 && a.rows[1].id=="B-new")
+    check(try GameRelay.decode(fifth).changes.rows.isEmpty)
+    check(try await GameRelayCloud.validate(binding:a.key))
+    check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
+    print("PASS: both directions across restarts, retry against exact predecessor, rejected rollback and empty acknowledgement")
+
+    let before=b.rows
+    b.rows.removeLast()
+    await rejects {_=try await b.step(fifth)}
+    check(try b.state().link?.turn==4)
+    b.rows=before
+    let prior=b.personal
+    b.personal.profiles[0].challenges=[]
+    await rejects {_=try await b.step(fifth)}
+    b.personal=prior
+    var missing=try GameRelay.decode(fifth)
+    var profile=prior.profiles[0];profile.challenges=[];profile.revision="v2"
+    missing.changes.personal.profiles=[profile]
+    let dropped=try missing.encode()
+    await rejects {_=try await b.step(dropped)}
+    check(try b.state().link?.turn==4)
+    check(b.personal.profiles==prior.profiles)
+    print("PASS: local deletion, missing challenge and inbound nested removal freeze without a partial import")
+
+    b.rows[0].note="B edit";b.rows[0].rev+=1
+    var sibling=added;sibling.id="B-more";b.rows.append(sibling)
+    let sixth=try await b.step(fifth)!
+    let original=a.rows
+    a.rows[0].note="A edit";a.rows[0].rev+=1
+    let countBefore=LocalJournal.writes
+    await rejects {_=try await a.step(sixth)}
+    check(a.rows.count==2 && a.rows[0].note=="A edit" && countBefore==LocalJournal.writes)
+    check(try a.state().link?.turn==5)
+    a.rows=original
+    let stop=Stop()
+    await rejects {_=try await a.step(sixth,check:{try stop.after(4)})}
+    check(try a.state().link?.turn==5)
+    check(try ReceptionStore().read()==nil)
+    LocalJournal.fail=true
+    await rejects {_=try await a.step(sixth)}
+    LocalJournal.fail=false
+    check(try ReceptionStore().read()?.relay?.turn==6)
+    await rejects {_=try await a.step(sixth)}
+    try a.importManual(sixth)
+    check(a.rows.count==3 && a.rows[0].note=="B edit")
+    check(try await !GameRelayCloud.validate(binding:a.key))
+    print("PASS: all-or-nothing conflict freeze, late revocation, failed write, explicit recovery invalidates old cloud binding")
+
+    a.key=try await GameRelayCloud.binding()
+    let seventh=try await a.step(sixth)!
+    let expected=try FolderSync.shared.relayStatus()!
+    try FolderSync.shared.closeRelay(expected)
+    check(try await !GameRelayCloud.validate(binding:a.key))
+    check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:seventh))
+    await rejects {_=try await a.step(sixth)}
+    print("PASS: ending a session invalidates both subsequent steps and the previously staged upload")
+}
+try await exercise()
+""",
+    ]
+    execute(parts)
+
+
+if __name__ == "__main__":
+    main()
