@@ -29,14 +29,39 @@ public enum BackupSyncProgress: Sendable, Equatable {
 }
 
 extension ReedenStore {
+    /// Pause only the rejected saved connection. A delayed denial cannot
+    /// replace newer credentials, confirmations or records.
+    func pauseDeniedConnection(account: String, key: String, expected: ImportCheckpoint,
+                               check: @Sendable () throws -> Void) throws {
+        try exec("BEGIN IMMEDIATE")
+        do {
+            guard try importCheckpoint(account: account) == expected else { throw ReedenError.stalePlan }
+            try exec("INSERT OR IGNORE INTO sync_receipts(account,resource,etag) VALUES(?,?,'denied')", [account,key])
+            try check()
+            try Task.checkCancellation()
+            try exec("COMMIT")
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
+
+    func clearDeniedConnection(_ key: String?, account: String) throws {
+        if let key {
+            try exec("DELETE FROM sync_receipts WHERE account=? AND resource=? AND etag='denied'", [account,key])
+        }
+    }
+
     func acceptNotModified(account: String, key: String, etag: String, expected: ImportCheckpoint,
-                           background: Bool = false, commitCheck: (@Sendable () throws -> Void)? = nil) throws {
+                           background: Bool = false, commitCheck: (@Sendable () throws -> Void)? = nil,
+                           clearPause: String? = nil) throws {
         try exec("BEGIN IMMEDIATE")
         do {
             try Task.checkCancellation()
             guard try importCheckpoint(account: account) == expected,
                   try receipt(account: account, resource: key) == etag
             else { throw ReedenError.stalePlan }
+            try clearDeniedConnection(clearPause, account: account)
             try recordFailure(account: account, code: background ? "SYNC_BACKGROUND_NOT_MODIFIED" : "SYNC_NOT_MODIFIED")
             try commitCheck?()
             try Task.checkCancellation()

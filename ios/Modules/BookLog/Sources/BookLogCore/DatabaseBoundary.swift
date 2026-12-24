@@ -41,6 +41,24 @@ enum DatabaseBoundary {
             integer(reader, "SELECT EXISTS(SELECT 1 FROM source_holds_v8)") == 0
     }
 
+    static func hasReceipt(_ url: URL, account: String, resource: String) throws -> Bool {
+        let reader = try connect(url.path, flags: SQLITE_OPEN_READONLY)
+        defer { sqlite3_close(reader) }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        let sql = "SELECT 1 FROM sync_receipts WHERE account=? AND resource=?"
+        guard try validate(reader, as: .reeden) == 9,
+              sqlite3_prepare_v2(reader, sql, -1, &statement, nil) == SQLITE_OK,
+              sqlite3_bind_text(statement, 1, account, -1, copy) == SQLITE_OK,
+              sqlite3_bind_text(statement, 2, resource, -1, copy) == SQLITE_OK else { throw ReedenError.database }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW: return true
+        case SQLITE_DONE: return false
+        default: throw ReedenError.database
+        }
+    }
+
     /// Read the existing local pairing without running migrations, changing the
     /// journal mode, or creating a receipt for an unpaired archive.
     static func cloudCursor(_ url: URL) throws -> ExchangeCursor {

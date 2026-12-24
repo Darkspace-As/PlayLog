@@ -54,6 +54,9 @@ private struct BookLogBackgroundSupportedKey: EnvironmentKey {
             center.post(name: selectionChanged, object: nil)
             center.post(name: authorizationDidChange, object: nil)
         }
+        if outcome == .failed, authorization(databaseURL: databaseURL) == false {
+            center.post(name: authorizationDidChange, object: nil)
+        }
         if outcome == .updated || outcome == .unchanged || outcome == .failed {
             center.post(name: summaryChanged, object: nil)
             center.post(name: backgroundFinished, object: nil, userInfo: ["unchanged": outcome == .unchanged])
@@ -299,6 +302,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     @Published private(set) var revoking = false
     @Published private(set) var backgroundGranted = false
     @Published private(set) var allowsAutomaticCellular = true
+    @Published private(set) var automaticAccessPaused = false
     private var hostAllowsAutomatic = true
     private var sceneActive = false
     private var activeRequest: UUID?
@@ -780,6 +784,11 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             refreshWhileOpen = automaticRefresh && settings?.refreshWhileOpen == true
             backgroundGranted = (try? settings?.allowsBackgroundRefresh(at: location)) == true
             allowsAutomaticCellular = settings?.allowsCellularForAutomatic ?? true
+            let denied = try settings?.automaticAccessPaused(at: location, account: account) ?? false
+            if denied != automaticAccessPaused {
+                automaticAccessPaused = denied
+                NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
+            }
             connectionUnavailable = false
         } catch {
             connectionUnavailable = true
@@ -891,7 +900,8 @@ private func importSummary(_ r: ReedenImportResult) -> String {
               visibility == .available, allowExternalConnections, !busy, !revoking,
               let cfg = try? currentConnection(noninteractive: true),
               cfg.permitsAutomaticRefresh(hostAllowed: hostAllowsAutomatic, active: sceneActive, periodic: periodic),
-              (try? cfg.allowsForegroundRefresh(at: location)) == true
+              (try? cfg.allowsForegroundRefresh(at: location)) == true,
+              (try? cfg.automaticAccessPaused(at: location, account: account)) == false
         else { return }
         await synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
                           quiet: true, receiptScope: cfg.receiptScope, savedSettings: cfg)
@@ -1629,6 +1639,12 @@ private struct SyncPage: View {
                 Section("已授权连接") {
                     if let endpoint { LabeledContent("服务器", value: endpoint) }
                     if let file { LabeledContent("备份文件", value: file) }
+                    if model.automaticAccessPaused {
+                        Label("服务器拒绝访问，自动检查已暂停。核对权限后点“立即同步”，成功后将恢复已授权的自动检查。", systemImage: "lock.trianglebadge.exclamationmark")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("book.sync.accessDenied")
+                    }
                     Button("立即同步") { Task { await model.refreshSavedConnection() } }.disabled(model.busy)
                     Button("重新下载并核对") { showRecheck = true }.disabled(model.busy)
                 }.disabled(model.busy || phase != .active || model.revoking)
