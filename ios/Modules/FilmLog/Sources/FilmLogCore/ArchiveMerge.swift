@@ -21,6 +21,37 @@ public struct FilmMergePreview {
     public private(set) var unchanged = 0
     public private(set) var skipped: [Issue: Int] = [:]
     private(set) var personal: PersonalArchive?
+
+    package struct Overlap: Identifiable {
+        package let id = UUID()
+        package let candidate: WatchEvent
+        package let example: WatchEvent
+        fileprivate var alternatives: [WatchEvent] = []
+    }
+    package private(set) var overlaps: [Overlap] = []
+    package private(set) var confirmedRewatches = 0
+
+    /// Bind the decision to the immutable preview, never to user-supplied
+    /// events. Unselected candidates keep the conservative skip behavior.
+    package func includingRewatches(_ selected: Set<UUID>) throws -> Self {
+        guard !selected.isEmpty else { return self }
+        let choices = overlaps.filter { selected.contains($0.id) }
+        guard choices.count == selected.count, confirmedRewatches == 0 else { throw FilmError.conflict }
+        var chosen = self
+        chosen.overlaps = []
+        chosen.confirmedRewatches = choices.count
+        var alternatives = 0
+        for choice in choices {
+            chosen.events.append(choice.candidate)
+            chosen.conflicts += choice.alternatives
+            alternatives += choice.alternatives.count
+        }
+        for (key, count) in [(Issue.possibleDuplicate, choices.count), (.history, alternatives)] where count > 0 {
+            guard let total = skipped[key], total >= count else { throw FilmError.invalid }
+            chosen.skipped[key] = total == count ? nil : total - count
+        }
+        return chosen
+    }
     public var hasChanges: Bool {
         !works.isEmpty || !seasons.isEmpty || !events.isEmpty || !conflicts.isEmpty ||
             !snapshots.isEmpty || personal != nil
@@ -155,12 +186,16 @@ public struct FilmMergePreview {
             return try WatchEvent(source: row.source, externalID: row.externalID, target: target,
                                   watchedAt: row.watchedAt, observedSeconds: row.observedSeconds, diary: row.diary)
         }
+        var overlapIndices: [Key: Int] = [:]
         for row in incoming.events {
+            try Task.checkCancellation()
             guard let candidate = try translated(row) else { skipped[.history, default: 0] += 1; continue }
             if let original = saved[Key(row)] {
                 if original != candidate && preserved.insert(candidate).inserted { conflicts.append(candidate) }
                 else { unchanged += 1 }
-            } else if byTarget[candidate.target]?.needsReview(candidate) == true {
+            } else if let example = byTarget[candidate.target]?.example(candidate) {
+                overlapIndices[Key(row)] = overlaps.count
+                overlaps.append(Overlap(candidate: candidate, example: example))
                 skipped[.possibleDuplicate, default: 0] += 1
             } else {
                 saved[Key(row)] = candidate
@@ -168,10 +203,16 @@ public struct FilmMergePreview {
             }
         }
         for row in incoming.conflicts {
-            guard let candidate = try translated(row), let original = saved[Key(row)] else {
-                skipped[.history, default: 0] += 1
+            try Task.checkCancellation()
+            guard let candidate = try translated(row) else { skipped[.history, default: 0] += 1; continue }
+            if let index = overlapIndices[Key(row)] {
+                if candidate != overlaps[index].candidate && preserved.insert(candidate).inserted {
+                    overlaps[index].alternatives.append(candidate)
+                    skipped[.history, default: 0] += 1
+                } else { unchanged += 1 }
                 continue
             }
+            guard let original = saved[Key(row)] else { skipped[.history, default: 0] += 1; continue }
             if original != candidate && preserved.insert(candidate).inserted { conflicts.append(candidate) }
             else { unchanged += 1 }
         }
@@ -235,14 +276,15 @@ public struct FilmMergePreview {
 private struct OverlapIndex {
     private struct Point {
         let date: Date
-        let source: Source
+        let event: WatchEvent
+        var source: Source { event.source }
         var nextSource: Int
     }
     private let points: [Point]
 
     init(_ events: [WatchEvent]) {
         var values = events.compactMap { event in
-            event.watchedAt.map { Point(date: $0, source: event.source, nextSource: 0) }
+            event.watchedAt.map { Point(date: $0, event: event, nextSource: 0) }
         }.sorted { $0.date < $1.date }
         for i in values.indices.reversed() {
             let next = i + 1
@@ -253,16 +295,17 @@ private struct OverlapIndex {
         points = values
     }
 
-    func needsReview(_ event: WatchEvent) -> Bool {
-        guard let date = event.watchedAt else { return false }
+    func example(_ event: WatchEvent) -> WatchEvent? {
+        guard let date = event.watchedAt else { return nil }
         var lower = 0, upper = points.count
         while lower < upper {
             let middle = lower + (upper - lower) / 2
             if date.timeIntervalSince(points[middle].date) > 120 { lower = middle + 1 }
             else { upper = middle }
         }
-        guard lower < points.count else { return false }
+        guard lower < points.count else { return nil }
         let index = points[lower].source == event.source ? points[lower].nextSource : lower
-        return index < points.count && abs(date.timeIntervalSince(points[index].date)) <= 120
+        guard index < points.count, abs(date.timeIntervalSince(points[index].date)) <= 120 else { return nil }
+        return points[index].event
     }
 }

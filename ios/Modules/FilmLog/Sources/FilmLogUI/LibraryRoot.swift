@@ -179,6 +179,16 @@ struct DiagnosticEntry: Identifiable {
         return try await store.hasArchiveData()
     }
 
+    func backupInventory() async throws -> FilmBackupInventory {
+        guard ready, let store else { throw FilmError.invalid }
+        return try await store.backupInventory()
+    }
+
+    func pairedForCloud() async throws -> Bool {
+        guard ready, let store else { throw FilmError.invalid }
+        return try await store.pairedForCloud()
+    }
+
     func previewMerge(_ plan: FilmRestorePlan) async throws -> FilmMergePreview {
         guard ready, !busy, let store else { throw FilmError.invalid }
         return try await store.previewMerge(plan, profile: profile)

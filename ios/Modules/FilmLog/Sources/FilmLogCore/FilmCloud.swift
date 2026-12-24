@@ -36,6 +36,7 @@ package struct FilmCloudStatus {
     package let earlier: [FilmCloudConflict]
     package let revision: UUID?
     package let observed: Bool
+    package let more: Bool
     package let requiresOriginalDirectory: Bool
     package let titles: [String: String]
     package let sent: Int

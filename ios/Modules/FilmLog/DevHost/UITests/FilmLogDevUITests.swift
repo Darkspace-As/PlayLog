@@ -89,6 +89,19 @@ final class FilmLogDevUITests: XCTestCase {
         back(app, from: "设备配对与同步", to: "设置")
     }
 
+    @MainActor func testBackupInventoryShowsCapacityWithoutWritingAFile() {
+        let app = launch()
+        openArchive(app)
+        tap(app, "film.archive.settings")
+        tap(app, "film.settings.backup")
+        tap(app, "film.backup.inventory")
+        expect(app, page: "备份范围与容量")
+        XCTAssertTrue(element(app, "film.backup.capacity").waitForExistence(timeout: 10))
+        capture(app, "backup-inventory")
+        back(app, from: "备份范围与容量", to: "备份与恢复")
+        XCTAssertTrue(element(app, "film.backup.inspect").isEnabled)
+    }
+
     @MainActor func testUnencryptedBackupRequiresExplicitConsent() {
         let app = launch()
         openArchive(app)

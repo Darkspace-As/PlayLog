@@ -81,11 +81,13 @@ public struct FilmRestorePlan {
         }
         var episodeIDs = Set<UUID>(), seasonIDs = Set<UUID>()
         var remoteIDs = [UUID: Set<Int64>]()
+        var seasonKeys = [UUID: Set<Int64>]()
         seasons = try rows("SELECT payload,profile,work,number FROM season_catalog") { (row: StoredSeason, s) in
             guard try text(s, 1) == profile.uuidString, row.profile == profile,
                   try text(s, 2) == row.work.uuidString, series.contains(row.work),
                   sqlite3_column_type(s, 3) == SQLITE_INTEGER, sqlite3_column_int64(s, 3) == Int64(row.number),
-                  seasonIDs.insert(row.id).inserted else { return false }
+                  seasonIDs.insert(row.id).inserted, seasonKeys[row.work, default: []].insert(row.remoteID).inserted
+            else { return false }
             try RemoteSeason(id: row.remoteID, number: row.number, title: row.title,
                              episodes: row.activeEpisodes.map(\.remote)).validate()
             for episode in row.episodes {
@@ -103,9 +105,13 @@ public struct FilmRestorePlan {
         }
         events = try rows("SELECT payload,source,external_id FROM events", validate)
         let keys = Set(events.map { EventKey(source: $0.source, id: $0.externalID) })
+        // SQL keys are text, but the same logical Source has many JSON
+        // spellings. They must never collapse into duplicates on re-encoding.
+        guard keys.count == events.count else { throw FilmError.invalid }
         conflicts = try rows("SELECT payload,source,external_id FROM conflicts") { (row: WatchEvent, s) in
             try validate(row, s) && keys.contains(EventKey(source: row.source, id: row.externalID))
         }
+        guard Set(conflicts).count == conflicts.count else { throw FilmError.invalid }
         let archives: [PersonalArchive] = try rows("SELECT payload,profile FROM personal_archive") { (row: PersonalArchive, s) in
             try row.validate(works: workIDs)
             return try text(s, 1) == profile.uuidString
@@ -122,6 +128,8 @@ public struct FilmRestorePlan {
                       row.positionSeconds.map({ $0 >= 0 && $0.isFinite }) ?? true else { return false }
                 return targets.contains(row.target)
             }
+            guard Set(snapshots.map { EventKey(source: $0.source, id: $0.externalItemID) }).count == snapshots.count
+            else { throw FilmError.invalid }
         } else { snapshots = [] }
     }
 }

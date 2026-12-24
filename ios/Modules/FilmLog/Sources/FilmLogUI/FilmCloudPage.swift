@@ -95,6 +95,10 @@ import FilmLogCore
             code(partner)
             LabeledContent("已确认发送", value: "\(status.sent) 批")
             LabeledContent("已接收", value: "\(status.received) 批")
+            if status.more {
+                Label("当前批次确认后将继续传输", systemImage: "rectangle.stack")
+                    .foregroundStyle(.secondary)
+            }
             if status.requiresOriginalDirectory {
                 Label("旧授权仍有待确认的数据。请恢复原目录，核对已有文件。", systemImage: "exclamationmark.triangle")
             } else if status.observed {

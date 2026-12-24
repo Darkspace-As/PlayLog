@@ -197,3 +197,99 @@ extension MergeTests {
         XCTAssertEqual(Set(preview.events.map(\.externalID)), ["backup-79", "backup-321", "backup-600"])
     }
 }
+
+extension MergeTests {
+    func testOnlyExplicitRewatchesAreIncludedWithTheirAlternateVersions() async throws {
+        let local = try FilmStore(url: file()), origin = try FilmStore(url: file())
+        let film = try CatalogItem.manual(title: "Independent", kind: .movie)
+        let a = try await local.save(item: film, status: .completed, profile: profile)
+        let b = try await origin.save(item: film, status: .completed, profile: profile)
+        try await local.recordMovieWatch(entryID: a.id, profile: profile, watchedAt: day)
+        let source = Source(.file, connection: UUID(), profile: profile)
+        let watched = try [("first", 12), ("second", 30), ("first", 16)].map { id, seconds in
+            try WatchEvent(source: source, externalID: id, target: Target(work: b.id),
+                           watchedAt: day.addingTimeInterval(10), observedSeconds: seconds)
+        }
+        _ = try await origin.ingest(watched)
+        let snapshot = try await backup(origin)
+        let plain = try await local.previewMerge(snapshot, profile: profile)
+        XCTAssertFalse(plain.hasChanges)
+        XCTAssertEqual(plain.overlaps.count, 2)
+        XCTAssertEqual(plain.skipped[.possibleDuplicate], 2)
+        XCTAssertEqual(plain.skipped[.history], 1)
+        let item = try XCTUnwrap(plain.overlaps.first { $0.candidate.externalID == "first" })
+        XCTAssertEqual(item.example.source.provider, .manual)
+        XCTAssertEqual(item.candidate.target, item.example.target)
+        XCTAssertThrowsError(try plain.includingRewatches([UUID()]))
+        XCTAssertFalse(try plain.includingRewatches([]).hasChanges)
+        let chosen = try plain.includingRewatches([item.id])
+        XCTAssertThrowsError(try chosen.includingRewatches([item.id]))
+        XCTAssertEqual(chosen.confirmedRewatches, 1)
+        XCTAssertEqual(chosen.events.map(\.observedSeconds), [12])
+        XCTAssertEqual(chosen.conflicts.map(\.observedSeconds), [16])
+        XCTAssertEqual(chosen.skipped, [.possibleDuplicate: 1])
+        XCTAssertFalse(plain.hasChanges)
+        try await local.commitMerge(chosen, profile: profile)
+        let result = try await backup(local)
+        XCTAssertEqual(result.events.count, 2)
+        XCTAssertTrue(result.events.allSatisfy { $0.target.work == a.id })
+        XCTAssertEqual(result.conflicts, chosen.conflicts)
+        let again = try await local.previewMerge(snapshot, profile: profile)
+        XCTAssertFalse(again.hasChanges)
+        XCTAssertEqual(again.overlaps.map(\.candidate.externalID), ["second"])
+        XCTAssertThrowsError(try again.includingRewatches([item.id]))
+    }
+
+    func testStaleRewatchSelectionCannotOverrideInterveningCloudOrLocalEdit() async throws {
+        let path = file(), origin = try FilmStore(url: file())
+        let local = try FilmStore(url: path)
+        let other = try FilmStore(url: path)
+        let movie = try CatalogItem.manual(title: "Synthetic", kind: .movie)
+        let a = try await local.save(item: movie, status: .watching, profile: profile)
+        let b = try await origin.save(item: movie, status: .watching, profile: profile)
+        try await local.recordMovieWatch(entryID: a.id, profile: profile, watchedAt: day)
+        _ = try await origin.ingest([WatchEvent(source: Source(.file, connection: UUID(), profile: profile),
+                                               externalID: "sample", target: Target(work: b.id),
+                                               watchedAt: day.addingTimeInterval(120), observedSeconds: nil)])
+        let original = try await local.previewMerge(backup(origin), profile: profile)
+        let choice = try original.includingRewatches([XCTUnwrap(original.overlaps.first?.id)])
+        try await other.save(item: movie, status: .completed, profile: profile)
+        do { try await local.commitMerge(choice, profile: profile); XCTFail("stale choice") }
+        catch FilmError.conflict {}
+        let current = try await local.events(profile: profile)
+        XCTAssertEqual(current.map(\.source.provider), [.manual])
+    }
+
+    func testCapacityChecksRollBackActualSQLitePageGrowth() async throws {
+        let local = try FilmStore(url: file()), empty = try FilmStore(url: file()), origin = try FilmStore(url: file())
+        let prior = try await local.save(item: .manual(title: "Keep", kind: .movie), status: .watching, profile: profile)
+        let next = try await origin.save(item: .manual(title: "More", kind: .movie), status: .planned, profile: profile)
+        let events = try (1...6).map { n in
+            try WatchEvent(source: Source(.manual, connection: profile, profile: profile),
+                           externalID: UUID().uuidString, target: Target(work: next.id),
+                           watchedAt: day.addingTimeInterval(Double(n)), observedSeconds: n,
+                           diary: String(repeating: "f", count: 30_000))
+        }
+        _ = try await origin.ingest(events)
+        let plan = try await backup(origin)
+        let preview = try await local.previewMerge(plan, profile: profile)
+        let limit = try await local.backupInventory().bytes
+        do { try await local.commitMerge(preview, profile: profile, limit: Int(limit)); XCTFail("oversized") }
+        catch FilmArchiveCapacity.exceeded {}
+        do { try await empty.restoreIntoEmptyArchive(plan, profile: profile, limit: Int(limit)); XCTFail("oversized") }
+        catch FilmArchiveCapacity.exceeded {}
+        let stillBlank = try await empty.hasArchiveData()
+        let preserved = try await local.library(profile: profile)
+        let facts = try await local.backupInventory()
+        XCTAssertFalse(stillBlank)
+        XCTAssertEqual(preserved, [prior])
+        XCTAssertEqual(facts.events, 0)
+        XCTAssertEqual(facts.bytes, limit)
+        let refreshed = try await local.previewMerge(plan, profile: profile)
+        try await local.commitMerge(refreshed, profile: profile)
+        let updated = try await local.backupInventory()
+        XCTAssertEqual(updated.events, 6)
+        XCTAssertGreaterThan(updated.bytes, limit)
+        XCTAssertTrue(updated.exportable)
+    }
+}

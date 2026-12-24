@@ -1,6 +1,20 @@
 import Foundation
 import CSQLite
 
+package enum FilmArchiveCapacity: Error { case exceeded }
+
+package struct FilmBackupInventory {
+    package let bytes: Int64
+    package let works: Int64
+    package let seasons: Int64
+    package let events: Int64
+    package let conflicts: Int64
+    package let snapshots: Int64
+    package let personal: Bool
+
+    package var exportable: Bool { bytes > 0 && bytes <= FilmBackupInspector.maximumBytes }
+}
+
 public struct BackupInspection: Equatable {
     public let schemaVersion: Int
     public let libraryRows: Int
@@ -9,8 +23,8 @@ public struct BackupInspection: Equatable {
 public enum FilmBackupInspector {
     package static let maximumBytes = 64_000_000
 
-    static func fits(pageCount: Int64, pageSize: Int64) -> Bool {
-        pageCount > 0 && pageSize > 0 && pageCount <= Int64(maximumBytes) / pageSize
+    static func fits(pageCount: Int64, pageSize: Int64, limit: Int = maximumBytes) -> Bool {
+        limit > 0 && limit <= maximumBytes && pageCount > 0 && pageSize > 0 && pageCount <= Int64(limit) / pageSize
     }
     // Read-only inspection, never migrate or replace the live database.
     public static func inspect(url: URL) throws -> BackupInspection {
