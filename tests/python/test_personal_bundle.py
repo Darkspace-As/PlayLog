@@ -1,3 +1,4 @@
+from contextlib import closing
 import json,sqlite3,unittest
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
@@ -5,7 +6,8 @@ from tests.python.test import server,url
 
 class PersonalBundleTests(unittest.TestCase):
     def setUp(self):
-        with sqlite3.connect(server.DB) as c:
+        # sqlite3's context manager commits/rolls back without closing the file.
+        with closing(sqlite3.connect(server.DB)) as c, c:
             c.execute('DELETE FROM player_profiles')
             c.execute("UPDATE player_shelves SET revision=0,body='[]' WHERE singleton=1")
     def call(self,path,body=None,headers=None):
