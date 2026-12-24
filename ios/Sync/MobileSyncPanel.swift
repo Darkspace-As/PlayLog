@@ -8,6 +8,13 @@ struct MobileSyncPanel:View {
     @State private var importing=false
     @State private var exporting=false
     @State private var confirmFolder=false
+    @State private var confirmStop=false
+    @State private var directoryGeneration:UUID?
+    @State private var stopGeneration:UUID?
+    @State private var revokeGeneration:UUID?
+    @State private var exportName=""
+    @State private var peerToRevoke:UUID?
+    @State private var importTicket=UUID()
     @State private var document=TransferFile()
     @State private var pending:MobileTransfer?
     @State private var review:FolderSync.Review?
@@ -35,23 +42,52 @@ struct MobileSyncPanel:View {
         }
         catch {notice="合并未完成，请重试。"+error.localizedDescription}
     }
+    private func revoke(_ id:UUID) {
+        revokeGeneration=sync.generation
+        peerToRevoke=id
+    }
+    private func peerRow(_ packet:MobileTransfer)->some View {
+        let paired=sync.paired(packet.device)
+        return VStack(alignment:.leading,spacing:PlayLogUI.small) {
+            Label("设备 "+packet.label,systemImage:paired ? "checkmark.circle":"iphone")
+                .font(.headline).accessibilityValue(paired ? "已配对":"待确认")
+            Text(packet.summary).font(.subheadline).foregroundStyle(.secondary)
+            if let report=sync.reports[packet.device] {
+                Text(report).font(.callout).fixedSize(horizontal:false,vertical:true)
+            }
+            if paired {
+                Button("预览并补回缺项") {preview(packet,fromFolder:false)}
+                    .disabled(sync.working)
+                Button("停止接收这台设备",role:.destructive) {revoke(packet.device)}
+            } else {
+                Button("查看合并预览") {preview(packet,fromFolder:true)}
+                    .disabled(sync.working)
+            }
+        }.buttonStyle(.borderless).padding(.vertical,PlayLogUI.tiny)
+    }
     var body:some View {
         Form {
             Section {
-                LabeledContent("此 iPhone",value:String(MobileTransfer.deviceID.uuidString.prefix(8)))
+                LabeledContent("本机标识",value:String(MobileTransfer.deviceID.uuidString.prefix(8)))
                 if sync.enabled {
                     Label("已授权文件夹",systemImage:"folder.badge.checkmark")
-                    if let last=sync.last {LabeledContent("最近写入",value:last.formatted())}
-                    Button("立即同步") {Task {await sync.run(personal)}}
-                    Button("停止文件夹同步",role:.destructive){sync.stop()}
+                    if let last=sync.last {LabeledContent("最近检查",value:last.formatted())}
+                    if sync.working {
+                        ProgressView(sync.progress).accessibilityIdentifier("folder.progress")
+                        Button("停止本轮同步") {sync.cancelRun()}.accessibilityIdentifier("folder.cancel")
+                    } else {
+                        Button("立即同步") {Task {await sync.run(personal)}}
+                            .disabled(sync.needsRecovery).accessibilityIdentifier("folder.refresh")
+                    }
+                    Button("停止文件夹同步",role:.destructive){stopGeneration=sync.generation;confirmStop=true}
                 } else {
                     Button {confirmFolder=true} label:{Label("选择 iCloud 云盘或网盘文件夹",systemImage:"folder.badge.plus")}
+                        .disabled(sync.working)
                 }
-                if sync.working {ProgressView()}
                 if !sync.status.isEmpty {Text(sync.status).font(.footnote)}
             } header:{Text("文件夹自动同步")} footer:{
-                Text("仅选择自己的专用目录。打开应用、回到前台和前台每分钟检查。每台设备独立写文件，首次接收另一台设备需确认。网盘上传进度以“文件”显示为准。")
-            }.disabled(sync.working)
+                Text("每台设备独立写入快照。首次接收需确认，后续跳过未变化的文件。网盘上传状态请查看“文件”。")
+            }
             if sync.needsRecovery {
                 Section("上次接收未完成") {
                     Label("已保存原接收文件。完成核对前暂停自动发送。",systemImage:"exclamationmark.arrow.triangle.2.circlepath").font(.footnote)
@@ -64,8 +100,21 @@ struct MobileSyncPanel:View {
                     Button("另存原接收文件") {
                         do {
                             guard let item=try sync.recovery() else {return}
-                            document=try TransferFile(item.packet.encode());exporting=true
+                            document=try TransferFile(item.packet.encode())
+                            exportName="PlayLog-恢复副本-"+item.packet.label
+                            exporting=true
                         }catch {notice=error.localizedDescription}
+                    }
+                    if sync.enabled {
+                        Button("撤销本次恢复的自动接收授权",role:.destructive) {
+                            do {
+                                guard let item=try sync.recovery(),sync.canResumePair(item) else {
+                                    notice="此接收任务没有有效的自动接收授权。"
+                                    return
+                                }
+                                revoke(item.packet.device)
+                            }catch {notice=error.localizedDescription}
+                        }
                     }
                     Button("保留本机现状，结束恢复",role:.destructive) {
                         do {
@@ -77,22 +126,16 @@ struct MobileSyncPanel:View {
             }
             if !sync.peers.isEmpty && !sync.needsRecovery {
                 Section("同目录中的设备") {
-                    ForEach(sync.peers) {packet in
-                        VStack(alignment:.leading,spacing:6) {
-                            Text("设备 "+packet.label).bold()
-                            Text(packet.summary).font(.caption)
-                            if sync.paired(packet.device) {
-                                Button("停止接收这台设备"){sync.unpair(packet.device)}
-                            } else {
-                                Button("查看合并预览"){preview(packet,fromFolder:true)}
-                            }
-                        }.buttonStyle(.borderless)
-                    }
-                }.disabled(sync.working)
+                    ForEach(sync.peers) {packet in peerRow(packet)}
+                }
             }
             Section {
                 Button("导出跨设备文件") {
-                    do {document=try TransferFile(MobileTransfer.current().encode());exporting=true}
+                    do {
+                        document=try TransferFile(MobileTransfer.current().encode())
+                        exportName="PlayLog-"+MobileTransfer.deviceID.uuidString
+                        exporting=true
+                    }
                     catch {notice=error.localizedDescription}
                 }
                 Button("从文件恢复或接收 Android 数据"){importing=true}.disabled(sync.needsRecovery || sync.working)
@@ -107,8 +150,23 @@ struct MobileSyncPanel:View {
                 }
             }
         }.navigationTitle("跨设备同步").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        .alert("停止文件夹同步？",isPresented:$confirmStop) {
+            Button("停止并解除配对",role:.destructive){
+                guard stopGeneration==sync.generation else {notice="目录已变化，请重新核对。";return}
+                sync.stop()
+            }
+            Button("取消",role:.cancel){}
+        } message:{Text("撤销此目录的后续接收与写入。已开始的原子写入可能完成，本机游戏和目录文件保留。")}
+        .alert("停止自动接收？",isPresented:Binding(get:{peerToRevoke != nil},set:{if !$0 {peerToRevoke=nil}}),
+               presenting:peerToRevoke) {id in
+            Button("停止接收",role:.destructive){
+                guard revokeGeneration==sync.generation else {notice="配对已变化，请重新核对。";return}
+                sync.unpair(id)
+            }
+            Button("取消",role:.cancel){}
+        } message:{id in Text("撤销设备 "+String(id.uuidString.prefix(8))+" 的配对。已合并内容保留，中断的接收如需继续，请手动核对。")}
         .alert("允许自动写入所选目录？",isPresented:$confirmFolder) {
-            Button("选择专用文件夹"){folder=true}
+            Button("选择专用文件夹"){directoryGeneration=sync.generation;folder=true}
             Button("取消",role:.cancel){}
         } message:{Text("该目录的访问者可读取昵称、头像、游戏和笔记。不要使用公开或多人共享的文件夹。")}
         .alert("接收设备 "+(pending?.label ?? "")+" 的数据？",isPresented:Binding(get:{pending != nil},set:{if !$0{pending=nil}}),presenting:pending) { packet in
@@ -127,11 +185,14 @@ struct MobileSyncPanel:View {
             do {_=try sync.recovery()} catch {notice="恢复记录无法读取。"+error.localizedDescription}
         }
         .fileImporter(isPresented:$folder,allowedContentTypes:[.folder]) { result in
+            guard directoryGeneration==sync.generation,!sync.enabled else {notice="目录已变化，请重新核对。";return}
             do {try sync.choose(result.get());Task {await sync.run(personal)}} catch {notice=error.localizedDescription}
         }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
             do {
                 let url=try result.get()
+                let ticket=UUID()
+                importTicket=ticket
                 Task {
                     do {
                         let packet=try await Task.detached {
@@ -139,13 +200,19 @@ struct MobileSyncPanel:View {
                             defer {if scope {url.stopAccessingSecurityScopedResource()}}
                             return try MobileTransfer.decode(TransferFolder.read(url))
                         }.value
+                        guard ticket==importTicket,!Task.isCancelled else {return}
                         preview(packet,fromFolder:false)
-                    } catch {notice=error.localizedDescription}
+                    } catch {if ticket==importTicket {notice=error.localizedDescription}}
                 }
             } catch {notice=error.localizedDescription}
         }
-        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"PlayLog-"+MobileTransfer.deviceID.uuidString) {result in
-            if case .success=result {notice="已导出本机跨设备文件。"}
+        .onDisappear {importTicket=UUID()}
+        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:exportName) {result in
+            defer {document=TransferFile()}
+            switch result {
+            case .success: notice="已导出跨设备文件。"
+            case .failure(let error): notice=error.localizedDescription
+            }
         }
     }
 }
