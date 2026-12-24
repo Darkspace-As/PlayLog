@@ -219,6 +219,24 @@ final class FilmLogDevUITests: XCTestCase {
         back(app, from: "Simkl", to: "平台连接")
     }
 
+    @MainActor func testPausedHostProvidesOfflineAuthorizationHelpAndNativeReturn() {
+        let app = launch(paused: true)
+        openArchive(app)
+        tap(app, "film.archive.settings")
+        tap(app, "film.settings.platforms")
+        tap(app, "film.platform.simkl")
+        expect(app, page: "Simkl")
+        XCTAssertFalse(element(app, "film.simkl.background").exists)
+        tap(app, "film.simkl.help")
+        expect(app, page: "Simkl 帮助")
+        let redirect = element(app, "film.simkl.redirect")
+        XCTAssertTrue(redirect.waitForExistence(timeout: 10))
+        XCTAssertEqual(redirect.label, "app.darkspace.filmlog://auth/simkl")
+        capture(app, "simkl-offline-help")
+        back(app, from: "Simkl 帮助", to: "Simkl")
+        XCTAssertFalse(element(app, "film.simkl.browser").isEnabled)
+    }
+
     @MainActor func testPausedHostDisablesSimklAuthorization() {
         let app = launch(paused: true)
         openArchive(app)

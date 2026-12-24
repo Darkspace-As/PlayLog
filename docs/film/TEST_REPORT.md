@@ -1,5 +1,18 @@
 # 测试报告
 
+## 2026-12-24 · F3/F8-32 后台增量检查和冲突恢复
+
+工作目录 ios/Modules/FilmLog。代码 f8b81058cee968fe00ccdac82a1e561e293fa566。临时 Linux Swift 6.1.2 和 SQLite 环境执行如下。
+
+~~~sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift Tests/FilmLogCoreTests/*.swift DevHost/App.swift DevHost/UITests/*.swift
+swift test --scratch-path /tmp/r7film -j 3 -Xswiftc -warnings-as-errors
+~~~
+
+iOS 语法解析通过。Linux XCTest 136 项通过，0 失败，较上轮新增 11 项。使用合成服务、内存钥匙串替身和真实临时 SQLite，核对未授权、锁定、跨窗口停用、任务取消、暂存写失败、二次档案核对、文件复制、重启恢复、大批次重新读取和前台冲突重建。后台读取前后原库字节相同。一次回归发现测试替身把存储写失败与重复新增都报告为冲突，已按真实钥匙串适配层分开错误类型，再次全量通过。
+
+FilmLogDevUITests 新增暂停时离线帮助与返回测试。共 10 个用例、39 个标识静态匹配，预期 10 张截图。未执行 Xcode 编译、原生 UI 截图、实际钥匙串、BGAppRefreshTask、设备环境或真实服务联调。未访问私人账号。
+
 ## 2026-12-24 · F3/F8-31 Simkl 系统登录与 PKCE
 
 验证 89822609d2404cabc34c6a1a7872496a43b9a800。沿用下节 iOS 17 解析命令与 swift test --scratch-path /tmp/film6 -j 3 -Xswiftc -warnings-as-errors，解析通过，Linux XCTest 125 项通过，0 失败。新增 4 项授权协议和 1 项连接回滚测试，覆盖回调绑定、拒绝、过期、取消、权限扩大、暂停和钥匙串失败。Linux 使用合成固定摘要核对请求构造，未执行 CryptoKit 与 AuthenticationServices。开发宿主共 9 项，36 个标识静态对应，预计 9 张截图，原生均未执行。未发起真实授权。

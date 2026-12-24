@@ -13,7 +13,9 @@ extension SimklCursor {
             throw FilmError.conflict
         }
         try activity.validate()
-        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+        let attrs: [FileAttributeKey:Any]
+        do { attrs = try FileManager.default.attributesOfItem(atPath: file.path) }
+        catch CocoaError.fileReadNoSuchFile { throw FilmError.conflict }
         guard attrs[.type] as? FileAttributeType == .typeRegular,
               (attrs[.systemFileNumber] as? NSNumber)?.uint64Value == archive else { throw FilmError.conflict }
         var handle: OpaquePointer?
@@ -70,7 +72,7 @@ extension SimklBatch {
         guard cursor == prior, cursor.account == account, let since = cursor.activity.all else {
             throw FilmError.conflict
         }
-        guard items.count <= 16 else { return nil }
+        guard received <= 16, items.count <= 16 else { return nil }
         let stage = Stage(since: since, position: position, items: items.map {
             .init(kind: $0.title.kind, key: $0.title.externalID, name: $0.title.title, year: $0.title.year, status: $0.status)
         }, skipped: skipped, parts: parts, removals: removals)
@@ -83,7 +85,7 @@ extension SimklBatch {
         let stage = try JSONDecoder().decode(Stage.self, from: data)
         try stage.position.validate()
         guard cursor.activity.all == stage.since, stage.position.all != nil, stage.position.all != stage.since,
-              (0...80_000).contains(received), stage.items.count <= 16, received >= stage.items.count,
+              (0...16).contains(received), stage.items.count <= 16, received >= stage.items.count,
               received - stage.items.count == stage.skipped, (1...13).contains(stage.parts) else { throw FilmError.invalid }
         var keys = Set<String>()
         let items = try stage.items.map { value -> Mapped in

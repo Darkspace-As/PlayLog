@@ -1,5 +1,13 @@
 # FilmLog 交接
 
+## 2026-12-24 · F3/F8-32 后台增量检查和冲突恢复
+
+宿主通过 FilmLogUI 的 filmLogBackgroundRefreshSupported 提供真实注册状态，默认 false。主线程读取 FilmLogBackgroundRefresh.authorization() 并观察 authorizationDidChange。仅在后台、已启用、获准且受保护数据可用时调用 perform()，过期、暂停或转前台时取消任务。结果 updated 表示有待用户核对的变化，未写入片库。unchanged 表示无需更新。skipped 涵盖已有待处理结果、检查间隔未到、连接忙或未授权。unavailable、failed 和 cancelled 应分别处理。模块不自行注册系统任务。
+
+档案 → 设置 → 其他影视平台 → Simkl。首次确认且取得可用的增量时间后，可单独开启「后台检查片库变化」。用户可关闭该选项以清掉暂存，保留连接和已确认的作品。若后台取到大批次，进入连接页重新读取后再核对。后台检查与自动前台读取共用 15 分钟最短间隔，系统实际运行时间不保证。手动读取仍需前台且宿主未暂停。
+
+后台只访问现有主档案 Application Support/FilmLog/film.sqlite，按文件标识、档案和本机记录核对。缺失或替换时禁用自动检查并要求从头核对。后台不会创建数据库、运行迁移或写入业务记录。增量暂存只在现有本机钥匙串连接内，禁止导出或复制到日志。退出前仍需在真实测试账号核对撤权、冷启动和系统唤醒。
+
 ## 2026-12-24 · F3/F8-31 Simkl 系统登录与 PKCE
 
 在 Simkl AUTH V2 选择公开移动应用类型，精确登记 app.darkspace.filmlog://auth/simkl，不能添加尾斜杠、端口或参数。在平台连接页输入公开 Client ID 后选择「使用 Simkl 登录」。系统登录失败可重新发起，也可自行选择设备码。不会自动降级。不注册全局深链，不在宿主转发回调，不保存临时参数、浏览器地址或授权码。
