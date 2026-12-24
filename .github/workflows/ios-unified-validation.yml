@@ -51,7 +51,11 @@ jobs:
   compile:
     # Expose every native compiler failure before starting simulator lanes.
     if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation' || (github.ref == 'refs/heads/integration/multi-app' && github.event_name == 'workflow_dispatch')) && (github.event_name != 'push' || github.ref != 'refs/heads/main' || inputs.build_candidate == true || contains(github.event.head_commit.message, '[ios-candidate]'))
-    runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme: [PlayLog, BookLogDev, FilmLogDev]
+    runs-on: macos-26
     timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -92,28 +96,27 @@ jobs:
           dirname "$executable" >> "$GITHUB_PATH"
       - name: Generate test fixture
         run: node android/transfer.test.js "$RUNNER_TEMP/original-android.json" ios-tests/android-recorded-packet.json
-      - name: Compile all three simulator projects
+      - name: Compile simulator project
+        env:
+          SCHEME: ${{ matrix.scheme }}
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/compiler"
-          failed=0
-          for scheme in PlayLog BookLogDev FilmLogDev; do
-            case "$scheme" in
-              PlayLog) src=ios ;;
-              BookLogDev) src=ios/Modules/BookLog/DevHost ;;
-              FilmLogDev) src=ios/Modules/FilmLog/DevHost ;;
-            esac
-            (cd "$src" && xcodegen generate && xcodebuild -project "$scheme.xcodeproj" \
-              -scheme "$scheme" -configuration Debug -destination 'generic/platform=iOS Simulator' \
-              -derivedDataPath "$RUNNER_TEMP/preflight-$scheme" -parallel-testing-enabled NO \
-              CODE_SIGNING_ALLOWED=NO build-for-testing) 2>&1 | tee "$RUNNER_TEMP/compiler/$scheme.log" || failed=1
-          done
-          exit "$failed"
+          case "$SCHEME" in
+            PlayLog) cd ios ;;
+            BookLogDev) cd ios/Modules/BookLog/DevHost ;;
+            FilmLogDev) cd ios/Modules/FilmLog/DevHost ;;
+            *) exit 2 ;;
+          esac
+          xcodegen generate
+          xcodebuild -project "$SCHEME.xcodeproj" -scheme "$SCHEME" -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/preflight" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee "$RUNNER_TEMP/compiler/$SCHEME.log"
       - name: Keep all compiler logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-compile-${{ github.sha }}
+          name: native-compile-${{ matrix.scheme }}-${{ github.sha }}
           path: ${{ runner.temp }}/compiler
           if-no-files-found: warn
 
@@ -124,9 +127,9 @@ jobs:
     name: iPhone (${{ matrix.suite }})
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 5
       matrix: ${{ fromJSON(needs.shared-source.outputs.matrix) }}
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 65
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
