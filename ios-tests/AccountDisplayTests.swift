@@ -162,6 +162,11 @@ final class AccountDisplayTests: XCTestCase {
         XCTAssertEqual(ids("全部","",.rare),["c","b","a","d"])
         XCTAssertEqual(ids("全部","",.name),["a","b","d","c"])
         XCTAssertTrue(ids("全部","absent").isEmpty)
+        XCTAssertEqual(ids("全部","",.common),["a","b","c","d"])
+        XCTAssertEqual(SteamAchievementQuery.select(rows,mode:"未解锁",query:"Key",order:.rare,rate:.one).map(\.id),["c"])
+        XCTAssertEqual(SteamAchievementQuery.select(rows,mode:"全部",query:"",order:.name,rate:.unavailable).map(\.id),["d"])
+        XCTAssertFalse(AchievementRate.one.includes(nil))
+        XCTAssertTrue(AchievementRate.five.includes(5))
     }
 
 

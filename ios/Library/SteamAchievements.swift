@@ -7,16 +7,45 @@ struct SteamAchievement: Decodable, Identifiable {
     let rarity: Double?
 }
 
+enum AchievementRate:String, CaseIterable, Identifiable {
+    case all="全部解锁率", one="≤ 1%", five="≤ 5%", ten="≤ 10%", unavailable="未提供"
+    var id:String {rawValue}
+    func includes(_ rate:Double?) -> Bool {
+        guard let rate else {return self == .all || self == .unavailable}
+        guard (0...100).contains(rate) else {return false}
+        switch self {
+        case .all:return true
+        case .one:return rate<=1
+        case .five:return rate<=5
+        case .ten:return rate<=10
+        case .unavailable:return false
+        }
+    }
+    func matches(_ rate:Double?,name:String,description:String,term:String) -> Bool {
+        includes(rate) && (term.isEmpty || name.localizedCaseInsensitiveContains(term) ||
+                           description.localizedCaseInsensitiveContains(term))
+    }
+}
+
+private struct AchievementRatePicker:View {
+    @Binding var selection:AchievementRate
+    var body:some View {
+        Picker("全球解锁率",selection:$selection) {
+            ForEach(AchievementRate.allCases) { value in Text(value.rawValue).tag(value) }
+        }
+    }
+}
+
 enum SteamAchievementQuery {
     enum Order: String, CaseIterable, Identifiable {
-        case recent = "最近解锁", rare = "稀有度", name = "名称"
+        case recent = "最近解锁", rare = "稀有度", common = "解锁率最高", name = "名称"
         var id: String { rawValue }
     }
-    static func select(_ entries: [SteamAchievement], mode: String, query: String, order: Order) -> [SteamAchievement] {
+    static func select(_ entries: [SteamAchievement], mode: String, query: String, order: Order, rate:AchievementRate = .all) -> [SteamAchievement] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return entries.filter { row in
             (mode == "全部" || (row.unlocked == (mode == "已解锁"))) &&
-            (term.isEmpty || row.name.localizedCaseInsensitiveContains(term) || row.description.localizedCaseInsensitiveContains(term))
+            rate.matches(row.rarity,name:row.name,description:row.description,term:term)
         }.sorted { a, b in
             switch order {
             case .recent:
@@ -28,6 +57,10 @@ enum SteamAchievementQuery {
                 let x = a.rarity ?? Double.infinity
                 let y = b.rarity ?? Double.infinity
                 if x != y { return x < y }
+            case .common:
+                let x = a.rarity ?? -1
+                let y = b.rarity ?? -1
+                if x != y {return x > y}
             case .name: break
             }
             let name = a.name.localizedStandardCompare(b.name)
@@ -36,13 +69,17 @@ enum SteamAchievementQuery {
     }
 }
 
-private struct AchievementSnapshot: Decodable {
+struct AchievementSnapshot: Decodable {
     let entries: [SteamAchievement]
     let updated: Int
     let stale: Bool
     var valid:Bool {
-        updated>=0 && entries.count<=100_000 && Set(entries.map(\.id)).count==entries.count &&
-        entries.allSatisfy{!$0.id.isEmpty && ($0.rarity.map{(0...100).contains($0)} ?? true)}
+        let limit=Int(Date.now.timeIntervalSince1970)+300
+        return (0...limit).contains(updated) && entries.count<=100_000 && Set(entries.map(\.id)).count==entries.count &&
+        entries.allSatisfy { row in
+            !row.id.isEmpty && AchievementRate.all.includes(row.rarity) &&
+            (row.unlockTime.map { $0==0 || (row.unlocked && (1...limit).contains($0)) } ?? true)
+        }
     }
 }
 
@@ -52,6 +89,8 @@ struct SteamAchievements: View {
     let base: URL
     let key: String
     let versions: [Session]
+    @EnvironmentObject private var personal:PlayerJournalModel
+    @State private var rate:AchievementRate = .all
     @State private var chosen = ""
     @State private var mode = "全部"
     @State private var query = ""
@@ -69,6 +108,20 @@ struct SteamAchievements: View {
     }
     private var visibleSnapshot:AchievementSnapshot? {snapshotScope==scope ? snapshot:nil}
 
+
+    @ViewBuilder private func challenge(_ row:SteamAchievement) -> some View {
+        if let version,!row.unlocked,personal.cacheReadable,personal.hasProfileSnapshot {
+            let profile=personal.profile(PersonalIdentity(version))
+            if let proposal=profile.suggestingChallenge(row.name) {
+                NavigationLink {
+                    PersonalProfileEditor(row:version,profile:profile,proposed:proposal)
+                } label:{
+                    Label("设为个人挑战",systemImage:"flag").font(.caption.weight(.medium))
+                        .frame(minHeight:PlayLogUI.touchTarget)
+                }.accessibilityLabel("将「"+row.name+"」设为个人挑战")
+            }
+        }
+    }
 
     @MainActor private func load() async {
         let current=ScopedRequest(scope:scope)
@@ -129,18 +182,27 @@ struct SteamAchievements: View {
                 HStack(spacing: PlayLogUI.small) {
                     TextField("搜索成就名称或说明", text: $query).textFieldStyle(.roundedBorder)
                     Menu {
+                        AchievementRatePicker(selection:$rate)
                         Picker("排序", selection: $order) {
                             ForEach(SteamAchievementQuery.Order.allCases) { value in
                                 Text(value.rawValue).tag(value)
                             }
                         }
                     } label: {
-                        Label(order.rawValue, systemImage: "arrow.up.arrow.down").font(.caption)
+                        Image(systemName:"line.3.horizontal.decrease.circle")
+                            .frame(width:PlayLogUI.touchTarget,height:PlayLogUI.touchTarget)
+                    }.accessibilityLabel("排序与全球解锁率").accessibilityValue(order.rawValue+" · "+rate.rawValue)
+                }
+                let items = SteamAchievementQuery.select(snapshot.entries, mode: mode, query: query, order: order,rate:rate)
+                HStack {
+                    Text("\(items.count) 项 · "+order.rawValue+(rate == .all ? "" : " · "+rate.rawValue))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if rate != .all || !query.isEmpty || mode != "全部" {
+                        Button("清除筛选"){mode="全部";rate = .all;query=""}.font(.caption)
                     }
                 }
-                let items = SteamAchievementQuery.select(snapshot.entries, mode: mode, query: query, order: order)
-                Text("符合条件 \(items.count) 项").font(.caption).foregroundStyle(.secondary)
-                if items.isEmpty { Text("暂无此类成就").foregroundStyle(.secondary) }
+                if items.isEmpty { Text(count==0 ? "此游戏暂无可读取的成就":"暂无匹配成就").foregroundStyle(.secondary) }
                 LazyVStack(alignment:.leading,spacing:12) {
                     ForEach(items.prefix(visibleLimit)) { row in
                         HStack(alignment:.top,spacing:12) {
@@ -158,6 +220,7 @@ struct SteamAchievements: View {
                                 } else {
                                     Text(row.unlocked ? "解锁时间未提供":"未解锁").font(.caption2).foregroundStyle(.secondary)
                                 }
+                                challenge(row)
                             }
                             Spacer()
                             if let rare = row.rarity {
@@ -183,10 +246,11 @@ struct SteamAchievements: View {
             if !failure.isEmpty && snapshotScope==scope { Text(failure).font(.caption).foregroundStyle(.secondary) }
         }.onChange(of: mode) { _,_ in visibleLimit=50 }
          .onChange(of: query) { _,_ in visibleLimit=50 }
+         .onChange(of: rate) { _,_ in visibleLimit=50 }
          .onChange(of: order) { _,_ in visibleLimit=50 }
          .task(id:scope) {
             if let version,chosen != version.id {chosen=version.id}
-            if snapshotScope != scope {snapshot=nil;mode="全部";query="";order = .recent;visibleLimit=50;failure=""}
+            if snapshotScope != scope {snapshot=nil;mode="全部";query="";rate = .all;order = .recent;visibleLimit=50;failure=""}
             await load()
         }
     }
@@ -197,12 +261,21 @@ struct SteamAchievements: View {
 struct SteamPublicAchievementsPage:View {
     let appID:Int
     @State private var rows:[StoreSearch.PublicAchievement]=[]
+    @State private var loadedApp:Int?
+    @State private var query=""
+    @State private var rate:AchievementRate = .all
+    private var visible:[StoreSearch.PublicAchievement] {
+        guard loadedApp==appID else {return []}
+        let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
+        return rows.filter {rate.matches($0.percent,name:$0.name,description:$0.description,term:term)}
+    }
     @State private var loading=false
     @State private var failed=false
     @State private var ticket=UUID()
     @MainActor private func load() async {
         let active=UUID()
         ticket=active;loading=true;failed=false
+        if loadedApp != appID {rows=[];loadedApp=appID;query="";rate = .all}
         defer {if ticket==active {loading=false}}
         do {
             let result=try await StoreSearch.publicAchievements(appID)
@@ -214,9 +287,16 @@ struct SteamPublicAchievementsPage:View {
         }
     }
     var body:some View {
+        let matches=visible
         List {
             Section {
-                if !rows.isEmpty {LabeledContent("已读取",value:"\(rows.count) 项")}
+                if loadedApp==appID && !rows.isEmpty {
+                    AchievementRatePicker(selection:$rate)
+                    LabeledContent("符合条件",value:"\(matches.count) / \(rows.count) 项")
+                    if !query.isEmpty || rate != .all {
+                        Button("清除筛选"){query="";rate = .all}
+                    }
+                }
                 if loading {ProgressView("读取 Steam 成就目录")}
                 if failed {
                     Button("目录暂不可用 · 重试"){Task{await load()}}
@@ -225,7 +305,10 @@ struct SteamPublicAchievementsPage:View {
                     }
                 }
             } header:{Text("Steam 公共成就")} footer:{Text("全球解锁率不代表个人完成情况。")}
-            ForEach(rows) {row in
+            if matches.isEmpty && !loading && (!failed || !rows.isEmpty) {
+                ContentUnavailableView(rows.isEmpty ? "暂无可读取的成就":"暂无匹配成就",systemImage:"trophy")
+            }
+            ForEach(matches) {row in
                 HStack(alignment:.top,spacing:PlayLogUI.small) {
                     PublicArtwork(url:row.icon.flatMap{URL(string:$0)},resolution:.thumbnail) {
                         Image(systemName:"trophy").foregroundStyle(.secondary)
@@ -240,6 +323,7 @@ struct SteamPublicAchievementsPage:View {
                 }.padding(.vertical,PlayLogUI.tiny)
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"游戏成就"))
+         .searchable(text:$query,prompt:"搜索成就名称或说明")
          .task(id:appID){await load()}.refreshable{await load()}
          .onDisappear{ticket=UUID();loading=false}
     }

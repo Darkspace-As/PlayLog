@@ -33,6 +33,17 @@ struct PersonalProfile: Codable, Identifiable, Equatable {
     var completionDates: [Int] {
         Array(Set((pastCompletions ?? []) + [completedAt].compactMap{$0})).sorted()
     }
+    // A challenge is a personal draft. It does not assert an unlock or import
+    // an account's progress into the product-level profile.
+    func suggestingChallenge(_ raw:String) -> Self? {
+        let title=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !title.isEmpty,title != "隐藏成就",title.count<=120,!title.contains("\u{0}"),challenges.count<30,
+              !challenges.contains(where:{PersonalIdentity.normalized($0.title)==PersonalIdentity.normalized(title)})
+        else {return nil}
+        var draft=self
+        draft.challenges.append(PersonalChallenge(title:title,doneAt:nil))
+        return draft
+    }
     mutating func retainPastRounds(from prior:PersonalProfile) throws {
         var dates=Set((pastCompletions ?? []) + (prior.pastCompletions ?? []))
         if prior.status=="通关",status != "通关",let date=prior.completedAt {dates.insert(date)}
@@ -445,9 +456,9 @@ struct PersonalProfileEditor: View {
     @State private var original: PersonalProfile
     @State private var tags: String
     @State private var challenge = ""
-    init(row: Session,profile: PersonalProfile) {
+    init(row: Session,profile: PersonalProfile,proposed:PersonalProfile?=nil) {
         self.row = row
-        _draft = State(initialValue:profile)
+        _draft = State(initialValue:proposed ?? profile)
         _original = State(initialValue:profile)
         _tags = State(initialValue:profile.collections.joined(separator:"，"))
     }
@@ -489,7 +500,10 @@ struct PersonalProfileEditor: View {
                         let title = challenge.trimmingCharacters(in:.whitespacesAndNewlines)
                         guard !title.isEmpty,title.count<=120,draft.challenges.count<30 else { return }
                         draft.challenges.append(PersonalChallenge(title:title,doneAt:nil));challenge = ""
-                    }.disabled(challenge.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }.disabled(challenge.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || challenge.count>120 || draft.challenges.count>=30)
+                }
+                if challenge.count>120 || draft.challenges.count>=30 {
+                    Text(challenge.count>120 ? "挑战名称最多 120 字":"已达到 30 项挑战上限").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("个人笔记") { TextEditor(text:$draft.note).frame(minHeight:80) }
