@@ -399,3 +399,43 @@ extension BookExchangeTests {
         XCTAssertFalse(String(decoding: thirdCopy.data, as: UTF8.self).contains("合成笔记"))
     }
 }
+
+extension BookExchangeTests {
+    func testConcurrentRereadsAreNotMergedByOrdinalOrDay() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        let (_, edition, first, _, _) = try await a.seed()
+        try await a.store.closeRound(account: a.account, runID: first.id, day: "2026-01-02", state: .finished)
+        try await b.receive(a.send())
+        let left = try await a.store.startRound(account: a.account, editionID: edition.id, day: "2026-01-03")
+        let right = try await b.store.startRound(account: b.account, editionID: edition.id, day: "2026-01-03")
+        XCTAssertNotEqual(left.id, right.id)
+        let before = try await a.status()
+        let next = try await b.send()
+        do { _ = try await a.preview(next); XCTFail() }
+        catch BookExchangeError.parallelRounds {}
+        let after = try await a.status()
+        let history = try await a.store.rounds(account: a.account, editionID: edition.id)
+        XCTAssertEqual(before, after)
+        XCTAssertEqual(history.first?.id, left.id)
+        XCTAssertEqual(history.count, 2)
+    }
+
+    func testPrivacyHoldInvalidatesOpenReviewAndActivePairing() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        _ = try await a.seed()
+        try await b.receive(a.send())
+        _ = try await b.store.createWork(account: b.account, title: "new on B")
+        let reply = try await b.send()
+        let review = try await a.preview(reply)
+        try await a.store.holdSource(account: a.account)
+        do {
+            _ = try await a.store.commitExchange(review, account: a.account, location: a.location, choices: [:])
+            XCTFail()
+        } catch BookExchangeError.held {}
+        let receipt = try await a.store.receipt(account: a.account, resource: ExchangeCursor.resource)
+        XCTAssertNil(receipt)
+        XCTAssertEqual(try a.location.choices().count, 1)
+    }
+}

@@ -7,7 +7,7 @@ import Glibc
 #endif
 
 public enum BookExchangeError: Error, Equatable, Sendable {
-    case invalidFile, tooLarge, wrongPair, unexpectedTurn, repeatedFile, invalidHistory, unresolved, stale, held, unavailable, cannotResend
+    case invalidFile, tooLarge, wrongPair, unexpectedTurn, repeatedFile, invalidHistory, unresolved, stale, held, unavailable, cannotResend, parallelRounds
 }
 
 public enum BookExchangeChoice: String, CaseIterable, Sendable {
