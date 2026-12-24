@@ -20,6 +20,11 @@ def declaration(file, start):
 def main():
     parts = [
         (ROOT / "Session.swift").read_text(encoding="utf-8"),
+        declaration("Library/Editor.swift", "enum SyncProblem:"),
+        declaration("Library/GameGroups.swift", "struct GroupMember:"),
+        declaration("Library/GameGroups.swift", "struct GameGroup:"),
+        declaration("Library/GameGroups.swift", "struct GroupSnapshot:"),
+        declaration("Library/GameGroups.swift", "struct GroupSnapshotCache "),
         declaration("Sync/MobileTransfer.swift", "enum TransferFailure:"),
         declaration("Sync/FolderSync.swift", "struct OutgoingReceipt "),
         declaration("App/HelpCenter.swift", "struct GameDiagnosticLog "),
@@ -86,6 +91,35 @@ check(log.entries.first?.event == .accountChanged && Set(log.entries.map(\.id)).
 log.clear()
 check(log.entries.isEmpty)
 print("PASS: diagnostics retention and clear")
+
+let suite = UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+let cache = GroupSnapshotCache(defaults: defaults, key: "synthetic")
+let group = GameGroup(id: "A", title: "Synthetic", members: [
+    GroupMember(platform: "steam", appId: "1"),
+    GroupMember(platform: "epic", appId: "1")
+])
+let initial = GroupSnapshot()
+let fresh = GroupSnapshot(revision: 1, groups: [group])
+try cache.save(fresh, replacing: initial)
+check(try cache.read() == fresh)
+rejects { try cache.save(GroupSnapshot(revision: 2), replacing: initial) }
+rejects { try cache.save(initial, replacing: fresh) }
+rejects { try cache.save(GroupSnapshot(revision: 1), replacing: fresh) }
+check(try cache.read() == fresh)
+let ambiguous = GameGroup(id: "B", title: "Another", members: [
+    GroupMember(platform: " Steam", appId: "1 "),
+    GroupMember(platform: "gog", appId: "2")
+])
+check(!GroupSnapshot(revision: 2, groups: [group, ambiguous]).valid)
+check(!GroupSnapshot(revision: Int.max, groups: [group]).valid)
+let corrupt = Data("invalid".utf8)
+defaults.set(corrupt, forKey: cache.key)
+rejects { _ = try cache.read() }
+rejects { try cache.save(GroupSnapshot(revision: 2), replacing: fresh) }
+check(defaults.data(forKey: cache.key) == corrupt)
+print("PASS: version group stale edits, duplicate products, rollback, corrupt data preservation")
 """,
     ]
     subprocess.run(["swift", "-"], input="\n".join(parts), text=True,
