@@ -16,6 +16,18 @@ final class BuildFiveTests:XCTestCase {
         XCTAssertNil(LibrarySite.xbox.publicPlayer("https://psnprofiles.com/Player"))
         XCTAssertNil(LibrarySite.psn.publicPlayer("https://psnprofiles.com/trophies/1/Player"))
     }
+    @MainActor func testPublicRefreshTargetFollowsNeitherTransferredNorChangedPlayerIdentity() {
+        var profile=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"fixture",publicPlayerID:"17",automatic:true)
+        let prior=GamePublicRunner.Target(profile)
+        profile.nickname="renamed"
+        XCTAssertEqual(prior,GamePublicRunner.Target(profile))
+        profile.publicPlayerID="18"
+        XCTAssertNotEqual(prior,GamePublicRunner.Target(profile))
+        profile.publicPlayerID="17"
+        profile.transferID=String(repeating:"f",count:64)
+        XCTAssertNotEqual(prior,GamePublicRunner.Target(profile))
+    }
+
     func testRevokedPublicAccessRequiresANewOptIn() throws {
         let owner="profiles/76561198000000000"
         let old=Date(timeIntervalSince1970:10)

@@ -332,7 +332,7 @@ struct GameRelay:Codable {
               item.header.turn==1
                 ? item.header.recipient==nil && item.header.parent==nil
                 : item.header.recipient != nil && item.header.parent?.count==32 else {throw TransferFailure.invalid}
-        _=try MobileTransfer.decode(item.changes.encode())
+        try item.changes.validateLocal()
         return item
     }
 
@@ -546,7 +546,7 @@ struct GameRelay:Codable {
             try validate(owner:local.device)
             guard retired.count<4096 else {throw TransferFailure.large}
             if let resend=link?.resend {return resend}
-            _=try MobileTransfer.decode(local.encode())
+            try local.validateLocal()
             var next=link?.index ?? Index()
             let diff=try next.filter(local,changed:true)
             if let link,try !link.index.unlinked(diff,current:local).isEmpty {throw TransferFailure.conflict}
@@ -702,7 +702,7 @@ struct ReceptionStore {
     func read() throws -> PendingReception? {
         guard let bytes=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit+2048) else {return nil}
         var item=try JSONDecoder().decode(PendingReception.self,from:bytes)
-        _=try MobileTransfer.decode(item.packet.encode())
+        try item.packet.validateLocal()
         guard item.through==nil,!item.paired || item.folderID != nil,
               item.relay==nil || (!item.paired && item.folderID==nil && item.transaction != nil) else {throw TransferFailure.invalid}
         if let id=item.transaction,let data=try TransferDisk.readIfPresent(marker(id),limit:512) {
@@ -718,7 +718,7 @@ struct ReceptionStore {
             return
         }
         guard item.through==nil else {throw TransferFailure.stalePreview}
-        _=try MobileTransfer.decode(item.packet.encode())
+        try item.packet.validateLocal()
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
         let bytes=try encoder.encode(item)
@@ -1441,7 +1441,7 @@ struct ReceptionStore {
         let current=MobileTransfer(device:link.owner,accounts:book.accounts.map(PortableAccount.init),
                                    rows:try LocalJournal.read(),personal:try PlayerJournalModel.checkedLocalBundle())
         try Task.checkCancellation()
-        _=try MobileTransfer.decode(current.encode())
+        try current.validateLocal()
         try Task.checkCancellation()
         guard PlayerJournalModel.validTransferBundle(current.personal) else {throw TransferFailure.invalid}
         try link.index.verifyCoverage(current,legacy:link.children==nil)
@@ -1457,20 +1457,28 @@ struct ReceptionStore {
             return try link.binding()
         }
     }
+    // A negative validation is final for this request. Never reinterpret
+    // an invalid binding or outdated outbox as a transient local edit.
+    private struct Rejected:Error {}
     static func validate(binding:Data) async throws -> Bool {
         // This identity gate is also used for a read-only encrypted rescue
         // download. An interrupted local journal must not prevent that path.
-        try await read(library:false) {
-            guard let link=try paired()?.link else {return false}
-            return try link.accepts(binding)
-        }
+        do {
+            return try await read(library:false) {
+                guard let link=try paired()?.link,try link.accepts(binding) else {throw Rejected()}
+                return true
+            }
+        } catch is Rejected {return false}
     }
     static func validateOutgoing(binding:Data,data:Data) async throws -> Bool {
         guard data.count<=MobileTransfer.limit else {return false}
-        return try await read(library:true) {
-            guard let link=try paired()?.link,link.cloud?.matches(binding)==true else {return false}
-            return try snapshot(link).verifies(data)
-        }
+        do {
+            return try await read(library:true) {
+                guard let link=try paired()?.link,link.cloud?.matches(binding)==true,
+                      try snapshot(link).verifies(data) else {throw Rejected()}
+                return true
+            }
+        } catch is Rejected {return false}
     }
 
     private struct Mailbox:Sendable {
