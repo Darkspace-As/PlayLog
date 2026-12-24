@@ -13,6 +13,8 @@ class ManagedTests {
         if(!File.Exists(Path.Combine(root,"synthetic-test")))return 4;
         string sub=@"Software\PlayLogTests\"+Guid.NewGuid().ToString("N");
         string key="HKEY_CURRENT_USER/"+sub.Replace('\\','/');
+        // Match a Windows CI console configured for UTF-8 (empty stdin must have no BOM).
+        if(!Console.IsInputRedirected)Console.InputEncoding=new System.Text.UTF8Encoding(true);
         var token=CancellationToken.None;
         try{
             using(var k=Registry.CurrentUser.CreateSubKey(sub))k.SetValue("Example","before");
@@ -57,6 +59,17 @@ class ManagedTests {
             using(var k=Registry.CurrentUser.OpenSubKey(sub))Check((string)k.GetValue("Example")=="before","registry original");
             Console.WriteLine("PASS CLI 0.31 native roots, unknown and extensionless files, registry, differential ZIP, lock, comment, no-op, selected copy and guarded restore");
             string src=Path.Combine(root,"test-manifest.yaml");
+            File.WriteAllText(src,"Canonical:\n  steam:\n    id: 12345\n  id:\n    steamExtra: [12346]\n  files:\n    '"+b.Replace('\\','/')+"': {}\n");
+            engine.ReplaceRules(src,false,token);
+            var main=new Item{Id=Guid.NewGuid().ToString(),Products=new List<string>{"Steam · 12345"}};
+            var extra=new Item{Id=Guid.NewGuid().ToString(),Products=new List<string>{"Steam · 12346"}};
+            engine.Scan(new List<Item>{main,extra},token);
+            Check(engine.Items.Single(x=>x.Title=="Canonical").Game==main.Id&&engine.Unseen[extra.Id].Contains("附加编号"),"primary ID must win");
+            var duplicate=new Item{Id=Guid.NewGuid().ToString(),Products=new List<string>{"Steam · 12345"}};
+            engine.Scan(new List<Item>{main,duplicate},token);
+            Check(engine.Items.Single(x=>x.Title=="Canonical").Game==""&&engine.Unseen[main.Id].Contains("归属待确认"),"equal evidence must wait");
+            engine.ReplaceRules("",true,token);
+            Console.WriteLine("PASS primary product vs additional ID, equally strong candidates remain unresolved");
             File.WriteAllText(src,"Test Manifest:\n  files:\n    '<winLocalAppData>/PrivateTest/*.saved': {}\n");
             string digest=Ludusavi.Sha(Path.Combine(engine.Config,"manifest.yaml"));
             engine.ReplaceRules(src,false,token);

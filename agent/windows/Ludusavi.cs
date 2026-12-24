@@ -104,6 +104,11 @@ public sealed partial class Ludusavi {
             StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,RedirectStandardInput=true
         };
         info.EnvironmentVariables["RAYON_NUM_THREADS"]="3";
+        // .NET Framework creates an AutoFlush StreamWriter using Console.InputEncoding.
+        // Under CP65001 it can write a BOM even to an empty pipe. Ludusavi treats
+        // stdin as a game list, so this must be a genuine zero-byte EOF.
+        var input=Console.InputEncoding;
+        if(input.CodePage==65001&&input.GetPreamble().Length!=0)Console.InputEncoding=new UTF8Encoding(false);
         using(var p=Process.Start(info)){
             p.StandardInput.Close();
             var result=Task.Run(()=>ReadBounded(p.StandardOutput,96*1024*1024));

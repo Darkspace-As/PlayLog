@@ -13,11 +13,12 @@ public sealed partial class Ludusavi {
         return Regex.IsMatch(s,@"^HKEY_CURRENT_USER/Software/(?!Microsoft(?:/|$)|Classes(?:/|$)|Policies(?:/|$)|Windows(?:/|$))[^/]+/[^/]+",RegexOptions.IgnoreCase)
             && !s.Contains("..")&&!s.Contains("*")&&!s.Contains("\n");
     }
-    static IEnumerable<string> Identities(Obj desc){
+    static IEnumerable<string> Identities(Obj desc,bool primaryOnly=false){
         foreach(var store in new[]{"steam","gog"}){
             string prefix=store=="steam"?"Steam · ":"GOG · ";
             var id=Str(Map(desc,store),"id");
             if(id!="")yield return prefix+id;
+            if(primaryOnly)continue;
             foreach(var extra in ArrayOf(Map(desc,"id"),store+"Extra"))yield return prefix+extra;
         }
     }
@@ -85,20 +86,25 @@ public sealed partial class Ludusavi {
         var excluded=new HashSet<string>(ArrayOf(b,"ignoredGames").OfType<string>());
         var owners=library.SelectMany(g=>g.Products.Select(p=>new{Product=p,Game=g})).ToLookup(r=>r.Product,r=>r.Game,IC);
         var hits=new Dictionary<string,List<Item>>();
-        var known=new Dictionary<string,List<string>>();
+        var uncertain=new Dictionary<string,string>();
         foreach(var entry in manifest){
             var desc=entry.Value as Obj;
             if(desc==null)continue;
-            var matches=Identities(desc).SelectMany(i=>owners[i]).Distinct().ToList();
+            var possible=Identities(desc).SelectMany(i=>owners[i]).Distinct().ToList();
+            var matches=possible;
             string chosen;
-            if(Settings.Links.TryGetValue(entry.Key,out chosen))matches=library.Where(g=>g.Id==chosen).ToList();
-            if(matches.Count>0){
-                hits[entry.Key]=matches;
-                foreach(var game in matches){
-                    if(!known.ContainsKey(game.Id))known.Add(game.Id,new List<string>());
-                    known[game.Id].Add(entry.Key);
-                }
+            if(Settings.Links.TryGetValue(entry.Key,out chosen)){
+                matches=library.Where(g=>g.Id==chosen).ToList();
+                foreach(var other in possible.Except(matches))uncertain[other.Id]="此规则已手动关联其他作品 · "+entry.Key;
+            }else if(possible.Count>1){
+                // A secondary ID can represent a DLC or benchmark. It must not displace
+                // the main product, or collapse two equally strong platform identities.
+                var primary=Identities(desc,true).SelectMany(i=>owners[i]).Distinct().ToList();
+                if(primary.Count>0)matches=primary;
+                foreach(var other in possible.Except(matches))uncertain[other.Id]="附加编号 · 规则归主商品 "+entry.Key;
             }
+            if(matches.Count>0)hits[entry.Key]=matches;
+            if(matches.Count>1)foreach(var other in matches)uncertain[other.Id]="归属待确认 · 多个商品身份 "+entry.Key;
         }
         var args=new List<string>{"backup","--preview","--api","--no-cloud-sync","--path",History};
         if(single!=""){
@@ -126,7 +132,11 @@ public sealed partial class Ludusavi {
             if(previous.ContainsKey(title))HistoryInto(row,Require(previous,title));
             rows.Add(row);
         }
-        if(single=="")foreach(var g in library.Where(g=>!known.ContainsKey(g.Id)))missing[g.Id]="无匹配规则或可信商品编号";
+        if(single==""){
+            var covered=new HashSet<string>(rows.Select(r=>r.Game));
+            foreach(var g in library.Where(g=>!covered.Contains(g.Id)))
+                missing[g.Id]=uncertain.ContainsKey(g.Id)?uncertain[g.Id]:"无匹配规则或可信商品编号";
+        }
         if(single!=""){
             Items.RemoveAll(x=>x.Title==single);Items.AddRange(rows);
         }else{

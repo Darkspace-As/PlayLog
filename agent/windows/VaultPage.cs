@@ -51,6 +51,7 @@ public partial class Dashboard {
         VaultJob("查找本作规则",t=>{
             name=vault.Canonical(game,t);
             vault.Scan(library,t,name);
+            if(!vault.Items.Any(r=>r.Title==name&&r.Game==game.Id))throw new IOException("该编号仅为附加项或存在归属冲突。请在整库结果中核对主商品。");
             return "本作预览已刷新";
         },()=>ManagedDetail(vault.Items.Single(x=>x.Title==name)));
     }
