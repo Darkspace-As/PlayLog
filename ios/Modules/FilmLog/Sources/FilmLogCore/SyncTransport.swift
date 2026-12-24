@@ -30,9 +30,9 @@ public enum SyncTransport {
         return (data, http)
     }
 }
-public struct TraktHistoryRow: Decodable, Equatable {
-    public struct Item: Decodable, Equatable {
-        public struct IDs: Decodable, Equatable { public let trakt: Int64; public let tmdb: Int64? }
+public struct TraktHistoryRow: Codable, Equatable {
+    public struct Item: Codable, Equatable {
+        public struct IDs: Codable, Equatable { public let trakt: Int64; public let tmdb: Int64? }
         public let ids: IDs
     }
     public let id: Int64

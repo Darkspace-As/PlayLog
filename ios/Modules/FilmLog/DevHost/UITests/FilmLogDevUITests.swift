@@ -128,6 +128,12 @@ final class FilmLogDevUITests: XCTestCase {
         let read = element(app, "film.trakt.preview")
         XCTAssertTrue(read.waitForExistence(timeout: 10))
         XCTAssertFalse(read.isEnabled)
+        XCTAssertFalse(element(app, "film.trakt.restart").exists)
+        let remember = app.switches["film.trakt.remember"]
+        XCTAssertTrue(remember.waitForExistence(timeout: 10))
+        remember.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(element(app, "film.trakt.restart").waitForExistence(timeout: 10))
+        XCTAssertFalse(read.isEnabled)
         tap(app, "film.trakt.client")
         app.textFields["film.trakt.client"].typeText("synthetic")
         XCTAssertFalse(read.isEnabled)
@@ -137,6 +143,12 @@ final class FilmLogDevUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 10), .completed)
         XCTAssertFalse(read.isEnabled)
         back(app, from: "Trakt 历史", to: "平台连接")
+        tap(app, "film.platform.jellyfin")
+        expect(app, page: "Jellyfin")
+        let preview = element(app, "film.server.preview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertFalse(preview.isEnabled)
+        back(app, from: "Jellyfin", to: "平台连接")
     }
 
     @MainActor func testEmptyBroadcastCalendarAndNativeBack() {

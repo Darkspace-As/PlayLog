@@ -77,6 +77,35 @@ struct DiagnosticEntry: Identifiable {
         catch { log(.refreshFailed); errorMessage = "状态已保存，请重新读取档案。" }
         return result
     }
+    func traktProgress() async throws -> TraktProgressBook {
+        guard ready, let store else { throw FilmError.invalid }
+        return try await store.traktProgress(profile: profile)
+    }
+    func forgetProgress(_ item: TraktProgress, expected: TraktProgressBook) async throws {
+        guard ready, !busy, let store, item.source.profile == profile else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        try await store.forgetTraktProgress(item.source, expected: expected)
+    }
+    func importTrackedTrakt(_ selection: TraktSelection, confirmOverlap: Bool,
+                            allowSkipping: Bool) async throws -> TraktCommit {
+        guard ready, !busy, let store else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        let result: TraktCommit
+        do {
+            result = try await store.commitTrackedTrakt(selection, profile: profile,
+                                                        confirmOverlap: confirmOverlap, allowSkipping: allowSkipping)
+            log(.importSaved)
+            if result.savedProgress == nil { log(.syncFailed) }
+        } catch { log(.importFailed); throw error }
+        do { try await refresh() } catch {
+            log(.refreshFailed)
+            ready = false
+            errorMessage = "已确认本次读取，请重新打开档案。"
+        }
+        return result
+    }
     func previewTrakt(_ batch: TraktHistorySync.Batch) async throws -> TraktSelection {
         guard ready, let store, batch.source.profile == profile else { throw FilmError.invalid }
         return try await store.previewTraktHistory(batch)
@@ -744,6 +773,7 @@ struct HistoryPage: View {
                     List {
                         NavigationLink("Trakt") { TraktSyncPage(model:model) }.accessibilityIdentifier("film.platform.trakt")
                         NavigationLink("Jellyfin") { ServerSyncPage(model:model,provider:.jellyfin) }
+                            .accessibilityIdentifier("film.platform.jellyfin")
                         NavigationLink("Emby") { ServerSyncPage(model:model,provider:.emby) }
                         NavigationLink("Bangumi") { BangumiSyncPage() }
                         NavigationLink("Plex") { OtherProviderPage(provider:.plex) }
@@ -779,7 +809,10 @@ private struct FilmHelpPage: View {
             Section("备份与合并") {
                 Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突逐项对比。选择计入统计的版本后，原版本保留为副本，可再次切换。其余未合并项目保留在来源文件。")
             }
-            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 每次读取 1–10 页，核对账号并复查续读边界。服务未返回分页信息时只读一页。离开或断开会话后如需撤销授权，请在 Trakt 账号中管理已授权应用。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。续读位置仅在当前页面保留，服务器片库变化后请从头重读。其余平台只读预览。当前档案保存在本机。") }
+            Section("Jellyfin 连接") {
+                Text("需要可核对当前用户的个人令牌。原用户 ID 可留空，识别到多个历史来源时请填入以前使用的 ID。只读取本人的播放状态。令牌不写入本机档案。")
+            }
+            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 每次读取 1–10 页。开启本机续读后，确认时保存此账号的分页位置、活动时间及上页核对信息。未匹配记录可明确跳过，补全片库后请从头重读。服务未提供分页或活动信息时可关闭续读并逐页预览。清空本页只移除输入和预览。可单独移除本机进度，撤销授权请在 Trakt 账号中管理已授权应用。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。两者续读位置仅在当前页面保留，服务器片库变化后请从头重读。其余平台只读预览。当前档案保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }
 }
