@@ -6,6 +6,10 @@
 
 用户先手动完成首包及回包，再从应用切换器配置加密云同步。文件投递、条件请求、密码派生与调度由宿主管理。本分支没有启动自动上传。冲突时可取回密文并走手动核对，推进轮次后需重新授权。中断恢复优先保留两端及云端文件。详见[协议与边界](../research/GAMES_RESEARCH.md)和[测试记录](GAMES_TEST_REPORT.md)。
 
+## Windows 档案中心 0.5
+
+沿用 feat/agent-windows-ready 与草稿 #17，目标 Games。f05d4ec、e50fc8b 处理检查与存档，b431cab 处理 WPF 与验证。手机和交换无变化。整库报告只在本机，真实账户和文件不得提交。最新验证范围见 [交接](../../agent/docs/WINDOWS_RC.md)。
+
 ## Windows 档案中心 0.4
 
 沿用 feat/agent-windows-ready 对 Games 的草稿 #17。先看 [候选交接](../../agent/docs/WINDOWS_RC.md)。历史与素材的编号关联不证明拥有或游玩。保留所有来源授权和用户编辑。新包入口仅做当前用户身份识别。重跑打包 EXE 的 verify.py 和两代升级测试，未经授权不触发其他产品构建。

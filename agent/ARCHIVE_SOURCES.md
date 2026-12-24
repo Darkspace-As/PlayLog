@@ -1,5 +1,11 @@
 # PlayLog Agent · 游戏档案数据来源与实施约定
 
+## 桌面 0.5 的位置资料
+
+离线索引只含 Windows 路径事实与 Steam、GOG 编号。固定 [Ludusavi Manifest ed36f195](https://github.com/mtkennerly/ludusavi-manifest/tree/ed36f19525e4ff03435b8daff7cf538cbe1f21b0)，上游从 PCGamingWiki 和 Steam 整理。见 [声明和许可](windows/Manifest-LICENSE.txt)。维护者从该提交取 data/manifest.yaml，核对 SHA-256 后用 Python 3 与 PyYAML 6 运行 python scripts/save_rules.py manifest.yaml。发行时直接内嵌已生成的 locations.gz，不请求外部清单、不加载清单代码。升级及回退随整版程序。已启用的来源须独立检查并按需停用。
+
+仅使用另有 save 标签的 Windows 路径及适用的商店条件。目录位置证据和实际可复制成员分别检查。复杂通配符、未支持的变量、其他系统、仅配置项、注册表、云端、启动参数及模糊别名不展开执行。WGS、完整注册表保护和通用剧情解析不能由索引保证。
+
 2026-12-23 用户补充：游戏档案、实时游玩记录、截图、存档、成就、进度、录像、素材、版本、可选性能与 MOD（推定，待用户纠正）、日记都应逐步纳入。PC 端只负责采集、索引、备份、导出，手机端显示。以下是目前的来源与实现决定，并非已全部开发。
 
 ## 数据来源及状态
