@@ -38,7 +38,7 @@ public partial class Dashboard {
                 data=await Task.Run(()=>Agent.Read());
             }
         }catch(Exception ex){error="扫描失败 · "+ex.Message;}
-        finally{scanning=false;nextScan=DateTime.UtcNow.AddMinutes(10);checkFacts=0;Draw();Pump();}
+        finally{scanning=false;nextScan=DateTime.UtcNow.AddSeconds(catalog.MoreMedia?30:600);checkFacts=0;Draw();Pump();}
     }
     Window Popup(string title,double width,double height,out StackPanel panel){
         var w=new Window{Title="PlayLog   ·   "+title,Owner=this,ShowInTaskbar=false,Width=width,Height=Math.Min(height,SystemParameters.WorkArea.Height-20),MaxWidth=SystemParameters.WorkArea.Width-20,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=B(Bg),Foreground=B(Ink),ResizeMode=ResizeMode.CanResize,FontFamily=Body};
@@ -120,7 +120,7 @@ public partial class Dashboard {
         Label(p,"只采用明确的安装清单和可验证的本体。重名、多本体、普通文件夹和非商店快捷方式仍需确认。",13);
         var history=Option(p,"读取本机 Steam 各账号的游戏时长、快捷方式和截图索引",prefs.History);
         var media=Option(p,"自动备份已识别的游戏截图、成品录像和常见存档目录",prefs.Media);
-        Label(p,"归档只复制原件。Steam 截图需要同时打开上面两项。包括已登记游戏的专属目录及可唯一匹配的 Game Bar 文件。停用自动归档时请先暂停记录。",13);
+        Label(p,"归档只复制原件。Steam 截图需要同时打开上面两项。包括已登记游戏的专属目录。Game Bar 素材由你在收件箱确认归属。停用自动归档时请先暂停记录。",13);
         var residual=Option(p,"在文档及应用数据内按专属规则查找卸载游戏的存档并备份",prefs.Residual);
         var inbox=Option(p,"索引 Game Bar 和未识别的 Steam 素材，允许本机缓存缩略图",prefs.Inbox);
         Label(p,"这两项需开启自动归档。Steam 资料仍需授权历史读取。仅有存档、截图或平台历史也可建档，不生成场次。",13);

@@ -33,6 +33,7 @@ public class Detection {
 public class Preferences{
     public int ScopeVersion;
     public bool Residual,Inbox;
+    public List<string> MediaRoots=new List<string>();
     public List<string> TraceSources=new List<string>();
     public bool Online=false,NameLookup=false,ReadProgress=false;
     public Dictionary<string,string> Pins=new Dictionary<string,string>();
@@ -56,6 +57,8 @@ public class Preferences{
     }
 }
 public sealed class Catalog {
+    public bool MoreMedia;
+    public List<InboxFile> Inbox=new List<InboxFile>();
     public List<Detection> Games=new List<Detection>();
     public List<string> Issues=new List<string>();
     public HashSet<string> SteamRoots=new HashSet<string>(StringComparer.OrdinalIgnoreCase);

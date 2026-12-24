@@ -574,6 +574,64 @@ pub fn add_source(db: &Database, managed: &Path, spec: SourceSpec<'_>) -> Result
         .find(|x| x.id == id)
         .context("new source missing")
 }
+// Rules 2026.12-r1. Exact file consent is checked by add_source. Auto-discovered
+// residual folders have narrower signatures than a manually authorized save folder.
+fn directory_match(root: &Path, rel: &str, kind: &str) -> bool {
+    if kind != "save" {
+        return allowed(rel, kind, false);
+    }
+    if !allowed(rel, kind, true) {
+        return false;
+    }
+    let name = rel.to_ascii_lowercase();
+    let path = root
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let last = path.rsplit('/').next().unwrap_or("");
+    let ext = Path::new(&name)
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("");
+    let direct = !name.contains('/');
+    if path.contains("/stardewvalley/saves/") {
+        return direct
+            && (name == last
+                || name == format!("{last}_old")
+                || matches!(name.as_str(), "savegameinfo" | "savegameinfo_old"));
+    }
+    if path.contains("/eldenring/") && last.bytes().all(|x| x.is_ascii_digit()) {
+        return direct && name.starts_with("er") && (ext == "sl2" || name.ends_with(".sl2.bak"));
+    }
+    if path.ends_with("/my games/skyrim special edition/saves") {
+        return matches!(ext, "ess" | "skse");
+    }
+    if path.ends_with("/my games/fallout4/saves") {
+        return matches!(ext, "fos" | "f4se");
+    }
+    if path.contains("/larian studios/baldur's gate 3/playerprofiles/")
+        && path.contains("/savegames/story/")
+    {
+        return direct && ext == "lsv";
+    }
+    let leaf = name.rsplit('/').next().unwrap_or("");
+    if ext.is_empty() {
+        return ["slot", "save", "autosave", "quicksave"]
+            .iter()
+            .any(|prefix| {
+                leaf.strip_prefix(prefix).is_some_and(|tail| {
+                    tail.len() <= 12
+                        && tail
+                            .bytes()
+                            .all(|c| c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+                })
+            });
+    }
+    matches!(
+        ext,
+        "sl2" | "ess" | "fos" | "lsv" | "celeste" | "skse" | "f4se"
+    ) || allowed(rel, kind, false)
+}
 fn walk(
     root: &Path,
     dir: &Path,
@@ -596,7 +654,7 @@ fn walk(
         }
         if m.is_dir() {
             walk(root, &p, kind, depth + 1, items, game, visited)?
-        } else if m.is_file() && allowed(&rel, kind, false) {
+        } else if m.is_file() && directory_match(root, &rel, kind) {
             let path = checked_path(root, &rel)?;
             if !save_kind(kind) && m.len() == 0 {
                 continue;
@@ -818,6 +876,7 @@ impl Collector {
                 source_id: s.id.clone(),
                 ..Default::default()
             };
+            let mut failure = "unavailable";
             match check_root(&s.root, managed).and_then(|p| {
                 ensure!(p == s.root, "source root redirected");
                 enumerate(db, &s)
@@ -890,8 +949,29 @@ impl Collector {
                         tx.commit()?;
                     }
                 }
-                Err(_) => r.errors += 1,
+                Err(e) => {
+                    r.errors += 1;
+                    if let Some(io) = e.downcast_ref::<std::io::Error>() {
+                        failure = match io.kind() {
+                            std::io::ErrorKind::NotFound => "offline",
+                            std::io::ErrorKind::PermissionDenied => "denied",
+                            _ => "unavailable",
+                        }
+                    } else if e.to_string().contains("limit") {
+                        failure = "limit";
+                    }
+                }
             }
+            let state = if r.errors > 0 {
+                failure
+            } else if r.deferred > 0 {
+                "waiting"
+            } else if r.discovered == 0 {
+                "empty"
+            } else {
+                "ready"
+            };
+            db.connection().execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value",params![format!("desktop.scan.{}",s.id),format!("{}:{}",state,r.discovered)])?;
             reports.push(r);
         }
         Ok(reports)
@@ -1514,8 +1594,8 @@ pub fn watch_directory(
     file: Option<String>,
 ) -> Result<Source> {
     ensure!(
-        file.is_none() || matches!(kind, "recording" | "screenshot"),
-        "only media can be individually selected"
+        file.is_none() || matches!(kind, "recording" | "screenshot" | "save"),
+        "select a media or save file"
     );
     let tx = rusqlite::Transaction::new_unchecked(
         db.connection(),
@@ -1531,6 +1611,18 @@ pub fn watch_directory(
         )?
     } else {
         ensure!(account.is_none(), "unexpected account for directory");
+        let mut selected: Vec<_> = file.into_iter().collect();
+        if kind == "save" && !selected.is_empty() {
+            let exact_root = check_root(root, managed)?;
+            for prior in sources(db)? {
+                if prior.kind == "save"
+                    && prior.root == exact_root
+                    && prior.game_id.as_deref() == game
+                {
+                    selected.extend(prior.selection);
+                }
+            }
+        }
         add_source(
             db,
             managed,
@@ -1540,7 +1632,7 @@ pub fn watch_directory(
                 profile: None,
                 installation: None,
                 root,
-                selected: file.into_iter().collect(),
+                selected,
             },
         )?
     };

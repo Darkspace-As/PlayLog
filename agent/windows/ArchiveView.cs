@@ -21,13 +21,17 @@ public partial class Dashboard {
         Coverage(p,g);
         Label(p,"补充来源",16,Ink,true);
         Label(p,"选择只属于这款游戏的目录，或在混合目录内选择指定文件。后续会自动检查变化。",13);
-        Actions(p,Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("存档目录",()=>{w.Close();AddWatch(g,"save");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
+        Actions(p,Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("存档目录",()=>{w.Close();AddWatch(g,"save");}),Act("指定存档文件",()=>{w.Close();AddWatch(g,"exact");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
         Label(p,"已检测到的共享 Steam 截图按平台编号自动匹配。无法确认的内容保留在原目录。",13);
         w.ShowDialog();
     }
     void AddWatch(Item g,string kind){
         string dir="",file="";
-        if(kind=="file"){
+        if(kind=="exact"){
+            var dialog=new OpenFileDialog{Title="选择明确的存档文件，可无后缀。仅在同一游戏专属目录中追加。",Filter="全部文件|*.*",CheckFileExists=true};
+            if(dialog.ShowDialog(this)!=true)return;
+            file=IOPath.GetFileName(dialog.FileName);dir=IOPath.GetDirectoryName(dialog.FileName);kind="save";
+        }else if(kind=="file"){
             var dialog=new OpenFileDialog{Title="选择属于「"+g.Title+"」的一张截图或一段成品录像",Filter="截图与录像|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.mp4;*.mkv;*.mov;*.webm",CheckFileExists=true};
             if(dialog.ShowDialog(this)!=true)return;
             file=IOPath.GetFileName(dialog.FileName);dir=IOPath.GetDirectoryName(dialog.FileName);
@@ -39,6 +43,22 @@ public partial class Dashboard {
         if(!Ask("将以下来源关联到「"+g.Title+"」，并在记录时自动备份？\n\n"+IOPath.Combine(dir,file)))return;
         Job(async delegate{await Agent.Track(kind,dir,g.Id,"",file);Tell("已添加归档来源。记录器运行时会等待文件稳定后复制。");});
     }
+    static string SourceState(Watch w){
+        if(!w.Enabled)return "已停用";
+        if(!Directory.Exists(w.Root))return "路径离线或访问受限";
+        var s=(w.Status??"").Split(':');
+        string n=s.Length<2?"":s[1]+" 个文件 · ";
+        switch(s[0]){
+            case "offline":return "原件离线或已移动";
+            case "denied":return "访问权限受限";
+            case "limit":return "超出安全扫描上限，请缩小范围";
+            case "waiting":return n+"等待写入稳定";
+            case "unavailable":return n+"占用、游戏仍在运行或读取失败，请检查";
+            case "empty":return "未找到匹配文件";
+            case "ready":return n+"上次检查完成";
+            default:return "等待记录器检查";
+        }
+    }
     void Sources(){
         StackPanel p;var w=Popup("归档来源",800,715,out p);
         Label(p,"自动归档只读原文件，停用来源不会删除备份。请先暂停记录再启用或停用来源。");
@@ -48,7 +68,7 @@ public partial class Dashboard {
             foreach(var entry in sources){
                 var source=entry;
                 var game=data.Library.FirstOrDefault(g=>g.Id==entry.Game);
-                Label(p,entry.Label+"    ·    "+(game==null?"按平台编号关联":game.Title)+"    ·    "+(entry.Enabled?"已启用":"已停用"),14,Ink,true);
+                Label(p,entry.Label+"    ·    "+(game==null?"按平台编号关联":game.Title)+"    ·    "+SourceState(entry),14,Ink,true);
                 Label(p,entry.Root+(entry.Selection=="[]"?"":"    "+entry.Selection),13);
                 Actions(p,Act(source.Enabled?"停用来源":"启用来源",()=>{
                     if(Agent.Recording){MessageBox.Show(w,"请先暂停记录，再修改归档来源。");return;}
@@ -61,6 +81,7 @@ public partial class Dashboard {
     }
     int archivePage;
     void ArchivePage(){
+        Btn(surface,X+CW-460,45,160,40,"素材收件箱 "+catalog.Inbox.Count(x=>x.Game==""),null,Inbox,true);
         Btn(surface,X+CW-289,45,133,40,"归档来源","folder",Sources);
         Btn(surface,X+CW-143,45,143,40,"管理自动化",null,Configure,true);
         string[] names={"截图","成品录像","存档版本"};

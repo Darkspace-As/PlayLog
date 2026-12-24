@@ -107,27 +107,18 @@ public static partial class Organizer {
             var plan=group.First();
             await Attach(cat,prefs,watches,plan.Item1,plan.Item2,plan.Item3).ConfigureAwait(false);
         }
-        if(system)await Shared(Captures(),cat,prefs,watches,data).ConfigureAwait(false);
-    }
-    public static async Task Shared(string dir,Catalog c,Preferences prefs,List<Watch> watches,Snapshot snap) {
-        if(Libraries.Folder(dir)=="")return;
-        string[] paths;
-        try{paths=Directory.EnumerateFiles(dir).Take(2500).ToArray();}catch{c.Warn("无法读取 Game Bar 捕获目录");return;}
-        int added=0,uncertain=0;
-        foreach(string path in paths){
-            string ext=Path.GetExtension(path).ToLowerInvariant();
-            string kind=new[]{".mp4",".mkv",".mov",".webm"}.Contains(ext)?"recording":new[]{".png",".jpg",".jpeg",".bmp",".webp"}.Contains(ext)?"screenshot":"";
-            if(kind==""||Libraries.Clean(path)=="")continue;
-            string name=Path.GetFileName(path);
-            var match=Regex.Match(Path.GetFileNameWithoutExtension(name),@"^(.+?)\s+(?:-|–\s+)?\s*20\d\d[-_ .]\d\d[-_ .]\d\d(?:\D|$)");
-            if(!match.Success){uncertain++;continue;}
-            string prefix=match.Groups[1].Value.Trim();
-            var games=snap.Library.Where(g=>g.Enabled&&(IC.Equals(g.Title,prefix)||g.Paths.Any(p=>IC.Equals(Path.GetFileNameWithoutExtension(p),prefix)))).ToList();
-            if(games.Count!=1||prefix.Length<3){uncertain++;continue;}
-            if(watches.Any(w=>IC.Equals(w.Root,dir)&&w.Kind==kind&&(w.Selection=="[]"||w.Selection==Preferences.Serializer().Serialize(new[]{name}))))continue;
-            if(added>=50){c.Warn("本次已接入 50 个捕获文件，剩余将在后续扫描处理。");break;}
-            await Attach(c,prefs,watches,kind,dir,games[0].Id,"",name).ConfigureAwait(false);added++;
+        if(prefs.Inbox){
+            var roots=new Dictionary<string,string>(IC);
+            if(system&&Captures()!="")roots[Captures()]="";
+            foreach(string path in prefs.MediaRoots)roots[path]="";
+            if(prefs.History)foreach(var steam in cat.SteamRoots)
+                foreach(var user in Dirs(Path.Combine(steam,"userdata"),cat))
+                    foreach(var app in Dirs(Path.Combine(user,@"760\remote"),cat)){
+                        var dir=Libraries.Folder(Path.Combine(app,"screenshots"));
+                        if(dir!=""&&Regex.IsMatch(Path.GetFileName(app),@"^\d+$"))roots[dir]=Path.GetFileName(app);
+                    }
+            foreach(var pair in roots)try{cat.Inbox.AddRange(InboxIndex.Scan(pair.Key,pair.Value,cat,watches,data));}
+                catch{cat.Warn("有媒体目录不可用，请检查授权。");}
         }
-        if(uncertain>0)c.Warn("Game Bar 有 "+uncertain+" 个文件缺少唯一游戏标识，可在归档页手动选择。");
     }
 }

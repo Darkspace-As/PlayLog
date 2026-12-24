@@ -52,10 +52,12 @@ public partial class Dashboard {
             await thumbnails.WaitAsync();
             try{
                 if(!image.IsLoaded)return;
-                var source=await Task.Run(()=>Agent.Thumbnail(entry));
+                var source=entry.Kind=="recording"?await FirstFrame(await Task.Run(()=>Agent.Video(entry))):await Task.Run(()=>Agent.Thumbnail(entry));
+                if(source==null){errorLabel.Text="编码或文件不支持";return;}
+                errorLabel.Text="";
                 if(image.IsLoaded)image.Source=source;
             }finally{thumbnails.Release();}
-        }catch{errorLabel.Text="预览不可用";errorLabel.Foreground=B("#F9B998");}
+        }catch{errorLabel.Text="文件缺失或解码失败";errorLabel.Foreground=B("#F9B998");}
     }
     void MediaStrip(Panel parent,List<SavedObject> entries,Item game,Window owner,Dictionary<string,CheckBox> checks=null){
         var grid=new WrapPanel();parent.Children.Add(grid);
@@ -67,7 +69,7 @@ public partial class Dashboard {
             var contents=new Grid{ClipToBounds=true};button.Child=contents;
             var caption=new TextBlock{Text=entry.Kind=="save"?entry.Count+" 个文件":entry.Kind=="recording"?"▶   "+entry.Ext.ToUpperInvariant():"",FontSize=16,Foreground=B(Mint),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};
             contents.Children.Add(caption);
-            if(entry.Kind!="save"&&entry.Kind!="recording"){
+            if(entry.Kind!="save"&&(entry.Kind!="recording"||entry.Bytes<128*1024*1024)){
                 var image=new Image{Stretch=Stretch.UniformToFill,Margin=new Thickness(2)};
                 contents.Children.Add(image);
                 image.Loaded+=(o,e)=>LoadThumbnail(image,entry,caption);
@@ -134,12 +136,14 @@ public partial class Dashboard {
                 Actions(p,Act("查看恢复预览",()=>{w.Close();RestoreWizard(game,entry);}));
             }else{
                 if(entry.Kind=="recording"){
+                    var previewPanel=new StackPanel();p.Children.Add(previewPanel);
+                    w.Loaded+=async(a,b)=>{try{var file=await Task.Run(()=>Agent.Video(entry));if(w.IsLoaded)Player(previewPanel,w,file);}catch{Label(previewPanel,"录像缺失、校验失败或空间不足。");}};
                     Label(p,"调用系统播放器打开校验后的 "+entry.Ext.ToUpperInvariant()+" 副本。副本在运行缓存的 Playback 目录中，清理缓存后可重新生成。");
                     Actions(p,Act("播放录像",()=>{w.Close();Job(async delegate{OpenFile(await Task.Run(()=>Agent.Video(entry)));});}));
                 }else{
                     var state=Label(p,"正在校验原件…",13);
                     var image=new Image{Height=335,Stretch=Stretch.Uniform};
-                    p.Children.Add(image);
+                    p.Children.Add(image);Zoom(p,image);
                     w.Loaded+=async(o,e)=>{
                         try{
                             var bmp=await Task.Run(()=>{Agent.CheckOriginal(entry);return Covers.Read(Agent.ObjectFile(entry),2400);});

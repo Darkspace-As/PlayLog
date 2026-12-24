@@ -21,7 +21,14 @@ class Smoke {
                     prefs.Approved=prefs.History=prefs.Media=args[1]=="yes";
                     prefs.Auto=false;
                     var catalog=Organizer.Run(prefs,false).GetAwaiter().GetResult();
-                    if(prefs.Media)Organizer.Shared(Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"Captures"),catalog,prefs,Agent.WatchList(),Agent.Read()).GetAwaiter().GetResult();
+                    if(prefs.Media){
+                        var dir=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"Captures");
+                        var sample=Agent.Read();
+                        var entries=InboxIndex.Scan(dir,"",catalog,Agent.WatchList(),sample);
+                        if(entries.Count!=2||entries.Any(e=>e.FilePath.Contains("Unrelated")&&e.Game!=""))throw new Exception("mixed media");
+                        var file=entries.Single(e=>e.FilePath.Contains("黑神话"));
+                        if(file.Game=="")Agent.Track("recording",dir,sample.Library.Single(x=>x.SteamId=="2358720").Id,"",Path.GetFileName(file.FilePath)).GetAwaiter().GetResult();
+                    }
                     prefs.Save();
                     Console.WriteLine(Preferences.Serializer().Serialize(new {games=catalog.Games,issues=catalog.Issues,watches=Agent.WatchList()}));
                     return 0;

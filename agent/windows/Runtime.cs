@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 public sealed class Watch {
-    public string Id,Kind,Game,Root,Selection;
+    public string Id,Kind,Game,Root,Selection,Status;
     public bool Enabled;
     public string Label{get{return Kind=="screenshot"?"截图":Kind=="recording"?"录像":Kind=="steam"?"Steam 截图":Kind=="save"?"存档":"配置";}}
 }
@@ -108,7 +108,7 @@ public static partial class Agent {
     public static List<Watch> WatchList(){
         var rows=new List<Watch>();
         ReadOnly(Path.Combine(Root,"agent.db"),db=>{
-            Query(db,"SELECT id,kind,game_id,root,enabled,selection_json FROM capture_sources ORDER BY kind,root",q=>rows.Add(new Watch{Id=Text(q,0),Kind=Text(q,1),Game=Text(q,2),Root=Normal(Text(q,3)),Enabled=sqlite3_column_int64(q,4)!=0,Selection=Text(q,5)}));
+            Query(db,"SELECT id,kind,game_id,root,enabled,selection_json,(SELECT value FROM meta WHERE key='desktop.scan.'||capture_sources.id) FROM capture_sources ORDER BY kind,root",q=>rows.Add(new Watch{Id=Text(q,0),Kind=Text(q,1),Game=Text(q,2),Root=Normal(Text(q,3)),Enabled=sqlite3_column_int64(q,4)!=0,Selection=Text(q,5),Status=Text(q,6)}));
         });return rows;
     }
     public static async Task<string> Track(string kind,string root,string game,string account="",string file=""){

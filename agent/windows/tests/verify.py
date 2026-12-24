@@ -86,6 +86,12 @@ def run(t):
             *["/r:"+str(fx/(name+".dll")) for name in refs],Path(__file__).with_name("Enrichment.cs")], check=True)
     sp.run([enrichment],env=dict(os.environ,LOCALAPPDATA=str(isolated)),timeout=30,check=True)
     print("Steam/Wikidata identity, consent, two profiles, cache, goals and XML saves PASS",flush=True)
+    journey=t/"Journey.exe"
+    sp.run([fx/"csc.exe","/platform:x64","/nologo","/codepage:65001","/out:"+str(journey),"/r:"+str(app),
+            *["/r:"+str(fx/(name+".dll")) for name in refs],Path(__file__).with_name("Journey.cs")], check=True)
+    sample=t/"Journey"
+    put(sample/"synthetic-test","")
+    sp.run([journey],env=dict(os.environ,LOCALAPPDATA=str(sample)),timeout=150,check=True)
     def check(*args):
         with tempfile.TemporaryFile() as out:
             proc=sp.run([harness,*args],stdout=out,stderr=out,env=dict(os.environ,LOCALAPPDATA=str(t)),timeout=55,creationflags=hidden)
