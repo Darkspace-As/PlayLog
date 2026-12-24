@@ -48,5 +48,6 @@ struct PlayLogHost: View {
                 }
             }
         }
+        .background { ScenePrivacy().frame(width: 0, height: 0) }
     }
 }

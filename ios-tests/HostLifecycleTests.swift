@@ -1,0 +1,49 @@
+import UIKit
+import XCTest
+@testable import PlayLog
+
+final class HostLifecycleTests: XCTestCase {
+    @MainActor func testShieldIsOpaqueAndScopedToItsWindow() throws {
+        let windowA = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let windowB = UIWindow(frame: CGRect(x: 0, y: 0, width: 500, height: 600))
+        let a = ScenePrivacy.Shield()
+        let b = ScenePrivacy.Shield()
+        let existing = UIView(frame: windowA.bounds)
+        windowA.addSubview(existing)
+        let count = windowA.subviews.count
+        a.show(on: windowA)
+        let cover = try XCTUnwrap(windowA.subviews.last)
+        XCTAssertEqual(cover.accessibilityIdentifier, "shell.scene.privacy")
+        XCTAssertTrue(cover.isOpaque)
+        XCTAssertEqual(cover.frame, windowA.bounds)
+        a.show(on: windowA)
+        XCTAssertEqual(windowA.subviews.count, count + 1)
+        b.show(on: windowB)
+        a.hide()
+        a.hide()
+        XCTAssertTrue(windowA.subviews.last === existing)
+        XCTAssertEqual(windowB.subviews.last?.accessibilityIdentifier, "shell.scene.privacy")
+        b.hide()
+        XCTAssertFalse(windowB.subviews.contains { $0.accessibilityIdentifier == "shell.scene.privacy" })
+    }
+
+    @MainActor func testPauseSurvivesRelaunchAndRejectsStaleResume() throws {
+        let suite = "shell.tests." + UUID().uuidString
+        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { storage.removePersistentDomain(forName: suite) }
+        let first = AutomaticCheckStore(defaults: storage)
+        XCTAssertTrue(first.apply(.pause(.books), seen: first.value))
+        let old = first.value
+        let second = AutomaticCheckStore(defaults: storage)
+        XCTAssertEqual(second.value, old)
+        XCTAssertTrue(second.apply(.pause(.film), seen: second.value))
+        XCTAssertFalse(first.apply(.resume(.books), seen: old))
+        XCTAssertEqual(first.value.paused, [.books, .film])
+        storage.set("unsupported", forKey: AutomaticChecks.key)
+        let invalid = AutomaticCheckStore(defaults: storage)
+        XCTAssertTrue(invalid.value.needsRepair)
+        XCTAssertTrue(invalid.apply(.repair, seen: invalid.value))
+        XCTAssertTrue(invalid.value.pauseAll)
+        XCTAssertEqual(invalid.value.paused, [.games, .books, .film])
+    }
+}
