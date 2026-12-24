@@ -352,8 +352,15 @@ struct CachedAchievement: Decodable, Identifiable {
             if metadata.count > 200,let first = metadata.keys.first(where:{$0 != id}) { metadata[first] = nil }
         } catch {}
     }
-    func achievementCenter() async throws -> [CachedAchievement] {
+    func achievementCenter(expected: ActivityScope? = nil) async throws -> [CachedAchievement] {
         let token = generation
+        if let expected {
+            // A local-only view must never read a previously connected archive.
+            guard expected.base != nil else { return [] }
+            guard expected == ActivityScope(base:base,key:secret,archive:archive) else {
+                throw SyncProblem.rejected
+            }
+        }
         guard base != nil else { return [] }
         let (data,response) = try await URLSession.shared.data(for:request("personal/achievements"))
         guard generation == token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
@@ -493,13 +500,19 @@ struct AchievementTotals {
 
 struct PersonalAchievementCenter: View {
     @EnvironmentObject private var model: PlayerJournalModel
+    @Environment(\.playlogArchive) private var archive
     let rows:[Session]
     let profiles:[BrowserProfile]
     let base:URL?
     let key:String
-    @State private var games=[CachedAchievement]()
+    @State private var snapshots=[CachedAchievement]()
+    @State private var snapshotScope: ActivityScope?
+    @State private var refreshTicket=UUID()
     @State private var refreshError=""
     @State private var loading=true
+    private var scope: ActivityScope { ActivityScope(base:base,key:key,archive:archive) }
+    private var games: [CachedAchievement] { snapshotScope==scope ? snapshots:[] }
+    private var visibleError: String { snapshotScope==scope ? refreshError:"" }
     private var titles:[PersonalIdentity:String] {
         Dictionary(rows.map{(PersonalIdentity($0),$0.title)},uniquingKeysWith:{first,_ in first})
     }
@@ -542,41 +555,46 @@ struct PersonalAchievementCenter: View {
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:game.title))
     }
-    private func progressRow(_ game:Candidate,site:LibrarySite)->some View {
-        HStack(spacing:PlayLogUI.small) {
-            game.artwork(site,.wide).frame(width:76,height:43).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
-            VStack(alignment:.leading,spacing:4) {
-                Text(game.displayTitle).font(.subheadline.bold())
-                if let earned=game.earned,let total=game.total,total>0 {
-                    ProgressView(value:Double(earned),total:Double(total))
-                }
-            }
-            Spacer()
-            Text((game.earned.map(String.init) ?? "—")+"/"+(game.total.map(String.init) ?? "—")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-    }
     private func accountDetail(_ profile:BrowserProfile)->some View {
-        let totals=AchievementTotals(profile.library.compactMap{game in
-            guard let earned=game.earned,let total=game.total else{return nil}
-            return (earned,total)
-        })
-        return List {
-            Section {
-                PlayLogDetailMetrics(values:[(totals.covered>0 ? String(totals.unlocked):"—","已知解锁"),(totals.covered>0 ? String(totals.perfect):"—","已知全成就"),("\(totals.covered)/\(profile.library.count)","进度覆盖")]).modifier(PlayLogModuleRow())
-            }
-            Section("已读取的游戏进度") {
-                ForEach(profile.library) {game in progressRow(game,site:profile.site)}
-            }
-        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:profile.display))
+        AccountAchievementList(profile: profile)
+    }
+    private var orderedSteamGames:[CachedAchievement] {
+        games.sorted {
+            if $0.unlocked != $1.unlocked { return $0.unlocked > $1.unlocked }
+            let title = $0.title.localizedStandardCompare($1.title)
+            return title == .orderedSame ? $0.id < $1.id : title == .orderedAscending
+        }
     }
     private func steamList()->some View {
         List {
-            ForEach(games) {game in
+            Section {
+                PlayLogDetailMetrics(values:[
+                    ("\(totals.unlocked)/\(totals.total)","已获取成就"),
+                    (totals.total>0 ? (Double(totals.unlocked)/Double(totals.total)).formatted(.percent.precision(.fractionLength(1))):"—","已知完成率"),
+                    (String(totals.perfect),"全成就账号版本")
+                ]).modifier(PlayLogModuleRow())
+            } footer: {
+                Text("仅统计已同步的 Steam 账号版本；不与账号导入的汇总重复相加。")
+            }
+            ForEach(orderedSteamGames) {game in
                 NavigationLink {gameDetail(game)} label:{
-                    VStack(alignment:.leading,spacing:5) {
-                        LabeledContent(game.title,value:"\(game.unlocked)/\(game.total)")
+                    VStack(alignment:.leading,spacing:PlayLogUI.small) {
+                        HStack(spacing:PlayLogUI.small) {
+                            GameCover(title:game.title,source:"",steam:Int(game.appId),resolution:.thumbnail)
+                                .frame(width:76,height:43).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                            VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                                Text(game.title).font(.subheadline.bold())
+                                Text("Steam "+String(game.uid.suffix(6))).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength:PlayLogUI.tiny)
+                            Text("\(game.unlocked)/\(game.total)").font(.caption.monospacedDigit())
+                        }
                         if game.total>0 {ProgressView(value:Double(game.unlocked),total:Double(game.total))}
-                        Text("Steam "+String(game.uid.suffix(6))).font(.caption).foregroundStyle(.secondary)
+                        if let item=game.recent.sorted(by:{
+                            $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time
+                        }).first {
+                            CachedAchievementRow(item:item,subtitle:"近期已同步解锁")
+                        }
                     }
                 }
             }
@@ -585,16 +603,16 @@ struct PersonalAchievementCenter: View {
     var body:some View {
         List {
             Section("已同步的 Steam 成就") {
-                if loading {ProgressView()}
-                if games.isEmpty && !loading {Text(refreshError.isEmpty ? "暂无已读取的 Steam 成就快照":refreshError).foregroundStyle(.secondary)}
+                if loading || snapshotScope != scope {ProgressView()}
+                if games.isEmpty && !loading && snapshotScope==scope {Text(visibleError.isEmpty ? "暂无已读取的 Steam 成就快照":visibleError).foregroundStyle(.secondary)}
                 if !games.isEmpty {
                     PlayLogDetailMetrics(values:[
                         (totals.covered>0 ? "\(totals.unlocked)/\(totals.total)":"—","已获取成就"),
                         (totals.total>0 ? (Double(totals.unlocked)/Double(totals.total)).formatted(.percent.precision(.fractionLength(1))):"—","已知完成率"),
                         (totals.covered>0 ? String(totals.perfect):"—","全成就账号版本")
                     ]).modifier(PlayLogModuleRow())
-                    ForEach(Array(games.prefix(3))) {game in
-                        if let item=game.recent.first {
+                    ForEach(Array(orderedSteamGames.prefix(3))) {game in
+                        if let item=game.recent.sorted(by: { $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time }).first {
                             NavigationLink {gameDetail(game)} label:{CachedAchievementRow(item:item,subtitle:game.title+" · Steam "+String(game.uid.suffix(6)))}
                         } else {
                             NavigationLink {gameDetail(game)} label:{LabeledContent(game.title,value:"\(game.unlocked)/\(game.total)")}
@@ -602,18 +620,18 @@ struct PersonalAchievementCenter: View {
                     }
                     NavigationLink {steamList()} label:{Label("全部 Steam 成就 · \(games.count) 个版本",systemImage:"trophy")}
                 }
-                if !refreshError.isEmpty && !games.isEmpty {Text(refreshError).font(.caption).foregroundStyle(.secondary)}
+                if !visibleError.isEmpty && !games.isEmpty {Text(visibleError).font(.caption).foregroundStyle(.secondary)}
             }
             Section("游戏账号进度") {
                 if cachedAccounts.isEmpty {Text("暂无账号进度").foregroundStyle(.secondary)}
                 ForEach(cachedAccounts) {profile in
-                    let known=profile.library.filter{$0.earned != nil && $0.total != nil}.count
+                    let overview=AccountLibraryOverview(profile.library)
                     NavigationLink {accountDetail(profile)} label:{
                         HStack {
                             PlatformMark(site:profile.site,size:24)
                             VStack(alignment:.leading,spacing:4) {Text(profile.display).font(.subheadline.bold());Text(profile.site.rawValue+" · "+profile.alias).font(.caption).foregroundStyle(.secondary)}
                             Spacer()
-                            Text("\(known)/\(profile.library.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text("\(overview.pairedCoverage)/\(overview.games.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -628,12 +646,22 @@ struct PersonalAchievementCenter: View {
                 }
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"成就与里程碑"))
-            .task {await load()}.refreshable {await load()}
+            .task(id:scope) {await load()}.refreshable {await load()}
     }
     @MainActor private func load() async {
-        loading=true;defer{loading=false}
-        do {games=try await model.achievementCenter();refreshError=""}
-        catch {if !Task.isCancelled {refreshError="暂时无法刷新平台成就，保留上次数据。"}}
+        let target=scope, ticket=UUID()
+        refreshTicket=ticket
+        if snapshotScope != target {snapshots=[];snapshotScope=target;refreshError=""}
+        loading=true
+        defer {if refreshTicket==ticket {loading=false}}
+        do {
+            let next=try await model.achievementCenter(expected:target)
+            guard !Task.isCancelled,scope==target,refreshTicket==ticket else {return}
+            snapshots=next;refreshError=""
+        } catch {
+            guard !Task.isCancelled,scope==target,refreshTicket==ticket else {return}
+            refreshError="暂时无法刷新平台成就，保留同一档案上次数据。"
+        }
     }
 }
 
@@ -766,27 +794,45 @@ struct JournalBackupView: View {
     @State private var exporting = false
     @State private var importing = false
     @State private var confirm = false
-    @State private var pending: [Session] = []
+    @State private var pending: JournalRestorePlan?
     @State private var message = ""
 
     private func preview(_ url:URL) throws {
+        pending = nil
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size<=32_000_000 else { throw SyncProblem.rejected }
+        let properties = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true,
+              let size = properties.fileSize, size <= 32_000_000 else { throw SyncProblem.rejected }
         let data=try Data(contentsOf:url)
         guard data.count<=32_000_000 else { throw SyncProblem.rejected }
         let bundle=try JSONDecoder().decode(BundleV1.self,from:data)
-        guard bundle.format=="playlog-local-v1", Set(bundle.rows.map(\.id)).count==bundle.rows.count else { throw SyncProblem.rejected }
-        let ids=Set(try LocalJournal.read().map(\.id))
-        var newRows=[Session]()
-        for var row in bundle.rows {
-            guard row.validHistoryEvent, row.deleted != true, !row.title.isEmpty, !row.platform.isEmpty,
-                  row.end < 253402300800, (row.minutes ?? 0) >= 0, (row.minutes ?? 0) < 4_000_000_000,
-                  row.kind=="library" || row.end>row.start else { throw SyncProblem.rejected }
-            if !ids.contains(row.id) { row.rev=0;newRows.append(row) }
+        guard bundle.format=="playlog-local-v1",
+              let plan = JournalRestorePlan(backup: bundle.rows, current: try LocalJournal.read()) else {
+            throw SyncProblem.rejected
         }
-        pending=newRows
-        if pending.isEmpty {message="没有需要新增的记录。"} else {confirm=true}
+        message = "可新增 \(plan.additions.count) 条 · 相同 \(plan.unchanged) 条 · 冲突保留本机 \(plan.conflicts) 条"
+        guard !plan.additions.isEmpty else { return }
+        pending = plan
+        confirm = true
+    }
+
+    private func restore() {
+        defer { pending = nil }
+        do {
+            guard let pending else { return }
+            let current = try LocalJournal.read()
+            let ids = Set(current.map(\.id))
+            let products = Set(current.compactMap(\.libraryProductKey))
+            guard ids.isDisjoint(with: pending.additions.map(\.id)),
+                  products.isDisjoint(with: pending.additions.compactMap(\.libraryProductKey)) else {
+                message = "本机游戏库已变化，请重新预览备份。"
+                return
+            }
+            _ = try LocalJournal.save(pending.additions)
+            message = "已新增 \(pending.additions.count) 条，冲突保留本机 \(pending.conflicts) 条。"
+            reload()
+        } catch { message = "恢复失败，请检查本机档案。" }
     }
 
     var body: some View {
@@ -810,17 +856,9 @@ struct JournalBackupView: View {
          .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
             do { try preview(result.get()) } catch { message="无法识别备份或文件超过 32 MB。未更改本机记录。" }
          }
-         .alert("新增 \(pending.count) 条本机记录？",isPresented:$confirm) {
-            Button("恢复") {
-                do {
-                    let current=Set(try LocalJournal.read().map(\.id))
-                    let rows=pending.filter{!current.contains($0.id)}
-                    _ = try LocalJournal.save(rows)
-                    message="新增 \(rows.count) 条记录";reload()
-                } catch {message="恢复失败，请检查本机档案。"}
-                pending=[]
-            }
-            Button("取消",role:.cancel) { pending=[] }
-         }
+         .alert("恢复缺失的游戏与场次？", isPresented: $confirm) {
+            Button("恢复") { restore() }
+            Button("取消", role: .cancel) { pending = nil }
+         } message: { Text(message) }
     }
 }

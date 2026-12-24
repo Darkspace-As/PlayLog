@@ -1,11 +1,17 @@
 import SwiftUI
 
+// Both levels use the root NavigationPath, including interactive back.
+enum GameSettingsRoute: Hashable { case help, diagnostics }
+
 struct PlayLogSettingsHelp: View {
     var body: some View {
         List {
-            NavigationLink { PlayLogHelpCenter() } label: {
+            NavigationLink(value: GameSettingsRoute.help) {
                 Label("帮助与常见问题",systemImage:"questionmark.circle")
             }.accessibilityIdentifier("settings.help")
+            NavigationLink(value: GameSettingsRoute.diagnostics) {
+                Label("诊断日志", systemImage: "waveform.path.ecg")
+            }.accessibilityIdentifier("settings.diagnostics")
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"设置"))
     }
 }
@@ -27,6 +33,7 @@ struct PlayLogHelpCenter: View {
                 ("重复导入会覆盖数据吗？","导入先核对文件、身份及差异；系统保留独立账号和原始场次，不应把错误或不完整读取当作删除。恢复前请预览并确认影响。"),
                 ("怎样保留数据？","先导出可读取的个人档案并检查备份，再执行升级、移除账号或恢复操作。"),
                 ("不同备份包含哪些内容？","个人档案备份保存进度、评分、收藏、笔记、挑战和智能列表，不包含账号凭据、平台授权或游玩场次。本机游戏库与场次需要单独导出，恢复前切回本机。"),
+                ("换机怎样恢复电脑记录？","先恢复本机游戏库与场次，再在同步与备份中的 PC 游戏档案恢复兼容场次回执和 PC 档案。回执可避免重复生成已删除的兼容场次。周目需从对应游戏单独恢复，原始交换包请留存。"),
                 ("导入来源为什么不显示国区？","账号地区与商店报价地区不同。可在账号资料中自行标注地区，未提供的显示未知；昵称不会被推断为地区。成功入库时间仅显示已记录的成功时间，不用尝试时间代替。"),
                 ("文件放在哪里？","通过文件选择器保存到我的 iPhone、iCloud 云盘或已接入的网盘；手动导出的文件需要自行更新。")
             ]) } label:{Label("导入与备份",systemImage:"square.and.arrow.down")}
@@ -42,6 +49,7 @@ struct PlayLogHelpCenter: View {
             ]) } label:{Label("足迹与统计",systemImage:"chart.bar.xaxis")}
             NavigationLink { HelpArticle(title:"连接与排障",questions:[
                 ("更新失败怎么办？","检查网络、账号隐私、授权是否过期及商店地区，然后重试。应用应保留上次成功的数据。"),
+                ("如何排查同步失败？","在设置的诊断日志中查看本次运行的事件。遇到档案身份或历史变化，请先保留本机数据、核对原服务器和备份，再决定是否重连。目录接收中断可在跨设备同步中重新核对。"),
                 ("商店列表与游戏库一样吗？","商店为地区公开商品列表；个人游戏库是账号已读取资料，两者应分别验证。"),
                 ("怎样使用原生悬浮导航？","iOS 26 及以后采用系统 Liquid Glass；旧版系统遵循原生外观。一级导航常驻，进入详情或管理页面隐藏。")
             ]) } label:{Label("连接与排障",systemImage:"wrench.and.screwdriver")}
@@ -58,5 +66,82 @@ private struct HelpArticle: View {
                 Section(questions[index].0) { Text(questions[index].1).font(.subheadline) }
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:title))
+    }
+}
+
+// An allowlist keeps request URLs, credentials, account names, file paths and
+// record contents out of diagnostics. Never persist or upload these events.
+struct GameDiagnosticLog {
+    enum Event: String {
+        case localReadFailed = "本机档案读取失败"
+        case accountReadFailed = "公开游戏读取失败"
+        case accountChanged = "账号资料发生变化，已保留本机修改"
+        case accountImportFailed = "入库未完成，已保留预览"
+        case storeFailed = "商店请求失败"
+        case serverSynced = "服务器同步完成"
+        case serverUnavailable = "服务器同步未完成"
+        case pendingConflict = "待同步记录存在冲突"
+        case archiveChanged = "档案身份变化，同步已暂停"
+        case historyChanged = "档案历史变化，同步已暂停"
+        case folderSynced = "目录同步完成"
+        case folderPartial = "目录同步有待核对项目"
+        case folderInterrupted = "目录接收未完成，等待恢复"
+        case folderFailed = "目录同步未完成"
+    }
+    struct Entry: Identifiable {
+        let id = UUID()
+        let date: Date
+        let event: Event
+    }
+    static let limit = 50
+    private(set) var entries = [Entry]()
+
+    mutating func record(_ event: Event, at date: Date = .now) {
+        entries.insert(Entry(date: date, event: event), at: 0)
+        if entries.count > Self.limit { entries.removeLast() }
+    }
+
+    mutating func clear() { entries.removeAll() }
+}
+
+@MainActor final class GameDiagnostics: ObservableObject {
+    static let shared = GameDiagnostics()
+    @Published private(set) var log = GameDiagnosticLog()
+    func record(_ event: GameDiagnosticLog.Event) { log.record(event) }
+    func clear() { log.clear() }
+}
+
+@MainActor struct GameDiagnosticsPage: View {
+    @ObservedObject private var diagnostics = GameDiagnostics.shared
+    @State private var confirming = false
+    var body: some View {
+        List {
+            Section {
+                if diagnostics.log.entries.isEmpty {
+                    ContentUnavailableView("暂无诊断记录", systemImage: "checkmark.circle")
+                } else {
+                    ForEach(diagnostics.log.entries) { item in
+                        VStack(alignment: .leading, spacing: PlayLogUI.tiny) {
+                            Text(item.event.rawValue)
+                            Text(item.date, format: .dateTime.month().day().hour().minute().second())
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }.accessibilityElement(children: .combine)
+                    }
+                }
+            } header: {
+                Text("本次运行")
+            } footer: {
+                Text("仅在内存保留最近 50 条状态，不包含账号或游戏内容。")
+            }
+        }
+        .modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title: "诊断日志"))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("清空") { confirming = true }.disabled(diagnostics.log.entries.isEmpty)
+            }
+        }
+        .confirmationDialog("清空本次诊断日志？", isPresented: $confirming, titleVisibility: .visible) {
+            Button("清空日志", role: .destructive) { diagnostics.clear() }
+        }
     }
 }

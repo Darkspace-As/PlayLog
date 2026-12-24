@@ -127,12 +127,18 @@ enum LocalJournal {
         var index = Dictionary(uniqueKeysWithValues:saved.map { ($0.id,$0) })
         for var row in changes {
             let previous = index[row.id]?.rev ?? 0
-            if row.kind != "library" && previous != row.rev { throw SyncProblem.conflict }
+            guard previous == row.rev, previous >= 0, previous < Int.max else { throw SyncProblem.conflict }
             row.rev = previous + 1
             if row.deleted == true { index.removeValue(forKey:row.id) }
             else { index[row.id] = row }
         }
         let result = index.values.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start > $1.start }
+        // Record deterministic Agent IDs before a successful deletion can
+        // remove the last local evidence of an already projected session.
+        // This does not change normal rows or the mobile wire format.
+        if changes.contains(where:{$0.deleted == true && ProjectionReceiptBackup.validID($0.id)}) {
+            try ProjectionReceiptStore.local.rememberRemoved(changes,existing:saved)
+        }
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try JSONEncoder().encode(result).write(to:url,options:[.atomic,.completeFileProtection])
         return result

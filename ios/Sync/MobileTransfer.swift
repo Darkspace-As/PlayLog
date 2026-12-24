@@ -150,24 +150,25 @@ struct TransferMerge {
             copy.rev=b.rev
             return copy==b
         }
-        func libraryKey(_ row:Session)->[String]? {
-            guard row.kind=="library",let app=row.appId,!app.isEmpty else {return nil}
-            return [row.platform,row.account ?? "",app]
-        }
-        var knownLibrary=Set(current.rows.compactMap(libraryKey))
+        var knownLibrary=Set(current.rows.compactMap(\.libraryProductKey))
         for var row in incoming.rows {
             let local=localRows[row.id], old=oldRows[row.id]
-            if let old,row.rev<old.rev {throw TransferFailure.conflict}
+            if let old, row.rev < old.rev || (row.rev == old.rev && row != old) {
+                throw TransferFailure.conflict
+            }
             if same(local,row) || same(old,row) {continue}
             if blocked.contains([row.platform,row.account ?? ""]) {continue}
             if let local {
-                guard same(old,local),local.platform==row.platform,local.kind==row.kind,local.account==row.account else {
+                // A paired device can update metadata but cannot repurpose an
+                // existing library ID to another product or duplicate a sibling.
+                guard same(old,local),local.platform==row.platform,local.kind==row.kind,local.account==row.account,
+                      local.kind != "library" || local.appId == row.appId else {
                     conflicts.append("游戏或场次 · "+row.title);continue
                 }
                 row.rev=local.rev
             } else {
                 guard old==nil else {conflicts.append("已在本机移除 · "+row.title);continue}
-                if let key=libraryKey(row),!knownLibrary.insert(key).inserted {
+                if let key=row.libraryProductKey,!knownLibrary.insert(key).inserted {
                     conflicts.append("已有同账号商品 · "+row.title);continue
                 }
                 row.rev=0

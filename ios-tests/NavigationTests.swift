@@ -29,13 +29,27 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
         path.append(first)
         XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
-        path.append(separate)
+        path.append(GameSettingsRoute.help)
         XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
         path.removeLast()
         XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
         path.removeLast()
         XCTAssertFalse(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
         XCTAssertFalse(PlayLogTabPolicy.hidesTabBar(rootDepth:0))
+    }
+
+    func testDiagnosticsRetainOnlyRecentStatusAndClear() throws {
+        var log = GameDiagnosticLog()
+        for index in 0...GameDiagnosticLog.limit {
+            log.record(.folderSynced, at: Date(timeIntervalSince1970: Double(index)))
+        }
+        XCTAssertEqual(log.entries.count, 50)
+        XCTAssertEqual(log.entries.last?.date.timeIntervalSince1970, 1)
+        log.record(.historyChanged)
+        XCTAssertEqual(log.entries.first?.event, .historyChanged)
+        XCTAssertEqual(Set(log.entries.map(\.id)).count, 50)
+        log.clear()
+        XCTAssertTrue(log.entries.isEmpty)
     }
 
     func testAllBundledToolsCanBeInstalledOpenedAndRevoked() throws {

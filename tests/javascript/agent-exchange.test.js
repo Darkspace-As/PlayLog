@@ -133,3 +133,43 @@ test("real pretty Agent JSON preview and ZIP scope overlap are idempotent",()=>{
   assert.throws(()=>core.previewEnvelope(JSON.stringify({manifest:full.m,records:full.r}),sha),/必须导出 ZIP/);
   assert.throws(()=>core.previewEnvelope(raw.replace('"manifest":','"manifest":{},"manifest":'),sha));
 });
+
+
+test("vault backup validator accepts actual full, delta, metadata and mixed ledgers",()=>{
+  const a=afterFull(),b=plan(a,delta).ledger;
+  const raw=fs.readFileSync(path.join(__dirname,"../../ios-tests/agent-metadata.json"),"utf8");
+  const p=core.previewEnvelope(raw,sha),meta=core.plan("",p.manifest,p.records,p.digest,sha,"json").ledger;
+  const mixed=plan(meta,full).ledger;
+  const objects=full.m.files.filter(f=>f.path!=="records.json").map(f=>({digest:f.sha256,bytes:f.size}));
+  for(const [l,o] of [[a,objects],[b,objects],[meta,[]],[mixed,objects]]) {
+    assert.equal(core.validateBackup(JSON.stringify(l),JSON.stringify(o),sha),true);
+  }
+  assert.ok(plan(b,delta).preview.duplicate);
+});
+
+test("vault backup validator rejects altered identities, cursors and object sets",()=>{
+  const original=plan(afterFull(),delta).ledger;
+  const objects=full.m.files.filter(f=>f.path!=="records.json").map(f=>({digest:f.sha256,bytes:f.size}));
+  const mutations=[
+    l=>l.version=2,
+    l=>Object.values(l.receipts)[0].sha256="invalid",
+    l=>l.cursors[Object.keys(l.cursors)[0]]++,
+    l=>Object.values(device(l).sessions)[0].cursor=9999,
+    l=>{let x=device(l).sessions,k=Object.keys(x)[0];x.fake=x[k];delete x[k];},
+    l=>Object.values(device(l).sessions)[0].row.game_id="00000000-0000-0000-0000-000000000000",
+    l=>Object.values(device(l).assets)[0].row.object="f".repeat(64),
+    l=>Object.values(device(l).save_versions)[0].row.total_bytes++,
+    l=>Object.values(device(l).games)[0].row.private_path="private",
+    l=>l.projected.foo=true,
+    l=>delete device(l).profiles,
+    (l,o)=>o.pop(),
+    (l,o)=>o.push(o[0]),
+    (l,o)=>o[0].bytes++,
+    (l,o)=>o.push({digest:"e".repeat(64),bytes:1})
+  ];
+  for(const change of mutations){
+    const l=structuredClone(original),o=structuredClone(objects);
+    change(l,o);
+    assert.throws(()=>core.validateBackup(JSON.stringify(l),JSON.stringify(o),sha));
+  }
+});

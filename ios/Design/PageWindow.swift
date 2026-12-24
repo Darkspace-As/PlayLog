@@ -34,3 +34,15 @@ struct ScopedRequest:Equatable {
         latest==self && scope==live
     }
 }
+
+/// Ephemeral request identities only: never serialize, log, or persist these
+/// values. A local request does not use the remote credential or archive.
+enum StoreRequestScope {
+    static func connection(base: URL?, key: String, archive: String?) -> [String] {
+        guard let base else { return ["local"] }
+        return ["remote",base.absoluteString,archive == nil ? "none":"archive",archive ?? "",key]
+    }
+    static func game(_ id: Int, region: String, base: URL?, key: String, archive: String?) -> [String] {
+        [String(id),region] + connection(base:base,key:key,archive:archive)
+    }
+}

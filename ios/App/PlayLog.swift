@@ -62,6 +62,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
     private func pauseArchive(history:Bool = false) {
         historyChanged = history
+        GameDiagnostics.shared.record(history ? .historyChanged : .archiveChanged)
         archiveChanged = true
         versionGroups.configure(URL(string:host),key:key,archive:archiveId,proof:nil)
         personal.configure(URL(string:host),key:key,archive:archiveId,proof:nil)
@@ -208,7 +209,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         versionGroups.configure(nil,key:"")
         personal.configure(nil,key:"")
         do { rows = try LocalJournal.read(); localArchiveCount = rows.count; message = "本机档案" }
-        catch { rows = []; message = "本机档案暂时无法读取，请稍后重试" }
+        catch { GameDiagnostics.shared.record(.localReadFailed); rows = []; message = "本机档案暂时无法读取，请稍后重试" }
     }
     @State private var connected = false
     @State private var recorderSnapshot: RecorderSnapshot?
@@ -369,6 +370,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 mergeRows()
             }
             mergeRows()
+            if !Task.isCancelled { GameDiagnostics.shared.record(pendingProblems.isEmpty ? .serverSynced : .pendingConflict) }
             message = pendingRows.isEmpty ? "已同步 · "+Date.now.formatted(date:.omitted,time:.shortened) :
                       "\(pendingRows.count) 条待同步"+(pendingProblems.isEmpty ? "" : " · 有冲突")
         } catch SyncProblem.historyChanged {
@@ -378,7 +380,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             pauseArchive()
             mergeRows()
         } catch {
+            if Task.isCancelled { return }
             if archiveChanged { pauseArchive(history:historyChanged);return }
+            GameDiagnostics.shared.record(.serverUnavailable)
             if connected {
                 message = pendingRows.isEmpty ? "暂时离线 · 已保留档案" : "离线 · \(pendingRows.count) 条已保存在本机"
                 mergeRows()

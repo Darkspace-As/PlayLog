@@ -203,6 +203,38 @@ struct PlayLogSectionHeading: View {
     }
 }
 
+/// Shared disclosure row for pushed game pages. The caller owns the native
+/// NavigationLink; the label never creates its own navigation stack or tab bar.
+struct PlayLogDisclosureRow: View {
+    let title: String
+    let symbol: String
+    var detail: String? = nil
+    @Environment(\.playlogAccent) private var accent
+
+    var body: some View {
+        HStack(spacing: PlayLogUI.small) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(accent)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: PlayLogUI.tiny) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                if let detail, !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }.fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: PlayLogUI.tight)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: PlayLogUI.touchTarget, alignment: .leading)
+        .modifier(PlayLogCard(inset: PlayLogUI.tight))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct PlayLogDetailMetrics: View {
     let values:[(String,String)] // (value, label)
     @Environment(\.dynamicTypeSize) private var type

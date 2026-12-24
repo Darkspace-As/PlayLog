@@ -58,3 +58,42 @@ struct ActivityMonth {
         return days.indices.contains(offset) ? days[offset] : nil
     }
 }
+
+
+/// The monthly recap uses real, clipped intervals, not cumulative platform
+/// minutes. Day totals use the same union algorithm as the annual report.
+struct MonthlyPlaySnapshot {
+    let days:[PlayDay]
+    let sessions:[Session]
+    let calendar:Calendar
+    var seconds:Int {days.reduce(0){$0+$1.seconds}}
+    var active:Int {days.filter{$0.seconds>0}.count}
+    var peakDay:PlayDay? {
+        days.filter{$0.seconds>0}.sorted{
+            $0.seconds==$1.seconds ? $0.id<$1.id:$0.seconds>$1.seconds
+        }.first
+    }
+    init(rows:[Session],selected:Date,calendar:Calendar = .current) {
+        self.calendar=calendar
+        guard let interval=calendar.dateInterval(of:.month,for:selected),
+              let range=calendar.range(of:.day,in:.month,for:selected) else {
+            days=[];sessions=[];return
+        }
+        days=daily(rows,count:range.count,ending:interval.end.addingTimeInterval(-1),calendar:calendar)
+        sessions=Self.clipped(rows,start:interval.start,end:interval.end)
+    }
+    func sessions(on day:Date)->[Session] {
+        let start=calendar.startOfDay(for:day)
+        guard days.contains(where:{$0.id==start}),
+              let end=calendar.date(byAdding:.day,value:1,to:start) else{return []}
+        return Self.clipped(sessions,start:start,end:end)
+    }
+    private static func clipped(_ rows:[Session],start:Date,end:Date)->[Session] {
+        let lower=Int(start.timeIntervalSince1970),upper=Int(end.timeIntervalSince1970)
+        return rows.filter(\.countsAsPlay).compactMap { row -> Session? in
+            var value=row
+            value.start=max(lower,row.start);value.end=min(upper,row.end)
+            return value.end>value.start ? value:nil
+        }.sorted{$0.start==$1.start ? $0.id<$1.id:$0.start>$1.start}
+    }
+}
