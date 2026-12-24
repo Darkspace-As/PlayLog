@@ -44,6 +44,79 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertTrue(tabs.isHittable)
     }
 
+    private func readingFixture() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--booklog-ui-test", "--booklog-ui-seeded", "--booklog-ui-reading"]
+        app.launch()
+        return app
+    }
+
+    private func scrollTo(_ item: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<5 {
+            if item.isHittable { return }
+            app.swipeUp()
+        }
+        XCTAssertTrue(item.isHittable)
+    }
+
+    func testCalendarShowsManualRecordsAndRestoresNativeBackPath() {
+        let app = readingFixture()
+        let tab = app.tabBars.buttons["档案"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("阅读日历", in: app)
+        let bar = app.navigationBars["阅读日历"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        app.buttons["上个月"].firstMatch.tap()
+        bar.buttons["今天"].tap()
+        let entries = app.buttons["book.calendar.manual"].firstMatch
+        XCTAssertTrue(entries.waitForExistence(timeout: 8))
+        scrollTo(entries, in: app)
+        entries.tap()
+        enter("Synthetic Reread", in: app)
+        XCTAssertTrue(app.navigationBars["记录详情"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["15 分钟"].firstMatch.waitForExistence(timeout: 8))
+        back(from: "记录详情", in: app)
+        XCTAssertFalse(app.tabBars.firstMatch.isHittable)
+    }
+
+    func testReopenMostRecentReadingRoundPreservesItsEntry() {
+        let app = readingFixture()
+        let tab = app.tabBars.buttons["书架"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        scrollTo(app.staticTexts["已结束轮次"].firstMatch, in: app)
+        enter("已结束轮次", in: app)
+        enter("Synthetic Reread", in: app)
+        XCTAssertTrue(app.navigationBars["第 2 次阅读"].waitForExistence(timeout: 8))
+        let undo = app.buttons["撤销本次结束"].firstMatch
+        scrollTo(undo, in: app)
+        undo.tap()
+        app.buttons["恢复为在读"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["补录阅读"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["15 分钟"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    func testLocalExportIsExplicitAndCanBeDiscardedWithoutSharing() {
+        let app = readingFixture()
+        let tab = app.tabBars.buttons["我的"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("连接与导入", in: app)
+        enter("备份与恢复", in: app)
+        XCTAssertFalse(app.buttons["移除临时文件"].exists)
+        app.buttons["创建独立备份"].tap()
+        let confirm = app.buttons["创建备份"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        let discard = app.buttons["移除临时文件"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 12))
+        discard.tap()
+        XCTAssertTrue(app.buttons["创建独立备份"].waitForExistence(timeout: 8))
+        XCTAssertFalse(discard.exists)
+    }
+
     func testCreateAndEditLocalWork() {
         let app=launch();let tab=app.tabBars.buttons["书架"];XCTAssertTrue(tab.waitForExistence(timeout:10));tab.tap();enter("自建书籍与版本",in:app)
         let add=app.buttons["新建书籍"];XCTAssertTrue(add.waitForExistence(timeout:8));add.tap()
