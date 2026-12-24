@@ -1,5 +1,13 @@
 # 研究记录
 
+## 2026-12-24 · F3/F8-32 后台增量检查和冲突恢复
+
+按 [Simkl 同步指南](https://api.simkl.org/guides/sync)和[活动接口](https://api.simkl.org/api-reference/simkl/get-activities)先读活动，只获取已变化的片库数据。后台仅接受已有非空增量时间的连接，按原样传递前次确认的 date_from。当前授权已失效或远端快照变化时不会提前接受新位置。刷新与撤销仍遵循 [AUTH V2 令牌说明](https://api.simkl.org/api-reference/oauth2-tokens)。
+
+系统安排 [BGAppRefreshTask](https://developer.apple.com/documentation/backgroundtasks/bgapprefreshtask)，模块只提供可取消的工作入口。保留 [WhenUnlockedThisDeviceOnly](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly) 保护。锁屏时能否被唤醒由系统决定，缺少可用凭据时停止。本轮没有引入常驻定时器、远端写权限或新的通用凭据文件。
+
+钥匙串中的连接记录新增可选字段，旧记录缺省不开启。最多 16 项、编码后不超过 1,800 字节且连接记录不超过 3,900 字节时，保留核对所需的目录标识、名称、年份、类型、状态、活动与计数。超过任一暂存阈值时只记录本次标识、时间和数量，不保存部分作品。阈值是本地实现预算。无法保存时保留原确认位置。应用重启后基于现有片库重建预览，确认时重新核对授权、活动、档案和本机版本。
+
 ## 2026-12-24 · F3/F8-31 Simkl 系统登录与 PKCE
 
 采用 [Simkl V2 浏览器流程](https://api.simkl.org/api-reference/oauth2-authorization-code) 和 [Apple ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession)。使用系统随机源分别生成两组 32 字节随机值，CryptoKit SHA256 计算 S256。回调必须匹配固定地址，严格核对 state 和解码后的 iss 等于 https://simkl.com。错误回调也需核对这些字段。仅向固定 HTTPS 令牌端点发送一次授权码和验证值。应用从发起起保守限制整个流程十分钟。迟到、超范围或无法绑定的有效令牌尽力撤销，不能据此证明服务端已删除授权。
