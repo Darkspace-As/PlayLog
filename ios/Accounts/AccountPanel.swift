@@ -23,6 +23,7 @@ struct AccountPanel:View {
     @State private var confirm=false
     @State private var plan:AccountImport?
     @State private var comparison=0
+    @State private var profileGeneration = UUID()
     @State private var compareFailed=false
 
     init(profile:BrowserProfile,base:URL?,key:String,startWeb:Bool,save:@escaping (BrowserProfile)->Bool) {
@@ -40,6 +41,7 @@ struct AccountPanel:View {
     @discardableResult private func accept(_ value:BrowserProfile,compare:Bool=true) -> Bool {
         guard value.id == profile.id,save(value) else {message="保存失败，请重新进入账号页。";return false}
         profile=value
+        profileGeneration = UUID()
         if compare {plan=nil;comparison+=1}
         return true
     }
@@ -92,24 +94,26 @@ struct AccountPanel:View {
     }
     @MainActor private func checkPublic() async {
         guard let owner=lookup else {return}
+        let generation = profileGeneration
         defer {if !Task.isCancelled && lookup==owner {lookup=nil;publicAssociation=nil}}
+        @MainActor func isCurrent() -> Bool {
+            guard !Task.isCancelled, lookup == owner, scene == .active else { return false }
+            guard profileGeneration == generation else {
+                GameDiagnostics.shared.record(.accountChanged)
+                message = "读取期间账号已修改，保留最新选择，请重新读取。"
+                return false
+            }
+            return true
+        }
+        let result: AccountReading
         do {
             let original=profile.externalID
             guard original==owner || (original==nil && (profile.library.isEmpty || publicAssociation==owner)) else {throw LedgerError.identity}
-            let result:AccountReading
             if profile.site == .gog {result=try await profile.publicGOGPreview(owner:owner)}
             else {result=try await profile.publicSteamPreview(owner:owner)}
-            guard !Task.isCancelled,lookup==owner,profile.externalID==original else {return}
-            var copy=result.profile
-            if accept(copy) {
-                let plan=result.automaticPlan(existing:try LocalJournal.read())
-                guard plan.conflicts==0 else {message="已保留预览，游戏库有冲突，请核对。";return}
-                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.rowsForSave())}
-                copy.acknowledge(plan)
-                if accept(copy) {message="已读取 \(copy.library.count) 款 · 自动入库 \(plan.inserted) 款"}
-            }
-        }catch {
-            guard !Task.isCancelled,lookup==owner else {return}
+        } catch {
+            guard isCurrent() else {return}
+            GameDiagnostics.shared.record(.accountReadFailed)
             if profile.externalID==owner {
                 var copy=profile
                 let reason:ProfileAccess
@@ -124,6 +128,25 @@ struct AccountPanel:View {
                 _=accept(copy)
             }
             message="未读取到匹配的公开游戏。请检查用户名、游戏可见性与网络后重试。"
+            return
+        }
+        guard isCurrent() else { return }
+        var copy = result.profile
+        guard accept(copy) else { return }
+        do {
+            let plan=result.automaticPlan(existing:try LocalJournal.read())
+            guard plan.conflicts == 0 else { throw LedgerError.invalid }
+            if !plan.changes.isEmpty { _ = try LocalJournal.save(plan.rowsForSave()) }
+            copy.acknowledge(plan)
+            guard accept(copy) else {
+                GameDiagnostics.shared.record(.accountImportFailed)
+                message = "游戏库已更新，入库状态未保存。请重新进入账号页。"
+                return
+            }
+            message = "本次读取 \(result.rows.count) 款 · 新增 \(plan.inserted) 款 · 更新 \(plan.updated) 款"
+        } catch {
+            GameDiagnostics.shared.record(.accountImportFailed)
+            message = "已保存公开预览，游戏库写入未完成。请核对本机游戏或重试。"
         }
     }
     private var header:some View {
@@ -586,6 +609,13 @@ struct AccountPanel:View {
             await fillEpicArtwork()
         }
         .task(id:lookup) {await checkPublic()}
+        .onChange(of: scene) { _, phase in
+            if phase != .active && lookup != nil {
+                lookup = nil
+                publicAssociation = nil
+                message = "已暂停公开读取，可重新更新。"
+            }
+        }
         .task(id:photo) {
             guard let photo else {return}
             do {

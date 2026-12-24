@@ -60,3 +60,20 @@ precondition(publicAchievement[2].percent==0 && publicAchievement[2].icon==nil)
 do { _=try StoreSearch.parseAchievements("<h3>Login</h3>",appID:55);fatalError("unknown page must not be empty success") }
 catch StoreSearch.Issue.format {}
 print("V4-04 search empty, explicit Steam tags and public achievement catalogue")
+
+do {
+    let products = [
+        StoreSearch.Hit(id: 2, name: "Example Deluxe", price: nil),
+        StoreSearch.Hit(id: 1, name: "Example", price: nil),
+        StoreSearch.Hit(id: 2, name: "Example", price: nil),
+        StoreSearch.Hit(id: 3, name: "ELDEN RING", price: nil),
+        StoreSearch.Hit(id: 0, name: "Example", price: nil)
+    ]
+    precondition(StoreSearch.localMatches(products, query: " Example ").map(\.id) == [1, 2])
+    precondition(StoreSearch.localMatches(products, query: "老头环").first?.id == 3)
+    precondition(StoreSearch.localMatches(products, query: "2").map(\.id) == [2])
+    precondition(StoreSearch.localMatches(products, query: "   ").isEmpty)
+    do { _ = try StoreSearch.parse(firstPage, start: Int.max, total: Int.max); fatalError("cursor overflow") }
+    catch StoreSearch.Issue.format {}
+    print("PASS: offline Steam product ID, alias, stable ranking, duplicate ownership and cursor bounds")
+}

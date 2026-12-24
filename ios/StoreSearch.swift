@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum StoreSearch {
     struct Hit: Equatable { let id:Int; let name:String; let price:String?; var image:String?=nil; var discount:Int=0; var original:String?=nil; var year:Int?=nil; var positivePercent:Int?=nil; var tags:[String]=[] }
@@ -50,9 +53,12 @@ enum StoreSearch {
         return aliases[normalize(input)] ?? input
     }
     static func score(_ name:String,query:String) -> Int {
+        score(name, terms: Set([normalize(query), normalize(term(query))]))
+    }
+    private static func score(_ name: String, terms: Set<String>) -> Int {
         let title=normalize(name)
         var best=0
-        for q in Set([normalize(query),normalize(term(query))]) where !q.isEmpty {
+        for q in terms where !q.isEmpty {
             if title==q {return 100}
             if title.hasPrefix(q) {best=max(best,80)}
             else if title.contains(q) {best=max(best,65)}
@@ -66,6 +72,24 @@ enum StoreSearch {
             }
         }
         return best
+    }
+
+    // Multiple accounts can own the same Steam product. Choose its best
+    // local title match once, without inferring any other account data.
+    static func localMatches(_ products: [Hit], query: String) -> [Hit] {
+        guard let query = nonemptyQuery(query) else { return [] }
+        let terms = Set([normalize(query), normalize(term(query))])
+        var hits: [Int: (value: Hit, score: Int)] = [:]
+        for product in products {
+            if Task.isCancelled { return [] }
+            guard (1...Int(UInt32.max)).contains(product.id) else { continue }
+            let rank = String(product.id) == query ? 110 : score(product.name, terms: terms)
+            guard rank > (hits[product.id]?.score ?? 0) else { continue }
+            hits[product.id] = (product, rank)
+        }
+        return hits.values.sorted {
+            $0.score == $1.score ? $0.value.id < $1.value.id : $0.score > $1.score
+        }.map(\.value)
     }
 
     static func parse(_ html:String,start:Int,total:Int) throws -> Page {
@@ -118,6 +142,7 @@ enum StoreSearch {
             }
         }
         guard !hits.isEmpty || total<=start else { throw Issue.format }
+        guard rows <= Int.max - start else { throw Issue.format }
         return Page(hits:hits,next:rows>0 && start+rows<total ? start+rows : nil)
     }
 
@@ -280,7 +305,9 @@ enum StoreSearch {
         var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
         request.httpShouldHandleCookies=false
         let (data,response)=try await publicSession.data(for:request)
-        guard let http=response as? HTTPURLResponse,http.url?.host==url.host else {throw Issue.unavailable}
+        guard let http=response as? HTTPURLResponse, let final=http.url,
+              final.scheme=="https",final.host==url.host,final.user==nil,final.password==nil,
+              final.port==nil,final.path==url.path else {throw Issue.unavailable}
         guard http.statusCode==200 else {throw Issue.httpStatus(http.statusCode)}
         guard data.count<=5_000_000,
               let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],
