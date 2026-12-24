@@ -43,6 +43,7 @@ public partial class Dashboard {
     }
     Window Popup(string title,double width,double height,out StackPanel panel){
         var w=new Window{Title="PlayLog   ·   "+title,Owner=this,ShowInTaskbar=false,Width=width,Height=Math.Min(height,SystemParameters.WorkArea.Height-20),MaxWidth=SystemParameters.WorkArea.Width-20,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=B(Bg),Foreground=B(Ink),ResizeMode=ResizeMode.CanResize,FontFamily=Body};
+        w.Icon=Brand();
         panel=new StackPanel{Margin=new Thickness(26,23,26,25)};
         w.Content=new ScrollViewer{Content=panel,Background=B(Bg),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         Label(panel,title,23,Ink,true);

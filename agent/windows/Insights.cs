@@ -201,6 +201,10 @@ public partial class Dashboard {
         if(Allowed(g)||prefs.ReadProgress)actions.Add(Act("刷新资料与进度",()=>{w.Close();forceId=g.Id;RestartExtras();Go(8);Pump();}));
         actions.Add(Act("查看档案",()=>{w.Close();GameInfo(g);}));
         Actions(p,actions.ToArray());
+        Scores(p,g,progress);
+        w.ShowDialog();
+    }
+    void Scores(Panel p,Item g,GameProgress progress){
         Label(p,"个人成就",17,Mint,true);
         if(progress.Accounts.Count==0)Label(p,!prefs.ReadProgress?"尚未启用本机读取。":g.SteamIds.Count==0&&g.SteamId==""?"没有已确认的 Steam 商品身份，无法读取该账号成就。":"未读取到有效缓存。可在 Steam 打开该游戏的成就页，再回到这里刷新。");
         foreach(var a in progress.Accounts){
@@ -221,7 +225,6 @@ public partial class Dashboard {
         if(progress.Saves.Count==0)Label(p,"没有可解析的存档。支持《星露谷物语》农场日期和《蔚蓝》收集数据。未知章节、通关进度不做估算。");
         if(progress.Note!="")Label(p,progress.Note,13,"#FFC994");
         Label(p,"成就解锁率只表示成就数量占比。存档更新时间可能早于这次记录。",13);
-        w.ShowDialog();
     }
     static string Tally(Score a){return a.Earned+" / "+a.Total;}
     void InsightsPage(){

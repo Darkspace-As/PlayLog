@@ -26,7 +26,7 @@ public static partial class Agent {
     static string Signature(string resource){using(var stream=typeof(Agent).Assembly.GetManifestResourceStream(resource))return Digest(stream);}
     public static readonly string Runtime=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"PlayLogRuntime");
     public static readonly string EngineSha=Signature("agent");
-    public static readonly string Bin=Path.Combine(Runtime,EngineSha.Substring(0,16)+"-"+Signature("usage").Substring(0,8)+"-"+Signature("licenses").Substring(0,8));
+    public static readonly string Bin=Path.Combine(Runtime,EngineSha.Substring(0,16)+"-"+Signature("usage").Substring(0,8)+"-"+Signature("licenses").Substring(0,8)+"-"+Signature("manifest-license").Substring(0,8));
     public static readonly string Exe=Path.Combine(Bin,"playlog-agent.exe");
     static void Extract(string name,string file) {
         string hash=name=="agent"?EngineSha:Signature(name);

@@ -127,15 +127,8 @@ public partial class Dashboard {
         var c=book.Card(game.Id);
         var wrap=new DockPanel{Margin=new Thickness(0,4,0,13)};
         var info=new StackPanel();
-        var bitmap=Picture(CoverFor(game));
-        if(bitmap!=null){
-            var cover=new Border{Width=114,Height=150,CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,19,10),Background=new ImageBrush(bitmap){Stretch=Stretch.UniformToFill}};
-            DockPanel.SetDock(cover,Dock.Left);wrap.Children.Add(cover);
-        }
         wrap.Children.Add(info);p.Children.Add(wrap);
         var remote=Store(game);
-        string banner=LocalExtras.Art(game.Id,new StoreRecord{Cover=remote.Banner});
-        if(banner!="")try{p.Children.Add(new Image{Source=Covers.Read(banner,820),Stretch=Stretch.Uniform,Height=128,HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,14)});}catch(Exception){Label(p,"横图解码失败，已保留其他资料。");}
         string original=c.Original!=""?c.Original:game.Original!=""?game.Original:game.Title;
         if(remote.At>0){
             Label(info,"Steam 商店  ·  "+remote.Basis+(remote.Wiki!=""?"  ·  中文名来自 Wikidata":""),13,Mint,true);

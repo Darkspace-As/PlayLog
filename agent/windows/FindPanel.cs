@@ -9,7 +9,6 @@ using System.Windows.Threading;
 using System.Collections.Generic;
 
 public partial class Dashboard {
-    Grid discoveryGrid;
     string query="",selectedSource="";
     double scanPosition;
     ListBox results;
@@ -56,8 +55,7 @@ public partial class Dashboard {
     void BuildDiscovery(){
         bool focus=restoreListFocus;
         if(results!=null)scanPosition=ScrollOffset(results,scanPosition);
-        var grid=new Grid{Width=surface.Width-X-34,Height=surface.Height-193};
-        discoveryGrid=grid;
+        var grid=new Grid{Width=surface.Width-X,Height=surface.Height-193};
         Add(surface,grid,X,168);
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(283)});
@@ -113,7 +111,7 @@ public partial class Dashboard {
             if(d.Target!="")Label(detail,Path.GetFileName(d.Target),14,Ink,true).ToolTip=d.Target;
             Actions(detail,Act(d.Bound?"查看档案":"核对程序",current));
             if(!d.Bound&&d.Reliable)Actions(detail,Act("登记全部可靠项",ConfirmReliable));
-            if(r.Work!=null)Label(detail,LibraryTime(r.Work)+"    ·    "+(TimeSource(r.Work)>=0?"Steam 累计":"本机记录"));
+            if(r.Work!=null)Label(detail,Timing(r.Work)+"    ·    "+SaveSummary(r.Work));
         };
         box.SelectionChanged+=(s,e)=>show();box.MouseDoubleClick+=(s,e)=>current();
         box.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){e.Handled=true;current();}};

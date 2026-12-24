@@ -32,6 +32,9 @@ public class Detection {
 }
 public class Preferences{
     public int ScopeVersion;
+    public int Mode,Palette,Backdrop,FocusX=50,FocusY=50,Shade=25;
+    public bool Dense,Mica,ReduceMotion;
+    public string Wallpaper="";
     public bool ExtendedSaves;
     public List<string> GroupSources=new List<string>();
     public bool Residual,Inbox,StoreApps;

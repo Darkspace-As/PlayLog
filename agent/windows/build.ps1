@@ -18,7 +18,7 @@ if(git -C $PSScriptRoot status --porcelain -- ..){ $revision+="-dev" }
 Push-Location $PSScriptRoot
 try {
     $refs=@("$fx\WPF\PresentationFramework.dll","$fx\WPF\WindowsBase.dll","$fx\WPF\PresentationCore.dll","$fx\System.Xaml.dll","$fx\System.Web.Extensions.dll","$fx\System.Net.Http.dll","$fx\System.Windows.Forms.dll","$fx\System.Xml.Linq.dll","$fx\System.Drawing.dll")|ForEach-Object {"/r:$_"}
-    & "$fx\csc.exe" /target:winexe /optimize+ /platform:x64 /nologo /codepage:65001 /warnaserror+ "/out:$Output" /win32icon:PlayLog.ico /resource:locations.gz,locations /resource:Manifest-LICENSE.txt,manifest-license /resource:twilight.png,twilight.png /resource:PlayLog.ico,PlayLog.ico "/resource:$Engine,agent" "/resource:$notices,licenses" /resource:../docs/USAGE.md,usage $refs $versionFile *.cs
+    & "$fx\csc.exe" /target:winexe /optimize+ /platform:x64 /nologo /codepage:65001 /warnaserror+ "/out:$Output" /win32icon:PlayLog.ico /resource:PlayLog.png,brand /resource:Platforms.png,platforms /resource:locations.gz,locations /resource:Manifest-LICENSE.txt,manifest-license /resource:twilight.png,twilight.png /resource:PlayLog.ico,PlayLog.ico "/resource:$Engine,agent" "/resource:$notices,licenses" /resource:../docs/USAGE.md,usage $refs $versionFile *.cs
     if ($LASTEXITCODE) { throw 'PlayLog single-file build failed' }
     Get-FileHash -LiteralPath $Engine,$Output | Format-List Hash,Path
 } finally { Pop-Location; Remove-Item -LiteralPath $versionFile -ErrorAction SilentlyContinue }

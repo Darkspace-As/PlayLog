@@ -102,18 +102,44 @@ public partial class Dashboard {
             }catch{Label(p,"本机容器目录不可访问。");}
         }
     }
-    void Platforms(int number=0,bool all=false){
-        StackPanel p;var w=Popup("平台与安装入口",822,747,out p);
-        Label(p,"当前用户  ·  本机安装与识别",15,Mint,true);
-        foreach(string key in new[]{"Steam","Epic","GOG","Amazon","Xbox"}){
-            int count=catalog.Games.Count(g=>g.Provider==key);
-            LineItem(p,key,(count==0?"未检测到安装项":count+" 项安装候选")+"    ·    "+(key=="Steam"?"可选本机历史、成就和截图":"仅安装与可确认的进程，无账号历史"),count>0);
+    int storePage;
+    bool storeAll;
+    string storeTab="Steam";
+    void PlatformPage(){
+        var root=new StackPanel();
+        PageHeader(root,"本机安装与身份    /    未授权云端账号",Act("重新扫描",()=>ScanNow()),Act("读取范围",Configure));
+        var tabs=Pop(root,new WrapPanel());
+        foreach(var item in new[]{"Steam","Epic","GOG","Amazon","Xbox","Microsoft Store"}){
+            int count=item=="Microsoft Store"?catalog.Packages.Count(x=>x.Evidence):catalog.Games.Count(g=>Matches(g,item));
+            Tab(tabs,item+"  "+count,storeTab==item,()=>{storeTab=item;storePage=0;positions[9]=0;Draw();});
         }
+        if(storeTab!="Microsoft Store"){
+            var games=catalog.Games.Where(g=>Matches(g,storeTab)).ToList();
+            var linked=data.Library.Where(g=>g.Source==storeTab||g.Products.Any(x=>x.StartsWith(storeTab+" · "))).ToList();
+            var p=Section(root,storeTab+"    ·    "+games.Count+" 个安装项    /    "+linked.Count+" 个作品",
+                storeTab=="Steam"?"本机历史和成就取决于读取范围与缓存。不同用户的存档目录分别核对。":"支持本机安装清单和已绑定的程序。账号历史及云端成就未接入。");
+            LineItem(p,"程序与存档",linked.Count(g=>g.Installed&&g.Enabled)+" 款已关联可读程序     "+linked.Count(g=>g.Protected>0)+" 款启用保护");
+            if(storeTab=="Steam")LineItem(p,"本机身份",linked.SelectMany(g=>g.Accounts).Select(x=>x.Split('·').Take(2).Last()).Distinct().Count()+" 份本机历史档案   ·   "+linked.Count(g=>Facts(g).Accounts.Count>0)+" 款有成就缓存");
+            if(storeTab=="Xbox")Label(p,"应用包与标准 WGS 容器请在 Microsoft Store 分区确认。检测到包不代表已启用计时。");
+            if(games.Count>10)Actions(p,Act("上页",()=>{if(storePage>0){storePage--;Draw();}}),Act("下页",()=>{if((storePage+1)*10<games.Count){storePage++;Draw();}}));
+            if(storePage*10>=games.Count)storePage=0;
+            foreach(var d in games.Skip(storePage*10).Take(10)){
+                var game=data.Library.FirstOrDefault(g=>g.Id==d.GameId);
+                var wrap=Section(root,d.Title+"    /    "+d.BuildText,d.Name+"    ·    "+(game==null?Why(d):Timing(game)+"     "+SaveSummary(game)));
+                Actions(wrap,Act(game==null?"核对程序":"查看档案",()=>{if(game==null)BindChoice(d);else GameInfo(game);}));
+            }
+            if(games.Count==0)Actions(p,Act("添加目录",AddFolder),Act("打开游戏库",()=>Go(1)));
+            StackView(root);return;
+        }
+        StorePackages(root,storePage,storeAll);StackView(root);
+    }
+    void StorePackages(StackPanel p,int number,bool all){
         var entries=catalog.Packages.Where(x=>all||x.Evidence||data.Library.Any(g=>g.Apps.Contains(x.Id))).ToList();
+        if(number*10>=entries.Count)storePage=number=0;
         Label(p,"Microsoft Store    ·    "+(prefs.StoreApps?entries.Count+" 项":"未启用"),17,Ink,true);
-        Label(p,"有 MicrosoftGame.config 的条目优先。其他应用须手动确认，框架及资源包略过。登记包身份不会计时，计时仍需可访问且已确认的游戏 EXE。",13);
-        Actions(p,Act("读取范围",()=>{w.Close();Configure();}),Act(all?"游戏线索":"全部应用入口",()=>{w.Close();Platforms(0,!all);}),
-            Act("上页",()=>{if(number>0){w.Close();Platforms(number-1,all);}}),Act("下页",()=>{if(entries.Count>(number+1)*10){w.Close();Platforms(number+1,all);}}));
+        Label(p,"优先显示带游戏配置的入口。包身份、可用 EXE、本地 WGS 和云端历史相互独立。单独登记包不会计时。",13);
+        Actions(p,Act(all?"仅游戏线索":"全部应用入口",()=>{storeAll=!all;storePage=0;Draw();}),
+            Act("上页",()=>{if(number>0){storePage--;Draw();}}),Act("下页",()=>{if(entries.Count>(number+1)*10){storePage++;Draw();}}));
         foreach(var entry in entries.Skip(number*10).Take(10)){
             var row=entry;var tile=new DockPanel();p.Children.Add(tile);
             tile.Children.Add(new Image{Source=NativeIcon(row.Id),Width=48,Height=48,Margin=new Thickness(0,0,15,10)});
@@ -121,12 +147,11 @@ public partial class Dashboard {
             Label(box,row.Name+"   ·   "+row.Version+"    "+(row.Evidence?"游戏配置":"需确认是否为游戏"),15,Ink,true);
             Label(box,row.Id+(row.LocalSaves==""?"":"    ·    有本机 WGS 目录"),12);
             var linked=data.Library.FirstOrDefault(x=>x.Apps.Contains(row.Id));
-            if(linked!=null)Actions(box,Act("查看档案",()=>{w.Close();GameInfo(linked);}));
+            if(linked!=null)Actions(box,Act("查看档案",()=>{GameInfo(linked);}));
             else Actions(box,Act("确认为游戏",()=>{
                 if(!Ask("将这个应用入口登记为游戏？不会启动应用，也不会自动开启计时。\n"+row.Name+"\n"+row.Id))return;
-                w.Close();Job(async delegate{await Agent.Cli("desktop-package","--product",row.Id,"--title",row.Name);Tell("已登记包身份。可从游戏档案添加可访问的本体。");});
+                Job(async delegate{await Agent.Cli("desktop-package","--product",row.Id,"--title",row.Name);Tell("已登记包身份。可从游戏档案添加可访问的本体。");});
             }));
         }
-        w.ShowDialog();
     }
 }

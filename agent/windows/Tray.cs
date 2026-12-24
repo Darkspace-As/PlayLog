@@ -36,7 +36,7 @@ public partial class Dashboard {
     RegisteredWaitHandle wait;
     Forms.NotifyIcon tray;
     HwndSource hwnd;
-    void RestoreWindow(){Opacity=1;ShowInTaskbar=true;Show();WindowState=WindowState.Normal;Activate();Refresh();}
+    void RestoreWindow(){Opacity=1;ShowInTaskbar=true;Show();if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;Activate();Refresh();}
     void HideToTray(){if(tray!=null&&tray.Visible)Hide();}
     void Hint(string s){if(tray!=null)tray.ShowBalloonTip(3000,"PlayLog",s,Forms.ToolTipIcon.Info);}
     async void ExitAll(){
@@ -102,6 +102,8 @@ public partial class Dashboard {
         }
     }
     IntPtr Message(IntPtr h,int code,IntPtr w,IntPtr l,ref bool handled){
+        if(code==0x24)handled=FitMonitor(h,l);
+        if(code==0x1A||code==0x31A)Dispatcher.BeginInvoke(new Action(()=>{if(!quitting){Remember();Draw();}}));
         if(code==0x312&&w.ToInt32()==HotId&&registered){handled=true;CaptureGame();}
         return IntPtr.Zero;
     }

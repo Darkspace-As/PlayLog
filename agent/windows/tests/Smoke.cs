@@ -93,7 +93,7 @@ class Smoke {
                     typeof(Dashboard).GetField("book",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,DeskBook.Load());
                     typeof(Dashboard).GetField("catalog",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,fixture);
                     typeof(Dashboard).GetField("prefs",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,settings);
-                    for(int i=0;i<9;i++){
+                    for(int i=0;i<10;i++){
                         var node=d.RenderPreview(snapshot,i);
                         var bmp=new RenderTargetBitmap(1240,796,96,96,PixelFormats.Pbgra32);bmp.Render(node);
                         if(args.Length>1){
@@ -116,9 +116,32 @@ class Smoke {
                         foreach(double dpi in new double[]{96,120,144,192})
                             new RenderTargetBitmap((int)(1240*dpi/96),(int)(796*dpi/96),dpi,dpi,PixelFormats.Pbgra32).Render(scanNode);
                     }
+                    foreach(var size in new[]{new Size(930,640),new Size(1366,768),new Size(1920,1080),new Size(2560,1440),new Size(3440,1440)}){
+                        foreach(int viewId in new[]{0,1,4,5,9}){
+                            var root=d.RenderAt(snapshot,viewId,size.Width,size.Height);
+                            if(root.ActualWidth!=size.Width||root.ActualHeight!=size.Height||!root.LayoutTransform.Value.IsIdentity)
+                                throw new Exception("root scaled or clipped");
+                        }
+                    }
+                    var source=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"paper.png");
+                    using(var file=File.Create(source))d.GetType().Assembly.GetManifestResourceStream("brand").CopyTo(file);
+                    settings.Mode=1;settings.Palette=2;settings.Backdrop=3;settings.Wallpaper=Covers.Save(source);settings.Save();
+                    File.Move(source,source+".moved");
+                    var appearance=Preferences.Load();
+                    if(appearance.Mode!=1||appearance.Palette!=2||appearance.Backdrop!=3||!File.Exists(Path.Combine(DeskBook.Artwork,appearance.Wallpaper+".png")))throw new Exception("appearance persistence");
+                    typeof(Dashboard).GetField("prefs",flags).SetValue(d,appearance);
+                    d.RenderPreview(snapshot,0);
+                    for(int k=0;k<5;k++){
+                        typeof(Dashboard).GetField("section",flags).SetValue(d,k);
+                        d.RenderPreview(snapshot,4);
+                    }
                     // Large libraries must not instantiate an archive row for every game.
                     snapshot=new Snapshot();
                     for(int n=0;n<1201;n++)snapshot.Library.Add(new Item{Id=Guid.NewGuid().ToString(),Title="离线测试作品 "+n,Source="Local"});
+                    d.RenderPreview(snapshot,1);
+                    var shelf=(System.Windows.Controls.ListBox)typeof(Dashboard).GetField("shelf",flags).GetValue(d);
+                    if(shelf.Items.Count!=1201||shelf.ItemContainerGenerator.ContainerFromIndex(0)==null||shelf.ItemContainerGenerator.ContainerFromIndex(1200)!=null)
+                        throw new Exception("library must virtualize");
                     var field=typeof(Dashboard).GetField("archivePage",BindingFlags.Instance|BindingFlags.NonPublic);
                     foreach(int n in new[]{0,39,40,100}){
                         field.SetValue(d,n);d.RenderPreview(snapshot,6);
