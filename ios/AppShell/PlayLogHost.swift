@@ -39,6 +39,7 @@ struct PlayLogHost: View {
                     readingDigestChannel: BookLogSummary.channel(in: .applicationSupportDirectory),
                     presentSwitcher: present
                 )
+                .environment(\.bookLogAutomaticRefreshAllowed, permitted)
             case .film:
                 FilmLogRoot(presentSwitcher: present)
                     .environment(\.filmLogAutomaticRefreshAllowed, permitted)

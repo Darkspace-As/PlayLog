@@ -47,6 +47,24 @@ class SourceLayoutTests(unittest.TestCase):
         self.assertNotIn('Fixtures', project)
         self.assertNotIn('Modules/', re.search(r'^    sources: \[(.*)\]$',project,re.M).group(1))
 
+    def test_host_passes_foreground_permission_to_each_independent_root(self):
+        ios=ROOT/'ios'
+        host=(ios/'AppShell/PlayLogHost.swift').read_text(encoding="utf8")
+        for case,prefix,source in (
+            ('games','game','Accounts/Accounts.swift'),
+            ('books','bookLog','Modules/BookLog/Sources/BookLogUI/BookLogRoot.swift'),
+            ('film','filmLog','Modules/FilmLog/Sources/FilmLogUI/FilmDesign.swift'),
+        ):
+            with self.subTest(module=case):
+                body=host.split('case .'+case+':',1)[1].split('case .',1)[0]
+                key=prefix+'AutomaticRefreshAllowed'
+                self.assertIn(f'.environment(\\.{key}, permitted)',body)
+                code=(ios/source).read_text(encoding="utf8")
+                self.assertRegex(code,rf'var {key}:\s*Bool')
+                if case!='games':
+                    self.assertIn('public extension EnvironmentValues',code)
+        self.assertEqual(host.count('AutomaticRefreshAllowed, permitted)'),3)
+
     def test_compose_local_bind_mounts_exist(self):
         compose=(ROOT/'compose.yaml').read_text()
         mounts=re.findall(r'^\s*- \./([^:]+):/app/([^\s:]+):ro$',compose,re.M)
