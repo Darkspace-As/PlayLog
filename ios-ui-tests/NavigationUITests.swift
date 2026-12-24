@@ -314,7 +314,11 @@ final class NavigationUITests: XCTestCase {
         expectPage(app,"帮助与常见问题")
         let start=app.coordinate(withNormalizedOffset:CGVector(dx:0.01,dy:0.45))
         let end=app.coordinate(withNormalizedOffset:CGVector(dx:0.83,dy:0.45))
+        evidence(app,"native-back-swipe-before")
         start.press(forDuration:0.05,thenDragTo:end)
+        evidence(app,"native-back-swipe-after")
+        // Keep the original assertion: a screenshot is diagnostic evidence,
+        // not a substitute for the native back gesture or hidden-tab check.
         expectPage(app,"设置")
         back(app)
         expectRoot(app,"我的")

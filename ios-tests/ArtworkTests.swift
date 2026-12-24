@@ -161,4 +161,27 @@ final class ArtworkTests:XCTestCase {
             try XCTUnwrap(image.pngData()).write(to:folder.appendingPathComponent(grid ? "grid.png":"list.png"))
         }
     }
+
+    func testStoreGalleryDeduplicatesAndValidatesArtwork() {
+        var game=StoreItem(id:42,name:"Synthetic")
+        let good="https://cdn.akamai.steamstatic.com/steam/apps/42/ss_test.jpg"
+        game.shots=[game.header,good,good,"http://cdn.akamai.steamstatic.com/steam/apps/42/unsafe.jpg","https://example.invalid/a.jpg"]
+        XCTAssertEqual(game.galleryPictures,[game.header,good])
+        game.shots=(0..<20).map{"https://cdn.akamai.steamstatic.com/steam/apps/42/ss_\($0).jpg"}
+        XCTAssertEqual(game.galleryPictures.count,11)
+        XCTAssertEqual(game.galleryPictures.first,game.header)
+    }
+
+    func testDiscountRequiresValidPriceAndRange() {
+        var game=StoreItem(id:42,name:"Synthetic")
+        game.discount=50
+        XCTAssertNil(game.displayDiscount)
+        game.price="¥20"
+        XCTAssertEqual(game.displayDiscount,50)
+        game.discount=101
+        XCTAssertNil(game.displayDiscount)
+        game.discount=0
+        XCTAssertNil(game.displayDiscount)
+    }
+
 }

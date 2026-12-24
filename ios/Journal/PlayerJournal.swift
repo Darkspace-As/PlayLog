@@ -542,41 +542,46 @@ struct PersonalAchievementCenter: View {
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:game.title))
     }
-    private func progressRow(_ game:Candidate,site:LibrarySite)->some View {
-        HStack(spacing:PlayLogUI.small) {
-            game.artwork(site,.wide).frame(width:76,height:43).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
-            VStack(alignment:.leading,spacing:4) {
-                Text(game.displayTitle).font(.subheadline.bold())
-                if let earned=game.earned,let total=game.total,total>0 {
-                    ProgressView(value:Double(earned),total:Double(total))
-                }
-            }
-            Spacer()
-            Text((game.earned.map(String.init) ?? "—")+"/"+(game.total.map(String.init) ?? "—")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-    }
     private func accountDetail(_ profile:BrowserProfile)->some View {
-        let totals=AchievementTotals(profile.library.compactMap{game in
-            guard let earned=game.earned,let total=game.total else{return nil}
-            return (earned,total)
-        })
-        return List {
-            Section {
-                PlayLogDetailMetrics(values:[(totals.covered>0 ? String(totals.unlocked):"—","已知解锁"),(totals.covered>0 ? String(totals.perfect):"—","已知全成就"),("\(totals.covered)/\(profile.library.count)","进度覆盖")]).modifier(PlayLogModuleRow())
-            }
-            Section("已读取的游戏进度") {
-                ForEach(profile.library) {game in progressRow(game,site:profile.site)}
-            }
-        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:profile.display))
+        AccountAchievementList(profile: profile)
+    }
+    private var orderedSteamGames:[CachedAchievement] {
+        games.sorted {
+            if $0.unlocked != $1.unlocked { return $0.unlocked > $1.unlocked }
+            let title = $0.title.localizedStandardCompare($1.title)
+            return title == .orderedSame ? $0.id < $1.id : title == .orderedAscending
+        }
     }
     private func steamList()->some View {
         List {
-            ForEach(games) {game in
+            Section {
+                PlayLogDetailMetrics(values:[
+                    ("\(totals.unlocked)/\(totals.total)","已获取成就"),
+                    (totals.total>0 ? (Double(totals.unlocked)/Double(totals.total)).formatted(.percent.precision(.fractionLength(1))):"—","已知完成率"),
+                    (String(totals.perfect),"全成就账号版本")
+                ]).modifier(PlayLogModuleRow())
+            } footer: {
+                Text("仅统计已同步的 Steam 账号版本；不与账号导入的汇总重复相加。")
+            }
+            ForEach(orderedSteamGames) {game in
                 NavigationLink {gameDetail(game)} label:{
-                    VStack(alignment:.leading,spacing:5) {
-                        LabeledContent(game.title,value:"\(game.unlocked)/\(game.total)")
+                    VStack(alignment:.leading,spacing:PlayLogUI.small) {
+                        HStack(spacing:PlayLogUI.small) {
+                            GameCover(title:game.title,source:"",steam:Int(game.appId),resolution:.thumbnail)
+                                .frame(width:76,height:43).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                            VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                                Text(game.title).font(.subheadline.bold())
+                                Text("Steam "+String(game.uid.suffix(6))).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength:PlayLogUI.tiny)
+                            Text("\(game.unlocked)/\(game.total)").font(.caption.monospacedDigit())
+                        }
                         if game.total>0 {ProgressView(value:Double(game.unlocked),total:Double(game.total))}
-                        Text("Steam "+String(game.uid.suffix(6))).font(.caption).foregroundStyle(.secondary)
+                        if let item=game.recent.sorted(by:{
+                            $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time
+                        }).first {
+                            CachedAchievementRow(item:item,subtitle:"近期已同步解锁")
+                        }
                     }
                 }
             }
@@ -593,8 +598,8 @@ struct PersonalAchievementCenter: View {
                         (totals.total>0 ? (Double(totals.unlocked)/Double(totals.total)).formatted(.percent.precision(.fractionLength(1))):"—","已知完成率"),
                         (totals.covered>0 ? String(totals.perfect):"—","全成就账号版本")
                     ]).modifier(PlayLogModuleRow())
-                    ForEach(Array(games.prefix(3))) {game in
-                        if let item=game.recent.first {
+                    ForEach(Array(orderedSteamGames.prefix(3))) {game in
+                        if let item=game.recent.sorted(by: { $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time }).first {
                             NavigationLink {gameDetail(game)} label:{CachedAchievementRow(item:item,subtitle:game.title+" · Steam "+String(game.uid.suffix(6)))}
                         } else {
                             NavigationLink {gameDetail(game)} label:{LabeledContent(game.title,value:"\(game.unlocked)/\(game.total)")}
@@ -607,13 +612,13 @@ struct PersonalAchievementCenter: View {
             Section("游戏账号进度") {
                 if cachedAccounts.isEmpty {Text("暂无账号进度").foregroundStyle(.secondary)}
                 ForEach(cachedAccounts) {profile in
-                    let known=profile.library.filter{$0.earned != nil && $0.total != nil}.count
+                    let overview=AccountLibraryOverview(profile.library)
                     NavigationLink {accountDetail(profile)} label:{
                         HStack {
                             PlatformMark(site:profile.site,size:24)
                             VStack(alignment:.leading,spacing:4) {Text(profile.display).font(.subheadline.bold());Text(profile.site.rawValue+" · "+profile.alias).font(.caption).foregroundStyle(.secondary)}
                             Spacer()
-                            Text("\(known)/\(profile.library.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text("\(overview.pairedCoverage)/\(overview.games.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
                 }

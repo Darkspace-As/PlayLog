@@ -92,4 +92,25 @@ final class AccountDisplayTests: XCTestCase {
         XCTAssertNil(AccountLibraryOverview([]).knownEarned)
     }
 
+
+    func testAchievementFiltersPreserveUnknownAndStableOrder() {
+        let games = [
+            Candidate(title:"Same",appId:"b",cover:"",earned:2,total:4),
+            Candidate(title:"Same",appId:"a",cover:"",earned:2,total:4),
+            Candidate(title:"Perfect",appId:"p",cover:"",earned:3,total:3),
+            Candidate(title:"Unknown",appId:"u",cover:""),
+            Candidate(title:"Partial",appId:"q",cover:"",earned:9),
+            Candidate(title:"Zero",appId:"z",cover:"",earned:0,total:0),
+            Candidate(title:"DLC",appId:"d",cover:"",earned:10,total:10,productKind:"dlc")
+        ]
+        let overview=AccountLibraryOverview(games)
+        XCTAssertEqual(overview.achievements(.perfect).map(\.id),["p"])
+        XCTAssertEqual(overview.achievements(.inProgress).map(\.id),["a","b"])
+        XCTAssertEqual(overview.achievements(.unknown).map(\.id),["q","u"])
+        XCTAssertEqual(overview.achievements(.all,query:" same ").map(\.id),["a","b"])
+        XCTAssertEqual(overview.achievements().map(\.id),["q","p","a","b","z"])
+        XCTAssertEqual(PlayerStats(games).count,6)
+        XCTAssertEqual(PlayerStats(games).perfect,1)
+    }
+
 }

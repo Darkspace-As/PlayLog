@@ -77,6 +77,21 @@ struct AccountLibraryOverview {
     static func included(_ game: Candidate) -> Bool {
         game.productKind != "dlc" && game.productKind != "other"
     }
+    enum AchievementFilter: String, CaseIterable, Identifiable {
+        case all = "全部", perfect = "全成就", inProgress = "未完成", unknown = "进度未知"
+        var id: String { rawValue }
+        func accepts(_ game: Candidate) -> Bool {
+            let completePair = game.earned != nil && game.total != nil
+            switch self {
+            case .all: return game.earned != nil || game.total != nil
+            case .perfect: return completePair && (game.total ?? 0) > 0 && game.earned == game.total
+            case .inProgress:
+                guard let earned = game.earned, let total = game.total else { return false }
+                return total > 0 && earned >= 0 && earned < total
+            case .unknown: return !completePair
+            }
+        }
+    }
     let games: [Candidate]
     let buckets: [Bucket]
     let unknownTime: Int
@@ -88,6 +103,17 @@ struct AccountLibraryOverview {
     let perfect: Int
     var completion: Double? {
         pairedTotal > 0 ? Double(pairedEarned) / Double(pairedTotal) : nil
+    }
+    func achievements(_ filter: AchievementFilter = .all, query: String = "") -> [Candidate] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return games.filter {
+            filter.accepts($0) && (term.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(term) || $0.title.localizedCaseInsensitiveContains(term))
+        }.sorted {
+            let a = $0.earned ?? -1, b = $1.earned ?? -1
+            if a != b { return a > b }
+            let name = $0.displayTitle.localizedStandardCompare($1.displayTitle)
+            return name == .orderedSame ? $0.id < $1.id : name == .orderedAscending
+        }
     }
     init(_ source: [Candidate]) {
         let games = source.filter(Self.included)
@@ -187,10 +213,81 @@ struct AccountAchievementSummary: View {
     }
 }
 
+/// Read-only platform counts; no invented individual achievement entries.
+struct AccountAchievementList: View {
+    let profile: BrowserProfile
+    var local = false
+    var update: ((Candidate) -> Bool)? = nil
+    @State private var filter: AccountLibraryOverview.AchievementFilter = .all
+    @State private var search = ""
+
+    init(profile: BrowserProfile, local: Bool = false, update: ((Candidate) -> Bool)? = nil) {
+        self.profile=profile;self.local=local;self.update=update
+    }
+
+    private func row(_ game: Candidate) -> some View {
+        HStack(spacing: PlayLogUI.small) {
+            game.artwork(profile.site, resolution: .thumbnail)
+                .frame(width: 84, height: 48)
+                .clipShape(.rect(cornerRadius: PlayLogUI.coverRadius))
+            VStack(alignment: .leading, spacing: PlayLogUI.tiny) {
+                Text(game.displayTitle).font(.subheadline.bold())
+                Text(game.trophyLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if let earned = game.earned, let total = game.total, total > 0, earned >= 0, earned <= total {
+                    ProgressView(value: Double(earned), total: Double(total))
+                        .accessibilityLabel("个人成就完成度")
+                }
+            }
+            Spacer(minLength: PlayLogUI.tiny)
+            if AccountLibraryOverview.AchievementFilter.perfect.accepts(game) {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.green)
+                    .accessibilityLabel("全成就")
+            }
+        }.padding(.vertical, PlayLogUI.tiny)
+    }
+
+    var body: some View {
+        let overview = AccountLibraryOverview(profile.library)
+        let items = overview.achievements(filter, query: search)
+        return List {
+            Section {
+                AccountAchievementSummary(overview: overview, site: profile.site)
+                    .modifier(PlayLogModuleRow())
+                Picker("进度筛选", selection: $filter) {
+                    ForEach(AccountLibraryOverview.AchievementFilter.allCases) { value in
+                        Text(value.rawValue).tag(value)
+                    }
+                }
+            }
+            Section {
+                if items.isEmpty {
+                    Text("没有符合条件的游戏进度").foregroundStyle(.secondary)
+                }
+                ForEach(items) { game in
+                    if let update {
+                        NavigationLink {
+                            PlayerGamePage(profile: profile, game: game, local: local, update: update)
+                        } label: { row(game) }
+                    } else {
+                        row(game)
+                    }
+                }
+            } header: {
+                Text("游戏进度 · \(items.count) 款")
+            } footer: {
+                Text("本页仅显示账号实际提供的进度；逐项解锁、时间及图标需独立的个人成就来源。")
+            }
+        }.searchable(text: $search, prompt: "搜索游戏")
+            .modifier(PlayLogListChrome())
+            .modifier(PlayLogPageChrome(title: profile.site == .psn ? "游戏奖杯进度" : "游戏成就进度"))
+    }
+}
+
 struct PlayerStats {
     let minutes:Int?,earned:Int?,perfect:Int,top:[Candidate]
     let count:Int,timeKnown:Int,achievementsKnown:Int
-    init(_ games:[Candidate],site:LibrarySite? = nil) {
+    init(_ source:[Candidate],site:LibrarySite? = nil) {
+        let games=source.filter(AccountLibraryOverview.included)
         let times=games.compactMap(\.minutes),scores=games.compactMap(\.earned)
         count=games.count;timeKnown=times.count;achievementsKnown=scores.count
         minutes=times.isEmpty ? nil:times.reduce(0,+)
@@ -239,7 +336,7 @@ struct PlayerBanner:View {
                 if compact { Image(systemName:"chevron.right").font(.caption.bold()) }
             }
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:type.isAccessibilitySize ? 1:3),alignment:.leading,spacing:12) {
-                stat(profile.library.isEmpty && profile.lastRead == nil ? "—" : profile.library.count.formatted(),profile.site == .epic ? "已读商品":"已读游戏")
+                stat(profile.library.isEmpty && profile.lastRead == nil ? "—" : stats.count.formatted(),profile.site == .epic ? "游戏及待分类":"已读游戏")
                 stat(stats.minutes.map{(Double($0)/60).formatted(.number.precision(.fractionLength(0...1)))} ?? "—",stats.timeKnown < stats.count ? "已知小时":"累计小时")
                 stat(stats.earned.map{String($0)} ?? "—",profile.site == .psn ? "已知奖杯":"已知成就")
             }
@@ -247,13 +344,21 @@ struct PlayerBanner:View {
                 Text("时长覆盖 \(stats.timeKnown)/\(stats.count) · 成就覆盖 \(stats.achievementsKnown)/\(stats.count)")
                     .font(.caption2).opacity(0.84).fixedSize(horizontal:false,vertical:true)
             }
-            if !stats.top.isEmpty {
+            if !compact {
+                if let date=profile.lastRead {
+                    Text("最近成功读取 " + date.formatted(date:.abbreviated,time:.shortened)).font(.caption).opacity(0.84)
+                }
+                if profile.declaredRegion != nil {
+                    Text("地区 " + profile.regionLabel).font(.caption).opacity(0.84)
+                }
+            }
+            if compact && !stats.top.isEmpty {
                 HStack(spacing:5) {
                     ForEach(stats.top) { game in
                         game.artwork(profile.site,resolution:.thumbnail).frame(maxWidth:110).frame(height:36).clipShape(.rect(cornerRadius:6))
                     }
                 }
-            } else {
+            } else if stats.top.isEmpty {
                 Label("打开账号，读取游戏库",systemImage:"arrow.down.circle").font(.subheadline.weight(.semibold))
                     .frame(height:36)
             }
@@ -349,7 +454,7 @@ struct AccountGameTile:View {
                 .overlay(alignment:.bottomLeading) {
                     VStack(alignment:.leading,spacing:4) {
                         Text(game.displayTitle).lineLimit(2).font(.caption.bold())
-                        if game.minutes != nil {Text(game.timeLabel).font(.caption2.monospacedDigit())}
+                        Text(game.minutes == nil ? "时长未提供" : game.timeLabel).font(.caption2.monospacedDigit())
                         bar
                     }.foregroundStyle(.white).padding(8).padding(.top,24)
                         .frame(maxWidth:.infinity,alignment:.leading)
@@ -383,8 +488,6 @@ struct AccountGameTile:View {
         if let minutes=game.minutes,maxMinutes>0 {
             ProgressView(value:Double(minutes),total:Double(maxMinutes)).tint(.orange)
                 .accessibilityLabel("相对本账号最长游戏时长")
-        } else if let total=game.total,total>0,let earned=game.earned {
-            ProgressView(value:Double(earned),total:Double(total)).tint(.mint).accessibilityLabel("成就进度")
         }
     }
 }

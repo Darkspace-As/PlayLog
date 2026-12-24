@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## N1/N2 第二批
+以 e6ff987 为父提交，继续独立 work/ios-recovery；账号与成就中心共用 AccountLibraryOverview/AccountAchievementList，Steam 已同步数据、账号导入计数、公共目录三者独立。Discover/SteamDetail 价格行、详情范围、图片列表已改源码；新增 XCTest 未运行。N1 增加返回手势前后截图以区分应用与 runner 问题，仍须同 SHA 九组验证。不要扩大为 Agent、其他端、CI、签名或发布；先修复原生阻塞并验收。
+
+
 ## N0/N2 · 恢复开发（2026-12-24）
 用户授权继续，独立 work/ios-recovery 从 d0a4bc0 开始；主线封存记录保留，参考图不入 Git。见 [新路线](NEXT_WORK_PLAN.md) 与 [UI 规范](../architecture/UI_SPEC.md)。首批账号展示源码待原生验证；独立计算断言通过，新增 XCTest 未运行，全仓回归待环境。下一步核对分支、优先处理 N1 AX 与设置返回问题，再完成 N2 视觉和账号验收；不擅自发布。
 

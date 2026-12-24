@@ -1,5 +1,9 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-24 · N1/N2 第二批
+从 work/ios-recovery e6ff987 接续，main 不变。统一账号成就筛选、统计与 Steam 已同步按游戏展示；封面时长条单一语义，补最近成功读取与自填地区。发现价格紧凑布局，详情范围内报价保护、截图去重/安全来源限制。新增账号筛选和两项商店 XCTest，保留原生手势断言并增加诊断截图。无 Xcode，直接 GitHub clone DNS 失败；未运行全仓回归、原生 XCTest、真实账号、构建、CI 或发行。原生阻塞仍保留，不宣称已修复返回手势。
+
+
 ## 2026-12-24 · 恢复开发 N0/N2
 用户授权继续，以九张参考图为主、开源为辅，保留原创视觉。远端 main d0a4bc0，独立 work/ios-recovery。首批修改 PlayerShelf 与 AccountPanel：有限预览和展开完整库、成就角标、时长分布及未知值、已知成就统计与覆盖、每款游戏成就进度。新增两个 AccountDisplayTests。未改数据格式、授权、Agent 或 CI。使用脱敏 Candidate stub 的独立 Swift 计算测试通过；容器 DNS 无法直接 clone GitHub，无 Xcode，未重跑全仓回归、实际 XCTest、UI、真机或真实账号。上一轮 N1 原生失败仍待修复。未触发远端构建、候选、签名或发行。
 

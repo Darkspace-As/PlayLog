@@ -16,24 +16,28 @@ private struct PriceLine: View {
     let game:StoreItem
     var prominent=false
     @ViewBuilder private var previous:some View {
-        if let original=game.original,original != game.price {
+        if let original=game.original,game.price != nil,original != game.price {
             Text(original).strikethrough().foregroundStyle(.secondary).font(.caption)
         }
-        if game.discount>0 {
-            Text("−\(min(100,game.discount))%").font(.caption.weight(.semibold)).monospacedDigit()
+        if let discount=game.displayDiscount {
+            Text("−\(discount)%").font(.caption.weight(.semibold)).monospacedDigit()
                 .padding(.horizontal,PlayLogUI.tight).padding(.vertical,PlayLogUI.tiny)
-                .foregroundStyle(.white).background(Color(red:0.02,green:0.44,blue:0.32),in:Capsule())
+                .foregroundStyle(.white).background(Color(red:0.02,green:0.44,blue:0.32),in:.rect(cornerRadius:5))
         }
     }
+    private var current: some View {
+        Text(game.price ?? "价格未获取").font(prominent ? .title2.bold():.subheadline.bold())
+            .foregroundStyle(game.price==nil ? .secondary:.primary)
+            .fixedSize(horizontal:false,vertical:true)
+    }
     var body:some View {
-        VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
-            Text(game.price ?? "价格未获取").font(prominent ? .title2.bold():.subheadline.bold())
-                .foregroundStyle(game.price==nil ? .secondary:.primary)
-                .fixedSize(horizontal:false,vertical:true)
-            if game.original != nil || game.discount>0 {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:PlayLogUI.tiny) {current;previous}.fixedSize(horizontal:true,vertical:false)
+            VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                current
                 ViewThatFits(in:.horizontal) {
-                    HStack(spacing:PlayLogUI.tight){previous}.fixedSize(horizontal:true,vertical:false)
-                    VStack(alignment:.leading,spacing:PlayLogUI.tiny){previous}
+                    HStack(spacing:PlayLogUI.tiny) {previous}.fixedSize(horizontal:true,vertical:false)
+                    VStack(alignment:.leading,spacing:PlayLogUI.tiny) {previous}
                 }
             }
         }.accessibilityElement(children:.combine)
@@ -60,14 +64,11 @@ struct DiscoverTile:View {
                 }else {
                     Text(item.name).font(.subheadline.bold()).lineLimit(2,reservesSpace:true)
                 }
-                PriceLine(game:item).padding(PlayLogUI.tight)
+                PriceLine(game:item)
                     .frame(maxWidth:.infinity,alignment:.leading)
-                    .background(Color.secondary.opacity(0.08),in:.rect(cornerRadius:PlayLogUI.compactRadius))
                 if !labels.isEmpty {
                     Text(labels.prefix(2).joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(type.isAccessibilitySize ? nil:2)
-                }else {
-                    Text("类型未获取").font(.caption).foregroundStyle(.secondary)
                 }
                 if item.searchPositivePercent != nil || item.searchYear != nil {
                     Text([item.searchPositivePercent.map{"Steam 好评 \($0)%"},item.searchYear.map{"\($0) 年"}].compactMap{$0}.joined(separator:" · "))
@@ -553,6 +554,9 @@ struct SteamDetail: View {
     @State private var readingPlayers = false
     @State private var playersFailed = false
     @State private var detail: StoreItem?
+    @State private var detailRequest: ScopedRequest?
+    @State private var detailScope: [String]?
+    @State private var detailLoading = false
     @State private var deckReport:SteamStore.DeckReport?
     @State private var deckFailed=false
     @State private var deckLoading=false
@@ -571,7 +575,15 @@ struct SteamDetail: View {
     @State private var expanded = Set<String>()
     @State private var ticket = UUID()
     private var gateway: SteamStore.Gateway? {base.map {SteamStore.Gateway(base:$0,key:key,archive:archive,proof:proof)}}
-    private var game:StoreItem { detail ?? seed }
+    private var confirmedDetail: StoreItem? { detailScope == deckScope ? detail : nil }
+    private var game:StoreItem {
+        if let confirmedDetail { return confirmedDetail }
+        // The seed may contain a quote from a previous region. Retain its
+        // identity/artwork, but never present that quote as the current region.
+        var preview = seed
+        preview.price=nil;preview.original=nil;preview.amount=nil;preview.currency=nil;preview.discount=0
+        return preview
+    }
     private var selection:String { language+"|"+String(order)+"|"+String(reviewType) }
     private var owned: [Session] {
         entries.filter { $0.kind == "library" && $0.platform == "Steam" && Int($0.appId ?? "") == seed.id }
@@ -631,12 +643,19 @@ struct SteamDetail: View {
     }
 
     @MainActor private func loadDetail() async {
+        let scope=deckScope
+        let request=ScopedRequest(scope:scope)
+        if detailScope != scope { detail=nil;detailScope=scope;failed=false }
+        detailRequest=request;detailLoading=true
+        defer { if detailRequest==request { detailLoading=false } }
         do {
             let result = try await SteamStore.details(seed.id,region:region,gateway:gateway)
-            guard !Task.isCancelled else { return }
-            detail = result
-            failed = false
-        } catch { if !Task.isCancelled { failed = true } }
+            guard !Task.isCancelled,request.accepts(detailRequest,scope:deckScope) else { return }
+            detail=result;failed=false
+        } catch {
+            guard !Task.isCancelled,request.accepts(detailRequest,scope:deckScope) else { return }
+            failed=true
+        }
     }
 
     @MainActor private func loadDeck() async {
@@ -726,7 +745,7 @@ struct SteamDetail: View {
 
     @State private var picture=0
     private var gallery:some View {
-        let pictures=[game.header]+Array(game.shots.prefix(10))
+        let pictures=game.galleryPictures
         return VStack(spacing:7) {
             TabView(selection:$picture) {
                 ForEach(pictures.indices,id:\.self) { i in
@@ -755,7 +774,7 @@ struct SteamDetail: View {
                     }.onChange(of:picture) {_,i in proxy.scrollTo(i,anchor:.center)}
                 }
             }
-        }.onChange(of:pictures.count){_,count in if picture>=count {picture=0}}
+        }.onChange(of:pictures){_,next in if picture>=next.count {picture=0}}
     }
     private var summary:some View {
         VStack(alignment:.leading,spacing:10) {
@@ -998,7 +1017,12 @@ struct SteamDetail: View {
                         if !owned.isEmpty { Label("已入库",systemImage:"checkmark.circle.fill").font(.caption.bold()).foregroundStyle(accent) }
                     }
                     contentPanel {
-                        Text("Steam · "+(SteamStore.regions[region] ?? region)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        HStack {
+                            Text("Steam · "+(SteamStore.regions[region] ?? region)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            Spacer()
+                            if detailLoading {ProgressView().controlSize(.small).accessibilityLabel("更新商店资料")}
+                            if failed && confirmedDetail != nil {Text("上次成功报价").font(.caption2).foregroundStyle(.secondary)}
+                        }
                         ViewThatFits(in:.horizontal) {
                             HStack(alignment:.center,spacing:PlayLogUI.small) {
                                 PriceLine(game:game,prominent:true)
@@ -1029,7 +1053,7 @@ struct SteamDetail: View {
                         ForEach(["概览","数据","评测","我的数据"],id:\.self) { Text($0).tag($0) }
                     }.pickerStyle(.segmented)
                     if tab == "概览" || tab == "数据" {
-                        PriceWatchPanel(game:game,region:region,base:base,key:key,confirmed:detail != nil,compact:tab=="概览")
+                        PriceWatchPanel(game:game,region:region,base:base,key:key,confirmed:confirmedDetail != nil,compact:tab=="概览")
                     }
                     if tab == "概览" { overview }
                     if tab == "数据" { market }
@@ -1052,7 +1076,7 @@ struct SteamDetail: View {
             }.padding(.top,PlayLogUI.tight).padding(.bottom,PlayLogUI.section)
         }.modifier(PlayLogPageSurface()).modifier(PlayLogPageChrome(title:"游戏详情"))
          .toolbar { ShareLink(item:game.link) }
-         .task { await loadDetail() }
+         .task(id:deckScope) { await loadDetail() }
          .task(id:deckScope) {await loadDeck()}
          .task(id:scene) {
             guard scene == .active else {return}
