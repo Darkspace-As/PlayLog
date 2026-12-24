@@ -255,6 +255,9 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     func addPersonalNote(workID:String,kind:PersonalNoteKind,title:String,body:String) async throws {guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};let _=try await database().createPersonalNote(account:account,workID:workID,kind:kind,title:title,body:body);await reload()}
     func editPersonalNote(_ note:PersonalNote,kind:PersonalNoteKind,title:String,body:String) async throws {guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};try await database().updatePersonalNote(account:account,expected:note,kind:kind,title:title,body:body);await reload()}
     func deletePersonalNote(_ note:PersonalNote) async throws {guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};try await database().deletePersonalNote(account:account,expected:note);await reload()}
+    func monthlyReview(_ year: Int, _ month: Int) async throws -> MonthlyReview {
+        try await database().monthlyReview(account: account, year: year, month: month)
+    }
     func review(_ year:Int) async throws->AnnualReview {try await database().annualReview(account:account,year:year)}
     func archiveChoices() throws->[ArchiveChoice] {try location.choices()}
     func prepareRecovery(_ url:URL) async throws->RecoveryPreview {
@@ -453,7 +456,7 @@ private struct ReadingChart:View {
 }
 private struct ArchivePage:View {
     @ObservedObject var model:BookModel
-    var body:some View {List {Section("阅读统计"){NavigationLink("完整统计"){StatisticsPage(model:model)};NavigationLink("年度回顾"){AnnualReviewPage(model:model)};NavigationLink("阅读热力图"){HeatmapPage(model:model)};LabeledContent("Reeden 阅读时长",value:duration(model.summary?.seconds));if let manual=model.manualTotal{LabeledContent("手工记录（独立）",value:duration(manual))};LabeledContent("阅读天数",value:String(model.summary?.days ?? 0));LabeledContent("累计读过",value:String(model.summary?.readBooks ?? 0));LabeledContent("有完成日期的书籍",value:String(model.summary?.finished ?? 0));LabeledContent("阅读字数",value:model.summary?.words.map{String($0)} ?? "未提供");ReadingChart(days:Array(model.days.prefix(14)))};Section{NavigationLink("阅读记录"){DayList(days:model.days)};NavigationLink{NotePage(model:model,bookID:nil)}label:{LabeledContent("来源笔记与摘录",value:String(model.summary?.notes ?? 0))};NavigationLink("个人笔记与书评"){PersonalNotesPage(model:model,workID:nil)}}}.navigationTitle("档案")}
+    var body:some View {List {Section("阅读统计"){NavigationLink("完整统计"){StatisticsPage(model:model)};NavigationLink("月度回顾"){MonthlyReviewPage(model:model)};NavigationLink("年度回顾"){AnnualReviewPage(model:model)};NavigationLink("阅读热力图"){HeatmapPage(model:model)};LabeledContent("Reeden 阅读时长",value:duration(model.summary?.seconds));if let manual=model.manualTotal{LabeledContent("手工记录（独立）",value:duration(manual))};LabeledContent("阅读天数",value:String(model.summary?.days ?? 0));LabeledContent("累计读过",value:String(model.summary?.readBooks ?? 0));LabeledContent("有完成日期的书籍",value:String(model.summary?.finished ?? 0));LabeledContent("阅读字数",value:model.summary?.words.map{String($0)} ?? "未提供");ReadingChart(days:Array(model.days.prefix(14)))};Section{NavigationLink("阅读记录"){DayList(days:model.days)};NavigationLink{NotePage(model:model,bookID:nil)}label:{LabeledContent("来源笔记与摘录",value:String(model.summary?.notes ?? 0))};NavigationLink("个人笔记与书评"){PersonalNotesPage(model:model,workID:nil)}}}.navigationTitle("档案")}
 }
 private struct DayList:View {
     let days:[DayTotal]
@@ -807,6 +810,63 @@ private struct PersonalNoteEditor:View {
     private var valid:Bool {optionalField(title) != nil && optionalField(content) != nil && title.utf8.count<=512 && content.utf8.count<=128*1024}
     var body:some View {Form{Picker("类型",selection:$kind){ForEach(PersonalNoteKind.allCases,id:\.self){Text($0.label).tag($0)}};TextField("标题",text:$title);Section("内容"){TextEditor(text:$content).frame(minHeight:220)};if failed{Text("未保存，请检查输入或重新打开笔记。").foregroundStyle(.secondary)}}.navigationTitle(expected==nil ? "新建笔记":"编辑笔记").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{if let expected{try await model.editPersonalNote(expected,kind:kind,title:title,body:content)}else{try await model.addPersonalNote(workID:workID,kind:kind,title:title,body:content)};dismiss()}catch{failed=true}}}.disabled(!valid || saving || model.busy)}}.interactiveDismissDisabled(saving)}
 }
+private struct MonthlyReviewPage: View {
+    @ObservedObject var model: BookModel
+    @State private var anchor = Date()
+    @State private var report: MonthlyReview?
+    @State private var failed = false
+    @State private var retry = 0
+    private let calendar = Calendar(identifier: .gregorian)
+    private var key: String { String(dayKey(anchor).prefix(7)) }
+    private func move(_ step: Int) {
+        if let date = calendar.date(byAdding: .month, value: step, to: anchor) { anchor = date }
+    }
+    var body: some View {
+        List {
+            HStack {
+                Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    .accessibilityLabel("上个月").disabled(key <= "1900-01")
+                Spacer()
+                Text(anchor, format: .dateTime.year().month(.wide)).font(.headline)
+                Spacer()
+                Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    .accessibilityLabel("下个月").disabled(calendar.isDate(anchor, equalTo: Date(), toGranularity: .month))
+            }.buttonStyle(.borderless)
+            if let report, report.month == key {
+                Section("Reeden") {
+                    LabeledContent("阅读时长", value: duration(report.source.seconds))
+                    LabeledContent("阅读天数", value: String(report.source.days))
+                    LabeledContent("读过的书", value: String(report.source.books))
+                    if !report.source.daily.isEmpty { ReadingChart(days: report.source.daily) }
+                    if !report.source.ranking.isEmpty {
+                        NavigationLink("阅读排行") { RankingPage(rows: report.source.ranking, model: model) }
+                    }
+                }
+                Section("手工记录") {
+                    LabeledContent("阅读时长", value: duration(report.manualSeconds))
+                    LabeledContent("阅读天数", value: String(report.manualDays))
+                    LabeledContent("作品数", value: String(report.manualWorks))
+                    LabeledContent("完成轮次", value: String(report.completedRounds))
+                    LabeledContent("其中重读", value: String(report.completedRereads))
+                }
+            } else if failed {
+                Button("读取失败，重试") { retry += 1 }
+            } else { ProgressView("正在读取…") }
+        }
+        .navigationTitle("月度回顾").bookDetail()
+        .task(id: "\(key)|\(model.generation)|\(retry)") {
+            failed = false
+            report = nil
+            do {
+                let value = try await model.monthlyReview(calendar.component(.year, from: anchor),
+                                                          calendar.component(.month, from: anchor))
+                try Task.checkCancellation()
+                report = value
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+}
+
 private struct AnnualReviewPage:View {
     @ObservedObject var model:BookModel;@State private var year=Calendar.current.component(.year,from:Date()),review:AnnualReview?,failed=false
     var body:some View {ScrollView{VStack(alignment:.leading,spacing:Design.spacing){Surface{HStack{Button{year=max(1900,year-1)}label:{Image(systemName:"chevron.left").accessibilityLabel("上一年")};Spacer();Text(String(year)).font(.headline).monospacedDigit();Spacer();Button{year=min(Calendar.current.component(.year,from:Date()),year+1)}label:{Image(systemName:"chevron.right").accessibilityLabel("下一年")}}};if let r=review{Surface{Text("年度阅读").font(.title3.bold());Text(duration(r.statistics.seconds)).font(.largeTitle.bold()).monospacedDigit();LabeledContent("阅读天数",value:String(r.statistics.days));LabeledContent("读过书籍",value:String(r.statistics.books));LabeledContent("有完成日期",value:String(r.statistics.finished));if let m=r.manualSeconds{LabeledContent("手工时长（独立）",value:duration(m))};if let speed=r.wordsPerMinute{LabeledContent("有字数记录的阅读速度",value:"\(Int(speed.rounded())) 字/分钟");LabeledContent("速度统计覆盖时长",value:duration(r.pairedSeconds))}};Surface{Text("月度阅读").font(.headline);Chart(r.months){month in if let seconds=month.seconds{BarMark(x:.value("月",String(month.month)),y:.value("小时",Double(seconds)/3600)).foregroundStyle(Design.accent)}}.chartXScale(domain:(1...12).map(String.init)).frame(height:180);NavigationLink("月度详情"){List(r.months){m in LabeledContent("\(m.month) 月",value:duration(m.seconds))}.navigationTitle("月度详情").bookDetail()}};Surface{NavigationLink("年度书籍排行"){RankingPage(rows:r.statistics.ranking,model:model)};NavigationLink("作者排行"){ReviewGroupsPage(title:"作者排行",groups:r.authors)};NavigationLink("标签排行（可重叠）"){ReviewGroupsPage(title:"标签排行",groups:r.tags)}};Surface{NavigationLink{AnnualPosterPage(data:AnnualPosterData(review:r))}label:{Label("年度海报",systemImage:"photo")};ShareLink(item:r.aggregateReport){Label("分享年度统计摘要",systemImage:"square.and.arrow.up")}}}else if failed{ContentUnavailableView("读取失败",systemImage:"exclamationmark.circle")}else{ProgressView()}}.padding(Design.spacing)}.background(Color(uiColor:.systemGroupedBackground)).navigationTitle("年度回顾").bookDetail().task(id:"\(year)|\(model.generation)"){review=nil;failed=false;do{let r=try await model.review(year);try Task.checkCancellation();review=r}catch{if !Task.isCancelled{failed=true}}}}

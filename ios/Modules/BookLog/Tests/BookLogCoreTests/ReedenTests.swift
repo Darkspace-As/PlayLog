@@ -61,6 +61,30 @@ final class ReedenTests:XCTestCase {
         XCTAssertThrowsError(try EPUBMetadata.read(epub(encrypted: true)))
         XCTAssertThrowsError(try EPUBMetadata.read(backup()))
     }
+    func testMonthlyReviewSeparatesSourceFromManualAndRespectsLeapDay() async throws {
+        let store = try ReedenStore(path: ":memory:")
+        _ = try await store.apply(ReedenBackup.read(backup()), account: "A")
+        let work = try await store.createWork(account: "A", title: "Fixture")
+        let edition = try await store.createEdition(account: "A", workID: work.id, label: "Edition")
+        for day in ["2024-01-31","2024-02-29","2024-03-01","2026-01-01"] {
+            let run = try await store.startRound(account: "A", editionID: edition.id, day: day)
+            try await store.addManualEntry(account: "A", entry: .init(runID: run.id, day: day, zone: "UTC", seconds: 120))
+            try await store.closeRound(account: "A", runID: run.id, day: day, state: .finished)
+        }
+        let leap = try await store.monthlyReview(account: "A", year: 2024, month: 2)
+        XCTAssertNil(leap.source.seconds)
+        XCTAssertEqual(leap.manualSeconds, 120)
+        XCTAssertEqual(leap.completedRounds, 1)
+        XCTAssertEqual(leap.completedRereads, 1)
+        let january = try await store.monthlyReview(account: "A", year: 2026, month: 1)
+        XCTAssertEqual(january.source.seconds, 3600)
+        XCTAssertEqual(january.manualSeconds, 120)
+        let other = try await store.monthlyReview(account: "B", year: 2026, month: 1)
+        XCTAssertNil(other.manualSeconds)
+        XCTAssertNil(other.source.seconds)
+        do { _ = try await store.monthlyReview(account: "A", year: 2024, month: 13); XCTFail() }
+        catch ReedenError.invalidMetadata {}
+    }
     private func backup(seconds:Int=3600,revision:String="2026-01-01 10:00:00",id:String="d1",bookID:String="b1",version:Int=1,duplicate:Bool=false,privateFlag:Int=0,deletedFlag:Int=0)->Data {
         let b="""
         [{"id":"b1","title":"Synthetic book","author":"Synthetic author","update_at":"2026-01-01 10:00:00","word_count":-1,"read_progress":500,"secret":"NEVER_COPY","is_private":\(privateFlag),"is_deleted":\(deletedFlag)}]
