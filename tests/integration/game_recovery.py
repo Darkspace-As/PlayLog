@@ -21,6 +21,10 @@ def main():
     parts = [
         (ROOT / "Session.swift").read_text(encoding="utf-8"),
         declaration("Library/Editor.swift", "enum SyncProblem:"),
+        *(declaration("Sync/Archive.swift", start) for start in (
+            "struct GameConnection:", "struct GameConnectionIntent ",
+            "struct GameSyncLocks ", "struct SessionDraft:",
+        )),
         *(declaration("Journal/PlayerJournal.swift", start) for start in (
             "struct PersonalIdentity:", "struct PersonalChallenge:", "struct PersonalProfile:",
             "struct SmartShelf:", "struct SmartShelfSnapshot:", "extension SmartShelfSnapshot ",
@@ -87,6 +91,47 @@ let ids = Set((0..<100000).map { "agent-" + String(format: "%064x", $0) })
 check(try ProjectionReceiptBackup.decode(ProjectionReceiptBackup.make(ids).encode()).ids.count == 100000)
 rejects { _ = try ProjectionReceiptBackup.combined(ids, [id]) }
 print("PASS: projection deletion, replay, stale preview and 100000-ID portable round trip")
+
+var locks = GameSyncLocks()
+check(locks.acquire("a"))
+check(!locks.acquire("a"))
+check(locks.acquire("b"))
+locks.release("a")
+check(locks.acquire("a"))
+let earlier = GameConnection(host:"https://example.invalid",key:"fixture",identity:"a")
+let later = GameConnection(host:earlier.host,key:"second-fixture",identity:"b")
+let intent = GameConnectionIntent(previous:earlier)
+check(intent.canPersist(over:earlier))
+check(!intent.canPersist(over:nil) && !intent.canPersist(over:later))
+check(!earlier.matches(host:"https://example.org",key:earlier.key,identity:"a"))
+check(!earlier.matches(host:earlier.host,key:later.key,identity:"a"))
+check(!earlier.matches(host:earlier.host,key:earlier.key,identity:"b"))
+print("PASS: overlapping archive refreshes and cross-window saved connection replacement")
+
+var queue = [Session]()
+let editor = SessionDraft(original:row,scope:"a",pending:nil)
+var first = row
+first.note="first"
+try editor.enqueue(first,in:&queue,confirmed:[row])
+rejects {try editor.enqueue(row,in:&queue,confirmed:[row])}
+let waiting = SessionDraft(original:first,scope:"a",pending:first)
+var second = first
+second.note="second"
+try waiting.enqueue(second,in:&queue,confirmed:[row])
+rejects {try waiting.enqueue(first,in:&queue,confirmed:[row])}
+check(queue==[second])
+queue.removeAll()
+rejects {try waiting.enqueue(first,in:&queue,confirmed:[row])}
+var changedRow = row
+changedRow.rev += 1
+rejects {try editor.enqueue(first,in:&queue,confirmed:[changedRow])}
+var copy = first
+copy.id="copy"
+copy.rev=0
+try editor.enqueue(copy,in:&queue,confirmed:[changedRow])
+check(queue==[copy])
+rejects {try editor.enqueue(copy,in:&queue,confirmed:[changedRow])}
+print("PASS: outbox conflict on insert/update/delete, newer revision, save-as-copy and duplicate copy")
 
 var log = GameDiagnosticLog()
 for i in 0...50 { log.record(.folderSynced, at: Date(timeIntervalSince1970: Double(i))) }

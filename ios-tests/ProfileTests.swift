@@ -42,6 +42,22 @@ final class ProfileTests:XCTestCase {
         XCTAssertEqual(PendingDifference.between(row,remote).map(\.id),["笔记","删除"])
     }
 
+    func testStaleEditorPreservesAnotherWindowsPendingRow() throws {
+        let row=Session(id:"synthetic",title:"Game",platform:"Steam",device:"PC",start:1,end:20,rev:1)
+        let draft=SessionDraft(original:row,scope:"synthetic",pending:row)
+        var queue=[row]
+        var changed=row
+        changed.note="another window"
+        try draft.enqueue(changed,in:&queue,confirmed:[])
+        XCTAssertThrowsError(try draft.enqueue(row,in:&queue,confirmed:[]))
+        XCTAssertEqual(queue,[changed])
+        var copy=row
+        copy.id="copy"
+        copy.rev=0
+        try draft.enqueue(copy,in:&queue,confirmed:[])
+        XCTAssertEqual(queue,[changed,copy])
+    }
+
     func testRejectedPendingMutationDoesNotSavePartialChanges() throws {
         let scope = "fixture-" + UUID().uuidString
         let row = Session(id:"fixture",title:"Game",platform:"Steam",device:"PC",start:1,end:20,rev:1)
