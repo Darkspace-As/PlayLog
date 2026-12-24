@@ -1,5 +1,13 @@
 # 研究记录
 
+## 2026-12-24 · F3/F8-29 Simkl OAuth 和片库增量
+
+[Simkl 认证概览](https://api.simkl.org/authentication) 的 PKCE 概括与[设备流程](https://api.simkl.org/api-reference/oauth2-device)、[设备端点](https://api.simkl.org/api-reference/simkl/oauth2-device) 及[令牌端点](https://api.simkl.org/api-reference/simkl/oauth2-token) 的具体字段存在差异。当前按设备流程发送 client_id 与 media:read，换取令牌时使用 device_code 授权类型。未发送私钥，未注册回调。授权码流程另有 [PKCE S256 参数](https://api.simkl.org/api-reference/oauth2-authorization-code)。真实联调第一项是验证注册公开客户端可否按设备端点说明工作。若服务要求其他参数或拒绝该客户端，停止并核对官方说明，不降级到旧版 PIN，也不把私钥放进安装包。
+
+按[刷新和撤销说明](https://api.simkl.org/api-reference/oauth2-tokens)使用刷新令牌请求撤销，成功响应只表示服务接受该请求。设备码仅在授权页暂存。访问令牌和刷新令牌保存在解锁时可用、限本机的钥匙串，不同步到其他设备。按[请求规范](https://api.simkl.org/conventions/headers)携带应用标识，按[账号设置](https://api.simkl.org/api-reference/simkl/get-user-settings)仅提取 account.id，登录和刷新后核对。需要验证只读 scope 是否允许返回该字段。
+
+依据[同步指南](https://api.simkl.org/guides/sync)及[活动端点](https://api.simkl.org/api-reference/simkl/get-activities)先读取活动，再按上次确认的顶层 all 原文传入 date_from。片库各状态均未变化时跳过作品请求。确认前再次检查活动，变化则放弃过时预览。活动时间不保证跨请求的一致性快照。[片库端点](https://api.simkl.org/api-reference/simkl/get-all-items)和[标识规范](https://api.simkl.org/conventions/standard-media-objects)区分电影和电视目录。动漫只接受明确为 tv 且有 TMDB 标识的作品。没有请求虚拟集、付费重看或用户评分增量。仅收到移除时间时无法推断被删作品，保留本地数据。
+
 ## 2026-12-24 · F3/F8-28 跨会话续读和授权用户核对
 
 [Trakt 同步合同](https://github.com/trakt/trakt-api/blob/master/projects/api/src/contracts/sync/index.ts) 和[活动响应定义](https://github.com/trakt/trakt-api/blob/master/projects/api/src/contracts/sync/schema/response/lastActivitiesResponseSchema.ts) 给出已授权用户的活动时间。本机进度同时比较 movies.watched_at 和 episodes.watched_at，两者均须可读。历史存在补录，不按最后观看日期截断。读取前后和确认时复核活动，按[官方分页指南](https://github.com/trakt/trakt-api/blob/master/projects/developer/src/lib/guides/pagination.md) 校验服务端有效页长、数量和上页核对字段。已核对至末页且活动未变时省略历史请求。发生变化或想重试跳过项时可从头重新扫描。不能据此断言服务端没有任何变动。
