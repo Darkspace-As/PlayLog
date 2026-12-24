@@ -192,11 +192,14 @@ struct AccountPanel:View {
             }
             if base==nil && profile.hasPublicRefresh {
                 Toggle("自动更新公开游戏",isOn:Binding(get:{profile.publicRefreshEnabled},set:{ enabled in
-                    guard !enabled || profile.accessIssue?.requiresConfirmation != true else {return}
+                    guard !enabled || (!profile.needsPublicIdentity && profile.accessIssue?.requiresConfirmation != true) else {return}
                     var copy=profile;copy.automatic=enabled;accept(copy)
-                })).disabled(profile.accessIssue?.requiresConfirmation == true)
+                })).disabled(profile.needsPublicIdentity || profile.accessIssue?.requiresConfirmation == true)
                     .accessibilityIdentifier("account.public.automatic")
-                if profile.accessIssue?.requiresConfirmation == true {
+                if profile.needsPublicIdentity {
+                    Label("GOG 尚未返回玩家编号，请手动更新公开游戏",systemImage:"person.crop.circle.badge.questionmark")
+                        .foregroundStyle(.secondary).font(.subheadline)
+                } else if profile.accessIssue?.requiresConfirmation == true {
                     Label("请先手动更新并核对玩家，再重新开启",systemImage:"lock.circle")
                         .foregroundStyle(.orange).font(.subheadline)
                 } else if profile.publicRefreshEnabled {

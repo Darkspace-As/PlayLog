@@ -90,11 +90,14 @@ enum GOGPublic {
     }
 
     // Dependency injection permits deterministic full pagination/identity tests.
-    static func collect(owner:String,fetch:(URL) async throws->Data) async throws->(rows:[Candidate],player:String?) {
+    static func collect(owner:String,pinned:String?=nil,fetch:(URL) async throws->Data) async throws->(rows:[Candidate],player:String?) {
+        try Task.checkCancellation()
+        if let pinned,identifier(pinned) != pinned {throw LedgerError.identity}
         guard let firstURL=requestURL(owner:owner,page:1) else {throw LedgerError.invalid}
         let firstData=try await fetch(firstURL)
         let first=try decode(firstData)
         guard first.page==1 else {throw LedgerError.invalid}
+        if let pinned,let player=first.player,pinned != player {throw LedgerError.identity}
         guard first.total>0,!first.rows.isEmpty else {throw ProfileReadIssue.empty}
         var rows=first.rows,ids=Set(rows.map(\.id)),player=first.player
         if first.pages>1 {
@@ -106,7 +109,7 @@ enum GOGPublic {
                 guard next.page==index,next.pages==first.pages,next.total==first.total,
                       !next.rows.isEmpty else {throw LedgerError.invalid}
                 if let current=next.player {
-                    if let player,player != current {throw LedgerError.identity}
+                    if let player=player ?? pinned,player != current {throw LedgerError.identity}
                     player=current
                 }
                 for row in next.rows {
@@ -116,6 +119,8 @@ enum GOGPublic {
                 guard rows.count<=first.total else {throw LedgerError.invalid}
             }
         }
+        try Task.checkCancellation()
+        if let pinned,player != pinned {throw LedgerError.identity}
         guard rows.count==first.total else {throw LedgerError.invalid}
         return (rows,player)
     }
@@ -125,7 +130,7 @@ enum GOGPublic {
                         newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void) {completionHandler(nil)}
     }
 
-    static func read(owner:String) async throws->(rows:[Candidate],player:String?) {
+    static func read(owner:String,pinned:String?=nil) async throws->(rows:[Candidate],player:String?) {
         let config=URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies=false;config.httpCookieStorage=nil;config.urlCredentialStorage=nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -133,7 +138,7 @@ enum GOGPublic {
         let session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
         defer {session.invalidateAndCancel()}
         let started=Date()
-        return try await collect(owner:owner) {url in
+        return try await collect(owner:owner,pinned:pinned) {url in
             try Task.checkCancellation()
             guard Date().timeIntervalSince(started)<90 else {throw LedgerError.stale}
             var request=URLRequest(url:url,timeoutInterval:15)
@@ -156,10 +161,12 @@ extension BrowserProfile {
     func publicGOGPreview(owner:String) async throws->AccountReading {
         guard site == .gog,GOGPublic.username(owner)==owner,
               externalID==nil || externalID==owner else {throw LedgerError.identity}
-        let result=try await GOGPublic.read(owner:owner)
+        let result=try await GOGPublic.read(owner:owner,pinned:publicPlayerID)
         if let old=publicPlayerID,old != result.player {throw LedgerError.identity}
         var copy=self
-        copy.publicPlayerID=result.player ?? publicPlayerID
+        // A newly identified player needs a fresh opt-in, even on legacy profiles.
+        if publicPlayerID==nil {copy.automatic=false}
+        copy.publicPlayerID=result.player
         return try AccountReading(copy,rows:result.rows,owner:owner,name:owner,expected:result.rows.count)
     }
 }

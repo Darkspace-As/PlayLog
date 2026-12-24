@@ -20,6 +20,8 @@ extension URL {static var applicationSupportDirectory:URL {fatalError("no produc
 enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new game or ledger file")}}
 """,
         ledger[ledger.index("enum LibrarySite:"):],
+        "import CoreFoundation",
+        declaration("Accounts/GOGPublic.swift", "enum GOGPublic ").split("    private final class NoRedirect")[0] + "\n}",
         declaration("Accounts/Accounts.swift", "struct GamePublicStore "),
         declaration("Accounts/Accounts.swift", "@MainActor final class GamePublicRunner "),
         r"""
@@ -43,11 +45,12 @@ enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new ga
                         rev:1,account:"Steam1",appId:"42")
     var book=AccountLedger.Book(version:1,revision:1,accounts:[authorized,disabled,gog])
     var rows=[known,other,history],requested=[String](),writes=0,saves=0
-    var failJournal=false,active=true,failCommit=false
+    var failJournal=false,active=true,failCommit=false,revokeAfterPreview=false
     let store=GamePublicStore(load:{book},commit:{ profiles,expected in
         guard book.revision==expected,!failCommit else {throw LedgerError.stale}
         book.accounts=profiles;book.revision+=1
         try book.validate()
+        if revokeAfterPreview {book.accounts[0].automatic=false;book.revision+=1}
         writes+=1
         return book.revision
     },read:{rows},save:{ changes in
@@ -159,6 +162,61 @@ enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new ga
         return try AccountReading(changed,rows:[later],owner:owner,name:nil)
     }
     precondition(mismatch?.paused==1 && book.accounts[0].publicPlayerID=="17" && !book.accounts[0].publicRefreshEnabled)
+    var unpinned=gog
+    unpinned.publicPlayerID=nil
+    book.accounts=[unpinned]
+    precondition(unpinned.hasPublicOptIn && unpinned.publicStatus(allowed:true) == .needsConfirmation)
+    let skipped=try await check {_,_ in fatalError("no stable GOG id")}
+    precondition(skipped?.checked==0)
+    for absent in [true,false] {
+        book.accounts=[authorized]
+        let wrong=try await check { profile,owner in
+            var copy=profile
+            if !absent {copy.transferID="different"}
+            return try AccountReading(copy,rows:[later],owner:absent ? nil:owner,name:nil)
+        }
+        precondition(wrong?.paused==1 && book.accounts[0].accessIssue == .differentPlayer && saves==2)
+    }
+    rows[0]=known
+    book.accounts=[authorized];revokeAfterPreview=true
+    do {
+        _=try await check {try AccountReading($0,rows:[later],owner:$1,name:nil)}
+        fatalError("revoked after preview")
+    } catch LedgerError.stale {}
+    revokeAfterPreview=false
+    precondition(rows[0]==known && saves==2 && book.accounts[0].automatic==false)
+    rows[0].minutes=100
+    print("PASS: missing owner, changed transfer ID, unpinned profile and revocation between preview and save")
+
+    func page(_ number:Int,_ id:String?) throws -> Data {
+        let stats=id.map{[$0:["playtime":90]]} ?? [:]
+        let item:[String:Any]=["game":["id":number,"title":"Synthetic"],"stats":stats]
+        return try JSONSerialization.data(withJSONObject:["page":number,"pages":2,"total":2,"_embedded":["items":[item]]])
+    }
+    for pair:[String?] in [["18","17"],[nil,"18"],[nil,nil],["17","18"]] {
+        var calls=0
+        do {
+            _=try await GOGPublic.collect(owner:"sample",pinned:"17"){_ in
+                calls+=1
+                return try page(calls,pair[calls-1])
+            }
+            fatalError("GOG unconfirmed")
+        } catch LedgerError.identity {}
+        precondition(calls==(pair[0]=="18" ? 1:2))
+    }
+    var fetched=0
+    let matched=try await GOGPublic.collect(owner:"sample",pinned:"17"){_ in
+        fetched+=1
+        return try page(fetched,fetched==2 ? "17":nil)
+    }
+    precondition(matched.rows.count==2 && matched.player=="17" && matched.rows.first?.minutes==nil)
+    fetched=0
+    let manual=try await GOGPublic.collect(owner:"sample"){_ in
+        fetched+=1
+        return try page(fetched,nil)
+    }
+    precondition(manual.rows.count==2 && manual.player==nil)
+    print("PASS: actual GOG decoder stops on identity drift, accepts delayed identity and preserves unknown manual results")
     let viewer=GamePublicRunner.Viewer()
     runner.register(viewer)
     let hidden=try await check {_,_ in fatalError("home poller must yield to account page")}

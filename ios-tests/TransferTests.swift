@@ -55,6 +55,26 @@ final class TransferTests:XCTestCase {
         XCTAssertThrowsError(try GameRelay.decode(Data(changed.utf8)))
     }
 
+    func testLegacyCloudPairRequiresUnchangedKnownParents() throws {
+        var account=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())
+        try account.receive([Candidate(title:"One",appId:"42",cover:"")])
+        let original=packet(accounts:[account])
+        var index=GameRelay.Index()
+        _=try index.filter(original,changed:true)
+        try index.verifyCoverage(original,legacy:true)
+        let children=try XCTUnwrap(GameRelay.CloudReceipt.manualMembers(original))
+        XCTAssertEqual(children.count,1)
+        account.games=[];account.selectedIDs=[]
+        let missing=packet(accounts:[account])
+        XCTAssertThrowsError(try index.verifyCoverage(missing,legacy:true))
+        XCTAssertFalse(try GameRelay.CloudReceipt.members(missing).isSuperset(of:children))
+        account.nickname="Owner"
+        try account.receive([Candidate(title:"One",appId:"42",cover:"")])
+        let renamed=packet(accounts:[account])
+        try index.verifyCoverage(renamed,legacy:false)
+        XCTAssertTrue(try GameRelay.CloudReceipt.members(renamed).isSuperset(of:children))
+    }
+
     func testCloudBindingRequiresReciprocalPairAndPinsOneOutbox() throws {
         let other=UUID(),empty=GameRelay.State()
         let intro=try empty.draft(packet())

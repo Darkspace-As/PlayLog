@@ -374,10 +374,13 @@ struct AccountReading {
     let rows:[Candidate]
     // A display name is a warning signal, not a stable player ID.
     let changedName:Bool
+    // A cached owner can survive a partial read. Refresh requires fresh evidence.
+    let observedOwner:String?
     let expected:Int?
     init(_ previous:BrowserProfile,rows:[Candidate],owner:String?,name:String?,expected:Int?=nil) throws {
         var copy=previous
         try copy.receive(rows,owner:owner,name:name)
+        self.observedOwner=owner
         self.expected=expected
         if let expected,expected>rows.count {
             copy.issue="本次读取 \(rows.count) / \(expected) 项，尚未读全；未显示的记录已保留。"
@@ -478,8 +481,12 @@ extension BrowserProfile {
     func steamRefreshDue(now:Date,manual:Bool) -> Bool {
         site == .steam && publicRefreshDue(now:now,manual:manual)
     }
+    var needsPublicIdentity:Bool {
+        site == .gog && publicPlayerID?.range(of:"^[1-9][0-9]{0,19}$",options:.regularExpression)==nil
+    }
+    var hasPublicOptIn:Bool {automatic==true && (site == .steam || site == .gog)}
     var publicRefreshEnabled:Bool {
-        automatic==true && hasPublicRefresh && accessIssue?.requiresConfirmation != true
+        hasPublicOptIn && hasPublicRefresh && !needsPublicIdentity && accessIssue?.requiresConfirmation != true
     }
     func publicRefreshDue(now:Date,manual:Bool) -> Bool {
         guard publicRefreshEnabled else {return false}
@@ -493,7 +500,7 @@ extension BrowserProfile {
     }
     func publicStatus(allowed:Bool,now:Date=Date())->PublicStatus {
         guard hasPublicRefresh else {return .unavailable}
-        guard accessIssue?.requiresConfirmation != true else {return .needsConfirmation}
+        guard !needsPublicIdentity,accessIssue?.requiresConfirmation != true else {return .needsConfirmation}
         guard automatic==true else {return .off}
         guard allowed else {return .paused}
         if let lastAttempt,!publicRefreshDue(now:now,manual:false) {
@@ -534,7 +541,7 @@ struct GamePublicRequest {
     func reconcile(_ reading:AccountReading,existing:[Session]) throws -> (BrowserProfile,AccountImport) {
         var next=reading.profile
         guard next.publicRefreshEnabled,next.id==account.id,next.site==account.site,next.alias==account.alias,next.externalID==owner,
-              account.publicPlayerID==nil || account.publicPlayerID==next.publicPlayerID else {throw LedgerError.identity}
+              reading.observedOwner==owner,next.transferID==account.transferID,next.publicPlayerID==account.publicPlayerID else {throw LedgerError.identity}
         var minutes=[String:Int]()
         for game in account.library {
             if let value=game.minutes { minutes[game.id]=value }
