@@ -1,5 +1,13 @@
 # Games 第十三批 · 回归与交接
 
+## 追加回归 · Web 首屏连接队列
+
+`6e8cf2126322b6299b1ea751eb53a2274f5cbc75`。整合并发检查曾发现浏览器首屏脚本连接被拒绝。Windows Python 3.13.3 实测标准库 ThreadingHTTPServer 等待队列为 5，首页有 15 个脚本，完整 web_shell.ASSETS 表共 20 项。新增 test_web_shell_listen_backlog 在原实现失败。PlayLog 的 HTTP 派生类在监听前将等待队列设为标准库默认值和 64 中较大者，测试与生产都调用 server.ThreadingHTTPServer，标准库全局设置不变。该值控制等待接受的连接，无法保证浏览器一定成功加载。
+
+- `python -W error::ResourceWarning -m unittest tests.python.test tests.python.test_personal_bundle`，Windows 12 项通过。
+- `python -W error::ResourceWarning -m unittest discover -s tests/python -t .`，Windows 136 项通过，未见 ResourceWarning、WinError 或退出异常。
+- 本次新增测试直接核对运行中的服务器类和队列与全表规模的关系。12 次并发浏览器复验由整合分支单独记录。下列 135 项为本次改动前的 WSL 结果。
+
 2026-12-24，Windows Games 工作树及隔离 WSL Swift 6.1.2。起点 `origin/Games` 为 `d64020c3de879c614eb6143e22843b4b870a277e`。使用合成数据、仓库示例和临时目录。唯一实时平台检查为未登录的公开 Steam 商店。
 
 | 源码提交 | 本轮范围 |
