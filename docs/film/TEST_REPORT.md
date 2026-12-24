@@ -1,5 +1,19 @@
 # 测试报告
 
+## 2026-12-24 · F3/F5/F7-27 历史续读、播出日期和可逆冲突选择
+
+代码 dd64984a117fa767fd9f4df77077adae01cd53a8。临时 WSL、Swift 6.1.2、系统 SQLite，在 ios/Modules/FilmLog 执行。
+
+    swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift DevHost/App.swift DevHost/UITests/*.swift Tests/FilmLogCoreTests/*.swift
+    swift test --scratch-path /tmp/film3 -j 3
+    TZ=America/Los_Angeles swift test --scratch-path /tmp/film3 -j 3 --skip-build
+    TZ=Asia/Shanghai swift test --scratch-path /tmp/film3 -j 3 --skip-build
+    git diff --cached --check
+
+iOS 语法通过。Linux 核心 68 项通过，0 失败。两次时区复跑各 68 项通过，覆盖相同用例。新增 TraktPagingTests 五项、BroadcastDayTests 三项、ConflictChoiceTests 三项。合成测试覆盖实际页长、越界、缺少分页头、总数变化、重复、边界漂移、取消限流、账号及过期确认保护，跨日与夏令时、非法日期、备份后保留历史，以及冲突切换、反向选择和第二次更新失败时事务回滚。
+
+沿用 F8-26 的 XcodeGen 和 xcodebuild 命令。FilmLogDevUITests 现共五条。原有备份返回用例增加历史冲突空状态，新增 testClearTraktSessionWithoutReading 和 testEmptyBroadcastCalendarAndNativeBack。后一用例将附加 FilmLog-synthetic-broadcast-empty，合计七个预期截图。25 个 film.* 控件标识均在源码匹配。未在本环境运行 Xcode、XCUITest、模拟器、真实服务或真实档案。
+
 ## 2026-12-24 · F8-26 开发宿主界面回归
 
 在 b4de17e4a3137b206266821a5808d0ccdfc0d495 对应代码上，Windows 主机临时 WSL、Swift 6.1.2、系统 SQLite。以下命令从 ios/Modules/FilmLog 执行。
