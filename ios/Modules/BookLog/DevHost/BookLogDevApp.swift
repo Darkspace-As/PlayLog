@@ -47,6 +47,8 @@ import BookLogCore
                     } else { BookLogRoot(databaseURL:rootURL,allowExternalConnections:!testMode,readingDigestChannel:channel(rootURL)) }
                 } else { ContentUnavailableView("无法打开本地存储",systemImage:"exclamationmark.triangle") }
             }.defaultAppStorage(testDefaults ?? .standard)
+            .environment(\.bookLogAutomaticRefreshAllowed,
+                         !(testMode && ProcessInfo.processInfo.arguments.contains("--booklog-ui-paused")))
         }
     }
 }

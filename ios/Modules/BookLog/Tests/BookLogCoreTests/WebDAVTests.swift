@@ -55,3 +55,23 @@ extension WebDAVTests {
         XCTAssertNotEqual(try same.retainingScope(from:nil).receiptScope,old.receiptScope)
     }
 }
+
+extension WebDAVTests {
+    func testContinuousChecksNeedExplicitConsentAndActiveHost() throws {
+        let legacy = Data(#"{"root":"https://example.invalid/","path":"file.red","user":"","password":"","autoRefresh":true}"#.utf8)
+        let initial = try JSONDecoder().decode(DAVConnectionSettings.self, from: legacy)
+        XCTAssertTrue(initial.permitsAutomaticRefresh(hostAllowed: true, active: true, periodic: false))
+        XCTAssertFalse(initial.permitsAutomaticRefresh(hostAllowed: true, active: true, periodic: true))
+        let enabled = try DAVConnectionSettings(root: initial.root, path: initial.path, user: "", password: "",
+                                                autoRefresh: true, refreshWhileOpen: true)
+        let decoded = try JSONDecoder().decode(DAVConnectionSettings.self, from: JSONEncoder().encode(enabled))
+        XCTAssertTrue(decoded.permitsAutomaticRefresh(hostAllowed: true, active: true, periodic: true))
+        for periodic in [true, false] {
+            XCTAssertFalse(decoded.permitsAutomaticRefresh(hostAllowed: false, active: true, periodic: periodic))
+            XCTAssertFalse(decoded.permitsAutomaticRefresh(hostAllowed: true, active: false, periodic: periodic))
+        }
+        let disabled = try DAVConnectionSettings(root: initial.root, path: initial.path, user: "", password: "",
+                                                 autoRefresh: false, refreshWhileOpen: true)
+        XCTAssertFalse(disabled.refreshWhileOpen)
+    }
+}

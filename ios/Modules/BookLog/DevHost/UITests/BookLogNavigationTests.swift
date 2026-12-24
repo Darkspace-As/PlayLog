@@ -98,6 +98,29 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertTrue(app.staticTexts["15 分钟"].firstMatch.waitForExistence(timeout: 8))
     }
 
+    func testPausedHostAllowsLocalImportAndDiagnosticsWithoutCredentials() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--booklog-ui-test", "--booklog-ui-seeded", "--booklog-ui-paused"]
+        app.launch()
+        let tab = app.tabBars.buttons["我的"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("连接与导入", in: app)
+        let local = app.buttons["导入备份"]
+        XCTAssertTrue(local.waitForExistence(timeout: 8))
+        XCTAssertTrue(local.isEnabled)
+        enter("WebDAV 备份同步", in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["book.sync.paused"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["当前环境未启用外部连接"].exists)
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        XCTAssertFalse(app.buttons["立即同步"].exists)
+        enter("同步日志", in: app)
+        back(from: "运行日志", in: app)
+        back(from: "WebDAV 同步", in: app)
+        XCTAssertTrue(local.waitForExistence(timeout: 8))
+        XCTAssertTrue(local.isEnabled)
+    }
+
     func testLocalExportIsExplicitAndCanBeDiscardedWithoutSharing() {
         let app = readingFixture()
         let tab = app.tabBars.buttons["我的"]

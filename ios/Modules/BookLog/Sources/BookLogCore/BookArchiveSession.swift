@@ -15,7 +15,7 @@ public final class BookArchiveSession {
     private var digestRevision = UUID()
     private var gate = ForegroundSyncGate()
     private var limitedUntil: [String: Date] = [:]
-    private var download: (owner: UUID, task: Task<BackupSyncResult, Error>)?
+    private var download: (owner: UUID, automatic: Bool, task: Task<BackupSyncResult, Error>)?
 
     private init(location: BookArchiveLocation) { self.location = location }
 
@@ -87,12 +87,18 @@ public final class BookArchiveSession {
         } else if saved {
             _ = gate.begin(archive: archive, enabled: true, now: now)
         }
-        let task = Task { try await operation() }
-        download = (owner, task)
+        let task = Task {
+            try Task.checkCancellation()
+            return try await operation()
+        }
+        download = (owner, automatic, task)
         defer { download = nil }
         do {
-            return try await withTaskCancellationHandler(operation: { try await task.value },
-                                                         onCancel: { task.cancel() })
+            let result = try await withTaskCancellationHandler(operation: { try await task.value },
+                                                                onCancel: { task.cancel() })
+            guard !task.isCancelled else { throw CancellationError() }
+            try check(window: window, archive: archive)
+            return result
         } catch {
             if (error as? BackupSyncError) == .httpStatus(429) {
                 limitedUntil[archive] = Date().addingTimeInterval(60)
@@ -103,6 +109,11 @@ public final class BookArchiveSession {
 
     public func stopDownload(owner: UUID) {
         if owner == download?.owner { download?.task.cancel() }
+    }
+
+    public func stopAutomaticRefresh(owner: UUID? = nil) {
+        guard let download, download.automatic, owner == nil || owner == download.owner else { return }
+        download.task.cancel()
     }
 
     public func connectionChanged(window: UUID, archive: String) throws {

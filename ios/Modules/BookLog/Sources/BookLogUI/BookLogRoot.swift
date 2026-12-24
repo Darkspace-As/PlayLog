@@ -10,6 +10,18 @@ private let selectionChanged = Notification.Name("BookLog.archiveSelectionChange
 private let connectionChanged = Notification.Name("BookLog.connectionChanged")
 private let summaryChanged = Notification.Name("BookLog.readingDigestChanged")
 
+private struct BookLogAutomaticRefreshKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+public extension EnvironmentValues {
+    /// The host may pause checks but cannot grant per-connection consent.
+    var bookLogAutomaticRefreshAllowed: Bool {
+        get { self[BookLogAutomaticRefreshKey.self] }
+        set { self[BookLogAutomaticRefreshKey.self] = newValue }
+    }
+}
+
 // The development host can omit the switch action. Each window owns its
 // navigation and sheets, but a selection change replaces every stale model.
 @MainActor public struct BookLogRoot: View {
@@ -49,6 +61,10 @@ private let summaryChanged = Notification.Name("BookLog.readingDigestChanged")
     @AppStorage("booklog.theme") private var theme="system"
     @AppStorage("booklog.palette") private var palette="pine"
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.bookLogAutomaticRefreshAllowed) private var hostAllowed
+    private var periodicChecks: Bool {
+        scenePhase == .active && hostAllowed && model.visibility == .available && model.refreshWhileOpen
+    }
     @Environment(\.colorScheme) private var systemScheme
     @SceneStorage("booklog.tab") private var tab=0
     private let presentSwitcher: (() -> Void)?
@@ -73,9 +89,14 @@ private let summaryChanged = Notification.Name("BookLog.readingDigestChanged")
         }
             } // available tab navigation
         }
-        .onDisappear { model.stopDownload() }
+        .onAppear {
+            model.setScene(active: scenePhase == .active)
+            model.setHostPermission(hostAllowed)
+        }
+        .onDisappear { model.setScene(active: false) }
+        .onChange(of: hostAllowed) { _, value in model.setHostPermission(value) }
         .onReceive(NotificationCenter.default.publisher(for: connectionChanged)) { _ in
-            if model.visibility == .available { model.readConnectionState() }
+            if model.visibility == .available { model.connectionDidChange() }
         }
         .onReceive(NotificationCenter.default.publisher(for: summaryChanged)) { _ in
             model.readDigestState()
@@ -86,24 +107,25 @@ private let summaryChanged = Notification.Name("BookLog.readingDigestChanged")
             guard scenePhase == .active, !Task.isCancelled else { return }
             await model.reload()
             guard !Task.isCancelled else { return }
-            await model.foregroundRefresh()
+            await model.foregroundRefresh(periodic: false)
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { model.stopDownload() }
+        .task(id: periodicChecks) {
+            guard periodicChecks else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(ForegroundSyncGate.defaultInterval)) }
+                catch { return }
+                await model.foregroundRefresh(periodic: true)
+            }
         }
+        .onChange(of: scenePhase) { _, phase in model.setScene(active: phase == .active) }
         .fileImporter(isPresented:$importFile,allowedContentTypes:[UTType(filenameExtension:"red") ?? .data,.zip],allowsMultipleSelection:false){result in
             switch result{case .success(let urls):if let url=urls.first{Task{await model.prepare(url)}};case .failure:Task{await model.fail("IMPORT_READ_FAILED")}}
         }
-        .sheet(item:Binding<PendingImport?>(
+        .sheet(item: Binding<ReedenImportPlan?>(
             get: { scenePhase == .active && model.visibility == .available ? model.pending : nil },
             set: { if scenePhase == .active { model.pending = $0 } }
-        )){preview in
-            NavigationStack {
-                List {
-                    Section("导入预览") {LabeledContent("书籍",value:String(preview.value.counts["book",default:0]));LabeledContent("笔记",value:String(preview.value.counts["book_notes",default:0]));LabeledContent("阅读记录",value:String(preview.value.counts["read_record",default:0]));LabeledContent("元数据",value:String(preview.value.rows.count))}
-                    Section {Text("确认备份来自当前连接的 Reeden 书库。").font(.footnote).foregroundStyle(.secondary);Button("确认导入"){model.pending=nil;Task{await model.commit(preview.value)}}.disabled(model.busy)}
-                }.navigationTitle("Reeden 备份").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){model.pending=nil}}}
-            }
+        )) { preview in
+            ImportPlanPage(model: model, plan: preview)
         }
         .alert("BookLog",isPresented:Binding(get:{scenePhase == .active && model.message != nil},set:{if !$0 && scenePhase == .active {model.message=nil}})){Button("好",role:.cancel){model.message=nil}} message:{Text(model.message ?? "")}
     }
@@ -139,7 +161,51 @@ private func duration(_ value:Int?)->String {
 }
 private func progress(_ value:Int?)->String {value.map{String(format:"%.2f%%",Double($0)/100)} ?? "未提供"}
 private enum ArchiveVisibility:Equatable {case checking,available,held,unavailable}
-private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview}
+private struct ImportPlanPage: View {
+    @ObservedObject var model: BookModel
+    let plan: ReedenImportPlan
+    @State private var confirmed = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("备份内容") {
+                    LabeledContent("书籍", value: String(plan.counts["book", default: 0]))
+                    LabeledContent("笔记", value: String(plan.counts["book_notes", default: 0]))
+                    LabeledContent("阅读记录", value: String(plan.counts["read_record", default: 0]))
+                    LabeledContent("总记录数", value: String(plan.rowCount))
+                }
+                Section("预计变化") {
+                    LabeledContent("新增", value: String(plan.result.inserted))
+                    LabeledContent("更新", value: String(plan.result.updated))
+                    LabeledContent("重复", value: String(plan.result.duplicate))
+                    LabeledContent("旧版本", value: String(plan.result.stale))
+                    LabeledContent("沿用处理结果", value: String(plan.result.previouslyResolved))
+                    LabeledContent("待核对冲突", value: String(plan.result.conflicts))
+                }
+                Section {
+                    if plan.separateLibrary {
+                        Label("没有匹配的来源书籍。不同书库建议切换到新档案。", systemImage: "exclamationmark.triangle")
+                        Toggle("确认仍要合并到当前档案", isOn: $confirmed)
+                    } else {
+                        Text("请核对备份来自当前 Reeden 书库。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("确认导入") {
+                        Task { await model.commit(plan, confirmSeparateLibrary: confirmed) }
+                    }.disabled(model.busy || (plan.separateLibrary && !confirmed))
+                }
+            }
+            .navigationTitle("导入预览")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { model.pending = nil } } }
+        }
+    }
+}
+
+private func importSummary(_ r: ReedenImportResult) -> String {
+    "新增 \(r.inserted) · 更新 \(r.updated) · 重复 \(r.duplicate) · 旧版本 \(r.stale) · 沿用处理 \(r.previouslyResolved) · 冲突 \(r.conflicts)"
+}
+
 @MainActor private final class BookModel:ObservableObject {
     @Published var visibility:ArchiveVisibility = .checking
     private var currentHold:SourcePrivacyHold?
@@ -147,7 +213,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     @Published var days:[DayTotal]=[]
     @Published var logs:[DiagnosticEntry]=[]
     @Published var summary:SourceSummary?
-    @Published var pending:PendingImport?
+    @Published var pending:ReedenImportPlan?
     @Published var message:String?
     @Published var busy=false
     @Published var generation=0
@@ -161,7 +227,38 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     @Published private(set) var connectionUnavailable = false
     @Published private(set) var openConflicts = 0
     @Published private(set) var syncStatus: String?
+    @Published private(set) var refreshWhileOpen = false
+    @Published private(set) var syncProgress: BackupSyncProgress?
+    @Published private(set) var revoking = false
+    private var hostAllowsAutomatic = true
+    private var sceneActive = false
+    private var activeRequest: UUID?
+    private var previewTask: Task<ReedenImportPlan, Error>?
     private let owner = UUID()
+    func setScene(active: Bool) {
+        sceneActive = active
+        if !active {
+            stopDownload()
+            previewTask?.cancel()
+            pending = nil
+        }
+    }
+    func setHostPermission(_ allowed: Bool) {
+        hostAllowsAutomatic = allowed
+        if !allowed { session.stopAutomaticRefresh(owner: owner) }
+    }
+    func connectionDidChange() {
+        previewTask?.cancel()
+        pending = nil
+        readConnectionState()
+        if !savedConnection {
+            activeRequest = nil
+            syncStatus = nil
+        }
+    }
+    var lastSuccessfulCheck: DiagnosticEntry? {
+        logs.first { $0.code == "SYNC_OK" || $0.code == "SYNC_NOT_MODIFIED" }
+    }
     func stopDownload() { session.stopDownload(owner: owner) }
     var latestSync: DiagnosticEntry? { logs.first { $0.code.hasPrefix("SYNC_") } }
 
@@ -282,16 +379,31 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
             await refreshDigest()
         }catch{if token==reloadToken{visibility = .unavailable;try? invalidateDigest(disable:true);message="无法读取本地档案。"}}
     }
-    func prepare(_ url:URL) async {
-        guard visibility == .available,!busy else{return};busy=true;defer{busy=false}
-        guard pending == nil else { return }
-        do {let value=try await Task.detached(priority:.userInitiated){()throws->ReedenPreview in
-            let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}}
-            return try ReedenBackup.read(BoundedLocalFile.read(url,maxBytes:100*1024*1024))
-        }.value
-            guard visibility == .available else { return }
+    func prepare(_ url: URL) async {
+        guard sceneActive, visibility == .available, !busy, pending == nil else { return }
+        busy = true
+        defer { previewTask = nil; busy = false }
+        do {
+            let store = try database(), source = account
+            let task = Task.detached(priority: .userInitiated) {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                try Task.checkCancellation()
+                let data = try BoundedLocalFile.read(url, maxBytes: 100 * 1024 * 1024)
+                try Task.checkCancellation()
+                let preview = try ReedenBackup.read(data)
+                try Task.checkCancellation()
+                return try await store.prepareImport(preview, account: source)
+            }
+            previewTask = task
+            let plan = try await task.value
+            guard !task.isCancelled, sceneActive, visibility == .available else { return }
             try session.check(window: window, archive: activeArchive)
-            pending = PendingImport(value: value)
+            pending = plan
+        } catch is CancellationError {
+            return
+        } catch BackupSyncError.unrelatedLibrary {
+            message = "相同书籍编号对应不同 ISBN，无法安全合并关联记录。请使用独立档案导入。"
         } catch { await fail(Self.errorCode(error)) }
     }
     private static func errorCode(_ error:Error)->String {
@@ -306,9 +418,20 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         default:return "IMPORT_PARSE_FAILED"
         }
     }
-    func commit(_ value:ReedenPreview) async {
-        guard visibility == .available,!busy else{return};busy=true;defer{busy=false}
-        do{let s=try database();let r=try await s.apply(value,account:account);await reload();message="新增 \(r.inserted) · 更新 \(r.updated) · 冲突 \(r.conflicts)"}catch{await fail("IMPORT_WRITE_FAILED")}
+    func commit(_ plan: ReedenImportPlan, confirmSeparateLibrary: Bool) async {
+        guard sceneActive, visibility == .available, !busy, pending?.id == plan.id else { return }
+        pending = nil
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await database().commitImport(plan, account: account,
+                                                          confirmSeparateLibrary: confirmSeparateLibrary)
+            await reload()
+            message = importSummary(result)
+        } catch ReedenError.stalePlan {
+            await reload()
+            message = "档案已变化。请重新选择备份，核对最新预览。"
+        } catch { await fail("IMPORT_WRITE_FAILED") }
     }
     private func refreshArchiveWindows() throws {
         try session.visibilityChanged(window: window, archive: activeArchive)
@@ -481,9 +604,11 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
             let settings = try currentConnection()
             savedConnection = settings != nil
             automaticRefresh = settings?.autoRefresh ?? false
+            refreshWhileOpen = settings?.refreshWhileOpen ?? false
             connectionUnavailable = false
         } catch {
             connectionUnavailable = true
+            refreshWhileOpen = false
             automaticRefresh = false
         }
     }
@@ -492,23 +617,26 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         NotificationCenter.default.post(name: connectionChanged, object: nil)
     }
 
-    func changeAutomaticRefresh(_ enabled: Bool) throws {
-        guard !busy, visibility == .available, let existing = try currentConnection() else {
-            throw ArchiveRecoveryError.busy
-        }
+    func changeAutomaticRefresh(_ enabled: Bool, whileOpen: Bool? = nil) throws {
+        guard sceneActive, (!busy || downloading), !revoking, visibility == .available,
+              let existing = try currentConnection() else { throw ArchiveRecoveryError.busy }
         let changed = try DAVConnectionSettings(root: existing.root, path: existing.path,
             user: existing.user, password: existing.password, autoRefresh: enabled,
-            receiptScope: existing.receiptScope)
+            receiptScope: existing.receiptScope, refreshWhileOpen: whileOpen ?? existing.refreshWhileOpen)
+        if !enabled || (existing.refreshWhileOpen && !changed.refreshWhileOpen) {
+            session.stopAutomaticRefresh()
+        }
         try ConnectionKeychain.save(changed, archive: activeArchive)
-        automaticRefresh = enabled
+        automaticRefresh = changed.autoRefresh
+        refreshWhileOpen = changed.refreshWhileOpen
         NotificationCenter.default.post(name: connectionChanged, object: nil)
     }
-    func refreshSavedConnection() async {
-        guard !busy, visibility == .available else { return }
+    func refreshSavedConnection(force: Bool = false) async {
+        guard sceneActive, !busy, !revoking, visibility == .available else { return }
         do {
             guard let cfg = try currentConnection() else { readConnectionState(); return }
             await synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
-                              receiptScope: cfg.receiptScope)
+                              receiptScope: cfg.receiptScope, forceDownload: force)
         } catch { readConnectionState() }
     }
     func discoverBackups(root:String,user:String,password:String) async throws->[DAVBackupFile] {
@@ -526,43 +654,91 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     }
     func saveConnection(_ settings:DAVConnectionSettings) async throws->DAVConnectionSettings {
         guard allowExternalConnections, visibility == .available else { throw BackupSyncError.unsupportedResource }
-        guard !busy, try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
+        guard sceneActive, !busy, !revoking, try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
         busy = true
         defer { busy = false }
         let s = try database(), cfg = try settings.retainingScope(from: nil)
         try await s.requireSourceAvailable(account: account)
         try await s.forgetSyncReceipts(account:account)
         try Task.checkCancellation()
-        guard try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
+        guard sceneActive, try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
         try ConnectionKeychain.save(cfg,archive:activeArchive);savedConnection=true;automaticRefresh=cfg.autoRefresh;try notifyConnectionChange();return cfg
     }
-    func revokeConnection() async throws {guard allowExternalConnections else{throw BackupSyncError.unsupportedResource};guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};let s=try database();try ConnectionKeychain.remove(archive:activeArchive);savedConnection=false;automaticRefresh=false;syncStatus=nil;try notifyConnectionChange();try await s.forgetSyncReceipts(account:account)}
-    func foregroundRefresh() async {guard !Task.isCancelled,pending == nil,visibility == .available,allowExternalConnections,!busy,let cfg=try? currentConnection(),cfg.autoRefresh else{return};await synchronize(root:cfg.root,path:cfg.path,user:cfg.user,password:cfg.password,quiet:true,receiptScope:cfg.receiptScope)}
-    func synchronize(root:String,path:String,user:String,password:String,quiet:Bool=false,receiptScope:UUID?=nil) async {
-        guard visibility == .available,allowExternalConnections,!busy else{return};busy=true;defer{busy=false}
-        do {guard let url=URL(string:root) else{throw DAVError.invalidEndpoint};let dav=try WebDAVReadOnly(root:url),s=try database(),sync=BackupSynchronizer(store:s),credentials=user.isEmpty && password.isEmpty ? nil:try DAVCredentials(username:user,password:password)
+    func revokeConnection() async throws {
+        guard allowExternalConnections, sceneActive, !revoking, (!busy || downloading) else {
+            throw ArchiveRecoveryError.busy
+        }
+        revoking = true
+        defer { revoking = false }
+        let store = try database()
+        // Cancel before Keychain I/O. No other window can start a new
+        // operation on the main actor until the key is removed or fails.
+        try session.connectionChanged(window: window, archive: activeArchive)
+        try ConnectionKeychain.remove(archive: activeArchive)
+        activeRequest = nil
+        savedConnection = false
+        automaticRefresh = false
+        refreshWhileOpen = false
+        syncStatus = nil
+        NotificationCenter.default.post(name: connectionChanged, object: nil)
+        try await store.forgetSyncReceipts(account: account)
+    }
+    func foregroundRefresh(periodic: Bool) async {
+        guard !Task.isCancelled, hostAllowsAutomatic, sceneActive, pending == nil,
+              visibility == .available, allowExternalConnections, !busy, !revoking,
+              let cfg = try? currentConnection(),
+              cfg.permitsAutomaticRefresh(hostAllowed: hostAllowsAutomatic, active: sceneActive, periodic: periodic)
+        else { return }
+        await synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
+                          quiet: true, receiptScope: cfg.receiptScope)
+    }
+    func synchronize(root: String, path: String, user: String, password: String,
+                     quiet: Bool = false, receiptScope: UUID? = nil, forceDownload: Bool = false) async {
+        guard !Task.isCancelled, sceneActive, pending == nil, visibility == .available, allowExternalConnections,
+              !busy, !revoking, !quiet || hostAllowsAutomatic else { return }
+        let request = UUID()
+        activeRequest = request
+        busy = true
+        defer {
+            downloading = false
+            syncProgress = nil
+            activeRequest = nil
+            busy = false
+        }
+        do {
+            guard let url = URL(string: root) else { throw DAVError.invalidEndpoint }
+            let dav = try WebDAVReadOnly(root: url)
+            let sync = BackupSynchronizer(store: try database())
+            let credentials = user.isEmpty && password.isEmpty ? nil : try DAVCredentials(username: user, password: password)
             let source = account
+            let report: @Sendable (BackupSyncProgress) -> Void = { [weak self] value in
+                Task { @MainActor [weak self] in
+                    guard let self, self.activeRequest == request else { return }
+                    self.syncProgress = value
+                }
+            }
             downloading = true
-            defer { downloading = false }
             let response = try await session.synchronize(window: window, archive: activeArchive, owner: owner,
                                                          automatic: quiet, saved: receiptScope != nil) {
                 try await sync.synchronize(dav: dav, segments: path.components(separatedBy: "/"),
-                                           account: source, credentials: credentials, receiptScope: receiptScope)
+                                           account: source, credentials: credentials, receiptScope: receiptScope,
+                                           forceDownload: forceDownload, progress: report)
             }
-            guard let result = response else { return }
+            guard let result = response, activeRequest == request else { return }
             switch result {
             case .notModified: syncStatus = "已是最新备份"
-            case .imported(let r):
-                syncStatus = "新增 \(r.inserted) · 更新 \(r.updated) · 冲突 \(r.conflicts)"
+            case .imported(let result): syncStatus = importSummary(result)
             }
             await reload()
         } catch {
+            let privacy = (error as? ReedenError) == .unsupportedPrivacyState || (error as? ReedenError) == .sourceHeld
+            guard activeRequest == request || privacy else { return }
             if (error as? BackupSyncError) == .busy {
                 syncStatus = "另一个窗口正在同步。"
                 return
             }
             syncStatus = statusText(for: BackupSynchronizer.diagnosticCode(error))
-            if (error as? ReedenError) == .unsupportedPrivacyState || (error as? ReedenError) == .sourceHeld {
+            if privacy {
                 visibility = .held;pending=nil;reloadToken=UUID();books=[];days=[];categories=[];summary=nil;manualTotal=nil
                 do{try invalidateDigest(disable:true)}catch{message="摘要撤权失败，请勿使用旧摘要。"}
                 // The synchronizer normally persisted this already. Fail closed if it did not.
@@ -1073,7 +1249,7 @@ private struct NotePage:View {
 private struct SettingsPage:View {
     @ObservedObject var model:BookModel;@Binding var theme:String;let importFile:()->Void
     let presentSwitcher: (() -> Void)?
-    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("可按书名、更新时间或记录类型查找冲突，逐条核对后确认。ISBN 指向不同版本时不会覆盖原作品。")};Section("如何查看重读和阅读日历？"){Text("书架的已结束轮次可筛选读完、重读和弃读。最近一轮误结束时可以恢复为在读。档案中的日历按原始日期分开显示 Reeden 和手工时长，连续阅读只计算当月有正时长的日期。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
+    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权读取指定 WebDAV .red 文件。可选进入应用时刷新，并单独开启前台每 15 分钟检查。多窗口共用间隔。切到其他应用会停止当前窗口的读取，宿主暂停自动检查后仍可手动同步。若服务器误报无变化，可重新下载并核对。")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("可按书名、更新时间或记录类型查找冲突，逐条核对后确认。ISBN 指向不同版本时不会覆盖原作品。")};Section("如何查看重读和阅读日历？"){Text("书架的已结束轮次可筛选读完、重读和弃读。最近一轮误结束时可以恢复为在读。档案中的日历按原始日期分开显示 Reeden 和手工时长，连续阅读只计算当月有正时长的日期。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
 }
 private struct ReadingAutomationPage:View {
     @ObservedObject var model:BookModel
@@ -1154,6 +1330,8 @@ private func statusText(for code: String) -> String {
     switch code {
     case "SYNC_OK": return "同步完成"
     case "SYNC_NOT_MODIFIED": return "备份无变化"
+    case "SYNC_STALE_PLAN": return "同步期间档案已变化。请核对最新记录后重试。"
+    case "SYNC_LIBRARY_MISMATCH": return "来源书库或版本不匹配，未合并。请核对备份或切换至新档案。"
     case "SYNC_AUTH_REQUIRED": return "授权失效，请检查账号或重新连接。"
     case "SYNC_RESOURCE_MISSING": return "未找到所选备份，请检查文件路径。"
     case "SYNC_RATE_LIMIT": return "服务限流，请稍后再试。"
@@ -1171,9 +1349,33 @@ private func statusText(for code: String) -> String {
     }
 }
 
+private struct SyncProgressView: View {
+    let stage: BackupSyncProgress?
+
+    @ViewBuilder var body: some View {
+        switch stage {
+        case .checking, nil: ProgressView("检查授权与本地档案…")
+        case .downloading(let attempt, let bytes, let expected):
+            let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+            let title = attempt == 1 ? "下载备份" : "重新下载"
+            if let expected, expected > 0 {
+                ProgressView("\(title) · \(size)", value: Double(min(bytes, expected)), total: Double(expected))
+            } else {
+                ProgressView("\(title) · \(size)")
+            }
+        case .retrying: ProgressView("网络中断，准备重试…")
+        case .decoding: ProgressView("校验备份与隐私标记…")
+        case .applying(let processed, let total):
+            ProgressView("核对记录 \(processed) / \(total)", value: Double(processed), total: Double(max(1, total)))
+        }
+    }
+}
+
 private struct SyncPage: View {
     @ObservedObject var model: BookModel
     @Environment(\.scenePhase) private var phase
+    @Environment(\.bookLogAutomaticRefreshAllowed) private var hostAllowed
+    @State private var showRecheck = false
     @State private var root = "", path = "", user = "", password = ""
     @State private var confirm = false, save = false, auto = false
     @State private var failed = false, showRevoke = false, showPicker = false
@@ -1182,7 +1384,15 @@ private struct SyncPage: View {
 
     var body: some View {
         Form {
-            if model.connectionUnavailable {
+            if !hostAllowed {
+                Section {
+                    Label("宿主已暂停自动检查", systemImage: "pause.circle")
+                        .accessibilityIdentifier("book.sync.paused")
+                }
+            }
+            if !model.publicSearchEnabled {
+                Section { Text("当前环境未启用外部连接") }
+            } else if model.connectionUnavailable {
                 Section {
                     Text("暂时无法访问已保存的连接，原设置已保留。")
                     Button("重新读取") { readSettings() }
@@ -1197,37 +1407,64 @@ private struct SyncPage: View {
                         do { try model.changeAutomaticRefresh(enabled); failed = false }
                         catch { failed = true; readSettings() }
                     }))
-                    Button("立即同步") { Task { await model.refreshSavedConnection() } }
-                }.disabled(model.busy || phase != .active)
+                    if model.automaticRefresh {
+                        Toggle("前台每 15 分钟检查", isOn: Binding(get: {
+                            model.refreshWhileOpen
+                        }, set: { value in
+                            do { try model.changeAutomaticRefresh(true, whileOpen: value); failed = false }
+                            catch { failed = true; readSettings() }
+                        }))
+                    }
+                    Button("立即同步") { Task { await model.refreshSavedConnection() } }.disabled(model.busy)
+                    Button("重新下载并核对") { showRecheck = true }.disabled(model.busy)
+                }.disabled((model.busy && !model.downloading) || phase != .active || model.revoking)
             } else {
                 connection
             }
             Section("同步情况") {
                 if model.downloading {
-                    HStack { ProgressView("读取备份…"); Spacer(); Button("停止") { model.stopDownload() } }
+                    SyncProgressView(stage: model.syncProgress)
+                    Button("停止同步") { model.stopDownload() }
                 } else if let text = model.syncStatus {
                     Text(text)
                 } else if let stamp = model.latestSync {
                     Text(statusText(for: stamp.code))
                 } else { Text("暂无同步记录").foregroundStyle(.secondary) }
                 if let stamp = model.latestSync { LabeledContent("最近尝试（UTC）", value: stamp.date) }
+                if let stamp = model.lastSuccessfulCheck {
+                    LabeledContent("上次成功（UTC）", value: stamp.date)
+                    if stamp.code == "SYNC_OK" {
+                        Text("新增 \(stamp.inserted) · 更新 \(stamp.updated) · 冲突 \(stamp.conflicts)")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if failed { Text("设置未完成，请核对输入和设备权限。").foregroundStyle(.secondary) }
                 NavigationLink { ConflictPage(model: model) } label: {
                     LabeledContent("待处理冲突", value: String(model.openConflicts))
                 }
                 NavigationLink("同步日志") { DiagnosticsPage(model: model) }
             }
-            if model.savedConnection && !model.connectionUnavailable {
+            if model.publicSearchEnabled && (model.savedConnection || model.connectionUnavailable) {
                 Section {
-                    Button("撤销已保存连接", role: .destructive) { showRevoke = true }.disabled(model.busy)
+                    Button("撤销已保存连接", role: .destructive) { showRevoke = true }
+                        .disabled((model.busy && !model.downloading) || phase != .active || model.revoking)
                 }
             }
         }
+        .privacySensitive()
+        .opacity(phase == .active ? 1 : 0)
+        .accessibilityHidden(phase != .active)
         .navigationTitle("WebDAV 同步").bookDetail()
         .task { readSettings() }
         .onReceive(NotificationCenter.default.publisher(for: connectionChanged)) { _ in
             showPicker = false
             showRevoke = false
+            showRecheck = false
+            root = ""
+            path = ""
+            user = ""
+            save = false
+            auto = false
             password = ""
             confirm = false
             readSettings()
@@ -1244,10 +1481,14 @@ private struct SyncPage: View {
             if value != .active {
                 showPicker = false
                 showRevoke = false
+                showRecheck = false
                 password = ""
                 confirm = false
             }
         }
+        .confirmationDialog("重新核对完整备份？", isPresented: $showRecheck, titleVisibility: .visible) {
+            Button("重新下载") { Task { await model.refreshSavedConnection(force: true) } }
+        } message: { Text("忽略服务器的历史版本标记，完整下载已授权文件。仍会检查重复和冲突。") }
         .confirmationDialog("撤销连接？", isPresented: $showRevoke, titleVisibility: .visible) {
             Button("撤销", role: .destructive) {
                 Task {
