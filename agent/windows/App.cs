@@ -90,7 +90,7 @@ public partial class Dashboard : Window {
         b.MouseLeave+=(o,e)=>b.Background=B(color);
         b.GotKeyboardFocus+=(o,e)=>{b.BorderBrush=B(Mint);b.BorderThickness=new Thickness(1);};
         b.LostKeyboardFocus+=(o,e)=>{b.BorderBrush=border==null?null:B(border);b.BorderThickness=new Thickness(border==null?0:1);};
-        b.MouseLeftButtonUp+=(o,e)=>{e.Handled=true;action();};
+        b.MouseLeftButtonUp+=(o,e)=>{e.Handled=true;b.Focus();action();};
         b.KeyDown+=(o,e)=>{if(e.Key==Key.Enter||e.Key==Key.Space){e.Handled=true;action();}};
         return b;
     }
@@ -124,7 +124,7 @@ public partial class Dashboard : Window {
         }
     }
     void Chrome(){
-        string[] titles={"游戏概览","游戏库","游玩记录","导出到手机","设置","发现游戏","截图与存档","使用说明","资料与进度"};
+        string[] titles={"游戏概览","游戏库","游玩记录","导出到手机","设置","发现游戏","截图","使用说明","资料与进度"};
         Txt(surface,titles[page],X,46,26,Ink,true);
         if(page==1)Txt(surface,"共 "+data.Library.Count+" 款",X+106,56,14,Dim);
         if(page==2)Txt(surface,"共 "+data.Total+" 场",X+127,56,14,Dim);
@@ -134,7 +134,7 @@ public partial class Dashboard : Window {
             Btn(surface,X+CW-119,44,119,41,"单独 EXE","plus",Choose);
         }
 
-        if(page==0||page==4||page==5)Btn(surface,X+CW-(page==5?550:page==4?142:448),44,136,41,prefs.ScopeVersion<4?"设置读取范围":"采集状态",null,Tasks);
+        if(page==0||page==4||page==5)Btn(surface,X+CW-(page==5?550:page==4?142:448),44,136,41,"采集状态",null,Tasks);
         if(page==1)Btn(surface,X+CW-448,44,142,41,"资料与进度",null,()=>Go(8));
         if(page<3) {
             Btn(surface,X+CW-292,44,126,41,"发现游戏","scan",()=>Go(5),true);
@@ -172,8 +172,8 @@ public partial class Dashboard : Window {
     }
     void ToggleSize(){WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;}
     void Tell(string s){message=s;reset=DateTime.Now.AddSeconds(4);}
-    void Fail(Exception e){error=e.Message;MessageBox.Show(this,error,"PlayLog",MessageBoxButton.OK,MessageBoxImage.Warning);}
-    bool Ask(string question){return MessageBox.Show(this,question,"PlayLog",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;}
+    void Fail(Exception e){error=e.Message;MessageBox.Show(DialogOwner(),error,"PlayLog",MessageBoxButton.OK,MessageBoxImage.Warning);}
+    bool Ask(string question){return MessageBox.Show(DialogOwner(),question,"PlayLog",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;}
     void OpenFile(string path){try{ Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}catch(Exception e){Fail(e);}}
     void Folder(){if(Directory.Exists(Agent.Root))OpenFile(Agent.Root);}
     async void Job(Func<Task> task){
@@ -263,16 +263,16 @@ public partial class Dashboard : Window {
             bool previousLogin=login;
             if(page==4)login=LoginStatus()||(bool)new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(await Agent.Cli("autostart-status"))["enabled"];
             if(working)return;
-            bool changed=!ready||error!=""||data.Total!=next.Total||data.Library.Count!=next.Library.Count||data.Running!=next.Running||(page==0&&(next.Active.Count>0||data.Active.Count>0))||login!=previousLogin||page==3||message!=""||
+            bool changed=!ready||error!=""||data.Total!=next.Total||data.Library.Count!=next.Library.Count||data.Running!=next.Running||(page==0&&(next.Active.Count>0||data.Active.Count>0))||login!=previousLogin||page==10||page==3||message!=""||
                 next.Library.Where((g,i)=>data.Library[i].Title!=g.Title||data.Library[i].Enabled!=g.Enabled||data.Library[i].Shots!=g.Shots||data.Library[i].Saves!=g.Saves||data.Library[i].Videos!=g.Videos||data.Library[i].Protected!=g.Protected||SavesStatus(data.Library[i])!=SavesStatus(g)).Any();
             data=next;ready=true;error="";if(titles.Count>0)Decorate();
             if(page==1)UpdateLiveRows();
-            if(changed&&!(page==5&&KeyboardFocusOnInput())&&!(page==1&&Keyboard.FocusedElement is TextBox)){Remember();Draw();if(DateTime.Now>=reset)message="";}
+            if(changed&&!(page==5&&KeyboardFocusOnInput())&&!(Keyboard.FocusedElement is TextBox)){Remember();Draw();if(DateTime.Now>=reset)message="";}
         }catch(Exception e){error=e.Message;Draw();}
         finally{reading=false;}
     }
     public Dashboard(bool design=false){
-        preview=design;
+        preview=design;InstallControls();
         if(!preview&&Environment.GetCommandLineArgs().Contains("--background")){
             ShowActivated=false;ShowInTaskbar=false;Opacity=0;
         }

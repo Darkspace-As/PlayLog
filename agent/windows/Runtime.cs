@@ -145,23 +145,26 @@ public static partial class Agent {
     static string IdSet(IEnumerable<string> ids){
         return "('"+string.Join("','",ids.Select(x=>Guid.Parse(x).ToString()))+"')";
     }
-    public static List<SavedObject> Archive(string game,string kind="",int offset=0,int count=300,string session="",DeskBook personal=null,DateTime? day=null){
-        string id=Guid.Parse(game).ToString();var rows=new List<SavedObject>();
+    public static List<SavedObject> Archive(string game,string kind="",int offset=0,int count=300,string session="",DeskBook personal=null,DateTime? day=null,DateTime? until=null,bool starred=false,IEnumerable<string> allowed=null){
+        string id=game==""?"":Guid.Parse(game).ToString();var rows=new List<SavedObject>();
         var book=personal??new DeskBook();
         string condition=" WHERE 1=1";
         if(kind=="save")condition+=" AND kind='save'";
         if(kind=="media")condition+=" AND kind!='save'";
-        if(kind=="star")condition+=" AND id IN "+IdSet(book.Entries.Where(x=>x.Value.Star).Select(x=>x.Key));
+        if(kind=="screenshot"||kind=="recording")condition+=" AND kind='"+kind+"'";
+        if(allowed!=null)condition+=" AND game_id IN "+IdSet(allowed);
+        if(kind=="star"||starred)condition+=" AND id IN "+IdSet(book.Entries.Where(x=>x.Value.Star).Select(x=>x.Key));
         if(kind=="pending")condition+=" AND kind!='save' AND COALESCE(session_id,'')='' AND id NOT IN "+IdSet(book.Entries.Where(x=>x.Value.RoundId!="").Select(x=>x.Key));
         else if(session!=""){
             string sid=Guid.Parse(session).ToString();
             condition+=" AND (session_id='"+sid+"' OR (COALESCE(session_id,'')='' AND id IN "+IdSet(book.Entries.Where(x=>x.Value.RoundId==sid).Select(x=>x.Key))+"))";
         }
-        if(day.HasValue){
-            condition+=" AND evidence_at>="+(long)(day.Value.Date.ToUniversalTime()-Epoch).TotalSeconds+" AND evidence_at<"+(long)(day.Value.Date.AddDays(1).ToUniversalTime()-Epoch).TotalSeconds;
-        }
-        string sql="SELECT * FROM (SELECT m.id,m.kind,m.sha256,m.file_ext,COALESCE(e.captured_at,m.created_at) AS evidence_at,o.bytes,1,m.session_id,m.installation_id,NULL,m.created_at,e.time_source FROM media m JOIN objects o ON m.game_id=o.game_id AND m.sha256=o.sha256 LEFT JOIN (SELECT asset_id,MIN(captured_at) captured_at,time_source FROM capture_entries WHERE game_id='"+id+"' GROUP BY asset_id) e ON e.asset_id=m.id WHERE m.game_id='"+id+"' UNION ALL SELECT id,'save','','',created_at,total_bytes,file_count,'',installation_id,source_id,created_at,NULL FROM capture_versions WHERE game_id='"+id+"')"+condition+" ORDER BY evidence_at DESC,id LIMIT "+Math.Max(1,count)+" OFFSET "+Math.Max(0,offset);
-        Index(db=>Query(db,sql,q=>rows.Add(new SavedObject{Id=Text(q,0),Kind=Text(q,1),Game=id,Hash=Text(q,2),Ext=Text(q,3),When=LocalTime(Number(q,4)),Bytes=Number(q,5),Count=(int)Number(q,6),Session=Text(q,7),Installation=Text(q,8),Source=Text(q,9),Archived=LocalTime(Number(q,10)),Evidence=Text(q,11)})));
+        if(day.HasValue)condition+=" AND evidence_at>="+(long)(day.Value.Date.ToUniversalTime()-Epoch).TotalSeconds;
+        if(day.HasValue&&!until.HasValue)until=day.Value.Date.AddDays(1);
+        if(until.HasValue&&until!=DateTime.MaxValue)condition+=" AND evidence_at<"+(long)(until.Value.Date.ToUniversalTime()-Epoch).TotalSeconds;
+        string one=id==""?"":" WHERE game_id='"+id+"'";
+        string sql="SELECT * FROM (SELECT m.id,m.kind,m.sha256,m.file_ext,COALESCE(e.captured_at,m.created_at) AS evidence_at,o.bytes,1,m.session_id,m.installation_id,NULL,m.created_at,e.time_source,m.game_id AS game_id FROM media m JOIN objects o ON m.game_id=o.game_id AND m.sha256=o.sha256 LEFT JOIN (SELECT asset_id,MIN(captured_at) captured_at,time_source FROM capture_entries"+one+" GROUP BY asset_id) e ON e.asset_id=m.id "+one.Replace(" WHERE game_id"," WHERE m.game_id")+" UNION ALL SELECT id,'save','','',created_at,total_bytes,file_count,'',installation_id,source_id,created_at,NULL,game_id FROM capture_versions"+one+")"+condition+" ORDER BY evidence_at DESC,id LIMIT "+Math.Max(1,count)+" OFFSET "+Math.Max(0,offset);
+        Index(db=>Query(db,sql,q=>rows.Add(new SavedObject{Id=Text(q,0),Kind=Text(q,1),Game=Text(q,12),Hash=Text(q,2),Ext=Text(q,3),When=LocalTime(Number(q,4)),Bytes=Number(q,5),Count=(int)Number(q,6),Session=Text(q,7),Installation=Text(q,8),Source=Text(q,9),Archived=LocalTime(Number(q,10)),Evidence=Text(q,11)})));
         return rows;
     }
     public static string ObjectFile(SavedObject entry){

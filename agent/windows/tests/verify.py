@@ -270,7 +270,7 @@ def run(t):
             db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)",(str(uuid.uuid4()),key["game_id"],key["installation_id"],device,10000*n,10000*n+1000,1000,500,900,"process_exited"))
     assert check("old")==23
     print("cover, alias, history >250, move, review, verified screenshot, save diff, sync, offline backup PASS")
-    print("Windows independent process, %d ms, verified media, restore copy, ZIP -> iOS JS core and replay, 10 views, 5 viewport sizes, wallpaper persistence, virtualized library, discovery rows and 4 render scales PASS"%result["Recent"][0]["Ms"])
+    print("Windows independent process, %d ms, verified media, restore copy, ZIP -> iOS JS core and replay, 12 views, 5 viewport sizes, wallpaper persistence, virtualized library, discovery rows and 4 render scales PASS"%result["Recent"][0]["Ms"])
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="PL-win-") as directory:

@@ -119,10 +119,10 @@ public partial class Dashboard {
         SaveAudit a;
         Label(p,SaveSummary(g)+"     "+SaveReason(g),16,Mint,true);
         Label(p,"规则 "+SaveSurvey.Revision+"    ·    最近成功 "+(g.LastSave.HasValue?g.LastSave.Value.ToString("g"):"暂无版本")+"    ·    "+lastProtection,13);
-        Actions(p,Act("重新检查本作",()=>{w.Close();InspectLibrary(g.Id);}),Act("指定存档目录",()=>{w.Close();AddWatch(g,"save");}),Act("指定存档文件",()=>{w.Close();AddWatch(g,"exact");}),Act("版本与恢复",()=>{w.Close();Gallery(g,"save");}));
+        Actions(p,Act("重新检查本作",()=>{w.Close();InspectLibrary(g.Id);}),Act("指定存档目录",()=>{w.Close();AddWatch(g,"save");}),Act("指定存档文件",()=>{w.Close();AddWatch(g,"exact");}),Act("版本与恢复",()=>{Gallery(g,"save");}));
         foreach(var s in g.Watches){
             Label(p,SourceState(s)+"    ·    "+s.Root,13,Ink);
-            Actions(p,Act("打开原始位置",()=>{if(Libraries.Folder(s.Root)!="")OpenFile(s.Root);else MessageBox.Show(w,"原位置不可用");}),Act("管理来源",()=>{w.Close();Sources();}));
+            Actions(p,Act("打开原始位置",()=>{if(Libraries.Folder(s.Root)!="")OpenFile(s.Root);else MessageBox.Show(w,"原位置不可用");}),Act("管理来源",()=>{Sources();}));
         }
         if(catalog.Saves.TryGetValue(g.Id,out a)){
             foreach(var h in a.Hits){
@@ -142,19 +142,19 @@ public partial class Dashboard {
         StackPanel p;var w=Popup("整库存档检查",920,790,out p);
         Label(p,"已检查 "+catalog.Saves.Count+" / "+data.Library.Count+" 款    ·    "+catalog.Saves.Values.Count(a=>a.Files>0)+" 款有候选文件    ·    "+data.Library.Count(g=>g.Saves>0)+" 款已有备份",15,Mint);
         Label(p,"检查位置与文件数为最近扫描的候选值，包含待确认项。备份版本按校验通过的记录计数。"+lastProtection,13);
-        Actions(p,Act("检查整库",()=>{w.Close();InspectLibrary();}),Act("存档保护设置",()=>{w.Close();Configure();}),Act("归档来源",()=>{w.Close();Sources();}),Act("脱敏诊断",()=>SaveDigest(w)));
+        Actions(p,Act("检查整库",()=>{w.Close();InspectLibrary();}),Act("存档保护设置",()=>{Configure();}),Act("归档来源",()=>{Sources();}),Act("脱敏诊断",()=>SaveDigest(w)));
         if(!prefs.ExtendedSaves||!prefs.Media)Actions(p,Act("启用整库保护",()=>{
             if(!Ask("启用整库位置规则、残留存档识别和自动归档？将复制可信的专属文件组及已授权媒体，可能占用较多空间。Steam 用户目录仍需开启历史。"))return;
             var copy=prefs.Copy();copy.ExtendedSaves=true;copy.Residual=true;copy.Media=true;copy.Configured=true;w.Close();ApplyOptions(copy,false);
         }));
-        var search=new TextBox{FontSize=15,Padding=new Thickness(8),Background=B(Card),Foreground=B(Ink),CaretBrush=B(Mint)};
-        Label(p,"搜索游戏、平台编号或状态，双击一行查看来源",13);p.Children.Add(search);
+        var search=SearchBox(p,"","游戏、平台编号或状态",325);
+        Label(p,"双击查看位置和依据",13);
         var view=new ListBox{Height=380,Background=B(Card),Foreground=B(Ink),BorderBrush=B(Line),FontSize=14,DisplayMemberPath="Text"};
         p.Children.Add(view);
         var rows=data.Library.OrderByDescending(g=>g.Installed).ThenByDescending(g=>g.Protected).Select(g=>new{Game=g,Text=g.Display+"   /   "+SourceName(g)+" "+g.SteamId+"     "+SaveSummary(g)+"     "+SaveReason(g)}).ToList();
         view.ItemsSource=rows;
         search.TextChanged+=delegate{view.ItemsSource=rows.Where(r=>r.Text.IndexOf(search.Text,StringComparison.CurrentCultureIgnoreCase)>=0).ToList();};
-        Action open=()=>{var item=rows.FirstOrDefault(r=>r==view.SelectedItem);if(item!=null){w.Close();GameInfo(item.Game,4);}};
+        Action open=()=>{var item=rows.FirstOrDefault(r=>r==view.SelectedItem);if(item!=null){GameInfo(item.Game,4);}};
         view.MouseDoubleClick+=delegate{open();};
         Actions(p,Act("查看选中作品",open));w.ShowDialog();
     }

@@ -121,7 +121,6 @@ public partial class Dashboard {
             LineItem(p,"程序与存档",linked.Count(g=>g.Installed&&g.Enabled)+" 款已关联可读程序     "+linked.Count(g=>g.Protected>0)+" 款启用保护");
             if(storeTab=="Steam")LineItem(p,"本机身份",linked.SelectMany(g=>g.Accounts).Select(x=>x.Split('·').Take(2).Last()).Distinct().Count()+" 份本机历史档案   ·   "+linked.Count(g=>Facts(g).Accounts.Count>0)+" 款有成就缓存");
             if(storeTab=="Xbox")Label(p,"应用包与标准 WGS 容器请在 Microsoft Store 分区确认。检测到包不代表已启用计时。");
-            if(games.Count>10)Actions(p,Act("上页",()=>{if(storePage>0){storePage--;Draw();}}),Act("下页",()=>{if((storePage+1)*10<games.Count){storePage++;Draw();}}));
             if(storePage*10>=games.Count)storePage=0;
             foreach(var d in games.Skip(storePage*10).Take(10)){
                 var game=data.Library.FirstOrDefault(g=>g.Id==d.GameId);
@@ -129,6 +128,7 @@ public partial class Dashboard {
                 Actions(wrap,Act(game==null?"核对程序":"查看档案",()=>{if(game==null)BindChoice(d);else GameInfo(game);}));
             }
             if(games.Count==0)Actions(p,Act("添加目录",AddFolder),Act("打开游戏库",()=>Go(1)));
+            Pager(root,storePage,(storePage+1)*10<games.Count,n=>{storePage=n;positions[9]=0;Draw();},(games.Count+9)/10);
             StackView(root);return;
         }
         StorePackages(root,storePage,storeAll);StackView(root);
@@ -138,8 +138,11 @@ public partial class Dashboard {
         if(number*10>=entries.Count)storePage=number=0;
         Label(p,"Microsoft Store    ·    "+(prefs.StoreApps?entries.Count+" 项":"未启用"),17,Ink,true);
         Label(p,"优先显示带游戏配置的入口。包身份、可用 EXE、本地 WGS 和云端历史相互独立。单独登记包不会计时。",13);
-        Actions(p,Act(all?"仅游戏线索":"全部应用入口",()=>{storeAll=!all;storePage=0;Draw();}),
-            Act("上页",()=>{if(number>0){storePage--;Draw();}}),Act("下页",()=>{if(entries.Count>(number+1)*10){storePage++;Draw();}}));
+        var filters=Pop(p,new WrapPanel());
+        for(int i=0;i<2;i++){
+            bool everything=i==1;
+            Tab(filters,everything?"全部应用入口":"仅游戏线索",everything==all,()=>{storeAll=everything;storePage=0;positions[9]=0;Draw();});
+        }
         foreach(var entry in entries.Skip(number*10).Take(10)){
             var row=entry;var tile=new DockPanel();p.Children.Add(tile);
             tile.Children.Add(new Image{Source=NativeIcon(row.Id),Width=48,Height=48,Margin=new Thickness(0,0,15,10)});
@@ -153,5 +156,6 @@ public partial class Dashboard {
                 Job(async delegate{await Agent.Cli("desktop-package","--product",row.Id,"--title",row.Name);Tell("已登记包身份。可从游戏档案添加可访问的本体。");});
             }));
         }
+        Pager(p,number,(number+1)*10<entries.Count,n=>{storePage=n;positions[9]=0;Draw();},(entries.Count+9)/10);
     }
 }

@@ -105,11 +105,12 @@ public partial class Dashboard {
         Marshal.WriteInt32(limits,16,info.Left-info.L);Marshal.WriteInt32(limits,20,info.Top-info.T);
         return true;
     }
+    double railOffset;
     bool narrow;
     readonly Dictionary<int,double> positions=new Dictionary<int,double>();
     ScrollViewer scrolling;
     readonly Dictionary<string,TextBlock> liveLabels=new Dictionary<string,TextBlock>();
-    string[] pageNames={"游戏概览","游戏库","游玩记录","导出到手机","设置","发现游戏","截图与存档","使用说明","资料与进度","平台"};
+    string[] pageNames={"游戏概览","游戏库","游玩记录","导出到手机","设置","发现游戏","截图","使用说明","资料与进度","平台","采集","存档"};
     static Border CardOf(UIElement element,double pad=18){
         var b=PanelCard(element);b.Padding=new Thickness(pad);return b;
     }
@@ -156,13 +157,15 @@ public partial class Dashboard {
         Dot(bar,tiny?31:21,31,9,data.Running?Mint:"#EFBA74");
         if(!tiny)Txt(bar,data.Running?data.Active.Count>0?"记录进行中":"等待启动":"计时已暂停",42,24,14,Dim);
         var rail=new StackPanel();
-        nav.Children.Add(Scroller(rail));
-        var icons=new[]{"overview","game","clock","phone","settings","scan","photo","help","medal","computer"};
-        foreach(int n in new[]{0,5,1,2,6,8,9,3,4}){
+        var side=Scroller(rail);nav.Children.Add(side);
+        side.ScrollChanged+=(o,e)=>{if(e.ExtentHeightChange==0)railOffset=side.VerticalOffset;};
+        side.Loaded+=delegate{side.ScrollToVerticalOffset(railOffset);};
+        var icons=new[]{"overview","game","clock","phone","settings","scan","photo","help","medal","computer","scan","disk"};
+        foreach(int n in new[]{0,5,1,2,6,11,8,9,3,10,4}){
             bool active=n==page||page==7&&n==4;
-            var item=Pop(rail,new Canvas{Height=prefs.Dense||viewHeight<675?42:51,Margin=new Thickness(0,n==6||n==4?15:0,0,0)});
+            var item=Pop(rail,new Canvas{Height=prefs.Dense||viewHeight<675?42:51,Margin=new Thickness(0,n==6||n==10?15:0,0,0)});
             var mark=Click(item,11,1,navSize-22,item.Height-6,pageNames[n],active?"#203B3C":"Transparent",active?"#264446":"#202636",()=>Go(n));
-            var cc=new Canvas();mark.Child=cc;mark.ToolTip=pageNames[n];
+            Mark(mark,active);var cc=new Canvas();mark.Child=cc;mark.ToolTip=pageNames[n];
             Icon(cc,icons[n],15,(item.Height-26)/2,20,active?Mint:Dim);
             if(!tiny)Txt(cc,pageNames[n],48,(item.Height-27)/2,15,active?Mint:Dim,active);
         }
@@ -213,9 +216,12 @@ public partial class Dashboard {
             case 1:LibraryPage();break;
             case 4:PreferencesPage();break;
             case 9:PlatformPage();break;
+            case 6:ImagesPage();break;
+            case 10:CollectionPage();break;
+            case 11:VaultPage();break;
             default:
                 Chrome();
-                switch(page){case 2:Items(false);break;case 3:ExportPage();break;case 5:DiscoverPage();break;case 6:ArchivePage();break;case 7:Guide();break;case 8:InsightsPage();break;}
+                switch(page){case 2:Items(false);break;case 3:ExportPage();break;case 5:DiscoverPage();break;case 7:Guide();break;case 8:InsightsPage();break;}
                 var legacy=new ScrollViewer{Content=surface,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalContentAlignment=HorizontalAlignment.Center};
                 surface.Margin=new Thickness(0,-34,0,-21);ShowPage(legacy);
                 break;
@@ -241,7 +247,7 @@ public partial class Dashboard {
     }
     void PreferencesPage(){
         var root=new StackPanel();
-        PageHeader(root,"PlayLog  0.5.0   ·   x64   /   "+BuildIdentity.Revision,Act("采集状态",Tasks),Act("完全退出",ExitAll));
+        PageHeader(root,"PlayLog  0.6.0   ·   x64   /   "+BuildIdentity.Revision,Act("采集状态",Tasks),Act("完全退出",ExitAll));
         var tabs=Pop(root,new WrapPanel{Margin=new Thickness(0,0,0,12)});
         int idx=0;
         foreach(string title in new[]{"常规与记录","扫描与存档","外观与主题","数据与备份","帮助与关于"}){
@@ -264,7 +270,7 @@ public partial class Dashboard {
             Actions(Section(root,"本地档案   ·   "+SizeText(data.Library.Sum(g=>g.Space))+" 已归档对象",Agent.Root),Act("打开数据目录",Folder),Act("开始检查",Doctor));
             Actions(Section(root,"备份、恢复与迁移","先完全退出其他记录器。恢复到新目录，始终保留原档案及备份。"),Act("备份与迁移",BackupArchive),Act("导出到手机",()=>Go(3)));
         }else{
-            Actions(Section(root,"PlayLog Agent 0.5.0","Windows x64    /    "+BuildIdentity.Revision+"    ·    未签名候选"),Act("使用说明",()=>Go(7)),Act("日志目录",()=>OpenFile(System.IO.Path.Combine(Agent.Root,"logs"))),Act("脱敏诊断",()=>SaveDigest(this)));
+            Actions(Section(root,"PlayLog Agent 0.6.0","Windows x64    /    "+BuildIdentity.Revision+"    ·    未签名候选"),Act("使用说明",()=>Go(7)),Act("日志目录",()=>OpenFile(System.IO.Path.Combine(Agent.Root,"logs"))),Act("脱敏诊断",()=>SaveDigest(this)));
             Actions(Section(root,"数据来源与声明","存档位置使用随包固定版 Ludusavi Manifest 的 Windows 文件路径子集。注册表、特殊变量和多数复杂模式需要手动确认。"),Act("第三方声明",()=>OpenFile(System.IO.Path.Combine(Agent.Bin,"THIRD-PARTY.txt"))),Act("规则许可",()=>OpenFile(System.IO.Path.Combine(Agent.Bin,"Manifest-LICENSE.txt"))));
         }
         StackView(root);
@@ -273,5 +279,6 @@ public partial class Dashboard {
         double wide=Math.Max(74,label.Length*15+34);
         var c=Pop(p,new Canvas{Width=wide+8,Height=46});
         Btn(c,0,0,wide,36,label,null,action,selected);
+        Mark((Border)c.Children[0],selected);
     }
 }

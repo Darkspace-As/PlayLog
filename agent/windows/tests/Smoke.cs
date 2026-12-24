@@ -93,7 +93,7 @@ class Smoke {
                     typeof(Dashboard).GetField("book",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,DeskBook.Load());
                     typeof(Dashboard).GetField("catalog",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,fixture);
                     typeof(Dashboard).GetField("prefs",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(d,settings);
-                    for(int i=0;i<10;i++){
+                    for(int i=0;i<12;i++){
                         var node=d.RenderPreview(snapshot,i);
                         var bmp=new RenderTargetBitmap(1240,796,96,96,PixelFormats.Pbgra32);bmp.Render(node);
                         if(args.Length>1){
@@ -142,14 +142,13 @@ class Smoke {
                     var shelf=(System.Windows.Controls.ListBox)typeof(Dashboard).GetField("shelf",flags).GetValue(d);
                     if(shelf.Items.Count!=1201||shelf.ItemContainerGenerator.ContainerFromIndex(0)==null||shelf.ItemContainerGenerator.ContainerFromIndex(1200)!=null)
                         throw new Exception("library must virtualize");
-                    var field=typeof(Dashboard).GetField("archivePage",BindingFlags.Instance|BindingFlags.NonPublic);
-                    foreach(int n in new[]{0,39,40,100}){
-                        field.SetValue(d,n);d.RenderPreview(snapshot,6);
-                        var view=(System.Windows.Controls.ScrollViewer)typeof(Dashboard).GetField("list",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(d);
-                        var rows=(System.Windows.Controls.Canvas)view.Content;
-                        var titles=rows.Children.OfType<System.Windows.Controls.TextBlock>().Where(a=>a.Text.StartsWith("离线测试作品 ")).ToList();
-                        if(titles.Count!=(n>=40?1:30)||titles[0].Text!="离线测试作品 "+(Math.Min(n,40)*30))throw new Exception("archive page bounds");
-                    }
+                    var field=typeof(Dashboard).GetField("photoPage",flags);
+                    field.SetValue(d,4);d.RenderPreview(snapshot,6);
+                    if((int)field.GetValue(d)!=0)throw new Exception("media page not clamped");
+                    DateTime? day;
+                    foreach(var value in new[]{"2016.01.03","2016.01.3","2016.1.3","2016-01-03"})
+                        if(!Dashboard.LocalDay(value,out day)||day!=new DateTime(2016,1,3))throw new Exception("date "+value);
+                    if(Dashboard.LocalDay("2015.2.29",out day)||!Dashboard.LocalDay("2016.2.29",out day)||!Dashboard.LocalDay("",out day)||day.HasValue)throw new Exception("leap day");
                     break;
                 case "read":break;
                 default:Console.WriteLine(Agent.Cli(args).GetAwaiter().GetResult());return 0;

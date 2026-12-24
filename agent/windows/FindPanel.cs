@@ -66,8 +66,7 @@ public partial class Dashboard {
         var actions=new Canvas{Width=294};DockPanel.SetDock(actions,Dock.Right);banner.Children.Add(actions);
         Btn(actions,0,6,125,42,"位置与提示",null,Scope);
         Btn(actions,136,6,158,42,prefs.Approved?"管理自动化":"启用自动记录",null,Configure,true);
-        var search=new TextBox{Text=query,FontSize=15,Width=228,Height=40,MaxLength=140,Padding=new Thickness(10,6,10,6),VerticalContentAlignment=VerticalAlignment.Center,Background=B(Card),Foreground=B(Ink),CaretBrush=B(Mint),BorderBrush=B(Line),ToolTip="搜索游戏名、商品编号或程序"};
-        DockPanel.SetDock(search,Dock.Left);banner.Children.Add(search);
+        var search=SearchBox(banner,query,"游戏名、编号或程序",228);
         var status=new StackPanel{Margin=new Thickness(18,1,10,0),VerticalAlignment=VerticalAlignment.Center};banner.Children.Add(status);
         var summary=Compact("",15,Ink,true);status.Children.Add(summary);
         status.Children.Add(Compact(scanning?"正在扫描…":(scannedAt==default(DateTime)?"尚未扫描":scannedAt.ToString("HH:mm")+" 已扫描")+"    ·    "+catalog.Issues.Count+" 条提示    ·    "+(prefs.Auto?"定期复扫":"手动复扫"),12,Dim));
@@ -123,9 +122,7 @@ public partial class Dashboard {
             summary.Text=rows.Count+" 项   ·   "+rows.Count(x=>x.Source.Bound)+" 已登记   ·   "+rows.Count(x=>!x.Source.Bound)+" 待确认";
             box.SelectedItem=rows.FirstOrDefault(x=>KeyFor(x.Source)==selectedSource)??rows.FirstOrDefault();show();
         };
-        var hint=new TextBlock{Text="搜索名称、编号或程序",Margin=new Thickness(12,0,0,18),IsHitTestVisible=false,FontSize=14,VerticalAlignment=VerticalAlignment.Center,Foreground=B(Dim)};
-        Cell(grid,hint,0);hint.Visibility=query==""?Visibility.Visible:Visibility.Collapsed;
-        search.TextChanged+=(s,e)=>{query=search.Text;hint.Visibility=query==""?Visibility.Visible:Visibility.Collapsed;scanPosition=0;refresh();};
+        search.TextChanged+=(s,e)=>{query=search.Text;scanPosition=0;refresh();};
         refresh();
         if(scanPosition>0||focus)Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
             if(page!=5||results!=box)return;

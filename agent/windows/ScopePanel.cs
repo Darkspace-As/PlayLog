@@ -5,6 +5,13 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 
+public static partial class Agent {
+    public static string LastCapture(bool save){
+        long at=0;
+        Index(db=>Query(db,"SELECT MAX(created_at) FROM "+(save?"capture_versions":"media"),r=>at=Number(r,0)));
+        return at>0?LocalTime(at).ToString("yyyy.MM.dd  HH:mm:ss"):"暂无已提交记录";
+    }
+}
 public partial class Dashboard {
     static string SwitchState(bool on){return on?"已开启":"未启用";}
     static void LineItem(Panel panel,string name,string message,bool good=false){
@@ -30,23 +37,47 @@ public partial class Dashboard {
         try{if(dlg.ShowDialog(w)==true){using(var f=new FileStream(dlg.FileName,FileMode.CreateNew))using(var s=new StreamWriter(f,System.Text.Encoding.UTF8))s.WriteLine(Digest());}}
         catch(Exception ex){MessageBox.Show(w,"请使用新的文件名。"+ex.Message);}
     }
-    void Tasks(){
-        StackPanel p;var w=Popup("采集状态与范围",738,735,out p);
-        Label(p,"一次选择读取范围。停用功能会保留已有档案，暂停计时后仍能浏览、查询资料和发现历史。");
-        Actions(p,Act("设置读取范围",()=>{w.Close();Configure();}),Act("位置与提示",()=>{w.Close();Scope();}),Act("整库存档检查",()=>{w.Close();AuditList();}),Act("保存脱敏诊断",()=>SaveDigest(w)));
-        Label(p,"本机    ·    "+BuildIdentity.Revision+"    ·    存档规则 "+Organizer.Rules,17,Mint,true);
-        LineItem(p,"记录器",data.Running?"记录中，等待已确认游戏":"已暂停计时 · 已授权存档仍会检查",data.Running);
-        LineItem(p,"平台与文件夹",scanning?"正在扫描…":scannedAt==default(DateTime)?"尚未扫描":scannedAt.ToString("HH:mm")+"   "+catalog.Games.Count+" 项，"+catalog.Games.Count(x=>!x.Bound)+" 项待登记，"+catalog.Issues.Count+" 条提示");
-        LineItem(p,"历史与账号",SwitchState(prefs.History)+"    "+data.Library.Count(x=>x.History.Count>0)+" 款已有 Steam 累计快照");
-        LineItem(p,"收件箱",SwitchState(prefs.Inbox)+"    "+catalog.Inbox.Count(x=>x.Game=="")+" 个待匹配"+(catalog.MoreMedia?"，下一批等待扫描":""));
-        LineItem(p,"媒体与存档",SwitchState(prefs.Media)+"    已备份 "+data.Library.Sum(x=>x.Shots+x.Videos)+" 个素材，"+data.Library.Sum(x=>x.Saves)+" 个存档版本");
-        LineItem(p,"成就与进度",SwitchState(prefs.ReadProgress)+"    "+data.Library.Count(x=>Facts(x).HasFacts)+" 款读到个人数据");
-        LineItem(p,"商店与图片",SwitchState(prefs.Online)+"    "+data.Library.Count(x=>Store(x).At>0)+" 款已缓存，"+data.Library.Count(x=>Allowed(x)&&Store(x).At==0&&Store(x).Warning=="")+" 款待处理，"+data.Library.Count(x=>Store(x).Warning!="")+" 款需核实");
-        if(prefs.Online)Label(p,"先补全安装项和已有素材的作品，每分钟最多查询 8 款。可在游戏详情里优先刷新。",13);
-        if(statusNote!="")Label(p,statusNote);
-        Label(p,"保存的诊断只含构建、开关和数量，不包含路径、作品名、账号、文件内容和原始错误。",13);
-        Actions(p,Act("查看资料",()=>{w.Close();Go(8);}),Act("查看归档",()=>{w.Close();Go(6);}),Act("扫描平台",()=>{w.Close();Go(5);ScanNow();}));
-        w.ShowDialog();
+    void Tasks(){Go(10);}
+    int collectTab;
+    void CollectionPage(){
+        var root=new StackPanel();
+        PageHeader(root,scanning?"正在扫描本机…":scannedAt==default(DateTime)?"本次启动还没有扫描": "最近扫描   "+scannedAt.ToString("yyyy.MM.dd   HH:mm:ss"),Act("重新扫描",()=>ScanNow()),Act("读取范围",Configure));
+        var tabs=Pop(root,new WrapPanel());
+        string[] names={"采集状态","任务详情","日志与诊断"};
+        for(int i=0;i<names.Length;i++){int n=i;Tab(tabs,names[n],n==collectTab,()=>{collectTab=n;positions[10]=0;Draw();});}
+        if(collectTab==0){
+            var common=Section(root,"本机与平台");
+            LineItem(common,"游戏计时",data.Running?data.Active.Count>0?"正在记录   "+data.Active.Count+" 款游戏":"等待已确认的游戏启动":"计时已暂停   ·   仍可检查已授权的存档",data.Running);
+            LineItem(common,"发现游戏",catalog.Games.Count+" 个安装项    "+catalog.Games.Count(x=>!x.Bound)+" 个待确认    "+catalog.Issues.Count+" 条提示");
+            LineItem(common,"历史与账号",SwitchState(prefs.History)+"    "+data.Library.Count(x=>x.History.Count>0)+" 款有平台快照");
+            Actions(common,Act("位置与提示",Scope),Act("发现游戏",()=>Go(5)),Act("设置读取范围",Configure));
+            var media=Section(root,"截图与录像");
+            LineItem(media,"自动归档",SwitchState(prefs.Media)+"    "+data.Library.Sum(x=>x.Shots)+" 张截图    "+data.Library.Sum(x=>x.Videos)+" 份录像");
+            LineItem(media,"待整理",SwitchState(prefs.Inbox)+"    "+catalog.Inbox.Count(x=>x.Game=="")+" 份待确认"+(catalog.MoreMedia?"   继续扫描中":""));
+            Actions(media,Act("归档来源",Sources),Act("素材收件箱",Inbox),Act("浏览截图",()=>Go(6)));
+            var saves=Section(root,"存档保护",lastProtection);
+            LineItem(saves,"本机规则",catalog.Saves.Count+" 款已查    "+data.Library.Sum(x=>x.Saves)+" 个备份版本");
+            LineItem(saves,"Ludusavi",VaultStatus());
+            Actions(saves,Act("存档管理",()=>Go(11)),Act("整库存档检查",AuditList),Act("任务详情",()=>{collectTab=1;positions[10]=0;Draw();}));
+        }else if(collectTab==1){
+            var tasks=Section(root,"任务详情",scanning?"正在扫描本地游戏":working?"正在处理档案":lastProtection);
+            LineItem(tasks,"Ludusavi",VaultStatus());
+            LineItem(tasks,"上次存档成功",Agent.LastCapture(true));
+            LineItem(tasks,"上次媒体归档",Agent.LastCapture(false));
+            LineItem(tasks,"成就与进度",SwitchState(prefs.ReadProgress)+"    "+data.Library.Count(x=>Facts(x).HasFacts)+" 款有本机证据");
+            LineItem(tasks,"商店与图片",SwitchState(prefs.Online)+"    "+data.Library.Count(x=>Store(x).At>0)+" 款已缓存    "+data.Library.Count(x=>Store(x).Warning!="")+" 款需核实");
+            if(statusNote!="")Label(tasks,statusNote);
+            if(error!="")Label(tasks,error,14,"#EBAD75");
+            Actions(tasks,Act("位置与提示",Scope),Act("归档来源",Sources),Act("核对存档",AuditList));
+            foreach(var group in data.Library.Where(g=>g.Protected>0).GroupBy(SavesStatus))LineItem(tasks,group.Count()+" 款",group.Key);
+            foreach(var group in Agent.WatchList().Where(x=>x.Enabled&&x.Kind!="save").GroupBy(x=>x.Label+"   "+(x.Status??"等待检查")))LineItem(tasks,group.Count()+" 个来源",group.Key);
+            Label(tasks,"离线请重连原盘，读取受限请检查权限，文件占用或变化请等待写入结束后重试。");
+        }else{
+            var p=Section(root,"诊断与日志","导出只含版本、开关与汇总数。日志与本机位置可能含私人信息。");
+            Label(p,Digest());
+            Actions(p,Act("位置与提示",Scope),Act("保存脱敏诊断",()=>SaveDigest(this)),Act("日志目录",()=>OpenFile(System.IO.Path.Combine(Agent.Root,"logs"))));
+        }
+        StackView(root);
     }
     void Coverage(Panel p,Item g){
         var row=Store(g);var progress=Facts(g);

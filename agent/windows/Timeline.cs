@@ -36,15 +36,13 @@ public partial class Dashboard {
         var source=SelectBox(p,"作品来源",platforms.Select(x=>x==""?"全部来源":x).ToArray(),Array.IndexOf(platforms,onlySource));
         string[] devices=new[]{""}.Concat(Agent.Devices()).ToArray();
         var device=SelectBox(p,"记录设备",devices.Select(x=>x==""?"所有本地设备":x).ToArray(),Array.IndexOf(devices,onlyDevice));
-        var begin=Input(p,"开始日期 · 例如 2026-01-01",fromDate.HasValue?fromDate.Value.ToString("yyyy-MM-dd"):"",10);
-        var end=Input(p,"结束日期 · 包含当日，留空不限",throughDate.HasValue?throughDate.Value.AddDays(-1).ToString("yyyy-MM-dd"):"",10);
+        var begin=DateControl(p,"开始日期   ·   例如 2016.1.3",fromDate);
+        var end=DateControl(p,"结束日期   ·   含当天",throughDate.HasValue?throughDate.Value.AddDays(-1):(DateTime?)null);
         Label(p,"按本地开始日期查询全部已结束的场次。筛选不会更改原记录。");
         Actions(p,Act("应用筛选",()=>{
-            DateTime a=DateTime.MinValue,b=DateTime.MaxValue;
-            if((begin.Text!=""&&!DateTime.TryParseExact(begin.Text,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out a))||
-               (end.Text!=""&&(!DateTime.TryParseExact(end.Text,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out b)||b.Year==9999))||a>b){MessageBox.Show(w,"请按示例输入有效起止日期。");return;}
+            DateTime? a,b;if(!Range(begin,end,out a,out b))return;
             ResetHistory();term=word.Text.Trim();onlySource=platforms[source.SelectedIndex];onlyDevice=devices[device.SelectedIndex];
-            if(begin.Text!="")fromDate=a;if(end.Text!="")throughDate=b.AddDays(1);
+            fromDate=a;throughDate=b;
             w.Close();Draw();
         }),Act("清空",()=>{ResetHistory();w.Close();Draw();}));w.ShowDialog();
     }
@@ -76,21 +74,8 @@ public partial class Dashboard {
         int current=games?libPage:timePage;
         List<Item> rows=null;List<Round> rounds=null;int count;
         if(games){
-            var search=new TextBox{Text=draft,Width=254,Height=40,FontSize=15,Padding=new Thickness(12,6,11,6),VerticalContentAlignment=VerticalAlignment.Center,Background=B(Card),Foreground=B(Ink),CaretBrush=B(Mint),BorderBrush=B(Line),MaxLength=140,ToolTip="输入名称或别名，然后按回车"};
-            Add(surface,search,X,106);
-            var prompt=Txt(surface,"搜索名称、别名或商品编号",X+14,116,14,Dim);
-            prompt.IsHitTestVisible=false;prompt.Visibility=search.Text==""?Visibility.Visible:Visibility.Hidden;
-            search.TextChanged+=(o,e)=>{draft=search.Text;prompt.Visibility=draft==""?Visibility.Visible:Visibility.Hidden;};
-            Action go=()=>{libraryTerm=search.Text.Trim();libPage=0;Go(1);};
-            search.KeyDown+=(o,e)=>{if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;go();}};
-            Btn(surface,X+261,106,89,40,"搜索",null,go,true);
-            Btn(surface,X+360,106,100,40,favourites?"★ 收藏":"收藏",null,()=>{favourites=!favourites;libPage=0;Go(1);},favourites);
-            for(int i=0;i<3;i++){
-                int selection=i;
-                Btn(surface,X+472+90*i,106,83,40,new[]{"最近玩","名称","时长"}[i],null,()=>{ordering=selection;libPage=0;Go(1);},ordering==i);
-            }
-            Btn(surface,X+272,44,166,41,new[]{"全部作品","已安装","仅历史 / 离线"}[availability],null,()=>{availability=(availability+1)%3;libPage=0;Go(1);},availability>0);
-            rows=SortGames(data.Library.Where(x=>availability==0||x.Installed==(availability==1)),book,ordering,libraryTerm,favourites).Skip(current*RowsPerPage).Take(RowsPerPage+1).ToList();
+            // Preserved layout fallback. The virtualized library owns all interactive controls.
+            rows=SortGames(data.Library.Where(InLibrary),book,ordering,libraryTerm,favourites).Skip(current*RowsPerPage).Take(RowsPerPage+1).ToList();
             count=rows.Count;
         }else{
             Btn(surface,X,106,144,40,"搜索与筛选",null,FilterHistory,true);
@@ -147,7 +132,7 @@ public partial class Dashboard {
         Label(p,"作品当前状态    ·    "+Protection(game),14,Dim);
         var sync=Agent.Transfers().Where(s=>s.On).ToList();
         Label(p,"本地已保存    ·    "+(sync.Count==0?"未启用增量交换":sync.Count+" 个目标已启用，发布进度见「导出到手机」")+"    ·    手机接收未知",13);
-        Actions(p,Act("本场素材",()=>{w.Close();Gallery(game,"",0,row.Id);}),Act("待整理",()=>{w.Close();Gallery(game,"pending",0,row.Id);}),Act("查看存档",()=>{w.Close();Gallery(game,"save");}));
+        Actions(p,Act("本场素材",()=>{Gallery(game,"",0,row.Id);}),Act("待整理",()=>{Gallery(game,"pending",0,row.Id);}),Act("查看存档",()=>{Gallery(game,"save");}));
         var memo=Input(p,"本机备注 · 可写下感想、目标或里程碑",note.Text,1600,true);
         var excluded=Option(p,"启动失败或测试运行，不计入本机七日趋势。原始场次与导出照常保留。",note.Excluded);
         Actions(p,Act("保存回顾",()=>{w.Close();StoreEdits(()=>book.Entries[row.Id]=new EntryNote{Text=memo.Text.Trim(),Excluded=excluded.IsChecked==true});Refresh();}),Act("关闭",()=>w.Close()));

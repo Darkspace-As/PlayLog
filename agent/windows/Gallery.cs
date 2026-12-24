@@ -63,9 +63,11 @@ public partial class Dashboard {
         var grid=new WrapPanel();parent.Children.Add(grid);
         foreach(var obj in entries){
             var entry=obj;var note=book.Note(entry.Id);
+            var target=game??data.Library.FirstOrDefault(x=>x.Id==entry.Game);
+            if(target==null)continue;
             var item=new StackPanel{Width=168,Margin=new Thickness(0,0,12,14)};
             var frame=new Canvas{Width=168,Height=107};item.Children.Add(frame);grid.Children.Add(item);
-            var button=Click(frame,0,0,168,103,Kind(entry)+" "+entry.When.ToString("g"),Card,"#213542",()=>{owner.Close();ShowObject(game,entry);},10,Line);
+            var button=Click(frame,0,0,168,103,Kind(entry)+" "+entry.When.ToString("g"),Card,"#213542",()=>{ShowObject(target,entry);},10,Line);
             var contents=new Grid{ClipToBounds=true};button.Child=contents;
             var caption=new TextBlock{Text=entry.Kind=="save"?entry.Count+" 个文件":entry.Kind=="recording"?"▶   "+entry.Ext.ToUpperInvariant():"",FontSize=16,Foreground=B(Mint),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};
             contents.Children.Add(caption);
@@ -74,44 +76,80 @@ public partial class Dashboard {
                 contents.Children.Add(image);
                 image.Loaded+=(o,e)=>LoadThumbnail(image,entry,caption);
             }
-            var tag=new Border{Background=B("#DB111725"),CornerRadius=new CornerRadius(6),Padding=new Thickness(7,3,7,3),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(6),Child=new TextBlock{Text=(note.Star?"★  ":"")+Kind(entry),Foreground=B(Ink),FontSize=12}};
+            var tag=new Border{Background=B("#DB111725"),CornerRadius=new CornerRadius(6),Padding=new Thickness(7,3,7,3),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(6),Child=new TextBlock{Text=(note.Star?"★  ":"")+Kind(entry),Foreground=B(note.Star?Mint:Ink),FontSize=12}};
             contents.Children.Add(tag);
             var when=new TextBlock{Text=(entry.Evidence=="steam_index"?"平台 ":entry.Evidence=="file_modified"?"修改 ":"归档 ")+entry.When.ToString("yy-MM-dd HH:mm"),Foreground=B(Ink),FontSize=13,Margin=new Thickness(1,4,0,4)};
             item.Children.Add(when);
-            string desc=note.Text==""?SizeText(entry.Bytes)+"   ·   "+(Attached(entry)==""?"未关联":"已关联"):note.Text;
+            string desc=game==null?target.Display:note.Text==""?SizeText(entry.Bytes)+"   ·   "+(Attached(entry)==""?"未关联":"已关联"):note.Text;
             item.Children.Add(new TextBlock{Text=desc,ToolTip=desc,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=B(Dim),FontSize=12});
             if(checks!=null)checks[entry.Id]=Option(item,"选中",false);
         }
     }
     void Gallery(Item game,string kind="",int number=0,string session="",DateTime? date=null){
-        try{
-            var items=Agent.Archive(game.Id,kind,number*16,17,session,book,date);
-            StackPanel p;var w=Popup(game.Title+"  ·  "+(session!=""&&kind!="pending"?"本次游玩":"截图与存档"),831,765,out p);
-            Label(p,Protection(game),14,Mint);
-            Label(p,"优先按 Steam 索引或文件修改日期筛选，缺失时用归档日期。点击图片放大，点击存档查看文件差异。",13);
-            var dateBox=new DatePicker{SelectedDate=date,Width=176,HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,8),FontSize=15};
-            p.Children.Add(dateBox);
-            Action<string> change=k=>{w.Close();Gallery(game,k,0,k=="pending"?session:"",dateBox.SelectedDate);};
-            Actions(p,Act("全部",()=>change("")),Act("媒体",()=>change("media")),Act("存档",()=>change("save")),Act("收藏",()=>change("star")),Act("待整理",()=>change("pending")),Act("应用日期",()=>{w.Close();Gallery(game,kind,0,session,dateBox.SelectedDate);}));
-            if(number>0||items.Count>16){
-                Label(p,"第 "+(number+1)+" 页",13);
-                Actions(p,Act("上一页",()=>{w.Close();Gallery(game,kind,Math.Max(0,number-1),session,date);}),Act("下一页",()=>{if(items.Count>16){w.Close();Gallery(game,kind,number+1,session,date);}}));
-            }
-            if(items.Count==0)Label(p,"没有找到匹配的项目。可在游戏详情里检查来源，等待文件写入完成后重试。",14,Ink);
-            var checks=kind=="pending"?new Dictionary<string,CheckBox>():null;
-            if(checks!=null&&items.Count>0){
-                Label(p,"这些素材没有可靠的场次证据。确认后只在本机添加关联，保留原文件和原始时间。",13);
-                Actions(p,Act("全选本页",()=>{foreach(var c in checks.Values)c.IsChecked=true;}),Act(session==""?"关联选中项":"关联到本场",()=>{
-                    var ids=checks.Where(x=>x.Value.IsChecked==true).Select(x=>x.Key).ToList();if(ids.Count==0)return;
-                    string target=session==""?PickRound(game):session;
-                    if(target==""||!Ask("确认将 "+ids.Count+" 份素材关联到场次 "+ShortId(target)+"？"))return;
-                    w.Close();StoreEdits(()=>{foreach(var id in ids){var n=book.Note(id);n.RoundId=target;book.Entries[id]=n;}});
-                    Gallery(game,kind,0,session,date);
-                }));
-            }
-            MediaStrip(p,items.Take(16).ToList(),game,w,checks);
-            w.ShowDialog();
-        }catch(Exception e){Fail(e);}
+        StackPanel p;var w=Popup(game.Title+"  ·  "+(session!=""?"本次游玩":kind=="save"?"存档版本":"素材"),852,786,out p);
+        Label(p,Protection(game),14,Mint);
+        MediaBrowser(p,w,game,kind,number,session,date);
+        w.ShowDialog();
+    }
+    void ImagesPage(){
+        var p=new StackPanel();
+        PageHeader(p,data.Library.Sum(g=>g.Shots)+" 张截图   ·   "+data.Library.Sum(g=>g.Videos)+" 份录像",Act("素材收件箱 "+catalog.Inbox.Count(x=>x.Game==""),Inbox),Act("归档来源",Sources),Act("读取范围",Configure));
+        Label(p,"Steam F12   /   Game Bar   /   "+(prefs.Hotkey&&registered?"Alt + F10 前台截图":"可在读取范围启用 Alt + F10")+"。点击查看、收藏、关联场次或导出。");
+        MediaBrowser(p,this,null,photoKind,photoPage,"",photoFrom);
+        StackView(p);
+    }
+    string photoKind="media",photoTerm="";
+    int photoPage;
+    bool photoStar;
+    DateTime? photoFrom,photoUntil;
+    void MediaBrowser(Panel p,Window host,Item game,string kind,int number,string session,DateTime? date){
+        bool global=game==null;
+        bool star=global?photoStar:kind=="star";
+        string termLocal=global?photoTerm:"";
+        DateTime? until=global?photoUntil:date.HasValue?date.Value.AddDays(1):(DateTime?)null;
+        if(kind=="star")kind="media";
+        var tabs=Pop(p,new WrapPanel());
+        var filters=Pop(p,new WrapPanel());
+        var first=DateControl(filters,"开始日期",date);
+        var last=DateControl(filters,"结束日期   ·   包含当天",until.HasValue?until.Value.AddDays(-1):(DateTime?)null);
+        var tools=Pop(p,new WrapPanel());
+        TextBox word=global?SearchBox(tools,termLocal,"按游戏或别名搜索"):null;
+        var body=Pop(p,new StackPanel());
+        Action render=null;
+        render=()=>{
+            try{
+                tabs.Children.Clear();body.Children.Clear();
+                foreach(var k in (global?new[]{"media","screenshot","recording","pending"}:new[]{"","media","screenshot","recording","save","pending"})){
+                    var key=k;
+                    Tab(tabs,key=="media"?"素材":key=="screenshot"?"截图":key=="recording"?"录像":key=="save"?"存档":key=="pending"?"待整理":"全部",key==kind,()=>{kind=key;number=0;render();});
+                }
+                Tab(tabs,star?"✓ 仅收藏":"仅收藏",star,()=>{star=!star;number=0;render();});
+                var ids=global&&termLocal!=""?data.Library.Where(x=>book.Match(x,termLocal)).Select(g=>g.Id):null;
+                List<SavedObject> items;
+                do{
+                    items=Agent.Archive(global?"":game.Id,kind,number*16,17,session,book,date,until??DateTime.MaxValue,star,ids);
+                    if(items.Count>0||number==0)break;
+                    number--;
+                }while(true);
+                if(global){photoKind=kind;photoStar=star;photoTerm=termLocal;photoPage=number;photoFrom=date;photoUntil=until;}
+                if(items.Count==0)Label(body,"未找到匹配项目。请检查筛选条件或归档来源。");
+                var checks=!global&&kind=="pending"?new Dictionary<string,CheckBox>():null;
+                if(checks!=null&&items.Count>0){
+                    Actions(body,Act("全选本页",()=>{foreach(var check in checks.Values)check.IsChecked=true;}),Act(session==""?"关联选中项":"关联到本场",()=>{
+                        var selected=checks.Where(x=>x.Value.IsChecked==true).Select(x=>x.Key).ToList();if(selected.Count==0)return;
+                        string target=session==""?PickRound(game):session;
+                        if(target==""||!Ask("确认关联 "+selected.Count+" 项到 "+ShortId(target)+"？"))return;
+                        StoreEdits(()=>{foreach(string id in selected){var n=book.Note(id);n.RoundId=target;book.Entries[id]=n;}});render();
+                    }));
+                }
+                MediaStrip(body,items.Take(16).ToList(),game,host,checks);
+                if(items.Count>16||number>0)Pager(body,number,items.Count>16,n=>{number=n;render();var view=global?scrolling:host.Content as ScrollViewer;if(view!=null)view.ScrollToTop();});
+            }catch(Exception ex){Label(body,"归档读取失败   ·   "+ex.Message,14,"#ED9B68");}
+        };
+        Action apply=()=>{DateTime? a,b;if(!Range(first,last,out a,out b))return;date=a;until=b;if(word!=null)termLocal=word.Text.Trim();number=0;render();};
+        Tab(tools,global?"应用筛选":"应用日期",false,apply);
+        if(word!=null)word.KeyDown+=(o,e)=>{if(e.Key==System.Windows.Input.Key.Enter)apply();};
+        render();
     }
     string PickRound(Item game){
         StackPanel p;var w=Popup("关联到哪次游玩？",633,555,out p);
@@ -134,13 +172,13 @@ public partial class Dashboard {
             Label(p,"归档 "+entry.Archived.ToString("yyyy-MM-dd HH:mm:ss")+"    ·    "+SizeText(entry.Bytes)+"    ·    安装 "+ShortId(entry.Installation),14,Mint,true);
             if(entry.Kind=="save"){
                 Label(p,"共 "+entry.Count+" 个文件。预览会校验原件，列出与同一来源上一版本的差异。");
-                Actions(p,Act("查看恢复预览",()=>{w.Close();RestoreWizard(game,entry);}));
+                Actions(p,Act("查看恢复预览",()=>{RestoreWizard(game,entry);}));
             }else{
                 if(entry.Kind=="recording"){
                     var previewPanel=new StackPanel();p.Children.Add(previewPanel);
                     w.Loaded+=async(a,b)=>{try{var file=await Task.Run(()=>Agent.Video(entry));if(w.IsLoaded)Player(previewPanel,w,file);}catch{Label(previewPanel,"录像缺失、校验失败或空间不足。");}};
                     Label(p,"调用系统播放器打开校验后的 "+entry.Ext.ToUpperInvariant()+" 副本。副本在运行缓存的 Playback 目录中，清理缓存后可重新生成。");
-                    Actions(p,Act("播放录像",()=>{w.Close();Job(async delegate{OpenFile(await Task.Run(()=>Agent.Video(entry)));});}));
+                    Actions(p,Act("播放录像",()=>{Job(async delegate{OpenFile(await Task.Run(()=>Agent.Video(entry)));});}));
                 }else{
                     var state=Label(p,"正在校验原件…",13);
                     var image=new Image{Height=335,Stretch=Stretch.Uniform};
@@ -152,7 +190,7 @@ public partial class Dashboard {
                             image.Cursor=System.Windows.Input.Cursors.Hand;
                             image.MouseLeftButtonUp+=(a,b)=>{
                                 var viewer=new Window{Owner=w,Title=game.Title,Background=B(Bg),WindowStartupLocation=WindowStartupLocation.CenterOwner,Width=Math.Min(1210,SystemParameters.WorkArea.Width),Height=Math.Min(842,SystemParameters.WorkArea.Height),Content=new Image{Source=bmp,Stretch=Stretch.Uniform}};
-                                viewer.ShowDialog();
+                                EscapeLayer(viewer);viewer.ShowDialog();
                             };
                         }catch(Exception ex){state.Text="无法预览，原文件已保留。"+ex.Message;}
                     };
@@ -166,14 +204,14 @@ public partial class Dashboard {
             var linked=Label(p,link==""?"尚未关联场次。":(entry.Session==""?"个人关联    ":"采集时关联    ")+ShortId(link),13,Mint,true);
             if(link!="")Actions(p,Act("回到场次",()=>{
                 var r=Agent.HistoryPage(new[]{game},null,null,"",0,1,link).FirstOrDefault();
-                if(r==null){MessageBox.Show(w,"请等本场结束后查看回顾。");return;}w.Close();Review(r);
+                if(r==null){MessageBox.Show(w,"请等本场结束后查看回顾。");return;}Review(r);
             }));
             var text=Input(p,"本机备注",note.Text,1600,true);
             var star=Option(p,"收藏此"+Kind(entry),note.Star);
             if(entry.Session=="")Actions(p,Act("选择场次",()=>{
                 var id=PickRound(game);if(id!=""){link=id;linked.Text="待保存    "+ShortId(id);}
             }),Act("解除关联",()=>{link="";linked.Text="保存后不关联场次";}));
-            Actions(p,Act("保存备注",()=>{w.Close();StoreEdits(()=>book.Entries[entry.Id]=new EntryNote{Text=text.Text.Trim(),Star=star.IsChecked==true,RoundId=entry.Session==""?link:""});}),Act("返回全部",()=>{w.Close();Gallery(game);}));
+            Actions(p,Act("保存备注",()=>{w.Close();StoreEdits(()=>book.Entries[entry.Id]=new EntryNote{Text=text.Text.Trim(),Star=star.IsChecked==true,RoundId=entry.Session==""?link:""});}),Act("返回",()=>w.Close()));
             w.ShowDialog();
 
         }catch(Exception e){Fail(e);}

@@ -62,7 +62,7 @@ class Controls{
             win.WindowState=WindowState.Normal;await Task.Delay(400);
             Console.WriteLine("PASS native maximize and restore "+win.ActualWidth+" x "+win.ActualHeight);
             Press("平台");if((int)Field("page")!=9||Application.Current.Windows.Count!=1)throw new Exception("platform dialog");
-            Press("设置");Press("帮助与关于");Press("使用说明");Press("游戏库");Press("截图与存档");Press("游玩记录");Press("导出到手机");Press("设置");Press("常规与记录");await Until(Idle);
+            Press("设置");Press("帮助与关于");Press("使用说明");Press("游戏库");Press("截图");Press("存档");Press("采集");Press("游玩记录");Press("导出到手机");Press("设置");Press("常规与记录");await Until(Idle);
             Press("开始记录");await Until(()=>Agent.Recording&&Idle());
             await Until(()=>Agent.Read().Active.Any(g=>g.Ms>=1000));
             Press("游戏库");await Task.Delay(4300);
@@ -105,7 +105,7 @@ class Controls{
             if(!n.Excluded||n.Text!="这是一条回顾")throw new Exception("missing journal");
             Press("游戏库");
             WhenDialog("测试作品",w=>{
-                WhenDialog("截图与存档",gal=>gal.Close());
+                WhenDialog("素材",gal=>{gal.Close();w.Dispatcher.BeginInvoke(new Action(()=>w.Close()));});
                 Select(w,"查看素材");
             });
             Press("查看档案");

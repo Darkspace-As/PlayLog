@@ -26,7 +26,7 @@ public partial class Dashboard {
     static string SourceName(Item game){return game.Source=="Local"?"本地":game.Source;}
     async void ScanNow(bool first=false){
         if(!initialized||working||scanning||preview||IsEnabled==false)return;
-        scanning=true;error="";Draw();
+        Remember();scanning=true;error="";Draw();
         try{
             bool hadGames=data.Library.Any(g=>g.Enabled);
             await WaitProtection();
@@ -39,11 +39,35 @@ public partial class Dashboard {
                 data=await Task.Run(()=>Agent.Read());
             }
         }catch(Exception ex){error="扫描失败 · "+ex.Message;}
-        finally{scanning=false;nextScan=DateTime.UtcNow.AddSeconds(catalog.MoreMedia?30:600);checkFacts=0;Draw();Pump();}
+        finally{scanning=false;nextScan=DateTime.UtcNow.AddSeconds(catalog.MoreMedia?30:600);checkFacts=0;Remember();Draw();Pump();}
+    }
+    Window DialogOwner(){
+        Window owner=this;
+        while(true){
+            var child=owner.OwnedWindows.Cast<Window>().LastOrDefault(x=>x.IsVisible);
+            if(child==null)return owner;
+            owner=child;
+        }
+    }
+    static void EscapeLayer(Window w){
+        w.KeyDown+=(o,e)=>{if(e.Key==System.Windows.Input.Key.Escape&&!e.Handled){e.Handled=true;w.Close();}};
     }
     Window Popup(string title,double width,double height,out StackPanel panel){
-        var w=new Window{Title="PlayLog   ·   "+title,Owner=this,ShowInTaskbar=false,Width=width,Height=Math.Min(height,SystemParameters.WorkArea.Height-20),MaxWidth=SystemParameters.WorkArea.Width-20,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=B(Bg),Foreground=B(Ink),ResizeMode=ResizeMode.CanResize,FontFamily=Body};
+        var parent=DialogOwner();
+        var focus=System.Windows.Input.Keyboard.FocusedElement as FrameworkElement;
+        var scroll=parent.Content as ScrollViewer;
+        double before=scroll==null?0:scroll.VerticalOffset;
+        var w=new Window{Title="PlayLog   ·   "+title,Owner=parent,ShowInTaskbar=false,Width=width,Height=Math.Min(height,SystemParameters.WorkArea.Height-20),MaxWidth=SystemParameters.WorkArea.Width-20,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=B(Bg),Foreground=B(Ink),ResizeMode=ResizeMode.CanResize,FontFamily=Body};
+        if(Resources.Contains(typeof(System.Windows.Controls.Primitives.ScrollBar)))w.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)]=Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)];
         w.Icon=Brand();
+        EscapeLayer(w);
+        w.Closed+=delegate{
+            parent.Dispatcher.BeginInvoke(new Action(()=>{
+                if(!parent.IsVisible||!parent.IsEnabled)return;
+                if(focus!=null&&focus.IsVisible&&Window.GetWindow(focus)==parent)focus.Focus();
+                if(scroll!=null)scroll.ScrollToVerticalOffset(before);
+            }),System.Windows.Threading.DispatcherPriority.Input);
+        };
         panel=new StackPanel{Margin=new Thickness(26,23,26,25)};
         w.Content=new ScrollViewer{Content=panel,Background=B(Bg),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         Label(panel,title,23,Ink,true);
@@ -61,7 +85,7 @@ public partial class Dashboard {
         foreach(var command in buttons){
             double w=Math.Max(108,command.Item1.Length*16+34);
             var c=new Canvas{Width=w+10,Height=48};
-            Btn(c,0,0,w,38,command.Item1,null,command.Item2,wrap.Children.Count==0);
+            Btn(c,0,0,w,38,command.Item1,null,command.Item2,false);
             wrap.Children.Add(c);
         }
         panel.Children.Add(wrap);
@@ -176,7 +200,7 @@ public partial class Dashboard {
             }
             next.Save();prefs=next;nextProtection=DateTime.MinValue;if(!next.Inbox)catalog.Inbox.Clear();RestartExtras();SetHotkey();
         }catch(Exception e){Fail(e);working=false;Draw();return;}
-        working=false;page=5;filter="";ScanNow(begin);
+        working=false;Remember();ScanNow(begin);
     }
     void BindChoice(Detection game) {
         if(working||scanning)return;
@@ -222,7 +246,7 @@ public partial class Dashboard {
             int count=catalog.Games.Count(g=>Matches(g,platform));
             double wide=platform=="Amazon"?135:platform=="待确认"?125:108;
             var control=Click(surface,left,110,wide,40,item,current?"#203E3D":Card,"#2B3B4C",()=>{filter=item=="全部"?"":item;selectedSource="";scanPosition=0;Go(5);},9,current?"#33766E":Line);
-            var body=new Canvas();control.Child=body;
+            Mark(control,current);var body=new Canvas();control.Child=body;
             Txt(body,platform+"  "+count,0,8,14,current?Mint:Dim,true,wide-2,TextAlignment.Center);left+=wide+9;
         }
         BuildDiscovery();

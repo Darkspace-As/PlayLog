@@ -141,26 +141,36 @@ public partial class Dashboard {
             MouseLeftButtonUp+=(o,e)=>{var row=DataContext as LibraryEntry;if(!e.Handled&&row!=null){e.Handled=true;row.Host.GameInfo(row.Game);}};
         }
     }
+    string libraryPlatform="";
+    bool InLibrary(Item x){
+        if(libraryPlatform!=""&&x.Source!=libraryPlatform)return false;
+        switch(availability){
+            case 1:return x.Installed;
+            case 2:return !x.Installed;
+            case 3:return !x.Installed&&x.Paths.Count==0&&x.History.Count>0;
+            case 4:return !x.Installed&&x.History.Count==0&&(x.Saves>0||x.Protected>0);
+            case 5:return !x.Installed&&x.Paths.Count>0;
+            default:return true;
+        }
+    }
     void LibraryPage(){
         var body=new DockPanel();ShowPage(body);
         var head=new StackPanel();DockPanel.SetDock(head,Dock.Top);body.Children.Add(head);
         PageHeader(head,"共 "+data.Library.Count+" 款    ·    本次与累计分开显示",Act("整库存档检查",AuditList),Act("发现游戏",()=>Go(5)));
         var bar=Pop(head,new WrapPanel{Margin=new Thickness(0,0,0,8)});
-        var search=Pop(bar,new TextBox{Text=draft,FontSize=14,Width=212,Height=36,Margin=new Thickness(0,0,8,10),Padding=new Thickness(10,5,5,2),Background=B(Card),Foreground=B(Ink),CaretBrush=B(Mint),BorderBrush=B(Line),ToolTip="搜索名称、别名、商品编号"});
-        search.Background=B(Card);
-        var hint=new VisualBrush(new TextBlock{Text="名称、别名或商品编号",Foreground=B(Muted),FontSize=13,Margin=new Thickness(9,0,0,0)}){Stretch=Stretch.None,AlignmentX=AlignmentX.Left};
-        if(draft=="")search.Background=hint;
-        search.TextChanged+=delegate{search.Background=search.Text==""?(Brush)hint:B(Card);};
-        Action reload=()=>{shelfTop=0;shelfSelection="";Draw();};
-        search.TextChanged+=delegate{draft=search.Text;};
-        search.KeyDown+=(o,e)=>{if(e.Key==Key.Enter){libraryTerm=draft.Trim();reload();}};
+        var search=SearchBox(bar,draft,"名称、别名或编号",218);
+        Action reload=()=>{shelfTop=0;shelfSelection="";libPage=0;Draw();};
+        search.TextChanged+=delegate{draft=search.Text;if(draft==""&&libraryTerm!=""){libraryTerm="";reload();}};
+        search.KeyDown+=(o,e)=>{if(e.Key==Key.Enter){libraryTerm=draft.Trim();e.Handled=true;reload();}};
         Tab(bar,"搜索",false,()=>{libraryTerm=draft.Trim();reload();});
-        Tab(bar,new[]{"全部作品","已安装","仅历史 / 离线"}[availability],availability!=0,()=>{availability=(availability+1)%3;reload();});
-        Tab(bar,"★ 收藏",favourites,()=>{favourites=!favourites;reload();});
+        Choices(bar,new[]{"全部作品","已安装","仅历史 / 离线","仅历史","仅存档","位置离线"},availability,v=>{availability=v;reload();});
+        Choices(bar,new[]{"全部收藏状态","仅收藏"},favourites?1:0,v=>{favourites=v==1;reload();});
+        var platforms=new[]{"所有平台"}.Concat(data.Library.Select(x=>x.Source).Distinct().OrderBy(x=>x)).ToArray();
+        Choices(bar,platforms,Math.Max(0,Array.IndexOf(platforms,libraryPlatform)),v=>{libraryPlatform=v==0?"":platforms[v];reload();});
         for(int i=0;i<3;i++){
             int n=i;Tab(bar,new[]{"最近玩","名称","时长"}[i],ordering==i,()=>{ordering=n;reload();});
         }
-        var rows=SortGames(data.Library.Where(x=>availability==0||x.Installed==(availability==1)),book,ordering,libraryTerm,favourites)
+        var rows=SortGames(data.Library.Where(InLibrary),book,ordering,libraryTerm,favourites)
             .Select(x=>new LibraryEntry{Game=x,Host=this}).ToList();
         var box=new ListBox{Background=Brushes.Transparent,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Top,BorderThickness=new Thickness(0),ItemTemplate=new DataTemplate{VisualTree=new FrameworkElementFactory(typeof(WorkRow))}};
         ScrollViewer.SetCanContentScroll(box,true);ScrollViewer.SetHorizontalScrollBarVisibility(box,ScrollBarVisibility.Disabled);

@@ -25,7 +25,7 @@ public partial class Dashboard {
         title.ToolTip=g.Display;
         var last=Agent.HistoryPage(new[]{g},null,null,"",0,1).FirstOrDefault();
         Pop(info,Compact((last==null?"尚无本机场次":"最近游玩   "+DateFor(last.Start))+"     ·     "+g.Shots+" 图   "+g.Videos+" 录像",13,Dim));
-        Actions(info,Act("编辑作品",()=>{w.Close();Edit(g);}),Act("查看素材",()=>{w.Close();Gallery(g,"media");}));
+        Actions(info,Act("编辑作品",()=>{w.Close();Edit(g);}),Act("查看素材",()=>{Gallery(g,"media");}));
         string wide=LocalExtras.Art(g.Id,new StoreRecord{Cover=Store(g).Banner});
         var image=Cell(header,new Border{Height=122,CornerRadius=new CornerRadius(11),Margin=new Thickness(8,0,0,0)},2);
         if(wide!="")try{image.Background=new ImageBrush(Covers.Read(wide,680)){Stretch=Stretch.UniformToFill};}catch{}
@@ -53,7 +53,7 @@ public partial class Dashboard {
             var panel=Section(content,"");
             if(tab==0){
                 Profile(panel,g);
-                Actions(panel,Act("成就与进度",()=>{w.Close();ShowFacts(g);}),Act("存档与恢复",()=>select(4)),Act("检查这款游戏",()=>{w.Close();InspectLibrary(g.Id);}));
+                Actions(panel,Act("成就与进度",()=>{ShowFacts(g);}),Act("存档与恢复",()=>select(4)),Act("检查这款游戏",()=>{w.Close();InspectLibrary(g.Id);}));
                 if(g.Paths.Count==0)Actions(panel,Act("关联计时程序",()=>{w.Close();AddTo(g);}));
             }else if(tab==1){
                 Label(panel,"已结束场次   /   近七天",16,Ink,true);
@@ -64,16 +64,16 @@ public partial class Dashboard {
                 }
                 Actions(panel,Act("游玩回顾",()=>{w.Close();ResetHistory(g.Id);Go(2);}));
             }else if(tab==2){
-                Scores(panel,g,Facts(g));Actions(panel,Act("资料与匹配",()=>{w.Close();ShowFacts(g);}));
+                Scores(panel,g,Facts(g));Actions(panel,Act("资料与匹配",()=>{ShowFacts(g);}));
             }else if(tab==3){
                 MediaStrip(panel,Agent.Archive(g.Id,"media",0,12),g,w);
-                Actions(panel,Act("查看全部素材",()=>{w.Close();Gallery(g,"media");}),Act("待整理",()=>{w.Close();Gallery(g,"pending");}),Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
+                Actions(panel,Act("查看全部素材",()=>{Gallery(g,"media");}),Act("待整理",()=>{Gallery(g,"pending");}),Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
             }else if(tab==4){
                 AuditRows(panel,w,g);AddWgs(panel,w,g);
                 Label(panel,"最近版本",16,Ink,true);
                 foreach(var version in Agent.Archive(g.Id,"save",0,8)){
                     LineItem(panel,DateFor(version.When),version.Count+" 个文件    ·    "+SizeText(version.Bytes));
-                    Actions(panel,Act("校验并恢复副本",()=>{w.Close();RestoreWizard(g,version);}));
+                    Actions(panel,Act("校验并恢复副本",()=>{RestoreWizard(g,version);}));
                 }
             }else{
                 Coverage(panel,g);
