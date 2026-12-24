@@ -130,9 +130,10 @@ final class NavigationUITests: XCTestCase {
             let shelf = app.tabBars.buttons["书架"]
             wait(shelf)
             shelf.tap()
-            let local = app.staticTexts["自建书籍与版本"].firstMatch
+            let local = app.buttons["自建书籍与版本"]
             wait(local)
             local.tap()
+            wait(app.navigationBars["自建书籍"])
         }
         func startGame() {
             expectRoot(app, "今天")
@@ -159,7 +160,7 @@ final class NavigationUITests: XCTestCase {
         app.buttons["新建书籍"].tap()
         write(app.textFields["书名"], book)
         app.buttons["保存"].tap()
-        wait(app.staticTexts[book].firstMatch)
+        wait(app.buttons[book])
         evidence(app, "delivery-books-added")
         back(app)
         wait(app.tabBars.buttons["书架"])
@@ -197,7 +198,7 @@ final class NavigationUITests: XCTestCase {
         tap(app, "shell.switch.film")
         tap(app, "shell.open.books")
         openBooks()
-        wait(app.staticTexts[book].firstMatch)
+        wait(app.buttons[book])
         evidence(app, "delivery-books-reopened")
         back(app)
         wait(app.tabBars.buttons["书架"])
