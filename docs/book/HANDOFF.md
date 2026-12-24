@@ -53,3 +53,12 @@ Controller checklist: (1) publish contract, exact base SHA and module paths; (2)
 
 ## V11 — current checkpoint
 V11 supersedes previous status. Use BookLog-V11-handoff.zip as source-only review candidate. See FINAL_READINESS.md for exact test evidence, boundaries and owner-specific gates. Integration HEAD 17c6eaa, contract 404, feat/book absent at both checks; do not create branch until controller publishes approved SHA. Do not claim merge-ready.
+
+## V12 · 2026-12-24 · 当前接续点
+
+沿用 `feat/book-prototype`，以最后功能提交 `cfbae821b948b5d705f7f3cc6148bbc60d2452b0` 为准。总控基线 `663a19e09f001c22f4b0e5a4c9026f57d798c628`。V11 归档及证据保留。
+
+- 从本地包 BookLog 链接 BookLogUI。传入 `BookLogRoot(databaseURL: URL.applicationSupportDirectory.appending(path: "BookLog/Database/reeden-staging.sqlite"), presentSwitcher: present)`。切换回调在阅读页、我的、保护与故障页可用。按场景保留 tab。宿主隐藏根需下发 inactive。独立 DevHost、合成夹具、Widget 原型和 CLI 不进入宿主目标。
+- 独立偏好 booklog.*，Keychain 服务 app.darkspace.booklog.webdav.v1，账号按本机档案隔离。只有主动保存并开启自动刷新才前台读取所选 .red，15 分钟防抖。未注册后台调度。摘要通道默认缺省。
+- 书架 → 自建书籍与版本 → 新建书籍可选择 EPUB 并核对资料。作品与版本 → 收藏作品，具体版本 → 在读轮次 → 记录页码或章节。独立月报位于档案。我的 → 连接与导入 → 备份与恢复，原档案保留，恢复切换独立副本。V9 备份不可交给旧版应用打开，升级前保留原版快照。
+- [测试报告](TEST_REPORT.md) 和 [任务看板](TASK_BOARD.md) 记录验证范围。所有推送和集成由总控在复查最新远端分支及触发条件后操作。不应把 Linux 核心通过视作原生或真实来源验收完成。

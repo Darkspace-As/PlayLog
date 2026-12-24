@@ -1,3 +1,9 @@
+# BookLog · 阅读档案
+
+当前源码包含独立书架、EPUB 资料预览、阅读轮次、页码与章节、收藏、个人笔记、Reeden 备份导入、授权 WebDAV 读取、月报和年报。BookLogUI 提供宿主切换回调，独立开发宿主仍可使用。SQLite V9，便携备份 BOOKLOG1。运行入口及验证限制见[最新交接](../../../docs/book/HANDOFF.md)和[测试报告](../../../docs/book/TEST_REPORT.md)。
+
+以下为原始历史检查点。
+
 # BookLog V11 — isolated handoff candidate
 
 Current authoritative status: [Final readiness / controller handoff](docs/book/FINAL_READINESS.md). This is source-only, not an installable release or approved merge. Schema V8; privacy hold and isolated new archive; 87 core tests plus 1 actual synthetic TLS test passed. Real Reeden file read in memory, previous statistics/identity features verified. Native iOS SDK compilation and real cloud sync are not verified. `Tools/verify_native.sh` prepares local simulator checks on Mac; widget/background integration needs the controller. See the current V11 sections in the six development documents. Earlier sections below are historical.

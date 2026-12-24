@@ -54,3 +54,17 @@ V9 review fixed a missing host helper found during source audit and added strict
 
 ## V11 — current checkpoint
 V11: migrated schema V8; durable hold, receipt invalidation, UI gate, explicit old-local review, new empty archive and hidden held preview; 4 new privacy/recovery tests, 1 real HTTPS loopback test, 1 XCUITest source. Fixed actual 302 error classification. 87 core tests + 1 loopback passed. Real file check redacted. Linux native parse only. No repo change.
+
+## V12 · 2026-12-24 · feat/book-prototype
+
+| 提交 | 改动和验证 |
+|---|---|
+| `d2a036c5008076beb4feddcfbc84dc01b4323c16` | 接续 V11 原始源码和测试，未改游戏、影视、公共项目及 CI |
+| `17088019c3d6c734afe5750badce807410cb1217` | 包名 BookLog、模块 BookLogSQLite，设置/首页切换入口、局部色彩及场景切换。初测 86 通过，规模和 TLS 另跑 |
+| `03652af7c5edd0bc171e0a5fe7bfb8308ecbb578` | 修复错误数据库先改写 WAL 的问题。对照内存生成的同版本结构，拒绝错库及符号链接。新增 3 项测试 |
+| `b167400c31bc2204fba979fa911d3f0560a1144f` | DevHost 包依赖、EPUB 资料预览和原子保存、ISBN 搜索、自建作品空状态。2 项 EPUB 测试通过 |
+| `c63f672fd610a11d1e4344c060668c06490a8dad` | 独立月度回顾，闰日和来源隔离用例通过 |
+| `4c73f394ffd93065e97356110447e45c23854d8b` | V9 按作品收藏、按轮次页码/章节位置、兼容恢复、旧版迁移和写入冲突。95 项核心用例通过 |
+| `cfbae821b948b5d705f7f3cc6148bbc60d2452b0` | 隐藏根暂停预览、避免自动重复刷新，补充两个 DevHost UI 测试。复测 95 通过，原生测试待运行 |
+
+详见 [测试报告](TEST_REPORT.md)。总控分别核查真实推送及集成 SHA。未执行远端 CI、签名或发行。

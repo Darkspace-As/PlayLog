@@ -101,3 +101,8 @@ V9 reviewed: aggregate-only automation channel and standalone App Intent source 
 
 ## V11 — current checkpoint
 V11 prioritizes closing implementation risks: persistent source privacy hold and isolated new archive; actual synthetic HTTPS transport verified; Mac verification entrypoint. Remaining external gates and ownership in FINAL_READINESS.md. No claim of automatic Reeden live cloud sync or actual per-book deletion/reread mapping.
+
+## V12 · 2026-12-24 宿主合同与本地阅读
+
+依据总控合同 663a19e 继续已有源码，主体目标是让本机独立阅读记录不依赖任何外部账号。自建书籍可从系统选择器读取 EPUB 资料，确认后保存版本，开启阅读轮次，独立设置页码和章节，按实际记录查看月报。账号授权、导出及恢复继续保留在本模块。
+下一阶段在 Apple SDK 上核验 DevHost 和真实宿主，重点检查深层返回、切换后表单、前台任务取消、动态字体及隐私保护。另需验证实际授权的 .red 更新、来源私密/删除/历史轮次语义。公开书目在线搜索、跨源去重确认、外挂小组件权限与后台调度仍待解决。
