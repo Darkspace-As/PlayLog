@@ -135,6 +135,20 @@ struct ExchangePacket: Codable, Sendable {
     let changes: [ExchangeRecord]
 }
 
+/// Reuse one formatter only within a single synchronous parse or projection.
+/// The bounded cache contains only timestamps already accepted in that pass.
+final class ExchangeDateValidation {
+    private lazy var formatter = ISO8601DateFormatter()
+    private var valid: Set<String> = []
+
+    func contains(_ value: String) -> Bool {
+        if valid.contains(value) { return true }
+        guard formatter.date(from: value) != nil else { return false }
+        if valid.count < 2048 { valid.insert(value) }
+        return true
+    }
+}
+
 struct ExchangeRecord: Codable, Sendable, Equatable {
     let kind: BookExchangeKind
     let id: String
@@ -185,7 +199,7 @@ struct ExchangeRecord: Codable, Sendable, Equatable {
         }
     }
 
-    func validate() throws {
+    func validate(dates: ExchangeDateValidation = ExchangeDateValidation()) throws {
         func validID(_ id: String) -> Bool { UUID(uuidString: id)?.uuidString == id }
         func local(_ id: String?) -> Bool {
             guard let id, id.hasPrefix("local:") else { return false }
@@ -235,10 +249,9 @@ struct ExchangeRecord: Codable, Sendable, Equatable {
             valid = number(f[0], 1...10_000_000, optional: true) && text(f[1], 512, optional: true) &&
                 (f[0] != nil || f[1] != nil)
         case .note:
-            let iso = ISO8601DateFormatter()
             valid = local(f[0]) && PersonalNoteKind(rawValue: f[1] ?? "") != nil && text(f[2], 512) &&
                 text(f[3], 128 * 1024) && [f[4],f[5]].allSatisfy {
-                    text($0, 40) && iso.date(from: $0 ?? "") != nil
+                    text($0, 40) && dates.contains($0 ?? "")
                 } && number(f[6], 1...1_000_000_000)
         case .favorite: valid = true
         }
@@ -291,9 +304,10 @@ public enum BookExchangeFile {
               (packet.turn == 1) == (packet.replyTo == nil),
               try encode(packet) == body else { throw BookExchangeError.invalidFile }
         var keys = Set<String>()
+        let dates = ExchangeDateValidation()
         for change in packet.changes {
             try Task.checkCancellation()
-            try change.validate()
+            try change.validate(dates: dates)
             guard keys.insert(change.key).inserted else { throw BookExchangeError.invalidFile }
         }
         return packet

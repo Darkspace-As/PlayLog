@@ -557,3 +557,56 @@ extension BookCloudTests {
         XCTAssertNil(state)
     }
 }
+
+
+extension BookCloudTests {
+    func testEmptyPeerTurnWithLocalDeletionDoesNotAdvanceEitherReceipt() async throws {
+        let a = try Device(), b = try Device()
+        let work = try await a.work("本机待删除")
+        try await a.store.setFavorite(account: local, workID: work.id, enabled: true)
+        let (left, right) = try await a.pair(with: b)
+        let empty = try await a.packet(left)
+        XCTAssertTrue(try BookExchangeFile.unpack(empty).changes.isEmpty)
+        try await b.store.setFavorite(account: local, workID: work.id, enabled: false)
+        let before = try await b.status(), copies = try b.location.choices()
+        await rejected(.unresolved) { try await b.step(right, empty) }
+        let after = try await b.status()
+        XCTAssertEqual(before, after)
+        XCTAssertEqual(copies, try b.location.choices())
+        try await b.receive(empty)
+        let manual = try await b.send()
+        XCTAssertEqual(try BookExchangeFile.unpack(manual).changes.filter { $0.fields == nil }.count, 1)
+    }
+
+    func testLargeRetryChecksEachBatchAndDoesNotReloadContentForEmptyTurns() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        let root = b.file
+        let unexpected = expectation(description: "a receipt is not a bookshelf change")
+        unexpected.isInverted = true
+        let observer = NotificationCenter.default.addObserver(forName: .init("BookLog.exchangeChanged"),
+                                                              object: nil, queue: nil) { note in
+            if note.object as? URL == root { unexpected.fulfill() }
+        }
+        let empty = try await a.packet(left)
+        let reply = try await b.packet(right, empty)
+        _ = try await b.step(right, reply)
+        _ = try await b.step(right, reply)
+        NotificationCenter.default.removeObserver(observer)
+        await fulfillment(of: [unexpected], timeout: 0.02)
+        try await a.store.fillSyntheticCloudLibrary(count: 522)
+        let packet = try await a.packet(left, reply)
+        let repeated = try await a.packet(left, reply)
+        XCTAssertEqual(repeated, packet)
+        let valid = try await a.valid(left, outgoing: packet)
+        XCTAssertTrue(valid)
+        let records = try BookExchangeFile.unpack(packet).changes
+        XCTAssertEqual(records.count, 1044)
+        let lastNote = try XCTUnwrap(records.last { $0.kind == .note })
+        let old = try await a.store.personalNote(account: local, id: lastNote.id)
+        try await a.store.deletePersonalNote(account: local, expected: XCTUnwrap(old))
+        let revoked = try await a.valid(left, outgoing: packet)
+        XCTAssertFalse(revoked)
+        await rejected(.cannotResend) { try await a.step(left, reply) }
+    }
+}

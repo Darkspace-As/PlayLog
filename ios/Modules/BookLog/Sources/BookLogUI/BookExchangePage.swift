@@ -151,7 +151,8 @@ private func exchangeMessage(_ error: Error) -> String {
         .opacity(phase == .active ? 1 : 0)
         .accessibilityHidden(phase != .active)
         .task(id: phase) { if phase == .active && !working { await refresh() } }
-        .onReceive(NotificationCenter.default.publisher(for: .init("BookLog.exchangeChanged"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .init("BookLog.exchangeChanged"))
+            .merge(with: NotificationCenter.default.publisher(for: BookLogCloud.cursorChanged))) { _ in
             if phase == .active && !working && !importing && !exporting {
                 Task { await refresh() }
             }
