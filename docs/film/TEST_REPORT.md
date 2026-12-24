@@ -1,5 +1,21 @@
 # 测试报告
 
+## 2026-12-24 · F7/F8-33 双设备增量同步与授权保护
+
+在模块目录用临时 Linux Swift 6.1.2 和 SQLite 执行。仅使用合成数据和临时目录。
+
+| 命令或检查 | 结果 |
+|---|---|
+| swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*/*.swift Tests/FilmLogCoreTests/*.swift DevHost/App.swift DevHost/UITests/*.swift | 通过，仅语法检查 |
+| swift test --scratch-path /tmp/r8film -j 3 -Xswiftc -warnings-as-errors | 005a998 含 OAuth 的 153 项通过，0 失败。含 12 项 FilmCloudTests 和 5 项 SimklPollingTests |
+| swiftc -typecheck -warnings-as-errors -package-name filmlog | 单独抽取冲突明细格式化与中文名称扩展，链接 Linux FilmLogCore 模块后通过。未覆盖 SwiftUI |
+| 静态扫描 FilmLogDevUITests | 11 项用例、45 个辅助功能引用均有源代码标识、11 个预期截图调用 |
+| git diff --check 2d982f9..005a998 | 通过 |
+
+双 SQLite 测试覆盖双向差量、剧集和观影 ID 重映射、账号及多档案过滤、回执丢失、空闲停写、重复和旧包、改目录与改变授权、提交前撤权两库一起回滚、ETag 同时更改、256 行切分、超限和畸形包、空侧库中断重试、解除配对通知与过期确认、备份不含配对信息、恢复需先解除、Simkl 旧预览失效、逐项选版和切回另一版本。
+
+模块测试使用宿主接口模拟传递明文包，未连接真实 WebDAV、Keychain、后台系统任务或私人账号。SwiftUI、iOS 26 原生导航、两台设备、锁定时保护、磁盘耗尽、强制终止与真实服务撤销仍待 Xcode 和授权环境验收。
+
 ## 2026-12-24 · F3/F8-32 后台增量检查和冲突恢复
 
 工作目录 ios/Modules/FilmLog。代码 f8b81058cee968fe00ccdac82a1e561e293fa566。临时 Linux Swift 6.1.2 和 SQLite 环境执行如下。

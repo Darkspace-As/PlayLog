@@ -1,5 +1,13 @@
 # FilmLog 交接
 
+## 2026-12-24 · F7/F8-33 双设备增量同步与授权保护
+
+从影视 → 档案 → 设置 → 设备配对与同步，在两台设备上分别生成并交换配对码，核对确认。在两端进入应用切换器 → 加密云同步 → FilmLog，配置相同的专用 WebDAV 目录和独立加密密码，授权自动同步。首次需要两台设备都运行。已接收仅表示对方保存了数据或待处理冲突。冲突可从档案页直接进入，核对后如宿主已冻结通道，请手动恢复。最新一次未采用版本可切回。
+
+主库为 Application Support/FilmLog/film.sqlite。本机配对库为同目录 film.sqlite.cloud.sqlite。启用前请备份。已配对的空库恢复前必须先解除配对。重置会保留片库，清理本机交换进度、待传包、冲突及其恢复版本。仍需手动清理宿主凭据。远端单文件 FilmLog.filmlogsync 由宿主加密并管理，不会因解除被删除。若原目录或包缺失，优先恢复原目录和原密文。无法找到时，双方明确解除并重新配对，选新的专用空目录。不要把未确认包转发到另一目录。
+
+宿主以 filmLogCloudSupported 开启界面。FilmLogUI 的 FilmLogCloud 通过 prepare、pair、unpair 管理本机配对。每次配置调用一次 binding，保存返回的授权到宿主本机 Keychain。调用 validate 后读取远端，step 的 nil 输入只表示确实不存在，nil 输出表示等待。发送前校验 validateOutgoing。加密、条件写入、暂停和调度由宿主管理。authorize 在事务前后检查权限。解除提交后主线程发送 pairingRevoked，object 为 databaseURL，宿主应取消在途任务并冻结旧授权。conflictCount 仅在解锁状态使用。未配对返回零。默认本地档案固定，其他档案不交换。
+
 ## 2026-12-24 · F3/F8-32 后台增量检查和冲突恢复
 
 宿主通过 FilmLogUI 的 filmLogBackgroundRefreshSupported 提供真实注册状态，默认 false。主线程读取 FilmLogBackgroundRefresh.authorization() 并观察 authorizationDidChange。仅在后台、已启用、获准且受保护数据可用时调用 perform()，过期、暂停或转前台时取消任务。结果 updated 表示有待用户核对的变化，未写入片库。unchanged 表示无需更新。skipped 涵盖已有待处理结果、检查间隔未到、连接忙或未授权。unavailable、failed 和 cancelled 应分别处理。模块不自行注册系统任务。
