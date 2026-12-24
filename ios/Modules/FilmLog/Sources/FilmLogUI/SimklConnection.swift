@@ -388,16 +388,45 @@ struct SimklService {
         }
     }
 
-    func apply(_ model: any SimklArchive, changes: Set<UUID>, skip: Bool) async {
+    func apply(_ model: any SimklArchive, changes: Set<UUID>, skip: Bool, expected: UUID? = nil) async {
         guard let pending else { return }
+        if let expected, expected != pending.id {
+            message = "预览已更新，请重新选择。"
+            return
+        }
         await run {
             try await authenticated { active in
                 guard active.id == pendingSession, active.cursor == pendingCursor,
                       active.review?.id == pendingReviewID else { throw FilmError.conflict }
-                try await service.verify(active.grant, active.account, pending)
+                do { try await service.verify(active.grant, active.account, pending) }
+                catch FilmError.conflict {
+                    // Never resurrect a known stale staged result after relaunch.
+                    discard()
+                    if active.review != nil {
+                        var updated = active
+                        updated.review = nil
+                        try persist(updated)
+                    }
+                    message = "Simkl 片库已变化，请重新读取。原同步位置保留。"
+                    return
+                }
                 try Task.checkCancellation()
-                guard available, try session()?.id == active.id else { throw FilmError.conflict }
-                let cursor = try await model.commitSimkl(pending, account: active.account, changes: changes, skip: skip)
+                guard available, try session()?.id == active.id, self.pending?.id == pending.id else {
+                    throw FilmError.conflict
+                }
+                let cursor: SimklCursor
+                do {
+                    cursor = try await model.commitSimkl(pending, account: active.account, changes: changes, skip: skip)
+                } catch FilmError.conflict {
+                    // The remote position was verified but local rows changed.
+                    // Rebuild against the new snapshot without replaying consent.
+                    let revised = try await model.previewSimkl(pending.batch)
+                    try Task.checkCancellation()
+                    guard available, try session()?.id == active.id else { throw FilmError.conflict }
+                    self.pending = revised
+                    message = "本机片库有变化或未能保存。已重新核对，请重新选择状态更新。"
+                    return
+                }
                 discard()
                 var updated = active
                 updated.cursor = cursor
