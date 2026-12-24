@@ -358,117 +358,133 @@ struct MobileSyncPanel:View {
             }
         }.buttonStyle(.borderless).padding(.vertical,PlayLogUI.tiny)
     }
-    var body:some View {
-        Form {
-            Section {
-                LabeledContent("本机标识",value:String(MobileTransfer.deviceID.uuidString.prefix(8)))
-                if sync.enabled {
-                    Label("已授权文件夹",systemImage:"folder.badge.checkmark")
-                    if let last=sync.last {LabeledContent("最近检查",value:last.formatted())}
-                    if sync.working {
-                        ProgressView(sync.progress).accessibilityIdentifier("folder.progress")
-                        Button("停止本轮同步") {sync.cancelRun()}.accessibilityIdentifier("folder.cancel")
-                    } else {
-                        Button("立即同步") {Task {await sync.run(personal)}}
-                            .disabled(sync.needsRecovery).accessibilityIdentifier("folder.refresh")
-                    }
-                    Button("停止文件夹同步",role:.destructive){stopGeneration=sync.generation;confirmStop=true}
+    @ViewBuilder private var folderSection:some View {
+        Section {
+            LabeledContent("本机标识",value:String(MobileTransfer.deviceID.uuidString.prefix(8)))
+            if sync.enabled {
+                Label("已授权文件夹",systemImage:"folder.badge.checkmark")
+                if let last=sync.last {LabeledContent("最近检查",value:last.formatted())}
+                if sync.working {
+                    ProgressView(sync.progress).accessibilityIdentifier("folder.progress")
+                    Button("停止本轮同步") {sync.cancelRun()}.accessibilityIdentifier("folder.cancel")
                 } else {
-                    Button {confirmFolder=true} label:{Label("选择 iCloud 云盘或网盘文件夹",systemImage:"folder.badge.plus")}
-                        .disabled(sync.working)
+                    Button("立即同步") {Task {await sync.run(personal)}}
+                        .disabled(sync.needsRecovery).accessibilityIdentifier("folder.refresh")
                 }
-                if !sync.status.isEmpty {Text(sync.status).font(.footnote)}
-            } header:{Text("文件夹自动同步")} footer:{
-                Text("每台设备独立写入快照。首次接收需确认，后续跳过未变化的文件。网盘上传状态请查看“文件”。")
+                Button("停止文件夹同步",role:.destructive){stopGeneration=sync.generation;confirmStop=true}
+            } else {
+                Button {confirmFolder=true} label:{Label("选择 iCloud 云盘或网盘文件夹",systemImage:"folder.badge.plus")}
+                    .disabled(sync.working)
             }
-            if sync.needsRecovery {
-                Section("上次接收未完成") {
-                    Label("已保存原接收文件。完成核对前暂停自动发送。",systemImage:"exclamationmark.arrow.triangle.2.circlepath").font(.footnote)
-                    if !sync.recoveryStatus.isEmpty {
-                        Label(sync.recoveryStatus,systemImage:"info.circle").font(.subheadline)
-                    }
-                    Button("重新核对并继续") {
-                        do {
-                            guard let item=try sync.recovery() else {return}
-                            preview(item.packet,fromFolder:sync.canResumePair(item),recovery:true,relay:item.relay)
-                        }catch {notice=error.localizedDescription}
-                    }
-                    Button("另存原接收文件") {
-                        do {
-                            guard let item=try sync.recovery() else {return}
-                            if item.relay != nil {
-                                recoveryCopy=item
-                                return
-                            } else {
-                                document=try GameRelayDocument(item.packet.encode())
-                                exportName="PlayLog-恢复副本-"+item.packet.label
-                            }
-                            exporting=true
-                        }catch {notice=error.localizedDescription}
-                    }
-                    if sync.enabled {
-                        Button("撤销本次恢复的自动接收授权",role:.destructive) {
-                            do {
-                                guard let item=try sync.recovery(),sync.canResumePair(item) else {
-                                    notice="此接收任务没有有效的自动接收授权。"
-                                    return
-                                }
-                                revoke(item.packet.device)
-                            }catch {notice=error.localizedDescription}
-                        }
-                    }
-                    Button("保留本机现状，结束恢复",role:.destructive) {
-                        do {
-                            guard let item=try sync.recovery() else {throw TransferFailure.stalePreview}
-                            recoveryPreview=item;discardReception=true
-                        } catch {notice=error.localizedDescription}
-                    }
-                }.disabled(sync.working)
-            }
-            if !sync.peers.isEmpty && !sync.needsRecovery {
-                Section("同目录中的设备") {
-                    ForEach(sync.peers) {packet in peerRow(packet)}
+            if !sync.status.isEmpty {Text(sync.status).font(.footnote)}
+        } header:{Text("文件夹自动同步")} footer:{
+            Text("每台设备独立写入快照。首次接收需确认，后续跳过未变化的文件。网盘上传状态请查看“文件”。")
+        }
+    }
+
+    @ViewBuilder private var recoverySection:some View {
+        if sync.needsRecovery {
+            Section("上次接收未完成") {
+                Label("已保存原接收文件。完成核对前暂停自动发送。",systemImage:"exclamationmark.arrow.triangle.2.circlepath").font(.footnote)
+                if !sync.recoveryStatus.isEmpty {
+                    Label(sync.recoveryStatus,systemImage:"info.circle").font(.subheadline)
                 }
-            }
-            Section {
-                NavigationLink {
-                    GameRelayPanel(sync:sync)
-                } label:{
-                    Label("双向增量交换",systemImage:"arrow.left.arrow.right")
-                }.accessibilityIdentifier("games.relay")
-            } footer:{Text("两台设备轮流导出和接收文件。每轮由你确认，无需共享目录。")}
-            Section {
-                Button("导出跨设备文件") {
+                Button("重新核对并继续") {
                     do {
-                        guard try sync.recovery()==nil else {throw TransferFailure.unfinished}
-                        document=try GameRelayDocument(MobileTransfer.current().encode())
-                        exportName="PlayLog-"+MobileTransfer.deviceID.uuidString
+                        guard let item=try sync.recovery() else {return}
+                        preview(item.packet,fromFolder:sync.canResumePair(item),recovery:true,relay:item.relay)
+                    }catch {notice=error.localizedDescription}
+                }
+                Button("另存原接收文件") {
+                    do {
+                        guard let item=try sync.recovery() else {return}
+                        if item.relay != nil {
+                            recoveryCopy=item
+                            return
+                        } else {
+                            document=try GameRelayDocument(item.packet.encode())
+                            exportName="PlayLog-恢复副本-"+item.packet.label
+                        }
                         exporting=true
+                    }catch {notice=error.localizedDescription}
+                }
+                if sync.enabled {
+                    Button("撤销本次恢复的自动接收授权",role:.destructive) {
+                        do {
+                            guard let item=try sync.recovery(),sync.canResumePair(item) else {
+                                notice="此接收任务没有有效的自动接收授权。"
+                                return
+                            }
+                            revoke(item.packet.device)
+                        }catch {notice=error.localizedDescription}
                     }
-                    catch {notice=error.localizedDescription}
                 }
-                .disabled(fileReader.active || sync.needsRecovery || sync.working)
-                if fileReader.active {
-                    HStack {
-                        ProgressView("正在核对快照")
-                        Spacer()
-                        Button("停止") {fileReader.cancel();notice="已停止读取，未合并。"}
-                            .accessibilityIdentifier("games.snapshot.stop")
-                    }
-                } else {
-                    Button("从文件恢复或接收 Android 数据"){importing=true}.disabled(sync.needsRecovery || sync.working)
+                Button("保留本机现状，结束恢复",role:.destructive) {
+                    do {
+                        guard let item=try sync.recovery() else {throw TransferFailure.stalePreview}
+                        recoveryPreview=item;discardReception=true
+                    } catch {notice=error.localizedDescription}
                 }
-                if !notice.isEmpty {Text(notice).font(.footnote)}
-            } header:{Text("单次传输")} footer:{
-                Text("包含头像、账号预览、游戏库、场次、个人档案及智能列表。周目和 PC 兼容场次回执使用独立备份；PC 游戏档案、媒体与存档不包含在此文件。JSON 未加密，不传输登录凭据。恢复后需重新登录。")
+            }.disabled(sync.working)
+        }
+    }
+
+    @ViewBuilder private var transferSections:some View {
+        if !sync.peers.isEmpty && !sync.needsRecovery {
+            Section("同目录中的设备") {
+                ForEach(sync.peers) {packet in peerRow(packet)}
             }
-            if !sync.conflicts.isEmpty {
-                Section("同步提示记录 · 保留本机内容") {
-                    ForEach(Array(sync.conflicts.prefix(50).enumerated()),id:\.offset){_,item in Text(item)}
-                    Button("已查看，清除提示"){sync.clearHistory()}
+        }
+        Section {
+            NavigationLink {
+                GameRelayPanel(sync:sync)
+            } label:{
+                Label("双向增量交换",systemImage:"arrow.left.arrow.right")
+            }.accessibilityIdentifier("games.relay")
+        } footer:{Text("两台设备轮流导出和接收文件。每轮由你确认，无需共享目录。")}
+        Section {
+            Button("导出跨设备文件") {
+                do {
+                    guard try sync.recovery()==nil else {throw TransferFailure.unfinished}
+                    document=try GameRelayDocument(MobileTransfer.current().encode())
+                    exportName="PlayLog-"+MobileTransfer.deviceID.uuidString
+                    exporting=true
                 }
+                catch {notice=error.localizedDescription}
             }
+            .disabled(fileReader.active || sync.needsRecovery || sync.working)
+            if fileReader.active {
+                HStack {
+                    ProgressView("正在核对快照")
+                    Spacer()
+                    Button("停止") {fileReader.cancel();notice="已停止读取，未合并。"}
+                        .accessibilityIdentifier("games.snapshot.stop")
+                }
+            } else {
+                Button("从文件恢复或接收 Android 数据"){importing=true}.disabled(sync.needsRecovery || sync.working)
+            }
+            if !notice.isEmpty {Text(notice).font(.footnote)}
+        } header:{Text("单次传输")} footer:{
+            Text("包含头像、账号预览、游戏库、场次、个人档案及智能列表。周目和 PC 兼容场次回执使用独立备份；PC 游戏档案、媒体与存档不包含在此文件。JSON 未加密，不传输登录凭据。恢复后需重新登录。")
+        }
+        if !sync.conflicts.isEmpty {
+            Section("同步提示记录 · 保留本机内容") {
+                ForEach(Array(sync.conflicts.prefix(50).enumerated()),id:\.offset){_,item in Text(item)}
+                Button("已查看，清除提示"){sync.clearHistory()}
+            }
+        }
+    }
+
+    private var syncForm:some View {
+        Form {
+            folderSection
+            recoverySection
+            transferSections
         }.navigationTitle("跨设备同步").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    private var folderPrompts:some View {
+        syncForm
         .alert("停止文件夹同步？",isPresented:$confirmStop) {
             Button("停止并解除配对",role:.destructive){
                 guard stopGeneration==sync.generation else {notice="目录已变化，请重新核对。";return}
@@ -488,6 +504,10 @@ struct MobileSyncPanel:View {
             Button("选择专用文件夹"){directoryGeneration=sync.generation;folder=true}
             Button("取消",role:.cancel){}
         } message:{Text("该目录的访问者可读取昵称、头像、游戏和笔记。不要使用公开或多人共享的文件夹。")}
+    }
+
+    private var receptionPrompts:some View {
+        folderPrompts
         .alert("接收设备 "+(pending?.label ?? "")+" 的数据？",isPresented:Binding(get:{pending != nil},set:{if !$0{pending=nil}}),presenting:pending) { packet in
             if fromFolder {Button("合并并自动接收后续更新"){accept(packet,pair:true)}}
             if review?.relay != nil {Button("继续本轮交换"){accept(packet,pair:false)}}
@@ -501,6 +521,10 @@ struct MobileSyncPanel:View {
             }
             Button("取消",role:.cancel){recoveryPreview=nil}
         } message:{ item in Text("设备 "+item.packet.label+" · "+item.packet.summary+(item.relay==nil ? "":"\n此操作会同时结束本次双向交换。")+"\n保留已写入的内容，并删除应用内暂存的接收文件。建议先另存原文件。")}
+    }
+
+    private var recoveryForm:some View {
+        receptionPrompts
         .task {
             do {_=try sync.recovery()} catch {notice="恢复记录无法读取。"+error.localizedDescription}
         }
@@ -519,6 +543,10 @@ struct MobileSyncPanel:View {
                 }
             }
         }
+    }
+
+    var body:some View {
+        recoveryForm
         .fileImporter(isPresented:$folder,allowedContentTypes:[.folder]) { result in
             guard directoryGeneration==sync.generation,!sync.enabled else {notice="目录已变化，请重新核对。";return}
             do {try sync.choose(result.get());Task {await sync.run(personal)}} catch {notice=error.localizedDescription}
