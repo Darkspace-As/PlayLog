@@ -29,6 +29,9 @@ struct AgentArchivePanel:View {
     @State private var index=AgentArchiveIndex.empty
     @State private var items=[AgentFolderItem]()
     @State private var pendingMarkers=0
+    @State private var conflictingPackages=0
+    @State private var scannedBookmark:Data?
+    @State private var previewBookmark:Data?
     @State private var prepared:AgentPrepared?
     @State private var importing=false
     @State private var selectFolder=false
@@ -44,25 +47,42 @@ struct AgentArchivePanel:View {
         busy=true;defer{busy=false}
         do {
             let result=try await vault.listFolder(data)
-            items=result.items;pendingMarkers=result.pending
-            notice=items.isEmpty ? "未发现完整的 Agent 完成标记。" : "发现 \(items.count) 个完成标记，请按顺序预览。"
-        }catch{notice=error.localizedDescription}
+            guard bookmark==data,!Task.isCancelled else {return}
+            index=try await vault.read()
+            guard bookmark==data,!Task.isCancelled else {return}
+            scannedBookmark=data
+            items=result.items;pendingMarkers=result.pending;conflictingPackages=result.conflicts
+            notice=items.isEmpty ? "未发现可预览的交换包。" : "发现 "+String(items.count)+" 个交换包，请按顺序预览。"
+            if result.duplicates>0 {notice+=" 已合并 "+String(result.duplicates)+" 个重复标记。"}
+        }catch{
+            if bookmark==data {items=[];pendingMarkers=0;conflictingPackages=0;notice=error.localizedDescription}
+        }
     }
     private func file(_ url:URL) async {
         guard !busy else{return}
         busy=true;defer{busy=false}
-        do {prepared=try await vault.prepareFile(url);notice=""}catch{notice=error.localizedDescription}
+        do {previewBookmark=nil;prepared=try await vault.prepareFile(url);notice=""}catch{notice=error.localizedDescription}
     }
     private func folderItem(_ item:AgentFolderItem) async {
         guard !busy else{return}
         busy=true;defer{busy=false}
-        do{prepared=try await vault.prepareFolder(bookmark,item:item);notice=""}
+        let source=bookmark
+        do{
+            guard !source.isEmpty,source==scannedBookmark else {throw AgentImportError.stale}
+            let candidate=try await vault.prepareFolder(source,item:item)
+            guard bookmark==source,!Task.isCancelled else {
+                await vault.discard(candidate)
+                throw AgentImportError.stale
+            }
+            previewBookmark=source;prepared=candidate;notice=""
+        }
         catch{notice=error.localizedDescription}
     }
     private func accept(_ item:AgentPrepared) async {
         guard !busy else{return}
         busy=true;defer{busy=false}
         do{
+            if let previewBookmark,previewBookmark != bookmark {throw AgentImportError.stale}
             index=try await vault.commit(item)
             prepared=nil;notice=item.summary.duplicate ? "此包已接收，未重复增加记录。" : "已接收 Agent 档案；本机手工记录未改动。"
         } catch{notice=error.localizedDescription;await vault.discard(item);prepared=nil}
@@ -82,10 +102,14 @@ struct AgentArchivePanel:View {
             } header:{Text("接收数据")} footer:{
                 Text("支持 PlayLog Agent v1 ZIP 或仅索引的 JSON。可从“文件”选择 iCloud、坚果云或其他文件提供器中的包。同步目录只读取完成标记和对应 ZIP；不会上传、覆盖或删除电脑文件。导入前须确认预览。")
             }
-            if !items.isEmpty || pendingMarkers>0 {
+            if scannedBookmark==bookmark && (!items.isEmpty || pendingMarkers>0 || conflictingPackages>0) {
                 Section("同步目录") {
+                    if conflictingPackages>0 {
+                        Label(String(conflictingPackages)+" 组同一包的标记互相冲突，已暂停接收。请核对电脑导出和云盘版本。",systemImage:"exclamationmark.triangle")
+                            .font(.subheadline).foregroundStyle(.orange)
+                    }
                     ForEach(items){item in
-                        let state=AgentFolderReceiptState.resolve(index.receipts[item.ready.device_id+":"+item.ready.package_id],marker:item.ready)
+                        let state=AgentFolderReceiptState.resolve(index.receipts[item.packageKey],marker:item.ready,cursor:index.cursors[item.cursorKey])
                         Button{Task{await folderItem(item)}} label:{
                             VStack(alignment:.leading,spacing:5){
                                 HStack{
@@ -95,13 +119,18 @@ struct AgentArchivePanel:View {
                                     case .received: Label("已接收",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary)
                                     case .metadataOnly: Label("仅索引",systemImage:"doc.text").font(.caption).foregroundStyle(.secondary)
                                     case .conflict: Label("包冲突",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                                    case .needsHistory: Label("缺少前序",systemImage:"clock.badge.exclamationmark").font(.caption).foregroundStyle(.orange)
                                     case .new: EmptyView()
                                     }
                                 }
                                 Text((item.ready.from_cursor==nil ? "全量":"增量")+" · "+String(item.ready.through_cursor)+" · "+agentBytes(Int64(item.ready.bytes))).font(.caption).foregroundStyle(.secondary)
-                                Text("范围 "+String(item.ready.scope_sha256.prefix(8))).font(.caption2).foregroundStyle(.secondary)
+                                Text("范围 "+String(item.ready.scope_sha256.prefix(8))+" · 包 "+String(item.ready.package_id.prefix(8))).font(.caption2).foregroundStyle(.secondary)
+                                if state == .needsHistory,let start=item.ready.from_cursor {
+                                    Text("请先导入同范围全量包，或补齐至游标 "+String(start))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
-                        }.disabled(state == .received || state == .conflict || busy)
+                        }.disabled(state == .received || state == .conflict || state == .needsHistory || busy)
                     }
                     if pendingMarkers>0 {Text("\(pendingMarkers) 个标记尚未下载或无法验证，请检查后刷新。").font(.caption)}
                 }
@@ -135,6 +164,9 @@ struct AgentArchivePanel:View {
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"PC 游戏档案"))
         .disabled(busy && prepared==nil)
         .task {await reload();if !bookmark.isEmpty {await scan(bookmark)}}
+        .onChange(of:bookmark) { _,newValue in
+            if scannedBookmark != newValue {items=[];pendingMarkers=0;conflictingPackages=0;scannedBookmark=nil}
+        }
         .fileImporter(isPresented:$importing,allowedContentTypes:selectFolder ? [.folder]:[.zip,.json]) {result in
             do {
                 let url=try result.get()

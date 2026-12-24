@@ -6,6 +6,36 @@ final class TransferTests:XCTestCase {
     func packet(_ rows:[Session]=[],accounts:[BrowserProfile]=[]) -> MobileTransfer {
         MobileTransfer(device:device,accounts:accounts.map(PortableAccount.init),rows:rows,personal:PersonalBundle(profiles:[],shelves:[]))
     }
+    func testStaleRecoveryDialogCannotDiscardLaterReception() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=ReceptionStore(url:root.appendingPathComponent("pending.json"))
+        let first=PendingReception(packet:packet(),folderID:"first",paired:true)
+        let second=PendingReception(packet:packet(),folderID:"second",paired:true)
+        try store.begin(first)
+        try store.complete(expected:first)
+        try store.begin(second)
+        XCTAssertThrowsError(try store.complete(expected:first))
+        XCTAssertEqual(try store.read()?.folderID,"second")
+        try store.complete(expected:second)
+        XCTAssertNil(try store.read())
+    }
+
+    func testIdenticalOutgoingFileDoesNotResetAnUnreadableReceipt() throws {
+        let fm=FileManager.default
+        let root=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at:root,withIntermediateDirectories:true)
+        defer {try? fm.removeItem(at:root)}
+        let marker=OutgoingReceipt(url:root.appendingPathComponent("marker.json"),device:device)
+        let outgoing=packet()
+        let digest=try TransferFolder.exchange(in:root,packet:outgoing,receipt:marker).2
+        let invalid=Data("broken".utf8)
+        try invalid.write(to:marker.url)
+        XCTAssertThrowsError(try TransferFolder.exchange(in:root,packet:outgoing,previous:digest,receipt:marker))
+        XCTAssertEqual(try Data(contentsOf:marker.url),invalid)
+        XCTAssertEqual(try Data(contentsOf:root.appendingPathComponent(outgoing.fileName)),try outgoing.encode())
+    }
+
     func testNoLoginTransfer() throws {
         var p=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())
         p.automatic=true;p.issue="private notice";p.nickname="One"

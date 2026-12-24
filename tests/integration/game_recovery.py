@@ -39,6 +39,7 @@ def main():
         declaration("Library/GameGroups.swift", "struct GroupSnapshot:"),
         declaration("Library/GameGroups.swift", "struct GroupSnapshotCache "),
         declaration("Sync/MobileTransfer.swift", "enum TransferFailure:"),
+        declaration("Sync/FolderSync.swift", "enum TransferDisk "),
         declaration("Sync/FolderSync.swift", "struct OutgoingReceipt "),
         declaration("App/HelpCenter.swift", "struct GameDiagnosticLog "),
         declaration("Agent/AgentZIP.swift", "enum AgentImportError:"),
@@ -66,6 +67,23 @@ let other = Data(repeating: 3, count: 32)
 let url = temp.appendingPathComponent("outgoing.json")
 let receipt = OutgoingReceipt(url: url, device: UUID())
 check(try receipt.permits(nil, legacy: nil))
+check(try !receipt.permits(nil, legacy: old))
+rejects { try receipt.stage(previous:old,intended:Data()) }
+let file = temp.appendingPathComponent("file.json")
+let link = temp.appendingPathComponent("link.json")
+let large = Data(repeating:42,count:530_000)
+try large.write(to:file)
+check(try TransferDisk.read(file,limit:large.count)==large)
+rejects { _ = try TransferDisk.read(file,limit:large.count-1) }
+rejects { _ = try TransferDisk.read(temp,limit:large.count) }
+try FileManager.default.createSymbolicLink(at:link,withDestinationURL:file)
+rejects { _ = try TransferDisk.readIfPresent(link,limit:large.count) }
+try FileManager.default.removeItem(at:file)
+rejects { _ = try TransferDisk.readIfPresent(link,limit:large.count) }
+check(try TransferDisk.readIfPresent(file,limit:large.count)==nil)
+try Data().write(to:file)
+rejects { _ = try TransferDisk.read(file,limit:large.count) }
+print("PASS: bounded multi-chunk reads, missing, empty, oversize, directory, links and dangling links")
 check(try receipt.permits(old, legacy: old))
 check(try !receipt.permits(other, legacy: old))
 try receipt.stage(previous: old, intended: new)
