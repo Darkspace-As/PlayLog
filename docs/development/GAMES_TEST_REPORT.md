@@ -1,3 +1,26 @@
+# Games 第十六批 · 手动双向增量与分歧恢复
+
+2026-12-24，Games 起点 `8c0b3416eaf9ed60815910f74c5e0f196dffea80`。Windows 独立工作树和 WSL Swift 6.1.2，全部使用合成数据、临时目录及仓库测试样例。
+
+| 提交 | 验证范围 |
+| --- | --- |
+| `2a0f129d60c904d6a60ae52d5191a0702c25fc2c` | G-055 轮流发送、完整性核对、回执、恢复与撤销 |
+| `c2c8ce038f627d66294f2d39c87e32978dadfe44` | G-056 原生预览、仅新增、手动重发、结束与帮助 |
+| `046c6abb1ffd45889eba2a38ccd40e8aed649169` | G-057 商品、账号与历史保护 |
+
+## 已执行
+
+- `python3 -m tests.integration.game_relay` 7 组通过。超限首包不创建会话，两个独立设备和目录完成四轮传输，覆盖空确认、相同内容的不同修订、回包不含未变化的样例、双端分歧、删除、时间回退、通关日期、账号重用、串线、错序、坏校验、撤销和损坏或缺失的状态。
+- `python3 -m tests.integration.game_folder_runner` 8 组通过。运行真实同步控制器，注入游戏库与个人资料写入失败。验证接收中断后拒绝旧预览和旧协议绕行，暂存策略损坏不放行，完成回执清理中断后不覆盖后续本地编辑，重启后“仅新增”不可扩大。目录取消、授权和旧回执场景继续通过。
+- `python3 -m tests.integration.game_accounts` 4 组、`python3 -m tests.integration.game_peer_sync` 4 组、`python3 -m tests.integration.game_recovery` 12 组、`python3 -m tests.integration.game_journal` 4 组、`python3 -m tests.integration.game_pc_receipts` 5 组、`python3 -m tests.integration.game_public_updates` 7 组通过。以上八入口共 51 组。
+- Windows `python -W error::ResourceWarning -m unittest discover -s tests/python -t .` 136 项通过，`node --test tests/javascript/agent-exchange.test.js` 11 项通过。
+- WSL `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过。136 项 Python、31 个 Node 脚本、时区、JS 语法、临时进程与录制器、回环 HTTP、断网与冲突、恢复、性能采样及 Swift Foundation 契约。未启用浏览器。综合检查启动于 G-056 后，G-057 后直接复跑全部八个 Swift 合成入口。
+- `find ios ios-tests ios-ui-tests -name "*.swift" | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 共 56 个文件通过。另用 `swiftc -typecheck` 检查提取的新 XCTest 声明及 Linux 依赖替身。`git diff --check origin/Games..HEAD` 通过。
+
+## 原生与真实服务尚未验收
+
+Linux 使用稳定合成标记代替 CryptoKit 摘要，以测试比较和回放逻辑。文件提供者、通知、账号平台与业务存储边界使用替身。没有 Xcode 或 iOS 设备，未进行 Apple SDK 类型检查、原生 XCTest、SwiftUI 截图、系统导出器、多窗口、锁屏、后台、真实账号与云盘测试。大档案在真机的内存峰值和主线程延迟待测。
+
 # Games 第十五批 · 目录接收与撤权
 
 2026-12-24，起点 `a049b4396e8153bf874f1f83dac56c1de46bd068`。Windows 独立工作树及 WSL Swift 6.1.2，使用合成档案和临时目录。
