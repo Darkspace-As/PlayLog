@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run at the repository root with the two historical commits available.
+# Exercise the old encoder against the original reader and the checked-out client.
 # No Keychain, cloud service, live preferences or real credentials are used.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -75,7 +75,8 @@ import Foundation
     }
 }
 SWIFT
-for revision in "$prior" "$current"; do
+for revision in "$prior" "$current" HEAD; do
+    echo "Checking cloud receipt code at $(git rev-parse "$revision")"
     git archive "$revision" -- "${sources[@]}" | tar -xf - -C "$scratch"
     flags=()
     if [[ $revision == "$prior" ]]; then flags+=(-DPRIOR); fi

@@ -106,7 +106,7 @@ enum FilmCloudTest {
                   await fake.revision == 3 else { throw Failure.wrongRecord }
             print("PASS: repeated FilmLog 412 bounded to one fresh read, unchanged ETag never reuploaded")
         }
-        guard try await b.run(server) == .uploaded, try await a.run(server) == .uploaded,
+        guard try await b.run(server, automatic: true) == .uploaded, try await a.run(server) == .uploaded,
               try await b.run(server) == .waiting, try await b.store.library(profile: privateProfile).isEmpty
         else { throw Failure.wrongRecord }
         for device in [a, b] {

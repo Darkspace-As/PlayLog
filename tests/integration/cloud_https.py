@@ -52,6 +52,11 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
             if self.command == "GET":
                 if server.film is None:
                     return self.respond(404)
+                if server.rejected is not None and server.writes == 3:
+                    if self.headers.get("If-None-Match") or server.fresh:
+                        server.failed = True
+                        return self.respond(400)
+                    server.fresh = True
                 if self.headers.get("If-None-Match") == server.revision:
                     server.film_hits += 1
                     return self.respond(304, tag=server.revision)
@@ -63,6 +68,16 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
                     or self.headers.get("Content-Type") != "application/octet-stream"):
                 server.failed = True
                 return self.respond(412)
+            # Change the validator between the cached read and the conditional PUT.
+            # A retry has to fetch the full object, recheck it and reseal the reply.
+            if server.writes == 3:
+                if server.rejected is None:
+                    server.rejected = data
+                    server.revision = '"film-3-raced"'
+                    return self.respond(412)
+                if not server.fresh or server.rejected == data:
+                    server.failed = True
+                    return self.respond(400)
             server.film = data
             server.writes += 1
             server.revision = f'"film-{server.writes}"'
@@ -121,6 +136,7 @@ def main():
         server.calls, server.failed, server.tag = [], False, None
         server.writes, server.film, server.revision = 0, None, None
         server.hits = server.film_hits = 0
+        server.rejected, server.fresh = None, False
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
@@ -130,9 +146,9 @@ def main():
             if Path("ModuleCheck").is_file():
                 subprocess.run(["./ModuleCheck", "--film-loopback", f"https://127.0.0.1:{server.server_port}/"],
                                check=True, timeout=90)
-                assert not server.failed and len(server.calls) == 37 + 15 and server.writes == 5 and server.film_hits == 1, server.calls
-                assert server.data == b"opaque-2"
-                print("PASS: 15 additional FilmLog HTTPS requests, five authenticated conditional uploads including a local edit after 304")
+                assert not server.failed and len(server.calls) == 37 + 17 and server.writes == 5 and server.film_hits == 1, server.calls
+                assert server.fresh and server.rejected and server.data == b"opaque-2"
+                print("PASS: 17 additional FilmLog HTTPS requests, 304 then 412, fresh full read, resealed reply and five accepted writes")
         finally:
             server.shutdown()
             worker.join()
