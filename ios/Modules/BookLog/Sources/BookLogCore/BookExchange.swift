@@ -49,6 +49,7 @@ public struct BookExchangeStatus: Equatable, Sendable {
     public let token: UUID
     /// nil for a manual transfer, false until the sent packet is seen in the mailbox.
     public let cloudReadBack: Bool?
+    public let cloudCopyCount: Int
 }
 
 public struct BookExchangeDraft: Sendable, Identifiable {
@@ -105,11 +106,13 @@ struct ExchangeCursor: Codable, Sendable {
     var sentKeys: [String]? = nil
     var replyTo: UUID? = nil
     // Optional so V12.6 receipts still decode. No packet or deleted content is cached.
+    var cloudCopies: Int? = nil
     var manualEpoch: UUID? = nil
     var packetStamp: String? = nil
     var outbox: CloudOutbox? = nil
     var status: BookExchangeStatus {
-        .init(turn: turn, waitingForReply: sent, token: token, cloudReadBack: outbox?.readBack)
+        .init(turn: turn, waitingForReply: sent, token: token,
+              cloudReadBack: outbox?.readBack, cloudCopyCount: cloudCopies ?? 0)
     }
     struct CloudOutbox: Codable, Sendable {
         let predecessor: String?

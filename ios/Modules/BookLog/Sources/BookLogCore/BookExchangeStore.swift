@@ -84,7 +84,8 @@ extension ReedenStore {
         guard let data = try receipt(account: account, resource: ExchangeCursor.resource) else { return nil }
         guard data.utf8.count <= BookExchangeFile.maximumBytes,
               let value = try? JSONDecoder().decode(ExchangeCursor.self, from: Data(data.utf8)),
-              (1...1_000_000).contains(value.turn), value.stamps.count <= BookExchangeFile.maximumRows
+              (1...1_000_000).contains(value.turn), (0...value.turn).contains(value.cloudCopies ?? 0),
+              value.stamps.count <= BookExchangeFile.maximumRows
         else { throw BookExchangeError.invalidFile }
         return value
     }
@@ -178,7 +179,7 @@ extension ReedenStore {
             let turn = (origin?.turn ?? 0) + 1
             guard turn <= 1_000_000, changes.count <= BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
             let cursor = ExchangeCursor(pair: origin?.pair ?? UUID(), turn: turn, token: UUID(), sent: true, stamps: stamps,
-                                        sentKeys: changes.map(\.key), replyTo: origin?.token)
+                                        sentKeys: changes.map(\.key), replyTo: origin?.token, cloudCopies: origin?.cloudCopies)
             guard try BookExchangeFile.encode(cursor).count <= BookExchangeFile.maximumBytes else {
                 throw BookExchangeError.tooLarge
             }
@@ -279,7 +280,7 @@ extension ReedenStore {
             }
             guard next.count <= BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
             let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: false,
-                                        stamps: next, packetStamp: try BookExchangeFile.fingerprint(data))
+                                        stamps: next, cloudCopies: origin?.cloudCopies, packetStamp: try BookExchangeFile.fingerprint(data))
             return BookExchangePreview(turn: packet.turn, inserted: inserted, updated: updated, deleted: deleted,
                 unchanged: unchanged, differences: differences, changes: packet.changes,
                 pendingLocalDeletion: base.keys.contains { local[$0] == nil }, cursor: cursor, checkpoint: checkpoint)
@@ -393,6 +394,7 @@ extension ReedenStore {
             if let cloud {
                 guard try exchangeCursor(account)?.manualEpoch == cloud.manualEpoch else { throw BookExchangeError.stale }
                 accepted.manualEpoch = cloud.manualEpoch
+                if staging != nil { accepted.cloudCopies = (accepted.cloudCopies ?? 0) + 1 }
             } else {
                 accepted.manualEpoch = UUID()
             }
