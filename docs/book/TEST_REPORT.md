@@ -136,3 +136,26 @@ BOOKLOG_SCALE=1 swift test --scratch-path /tmp/books3 -j 3 --skip LiveDAVLoopbac
 
 - 合成 CLI 13 项通过，5 个有效样例和 8 个拒绝样例。包含缺省分类、空表、空分类、507 本书分页、三年日/小时与闰日记录。缺表、重复 ID、孤立日记录、缺失分类 ID、私密书籍、已删除书籍、非法闰日和损坏文件均拒绝。输出未发现合成私有标记或临时文件路径。
 - Demo 汇总 5,400 秒和 2 个原始事件。iOS 语法解析通过。XCTest 127 项通过，规模流程 8.837 秒。CLI 样例不计入 XCTest。未读取真实备份。独立 HTTPS 回环由总控另行记录，原生 SDK 与设备验证仍待执行。
+
+## V12.4 · 2026-12-24 · 授权前台检查与备份核对
+
+源码 `a951681bbdd7b43258e2fa9dfae86badcf2804a1`。下列命令在模块目录执行，临时 Linux x86_64、Swift 6.1.2、系统 SQLite、合成数据。
+
+```sh
+swift build --scratch-path /tmp/books4 -j 3 --product booklog-reeden-check
+/tmp/books4/debug/booklog-reeden-check DevHost/Fixtures/synthetic-ui.red
+python3 -B Tools/verify_reeden_check.py /tmp/books4/debug/booklog-reeden-check
+swift run --scratch-path /tmp/books4 -j 3 booklog-demo
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogUI/*.swift Sources/BookLogCore/*.swift DevHost/*.swift DevHost/UITests/*.swift
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/books4 -j 3 --skip LiveDAVLoopbackTests
+for i in {1..20}; do
+  for name in BookArchiveSessionTests/testHostPauseCancelsOnlyAutomaticOwnerAndLeavesManualChecksAlone ReedenTests/testDownloadProgressAndForcedCancellationBeforeCommit ReedenTests/testLateResponseCannotOverrideAnInterveningChangeOrAcknowledgement; do
+    /tmp/books4/debug/BookLogPackageTests.xctest BookLogCoreTests.$name || exit 1
+  done
+done
+git diff --check e21e345..HEAD
+```
+
+- Linux XCTest 137 项通过，0 失败。本轮新增 10 项，覆盖旧连接默认权限、宿主暂停、手动不受影响、预览跨账号或跨连接失效、写入前取消、不同书库、同编号不同 ISBN、服务器 200 和 304 迟到、手工全量读取、回执键脱敏。上方三种取消与并发场景额外各执行 20 次，60 次均只执行一个指定测试且无失败。
+- 合成规模 10,000 本书、100,000 条日记录、50,000 条笔记。最后一次总体 7.777 秒，仅作该环境记录。CLI 的原始 UI 样例首次导入 5 条、重复 5 条。13 个独立 CLI 样例全部通过，其中 5 份成功、8 份按预期拒绝。Demo 汇总 5,400 秒和 2 个原始事件。
+- Swift iOS 17 源码解析和 Git 差异检查通过。Linux 不能执行 iOS SDK 类型检查。DevHost 新增宿主暂停下本地导入入口及诊断导航检查，合计 14 个原生用例未执行。Apple CryptoKit、Keychain、设备锁屏与真实 WebDAV 授权均未实测。HTTPS 回环单独交总控运行，未计入这里的数字。
