@@ -164,29 +164,78 @@ enum Archive {
     }
 }
 
+// Memory-only cloud preparation. Never use this path for removals: those
+// must first preserve their original Agent projection receipts.
+struct GameJournalUpdate:Sendable {
+    struct Source:Sendable {
+        let rows:[Session]
+        let bytes:Data?
+    }
+    let prior:Data?
+    let bytes:Data
+    private init(prior:Data?,bytes:Data) {self.prior=prior;self.bytes=bytes}
+
+    static func applying(_ changes:[Session],to saved:[Session]) throws -> [Session] {
+        var index=[String:Session]()
+        index.reserveCapacity(saved.count)
+        for row in saved {
+            try Task.checkCancellation()
+            guard index.updateValue(row,forKey:row.id)==nil else {throw SyncProblem.rejected}
+        }
+        for var row in changes {
+            try Task.checkCancellation()
+            let previous=index[row.id]?.rev ?? 0
+            guard previous==row.rev,previous>=0,previous<Int.max else {throw SyncProblem.conflict}
+            row.rev=previous+1
+            if row.deleted==true {index.removeValue(forKey:row.id)}
+            else {index[row.id]=row}
+        }
+        return index.values.sorted {$0.start==$1.start ? $0.id<$1.id:$0.start>$1.start}
+    }
+    static func prepare(_ changes:[Session],source:Source) throws -> (rows:[Session],write:Self) {
+        guard !changes.isEmpty,Set(changes.map(\.id)).count==changes.count,
+              changes.allSatisfy({$0.deleted != true && $0.rev>=0 && $0.rev<Int.max-1})
+        else {throw TransferFailure.invalid}
+        let rows=try applying(changes,to:source.rows)
+        guard rows.count<=100_000 else {throw TransferFailure.large}
+        try Task.checkCancellation()
+        let bytes=try JSONEncoder().encode(rows)
+        // Local JSON can escape every slash. The portable limit is checked
+        // separately against the merged packet including the other stores.
+        guard bytes.count<=MobileTransfer.limit*2 else {throw TransferFailure.large}
+        return (rows,Self(prior:source.bytes,bytes:bytes))
+    }
+}
+
 // Independent from the disposable server cache, including on disconnect.
 enum LocalJournal {
     static let url = URL.applicationSupportDirectory.appending(path:"playlog-local.json")
 
-    static func read() throws -> [Session] {
-        do {
-            let rows = try JSONDecoder().decode([Session].self,from:Data(contentsOf:url))
-            guard Set(rows.map(\.id)).count == rows.count else { throw SyncProblem.rejected }
-            return rows
-        } catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError { return [] }
+    private static func decode(_ data:Data) throws -> [Session] {
+        let rows=try JSONDecoder().decode([Session].self,from:data)
+        guard Set(rows.map(\.id)).count==rows.count else {throw SyncProblem.rejected}
+        return rows
     }
-
+    static func read() throws -> [Session] {
+        do {return try decode(Data(contentsOf:url))}
+        catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError { return [] }
+    }
+    static func cloudSource() throws -> GameJournalUpdate.Source {
+        let bytes=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit*2)
+        return GameJournalUpdate.Source(rows:try bytes.map(decode) ?? [],bytes:bytes)
+    }
+    static func publishCloud(_ update:GameJournalUpdate,authorize:() throws -> Void) throws {
+        do {try TransferDisk.verify(url,expected:update.prior)}
+        catch TransferFailure.changedFile {throw SyncProblem.conflict}
+        catch TransferFailure.large {throw SyncProblem.conflict}
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Task.checkCancellation()
+        try authorize()
+        try update.bytes.write(to:url,options:[.atomic,.completeFileProtection])
+    }
     static func save(_ changes: [Session]) throws -> [Session] {
         let saved = try read()
-        var index = Dictionary(uniqueKeysWithValues:saved.map { ($0.id,$0) })
-        for var row in changes {
-            let previous = index[row.id]?.rev ?? 0
-            guard previous == row.rev, previous >= 0, previous < Int.max else { throw SyncProblem.conflict }
-            row.rev = previous + 1
-            if row.deleted == true { index.removeValue(forKey:row.id) }
-            else { index[row.id] = row }
-        }
-        let result = index.values.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start > $1.start }
+        let result=try GameJournalUpdate.applying(changes,to:saved)
         // Record deterministic Agent IDs before a successful deletion can
         // remove the last local evidence of an already projected session.
         // This does not change normal rows or the mobile wire format.

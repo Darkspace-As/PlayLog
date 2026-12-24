@@ -1184,7 +1184,9 @@ struct ReceptionStore {
     // Manual, folder and authorized cloud receives share one ordered write
     // sequence and the same durable progress markers after each store.
     private func writeStores(_ merge:TransferMerge,revision:Int,personal:PlayerJournalModel,
-                             cursor:inout ReceptionStore.Cursor,grant:GameRelay.CloudGrant?) throws {
+                             cursor:inout ReceptionStore.Cursor,grant:GameRelay.CloudGrant?,
+                             journal:GameJournalUpdate?=nil) throws {
+        try Task.checkCancellation()
         func committed(_ step:PendingReception.Step) throws {
             try reception.markCommitted(&cursor,through:step)
             recoveryStatus=cursor.operation.through?.label ?? ""
@@ -1196,8 +1198,10 @@ struct ReceptionStore {
             try committed(.accounts)
         }
         if !merge.events.isEmpty {
-            try grant?.check()
-            _=try LocalJournal.save(merge.events)
+            if let grant {
+                guard let journal else {throw TransferFailure.invalid}
+                try LocalJournal.publishCloud(journal,authorize:grant.check)
+            } else {_=try LocalJournal.save(merge.events)}
             try committed(.journal)
         }
         if merge.changedPersonal>0 {
@@ -1209,6 +1213,7 @@ struct ReceptionStore {
 
     fileprivate struct CloudArrival:Sendable {
         let cursor:ReceptionStore.Cursor
+        let journal:GameJournalUpdate?
         let merge:TransferMerge
         let revision:Int
         let approval:Data
@@ -1228,7 +1233,7 @@ struct ReceptionStore {
         try reception.start(cursor)
         needsRecovery=true
         defer {changed+=1}
-        try writeStores(input.merge,revision:input.revision,personal:personal,cursor:&cursor,grant:grant)
+        try writeStores(input.merge,revision:input.revision,personal:personal,cursor:&cursor,grant:grant,journal:input.journal)
         try grant.check()
         try relayStore.publish(input.publication)
         generation=UUID()
@@ -1436,38 +1441,31 @@ struct ReceptionStore {
 
     private struct Snapshot {
         let book:AccountLedger.Book
+        let journal:GameJournalUpdate.Source?
         let link:GameRelay.Link
         let current:MobileTransfer
         let members:Set<Data>
 
         // Two individually valid devices can exceed the v1 limits together.
-        // Project exactly what LocalJournal.save would store before touching
-        // any of the three stores, including the locally assigned revisions.
-        func preflight(_ merge:TransferMerge) throws -> MobileTransfer {
-            guard merge.changedAccounts>0 || merge.changedPersonal>0 || !merge.events.isEmpty else {return current}
+        // Reuse the journal's revision checks and ordering. Keep the exact
+        // serialized output only until the authorized atomic replacement.
+        func preflight(_ merge:TransferMerge) throws -> (result:MobileTransfer,journal:GameJournalUpdate?) {
+            guard merge.changedAccounts>0 || merge.changedPersonal>0 || !merge.events.isEmpty else {return (current,nil)}
             var result=current
             result.accounts=merge.profiles.map(PortableAccount.init)
             result.personal=merge.personal
             guard result.accounts.count<=200 else {throw TransferFailure.large}
             guard try GameRelay.CloudReceipt.members(result).isSuperset(of:members) else {throw TransferFailure.conflict}
+            var write:GameJournalUpdate?
             if !merge.events.isEmpty {
-                let positions=Dictionary(uniqueKeysWithValues:current.rows.enumerated().map{($0.element.id,$0.offset)})
-                for var row in merge.events {
-                    try Task.checkCancellation()
-                    guard row.rev>=0,row.rev<Int.max-1,row.deleted != true else {throw TransferFailure.invalid}
-                    if let i=positions[row.id] {
-                        guard current.rows[i].rev==row.rev else {throw TransferFailure.stalePreview}
-                        row.rev+=1;result.rows[i]=row
-                    } else {
-                        guard row.rev==0 else {throw TransferFailure.stalePreview}
-                        guard result.rows.count<100_000 else {throw TransferFailure.large}
-                        row.rev=1;result.rows.append(row)
-                    }
-                }
+                guard let journal else {throw TransferFailure.invalid}
+                let prepared=try GameJournalUpdate.prepare(merge.events,source:journal)
+                result.rows=prepared.rows
+                write=prepared.write
             }
             try Task.checkCancellation()
             _=try result.encode()
-            return result
+            return (result,write)
         }
 
         func verifies(_ data:Data) throws -> Bool {
@@ -1492,11 +1490,12 @@ struct ReceptionStore {
         guard let link=state.link,link.turn>=2,link.partner != nil else {return nil}
         return state
     }
-    private nonisolated static func snapshot(_ link:GameRelay.Link) throws -> Snapshot {
+    private nonisolated static func snapshot(_ link:GameRelay.Link,preparingJournal:Bool=false) throws -> Snapshot {
         guard try ReceptionStore().read()==nil else {throw TransferFailure.unfinished}
         let book=try AccountLedger(scope:"local").read()
+        let journal=try preparingJournal ? LocalJournal.cloudSource():nil
         let current=MobileTransfer(device:link.owner,accounts:book.accounts.map(PortableAccount.init),
-                                   rows:try LocalJournal.read(),personal:try PlayerJournalModel.checkedLocalBundle())
+                                   rows:try journal?.rows ?? LocalJournal.read(),personal:try PlayerJournalModel.checkedLocalBundle())
         try Task.checkCancellation()
         try current.validateLocal()
         try Task.checkCancellation()
@@ -1504,7 +1503,7 @@ struct ReceptionStore {
         try link.index.verifyCoverage(current,legacy:link.children==nil)
         let present=try GameRelay.CloudReceipt.members(current)
         if let children=link.children,!present.isSuperset(of:children) {throw TransferFailure.conflict}
-        return Snapshot(book:book,link:link,current:current,members:present)
+        return Snapshot(book:book,journal:journal,link:link,current:current,members:present)
     }
 
     static func binding() async throws -> Data {
@@ -1572,7 +1571,7 @@ struct ReceptionStore {
     private nonisolated static func arrival(_ input:Mailbox,binding:Data) throws -> FolderSync.CloudArrival {
         guard let remote=input.remote else {throw TransferFailure.invalid}
         let link=input.link,peer=remote.changes
-        let base=try snapshot(link)
+        let base=try snapshot(link,preparingJournal:!peer.rows.isEmpty)
         try link.index.verifyOwners(peer.accounts)
         let (prior,known)=try input.state.comparison(peer,current:base.current)
         let unlinked=try link.index.unlinked(peer,current:base.current)
@@ -1581,7 +1580,7 @@ struct ReceptionStore {
         guard merge.conflicts.isEmpty else {throw TransferFailure.conflict}
         guard PlayerJournalModel.validTransferBundle(peer.personal),
               PlayerJournalModel.validTransferBundle(merge.personal) else {throw TransferFailure.invalid}
-        let result=try base.preflight(merge)
+        let (result,journal)=try base.preflight(merge)
         try Task.checkCancellation()
         var operation=PendingReception(packet:peer,folderID:nil,paired:false,transaction:UUID(),
                                        relay:remote.header,keepExisting:false)
@@ -1592,7 +1591,7 @@ struct ReceptionStore {
         next.link?.cloud=receipt
         let publication=try GameRelay.Store().prepare(next,replacing:input.state,owner:link.owner)
         let cursor=try ReceptionStore.prepare(operation)
-        return FolderSync.CloudArrival(cursor:cursor,merge:merge,revision:base.book.revision,
+        return FolderSync.CloudArrival(cursor:cursor,journal:journal,merge:merge,revision:base.book.revision,
                                        approval:receipt.approval,publication:publication)
     }
 

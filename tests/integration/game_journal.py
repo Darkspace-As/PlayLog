@@ -12,6 +12,12 @@ from tests.integration.game_recovery import ROOT, declaration
 def main():
     source = (ROOT / "Journal/PlayerJournal.swift").read_text(encoding="utf-8")
     model = source[source.index("struct PersonalIdentity:"):source.index("struct PersonalProfileEditor:")]
+    transfer = (ROOT / "Sync/MobileTransfer.swift").read_text(encoding="utf-8")
+    limit = next(line for line in transfer.splitlines() if "static let limit=" in line)
+    journal = declaration("Sync/Archive.swift", "enum LocalJournal ").replace(
+        'URL.applicationSupportDirectory.appending(path:"playlog-local.json")',
+        'JournalFixture.root.appendingPathComponent("playlog-local.json")')
+    assert "applicationSupportDirectory" not in journal
     parts = [
         (ROOT / "Session.swift").read_text(encoding="utf-8"),
         declaration("Library/Editor.swift", "enum SyncProblem:"),
@@ -42,6 +48,83 @@ enum Archive {
 }
 """,
         model,
+        declaration("Sync/FolderSync.swift", "enum TransferDisk "),
+        "enum MobileTransfer {" + limit + "}",
+        """
+enum JournalFixture {
+    static let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+}
+enum ProjectionReceiptBackup {
+    static func validID(_ value:String)->Bool {fatalError("unexpected remove")}
+}
+struct ProjectionReceiptStore {
+    static let local=Self()
+    func rememberRemoved(_ rows:[Session],existing:[Session]) throws {fatalError("unexpected projection")}
+}
+""",
+        declaration("Sync/Archive.swift", "struct GameJournalUpdate:"),
+        journal,
+        r"""
+func checkJournalWrite() throws {
+    defer {try? FileManager.default.removeItem(at:JournalFixture.root)}
+    let blank=try LocalJournal.cloudSource()
+    precondition(blank.rows.isEmpty && blank.bytes==nil)
+    let one=Session(id:"sample",title:"Synthetic",platform:"Steam",device:"local",start:101,end:120,rev:0)
+    let first=try GameJournalUpdate.prepare([one],source:blank)
+    do {
+        try LocalJournal.publishCloud(first.write) {throw CancellationError()}
+        fatalError("revoked publication")
+    } catch is CancellationError {}
+    precondition(!FileManager.default.fileExists(atPath:LocalJournal.url.path))
+    try LocalJournal.publishCloud(first.write) {}
+    let saved=try LocalJournal.read()
+    precondition(saved==first.rows && saved.first?.rev==1)
+    do {
+        try LocalJournal.publishCloud(first.write) {fatalError("stale source reached authorization")}
+        fatalError("missing source replaced current")
+    } catch SyncProblem.conflict {}
+    let original=try LocalJournal.cloudSource()
+    var invalid=saved[0];invalid.deleted=true
+    for rejected in [[invalid],[saved[0],saved[0]],[one]] {
+        do {
+            _=try GameJournalUpdate.prepare(rejected,source:original)
+            fatalError("delete, duplicate or old revision accepted")
+        } catch TransferFailure.invalid {} catch SyncProblem.conflict {}
+    }
+    print("PASS: real journal absent-file creation, late grant denial, duplicate, deletion and stale revision protection")
+    var additions=[Session]()
+    for i in 0..<10_000 {
+        var sample=one
+        sample.start=i+2;sample.end=sample.start+10;sample.id="sample-"+String(i)
+        additions.append(sample)
+    }
+    let large=try GameJournalUpdate.prepare(additions,source:original)
+    try LocalJournal.publishCloud(large.write) {}
+    let packed=try LocalJournal.cloudSource()
+    precondition(packed.rows.count==10_001 && packed.rows==large.rows && packed.rows.first?.id=="sample-9999")
+    var edited=packed.rows[0];edited.note="New"
+    let update=try GameJournalUpdate.prepare([edited],source:packed)
+    let baseline=packed.bytes!
+    var altered=baseline
+    altered[baseline.count-10] ^= 1
+    try altered.write(to:LocalJournal.url,options:.atomic)
+    do {
+        try LocalJournal.publishCloud(update.write) {fatalError("changed source reached publication")}
+        fatalError("same-size replacement accepted")
+    } catch SyncProblem.conflict {}
+    let unchanged=try Data(contentsOf:LocalJournal.url)
+    precondition(unchanged==altered)
+    try baseline.write(to:LocalJournal.url,options:.atomic)
+    try LocalJournal.publishCloud(update.write) {}
+    let automatic=try LocalJournal.read()
+    try baseline.write(to:LocalJournal.url,options:.atomic)
+    let ordinary=try LocalJournal.save([edited])
+    let names=try FileManager.default.contentsOfDirectory(atPath:JournalFixture.root.path)
+    precondition(automatic==ordinary && ordinary[0].rev==2 && names==["playlog-local.json"])
+    print("PASS: production 10,001-row file, late same-size edit detected, same revisions and order as local save, no extra files")
+}
+try checkJournalWrite()
+""",
         """
 func validateWithoutModel() {
     let row=Session(id:"fixture",title:"Synthetic",platform:"Steam",device:"test",start:1,end:5,rev:1)

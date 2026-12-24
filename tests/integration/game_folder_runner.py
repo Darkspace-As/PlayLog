@@ -49,6 +49,18 @@ enum LocalJournal {
     static var onRead:(()->Void)?
     static var cancelAfterSave=false
     static func read() throws -> [Session] {onRead?();reads+=1;return rows}
+    static func cloudSource() throws -> GameJournalUpdate.Source {
+        let saved=try read()
+        return GameJournalUpdate.Source(rows:saved,bytes:try GameRelay.bytes(saved))
+    }
+    static func publishCloud(_ update:GameJournalUpdate,authorize:() throws -> Void) throws {
+        guard try GameRelay.bytes(rows)==update.prior else {throw SyncProblem.conflict}
+        try authorize()
+        if fail {throw TransferFailure.busy}
+        rows=try JSONDecoder().decode([Session].self,from:update.bytes)
+        writes+=1
+        if cancelAfterSave {withUnsafeCurrentTask {$0?.cancel()}}
+    }
     static func save(_ input:[Session]) throws -> [Session] {
         if fail {throw TransferFailure.busy}
         for var row in input {
@@ -112,6 +124,7 @@ enum TransferFolder {
 }
 """
     parts += [
+        declaration("Sync/Archive.swift", "struct GameJournalUpdate:"),
         *(declaration("Sync/FolderSync.swift", start) for start in (
             "struct OutgoingReceipt ", "final class TransferOperation:",
             "struct PeerCheckpoint:", "struct PeerCheckpointStore ", "struct GameRelay:",
