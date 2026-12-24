@@ -91,4 +91,60 @@ final class ArchiveProtectionTests: XCTestCase {
             XCTAssertEqual(access?.intValue, 0o700)
         }
     }
+
+    func testTemporaryShareDeletesOnlyItsOwnCopyAndRefusesAnyHeldAccount() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ReedenStore(path: ":memory:")
+        _ = try await store.createWork(account: "other", title: "Synthetic")
+        var share: TemporaryBookBackup? = try await store.temporaryBackup(directory: root)
+        let url = try XCTUnwrap(share?.file)
+        let externalCopy = root.appendingPathComponent("saved.booklogbackup")
+        try FileManager.default.copyItem(at: url, to: externalCopy)
+        XCTAssertGreaterThan(share?.bytes ?? 0, 0)
+        share = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: externalCopy.path))
+        try await store.holdSource(account: "other")
+        do { _ = try await store.temporaryBackup(directory: root); XCTFail() }
+        catch ReedenError.sourceHeld {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["saved.booklogbackup"])
+    }
+
+    func testConcurrentRestoreFromSameArchiveHasOneWinnerAndNoOrphanCopy() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = BookArchiveLocation(original: root.appendingPathComponent("original.sqlite"))
+        let original = try ReedenStore(path: location.original.path)
+        let otherConnection = try ReedenStore(path: location.original.path)
+        _ = try await original.createWork(account: "A", title: "Original")
+        let first = ArchiveRecoveryCoordinator(location: location, account: "A")
+        let second = ArchiveRecoveryCoordinator(location: location, account: "A")
+        let source = try ReedenStore(path: ":memory:")
+        _ = try await source.createWork(account: "A", title: "One")
+        let packageA = try await source.exportPortableBackup(directory: root)
+        _ = try await source.createWork(account: "A", title: "Two")
+        let packageB = try await source.exportPortableBackup(directory: root)
+        let previewA = try await first.prepare(from: packageA, using: original)
+        let previewB = try await second.prepare(from: packageB, using: otherConnection)
+
+        @Sendable func activate(_ recovery: ArchiveRecoveryCoordinator, _ preview: RecoveryPreview,
+                                _ live: ReedenStore) async throws -> String? {
+            do { return try await recovery.activate(previewID: preview.id, using: live) }
+            catch ArchiveRecoveryError.invalidSelection { return nil }
+        }
+        async let left = activate(first, previewA, original)
+        async let right = activate(second, previewB, otherConnection)
+        let (a,b) = try await (left,right)
+        XCTAssertNotEqual(a == nil, b == nil)
+        let winner = try XCTUnwrap(a ?? b)
+        XCTAssertEqual(try location.activeID(), winner)
+        XCTAssertEqual(try location.choices().count, 2)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: location.recoveredDirectory.path), [winner])
+        let chosen = try ReedenStore(path: location.activeURL().path)
+        let selected = try await chosen.works(account: "A")
+        XCTAssertEqual(selected.map(\.title), a == nil ? ["One","Two"] : ["One"])
+        let unchanged = try await original.works(account: "A")
+        XCTAssertEqual(unchanged.map(\.title), ["Original"])
+    }
 }
