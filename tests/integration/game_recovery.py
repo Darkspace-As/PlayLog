@@ -51,6 +51,7 @@ def main():
         declaration("Agent/AgentZIP.swift", "func agentSHA("),
         declaration("Agent/AgentProjection.swift", "struct ProjectionReceiptBackup:"),
         declaration("Agent/AgentProjection.swift", "struct ProjectionReceiptStore "),
+        declaration("Agent/AgentProjection.swift", "struct AgentShelfIdentity "),
         r"""
 #if os(Linux)
 // Only the explicit temporary URL initializer may be used in these tests.
@@ -65,6 +66,19 @@ func check(_ passed: Bool) { precondition(passed) }
 func rejects(_ operation: () throws -> Void) {
     do { try operation(); fatalError("unexpected success") } catch {}
 }
+let shelfIdentity=AgentShelfIdentity([
+    Session(id:"copy",title:"重名",platform:"Steam",device:"Agent-D",start:100,end:101,rev:0,appId:"42"),
+    Session(id:"local",title:"重名",platform:"本地",device:"Agent-D",start:100,end:101,rev:0,appId:"agent-g"),
+    Session(id:"gone",title:"重名",platform:"Epic",device:"Agent-D",start:100,end:101,rev:0,deleted:true,appId:"42")
+])
+check(shelfIdentity.matches(provider:"Steam",product:"42",profile:nil))
+check(!shelfIdentity.matches(provider:"Epic",product:"42",profile:nil))
+check(!shelfIdentity.matches(provider:"Steam",product:"42",profile:"private"))
+check(!shelfIdentity.matches(provider:"Steam",product:"042",profile:nil))
+check(shelfIdentity.matches(device:"D",game:"g") && !shelfIdentity.matches(device:"E",game:"g"))
+let copies=shelfIdentity.copyCounts(["copy","copy","gone","uncopied"],receipts:["copy","gone","unrelated"])
+check(copies.present==1 && copies.receiptOnly==1)
+print("PASS: PC shelf exact provider, device and game IDs, distinguish current copies from removed copies")
 let help=GameHelpTopic.all
 check(Set(help.map(\.id)).count==5 && help.count==5)
 check(help.allSatisfy { !$0.questions.isEmpty && $0.matches("  ").count==$0.questions.count })
