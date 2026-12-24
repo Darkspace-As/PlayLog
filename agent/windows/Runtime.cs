@@ -17,7 +17,7 @@ public sealed class Watch {
 }
 public sealed class SavedObject {
     public string Id,Game,Hash,Ext,Kind,Session="",Installation="",Source="",Evidence="";
-    public DateTime When;
+    public DateTime When,Archived;
     public int Count;
     public long Bytes;
 }
@@ -124,12 +124,13 @@ public static partial class Agent {
         Action<string,Action<Item>> apply=(id,change)=>{Item g;if(games.TryGetValue(id,out g))change(g);};
         Query(db,"SELECT r.executable_key,i.game_id,i.id FROM rules r JOIN installations i ON i.id=r.installation_id",q=>apply(Text(q,1),g=>{var exe=Normal(Text(q,0));g.Paths.Add(exe);g.Installed|=File.Exists(exe);g.ObservedBy[exe]=Text(q,2);}));
         Query(db,"SELECT game_id,provider,product_id,scope FROM identities",q=>apply(Text(q,0),g=>{
+            if(Text(q,1)=="MicrosoftStore")g.Apps.Add(Text(q,2));
             g.Products.Add(Text(q,1)+" · "+Text(q,2));
             if(Text(q,1)=="Steam"&&Text(q,3)==""){g.SteamId=Text(q,2);g.SteamIds.Add(g.SteamId);}
         }));
         Query(db,"SELECT i.game_id,s.build_id,s.title,i.product_id FROM steam_installations s JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' ORDER BY observed_at_unix",q=>apply(Text(q,0),g=>{if(Text(q,1)!="")g.Build="Build "+Text(q,1);g.Original=Text(q,2);g.SteamId=Text(q,3);}));
         Query(db,"SELECT i.game_id,d.details_json FROM steam_details d JOIN identities i ON i.product_id=CAST(d.app_id AS TEXT) AND i.provider='Steam' AND i.scope=''",q=>apply(Text(q,0),g=>g.Store=Text(q,1)));
-        Query(db,"SELECT i.game_id,s.cumulative_minutes,s.profile_id,p.label,s.app_id,s.minutes_observed_at_unix FROM steam_history s LEFT JOIN profiles p ON p.id=s.profile_id JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' WHERE s.cumulative_minutes IS NOT NULL ORDER BY s.profile_id",q=>apply(Text(q,0),g=>{g.History.Add(Number(q,1));var label=Text(q,3);g.Accounts.Add((label==""||label=="Steam local profile"?"Steam 本地档案":label)+" · "+Text(q,2).Substring(0,8)+" · "+Text(q,4)+" · "+ReadFields.Date(Number(q,5)));}));
+        Query(db,"SELECT i.game_id,s.cumulative_minutes,s.profile_id,p.label,s.app_id,s.minutes_observed_at_unix FROM steam_history s LEFT JOIN profiles p ON p.id=s.profile_id JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' WHERE s.cumulative_minutes IS NOT NULL ORDER BY s.profile_id",q=>apply(Text(q,0),g=>{g.HistoryKeys.Add(Text(q,2)+"/"+Text(q,4));g.History.Add(Number(q,1));var label=Text(q,3);g.Accounts.Add((label==""||label=="Steam local profile"?"Steam 本地档案":label)+" · "+Text(q,2).Substring(0,8)+" · "+Text(q,4)+" · "+ReadFields.Date(Number(q,5)));}));
         // A work may represent multiple editions. A single AppID must never stand in for all of them.
         Query(db,"SELECT game_id FROM identities WHERE provider='Steam' AND scope='' GROUP BY game_id HAVING count(DISTINCT product_id)>1",q=>apply(Text(q,0),g=>g.SteamId=""));
         Query(db,"SELECT game_id,kind,count(*) FROM media GROUP BY game_id,kind",q=>apply(Text(q,0),g=>{if(Text(q,1)=="screenshot")g.Shots=(int)sqlite3_column_int64(q,2);if(Text(q,1)=="recording")g.Videos=(int)sqlite3_column_int64(q,2);}));
@@ -156,10 +157,10 @@ public static partial class Agent {
             condition+=" AND (session_id='"+sid+"' OR (COALESCE(session_id,'')='' AND id IN "+IdSet(book.Entries.Where(x=>x.Value.RoundId==sid).Select(x=>x.Key))+"))";
         }
         if(day.HasValue){
-            condition+=" AND created_at>="+(long)(day.Value.Date.ToUniversalTime()-Epoch).TotalSeconds+" AND created_at<"+(long)(day.Value.Date.AddDays(1).ToUniversalTime()-Epoch).TotalSeconds;
+            condition+=" AND evidence_at>="+(long)(day.Value.Date.ToUniversalTime()-Epoch).TotalSeconds+" AND evidence_at<"+(long)(day.Value.Date.AddDays(1).ToUniversalTime()-Epoch).TotalSeconds;
         }
-        string sql="SELECT * FROM (SELECT m.id,m.kind,m.sha256,m.file_ext,m.created_at,o.bytes,1,m.session_id,m.installation_id,NULL FROM media m JOIN objects o ON m.game_id=o.game_id AND m.sha256=o.sha256 WHERE m.game_id='"+id+"' UNION ALL SELECT id,'save','','',created_at,total_bytes,file_count,'',installation_id,source_id FROM capture_versions WHERE game_id='"+id+"')"+condition+" ORDER BY created_at DESC,id LIMIT "+Math.Max(1,count)+" OFFSET "+Math.Max(0,offset);
-        Index(db=>Query(db,sql,q=>rows.Add(new SavedObject{Id=Text(q,0),Kind=Text(q,1),Game=id,Hash=Text(q,2),Ext=Text(q,3),When=LocalTime(Number(q,4)),Bytes=Number(q,5),Count=(int)Number(q,6),Session=Text(q,7),Installation=Text(q,8),Source=Text(q,9)})));
+        string sql="SELECT * FROM (SELECT m.id,m.kind,m.sha256,m.file_ext,COALESCE(e.captured_at,m.created_at) AS evidence_at,o.bytes,1,m.session_id,m.installation_id,NULL,m.created_at,e.time_source FROM media m JOIN objects o ON m.game_id=o.game_id AND m.sha256=o.sha256 LEFT JOIN (SELECT asset_id,MIN(captured_at) captured_at,time_source FROM capture_entries WHERE game_id='"+id+"' GROUP BY asset_id) e ON e.asset_id=m.id WHERE m.game_id='"+id+"' UNION ALL SELECT id,'save','','',created_at,total_bytes,file_count,'',installation_id,source_id,created_at,NULL FROM capture_versions WHERE game_id='"+id+"')"+condition+" ORDER BY evidence_at DESC,id LIMIT "+Math.Max(1,count)+" OFFSET "+Math.Max(0,offset);
+        Index(db=>Query(db,sql,q=>rows.Add(new SavedObject{Id=Text(q,0),Kind=Text(q,1),Game=id,Hash=Text(q,2),Ext=Text(q,3),When=LocalTime(Number(q,4)),Bytes=Number(q,5),Count=(int)Number(q,6),Session=Text(q,7),Installation=Text(q,8),Source=Text(q,9),Archived=LocalTime(Number(q,10)),Evidence=Text(q,11)})));
         return rows;
     }
     public static string ObjectFile(SavedObject entry){

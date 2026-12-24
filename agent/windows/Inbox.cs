@@ -14,7 +14,8 @@ public sealed class InboxFile {
     public long Stamp,Bytes;
     public bool Video,Offline,Writing;
     public string Key{get{return InboxIndex.Hash(FilePath.ToUpperInvariant()+"|"+Stamp+"|"+Bytes);}}
-    public bool Valid(){
+    public bool Valid(){try{return Unchanged();}catch{return false;}}
+    bool Unchanged(){
         if(Libraries.Clean(FilePath)==""||!InboxIndex.Media(FilePath))return false;
         var f=new FileInfo(FilePath);
         return f.Exists&&f.Length==Bytes&&f.LastWriteTimeUtc.Ticks==Stamp&&!Writing;
@@ -69,6 +70,7 @@ public static class InboxIndex {
                         Writing=f.Length==0||DateTime.UtcNow-f.LastWriteTimeUtc<TimeSpan.FromSeconds(2)};
                 }catch{cat.Warn("有素材正在写入或权限不足，下次继续。");}
             }
+            if(rows.Values.Any(x=>x.Writing&&!x.Offline&&x.Bytes>0&&new DateTime(x.Stamp,DateTimeKind.Utc)>DateTime.UtcNow.AddSeconds(-4)))cat.MoreMedia=true;
             Write(index,json.Serialize(rows.Values));
             Write(cursor,chunk.Count>batch?chunk[batch-1]:"");
             if(chunk.Count>batch)cat.MoreMedia=true;
@@ -148,7 +150,7 @@ public partial class Dashboard {
         foreach(var r in rows.Skip(12*inboxPage).Take(12)){
             var item=r;var card=new StackPanel{Width=202,Margin=new Thickness(0,2,12,7)};
             var frame=new Canvas{Width=202,Height=117};card.Children.Add(frame);grid.Children.Add(card);
-            var btn=Click(frame,0,0,202,113,"预览 "+IO.GetFileName(item.FilePath),Card,"#243449",()=>PreviewInbox(item,w),10);
+            var btn=Click(frame,0,0,202,113,"预览 "+IO.GetFileName(item.FilePath),Card,"#243449",()=>PreviewInbox(item,w,rows),10);
             var contents=new Grid();btn.Child=contents;
             var status=Label(contents,"加载中…",13);
             status.HorizontalAlignment=HorizontalAlignment.Center;status.VerticalAlignment=VerticalAlignment.Center;
@@ -161,17 +163,21 @@ public partial class Dashboard {
         w.ShowDialog();
     }
     void MediaDirectory(){
+        if(scanning||working)return;
         if(!prefs.Inbox||!prefs.Media){Configure();return;}
         var dir=PickDirectory("索引素材文件夹","只读取本层的图片与成品录像。不会自动归属或导出。");
         if(dir==null||!Ask("索引此目录中的截图与视频并允许在本机缓存缩略图？\n"+dir))return;
         if(!prefs.MediaRoots.Contains(dir,StringComparer.OrdinalIgnoreCase))prefs.MediaRoots.Add(dir);
         prefs.Save();ScanNow();
     }
-    void PreviewInbox(InboxFile row,Window parent){
+    void PreviewInbox(InboxFile row,Window parent,List<InboxFile> rows){
         StackPanel p;var w=Popup("查看原素材",833,742,out p);w.Owner=parent;
         Label(p,IO.GetFileName(row.FilePath)+"    ·    "+row.Format+"    ·    "+SizeText(row.Bytes),15,Ink,true);
         Label(p,"修改于 "+new DateTime(row.Stamp,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz")+"    ·    "+(row.Offline?"原件离线":"尚未确认拍摄日期"));
-        bool valid=false;try{valid=row.Valid();}catch{}
+        int pos=rows.IndexOf(row);
+        Action<int> move=i=>{if(i>=0&&i<rows.Count){w.Close();Dispatcher.BeginInvoke(new Action(()=>{if(parent.IsLoaded)PreviewInbox(rows[i],parent,rows);}));}};
+        Actions(p,Act("上一个",()=>move(pos-1)),Act("下一个",()=>move(pos+1)));
+        bool valid=row.Valid();
         if(!valid)Label(p,"原件离线、权限不足或正在写入。请稍后重新扫描。");
         else{
             if(row.Video)Player(p,w,row.FilePath);

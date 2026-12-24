@@ -17,6 +17,7 @@ public sealed class Listing {
     public string Id="",Name="";
 }
 public sealed class StoreRecord {
+    public string Banner="";
     public string App="",Name="",Chinese="",Wiki="",About="",Studio="",Publisher="",Genres="",Released="",Cover="",Basis="",Search="";
     public long At,Next;
     public int Total;
@@ -252,12 +253,13 @@ public sealed class StoreClient {
             try{
                 var jpg=await fetch(url,4194304,token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                info.Cover=LocalExtras.SaveArt(g.Id,jpg);break;
+                if(url==art)info.Cover=LocalExtras.SaveArt(g.Id,jpg);else info.Banner=LocalExtras.SaveArt(g.Id,jpg);
             }catch{token.ThrowIfCancellationRequested();}
         }
         if(info.Cover==""&&prior.App==id)info.Cover=prior.Cover;
+        if(info.Banner==""&&prior.App==id)info.Banner=prior.Banner;
         info.At=ReadFields.Now;
-        if(LocalExtras.Art(g.Id,info)=="")info.Warning="文字已更新，封面暂不可用。";
+        if(LocalExtras.Art(g.Id,info)=="")info.Warning=info.Banner!=""?"仅有商店横图，竖版封面暂不可用。":"文字已更新，封面暂不可用。";
         info.Next=info.At+(info.Warning==""?7:1)*86400;
         return info;
     }

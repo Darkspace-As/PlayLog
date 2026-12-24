@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 
 public sealed class WorkCard {
     public string Original="",Aliases="",Cover="",Summary="",Studio="",Genres="",Released="";
+    public string TimeSource="";
+    public long? ManualMinutes;
     public bool Star;
     public bool? ManualName;
 }
@@ -160,6 +162,8 @@ public static partial class Agent {
                 var row=Preferences.Serializer().Deserialize<StoreRecord>(File.ReadAllText(rowPath,Encoding.UTF8));
                 string art=LocalExtras.Art(id.ToString(),row);
                 if(art!="")VerifiedCopy(art,Path.Combine(folder,Path.GetFileName(art)));
+                string banner=LocalExtras.Art(id.ToString(),new StoreRecord{Cover=row.Banner});
+                if(banner!=""&&banner!=art)VerifiedCopy(banner,Path.Combine(folder,Path.GetFileName(banner)));
             }
         }
         Directory.Move(stage,dest);

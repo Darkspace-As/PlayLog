@@ -100,6 +100,22 @@ class Smoke {
                             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using(var f=File.Create(Path.Combine(args[1],"screen"+i+".png")))png.Save(f);
                         }
                     }
+                    var flags=BindingFlags.NonPublic|BindingFlags.Instance;
+                    foreach(var n in new[]{0,1,2,150}){
+                        var cases=new Catalog();
+                        for(int i=0;i<n;i++)cases.Games.Add(new Detection{Title="测试游戏 · 长中文名称与重复候选 "+i,Provider="Steam",Product=(123+i).ToString(),Reliable=i%2==0});
+                        typeof(Dashboard).GetField("catalog",flags).SetValue(d,cases);
+                        typeof(Dashboard).GetField("filter",flags).SetValue(d,"待确认");
+                        var page=d.RenderPreview(snapshot,5);
+                        var list=(System.Windows.Controls.ListBox)typeof(Dashboard).GetField("results",flags).GetValue(d);
+                        if(list.Items.Count!=n)throw new Exception("missing unconfirmed game");
+                        if(n>0){
+                            var first=(FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(0);
+                            if(first==null||first.TranslatePoint(new Point(),list).Y>5)throw new Exception("discovery rows not top aligned");
+                        }
+                        foreach(double dpi in new double[]{96,120,144,192})
+                            new RenderTargetBitmap((int)(1240*dpi/96),(int)(796*dpi/96),dpi,dpi,PixelFormats.Pbgra32).Render(page);
+                    }
                     // Large libraries must not instantiate an archive row for every game.
                     snapshot=new Snapshot();
                     for(int n=0;n<1201;n++)snapshot.Library.Add(new Item{Id=Guid.NewGuid().ToString(),Title="离线测试作品 "+n,Source="Local"});

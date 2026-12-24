@@ -76,7 +76,7 @@ public partial class Dashboard {
             }
             var tag=new Border{Background=B("#DB111725"),CornerRadius=new CornerRadius(6),Padding=new Thickness(7,3,7,3),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(6),Child=new TextBlock{Text=(note.Star?"★  ":"")+Kind(entry),Foreground=B(Ink),FontSize=12}};
             contents.Children.Add(tag);
-            var when=new TextBlock{Text=entry.When.ToString("yyyy-MM-dd  HH:mm"),Foreground=B(Ink),FontSize=14,Margin=new Thickness(1,4,0,4)};
+            var when=new TextBlock{Text=(entry.Evidence=="steam_index"?"平台 ":entry.Evidence=="file_modified"?"修改 ":"归档 ")+entry.When.ToString("yy-MM-dd HH:mm"),Foreground=B(Ink),FontSize=13,Margin=new Thickness(1,4,0,4)};
             item.Children.Add(when);
             string desc=note.Text==""?SizeText(entry.Bytes)+"   ·   "+(Attached(entry)==""?"未关联":"已关联"):note.Text;
             item.Children.Add(new TextBlock{Text=desc,ToolTip=desc,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=B(Dim),FontSize=12});
@@ -88,7 +88,7 @@ public partial class Dashboard {
             var items=Agent.Archive(game.Id,kind,number*16,17,session,book,date);
             StackPanel p;var w=Popup(game.Title+"  ·  "+(session!=""&&kind!="pending"?"本次游玩":"截图与存档"),831,765,out p);
             Label(p,Protection(game),14,Mint);
-            Label(p,"按归档日期筛选，时间不代表拍摄时刻。点击图片放大，点击存档查看文件差异。",13);
+            Label(p,"优先按 Steam 索引或文件修改日期筛选，缺失时用归档日期。点击图片放大，点击存档查看文件差异。",13);
             var dateBox=new DatePicker{SelectedDate=date,Width=176,HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,8),FontSize=15};
             p.Children.Add(dateBox);
             Action<string> change=k=>{w.Close();Gallery(game,k,0,k=="pending"?session:"",dateBox.SelectedDate);};
@@ -130,7 +130,8 @@ public partial class Dashboard {
         try{
             StackPanel p;var w=Popup(game.Title+"  ·  "+Kind(entry),876,775,out p);
             var note=book.Note(entry.Id);string link=Attached(entry);
-            Label(p,"归档 "+entry.When.ToString("yyyy-MM-dd HH:mm:ss")+"    ·    "+SizeText(entry.Bytes)+"    ·    安装 "+ShortId(entry.Installation),14,Mint,true);
+            if(entry.Evidence!="")Label(p,(entry.Evidence=="steam_index"?"Steam 索引时间    ":"文件修改时间    ")+entry.When.ToString("yyyy-MM-dd HH:mm:ss zzz"),13);
+            Label(p,"归档 "+entry.Archived.ToString("yyyy-MM-dd HH:mm:ss")+"    ·    "+SizeText(entry.Bytes)+"    ·    安装 "+ShortId(entry.Installation),14,Mint,true);
             if(entry.Kind=="save"){
                 Label(p,"共 "+entry.Count+" 个文件。预览会校验原件，列出与同一来源上一版本的差异。");
                 Actions(p,Act("查看恢复预览",()=>{w.Close();RestoreWizard(game,entry);}));

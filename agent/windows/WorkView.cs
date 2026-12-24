@@ -47,7 +47,16 @@ public static class Covers {
             string cache=Libraries.Folder(IO.Combine(root,"appcache","librarycache"));
             if(cache=="")continue;
             var nested=IO.Combine(cache,app.ToString());
-            foreach(string n in new[]{"library_600x900","library_capsule","library_600x900_schinese","header","capsule_616x353"}){
+            if(Libraries.Folder(nested)!="")try{
+                foreach(var sub in Directory.EnumerateDirectories(nested).Take(64)){
+                    if(!System.Text.RegularExpressions.Regex.IsMatch(IO.GetFileName(sub),"^[a-fA-F0-9]{40}$")||Libraries.Folder(sub)=="")continue;
+                    foreach(var name in new[]{"library_capsule_schinese.jpg","library_capsule.jpg","library_600x900_schinese.jpg","library_600x900.jpg"}){
+                        string file=IO.Combine(sub,name);
+                        if(File.Exists(file)&&Libraries.Clean(file)!="")return file;
+                    }
+                }
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+            foreach(string n in new[]{"library_600x900","library_capsule","library_600x900_schinese","library_capsule_schinese"}){
                 foreach(string p in new[]{IO.Combine(cache,app+"_"+n+".jpg"),IO.Combine(nested,n+".jpg"),IO.Combine(nested,n+".png")}){
                     if(File.Exists(p)&&Libraries.Clean(p)!="")return p;
                 }
@@ -85,9 +94,10 @@ public partial class Dashboard {
         return image;
     }
     void Tile(Canvas panel,double x,double y,double size,int seed,Item game,string app=""){
-        var bitmap=Picture(CoverFor(game,app));
-        if(bitmap==null){Art(panel,x,y,size,Math.Max(0,seed));return;}
-        Box(panel,x,y,size,size,Bg,9).Background=new ImageBrush(bitmap){Stretch=Stretch.UniformToFill};
+        var bitmap=game==null?null:NativeIcon(game.Apps.FirstOrDefault()??game.Paths.FirstOrDefault(file=>File.Exists(file)));
+        if(bitmap==null)bitmap=Picture(CoverFor(game,app));
+        if(bitmap==null){Box(panel,x,y,size,size,"#263246",9);Icon(panel,"game",x+size*.23,y+size*.23,size*.54,Muted);return;}
+        Box(panel,x,y,size,size,Bg,9).Background=new ImageBrush(bitmap){Stretch=Stretch.Uniform};
     }
     static TextBox Input(Panel panel,string name,string value,int max=160,bool lines=false){
         if(name!="")Label(panel,name,13,Dim,true);
@@ -124,6 +134,8 @@ public partial class Dashboard {
         }
         wrap.Children.Add(info);p.Children.Add(wrap);
         var remote=Store(game);
+        string banner=LocalExtras.Art(game.Id,new StoreRecord{Cover=remote.Banner});
+        if(banner!="")try{p.Children.Add(new Image{Source=Covers.Read(banner,820),Stretch=Stretch.Uniform,Height=128,HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,14)});}catch(Exception){Label(p,"横图解码失败，已保留其他资料。");}
         string original=c.Original!=""?c.Original:game.Original!=""?game.Original:game.Title;
         if(remote.At>0){
             Label(info,"Steam 商店  ·  "+remote.Basis+(remote.Wiki!=""?"  ·  中文名来自 Wikidata":""),13,Mint,true);
@@ -156,6 +168,7 @@ public partial class Dashboard {
         if(progress.Saves.Count>0)Label(p,progress.Saves[0],14,Mint,true);
         Label(info,(c.Star?"★    ":"")+SourceName(game)+"    ·    "+BuildLabel(game)+"    ·    "+(game.Enabled?"已启用":"已停用"),14,Mint,true);
         Label(info,game.Count==0?"还没有本机已结束场次":"已结束 "+game.Count+" 场     观察运行 "+TimeCode(game.Total),16,Ink,true);
+        if(c.ManualMinutes.HasValue)Label(info,"个人补录    "+c.ManualMinutes+" 分钟 · 未计入观察时长",14);
         for(int i=0;i<game.History.Count;i++)Label(info,game.Accounts[i]+"    历史 "+(game.History[i]/60)+" 小时 "+(game.History[i]%60)+" 分",14);
         Label(info,game.History.Count==0?"平台历史未读取。成就与存档进度请打开下方详情。":"平台累计独立显示，不加入本机运行时间。",13);
     }
@@ -168,6 +181,8 @@ public partial class Dashboard {
         var original=Input(p,"原名",c.Original!=""?c.Original:g.Original!=""?g.Original:g.Title);
         var aliases=Input(p,"别名 · 也可用来搜索",c.Aliases,400);
         var fav=Option(p,"加入本机收藏",c.Star);
+        var minutes=Input(p,"个人补录的累计分钟 · 单独显示，留空表示未知",c.ManualMinutes.HasValue?c.ManualMinutes.ToString():"",9);
+        var time=SelectBox(p,"主库优先显示的历史来源",new[]{"自动 · 多账号时不合计"}.Concat(g.Accounts).ToArray(),1+g.HistoryKeys.IndexOf(c.TimeSource));
         string custom=c.Cover,picked=null;
         var status=Label(p,custom==""?"优先使用已缓存的商店封面，其次使用本地图片。":"使用自选图片。",14,Mint);
         Actions(p,Act("选择封面",()=>{
@@ -179,12 +194,14 @@ public partial class Dashboard {
         var date=Input(p,"发行日期",c.Released);
         var summary=Input(p,"简介",c.Summary,2000,true);
         Actions(p,Act("保存修改",()=>{
+            int entered=0;
+            if(minutes.Text.Trim()!=""&&(!int.TryParse(minutes.Text,out entered)||entered<0)){MessageBox.Show(w,"请填入非负整数分钟或留空。");return;}
             string title=name.Text.Trim();
             if(title==""||title.Any(char.IsControl)||title.Contains("\"")){MessageBox.Show(w,"请输入不含英文双引号的有效名称。");return;}
             w.Close();Job(async delegate{
                 if(picked!=null)custom=Covers.Save(picked);
                 if(g.Title!=title)await Agent.Cli("rename","--game-id",g.Id,"--title",title);
-                if(StoreEdits(()=>book.Cards[g.Id]=new WorkCard{ManualName=automatic.IsChecked!=true,Original=original.Text.Trim(),Aliases=aliases.Text.Trim(),Studio=studio.Text.Trim(),Genres=genre.Text.Trim(),Released=date.Text.Trim(),Summary=summary.Text.Trim(),Cover=custom,Star=fav.IsChecked==true}))
+                if(StoreEdits(()=>book.Cards[g.Id]=new WorkCard{TimeSource=time.SelectedIndex<=0?"":g.HistoryKeys[time.SelectedIndex-1],ManualMinutes=minutes.Text.Trim()==""?(long?)null:entered,ManualName=automatic.IsChecked!=true,Original=original.Text.Trim(),Aliases=aliases.Text.Trim(),Studio=studio.Text.Trim(),Genres=genre.Text.Trim(),Released=date.Text.Trim(),Summary=summary.Text.Trim(),Cover=custom,Star=fav.IsChecked==true}))
                 Tell("已保存作品资料");
             });
         }),Act("取消",()=>w.Close()));w.ShowDialog();

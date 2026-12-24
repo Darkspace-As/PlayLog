@@ -76,7 +76,7 @@ public partial class Dashboard {
             }
             if(prefs.ReadProgress&&(changed||now>=checkFacts)){
                 var roots=catalog.SteamRoots.Concat(prefs.Roots.Where(d=>Directory.Exists(System.IO.Path.Combine(d,"steamapps")))).ToArray();
-                if(roots.Length==0&&list.Any(g=>ReadFields.Id(g.SteamId)))roots=Libraries.RegisteredSteamRoots();
+                if(roots.Length==0&&list.Any(g=>g.SteamIds.Count>0||ReadFields.Id(g.SteamId)))roots=Libraries.RegisteredSteamRoots();
                 checkFacts=now+120;
                 var local=await Task.Run(()=>ProgressReader.Read(list,roots,Agent.WatchList(),Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),token),token);
                 token.ThrowIfCancellationRequested();facts=local;
@@ -85,7 +85,7 @@ public partial class Dashboard {
             if(!prefs.Online||(!changed&&checkStore>now))return;
             checkStore=now+60;
             var batch=list.Where(g=>Allowed(g)&&(g.Id==forceId||Store(g).Next<=now))
-                .OrderByDescending(g=>g.Id==forceId).ThenBy(g=>Store(g).Next).Take(8).ToList();
+                .OrderByDescending(g=>g.Id==forceId).ThenByDescending(g=>g.Installed).ThenByDescending(g=>g.Shots+g.Videos+g.Saves>0).ThenBy(g=>Store(g).Next).Take(8).ToList();
             foreach(var g in batch){
                 token.ThrowIfCancellationRequested();
                 if(quitting||working||scanning)break;
@@ -202,12 +202,19 @@ public partial class Dashboard {
         actions.Add(Act("查看档案",()=>{w.Close();GameInfo(g);}));
         Actions(p,actions.ToArray());
         Label(p,"个人成就",17,Mint,true);
-        if(progress.Accounts.Count==0)Label(p,!prefs.ReadProgress?"尚未启用本机读取。":g.SteamId==""?"没有已确认的 Steam 商品身份，无法读取该账号成就。":"未读取到有效缓存。可在 Steam 打开该游戏的成就页，再回到这里刷新。");
+        if(progress.Accounts.Count==0)Label(p,!prefs.ReadProgress?"尚未启用本机读取。":g.SteamIds.Count==0&&g.SteamId==""?"没有已确认的 Steam 商品身份，无法读取该账号成就。":"未读取到有效缓存。可在 Steam 打开该游戏的成就页，再回到这里刷新。");
         foreach(var a in progress.Accounts){
             Label(p,a.Account+"     "+Tally(a)+"    ·    成就解锁率 "+(a.Earned*100.0/a.Total).ToString("0.#")+"%",18,Ink,true);
             p.Children.Add(new ProgressBar{Value=a.Earned,Maximum=a.Total,Foreground=B(Mint),Background=B(Line),Height=6,BorderThickness=new Thickness(0),Margin=new Thickness(0,0,0,10)});
             Label(p,"本机 Steam 缓存    ·    "+ReadFields.Date(a.Seen)+"    ·    仅展示缓存含有的明细，不推算本场新增。",13);
-            foreach(var m in a.Details)Label(p,(m.Unlocked?"已解锁    ":"进行中    ")+m.Name+"    ·    "+(m.Unlocked?ReadFields.Date(m.When):m.Goal),14,m.Unlocked?Ink:Dim);
+            var medals=new StackPanel();p.Children.Add(medals);int index=0;
+            Action render=null;render=()=>{
+                medals.Children.Clear();
+                foreach(var m in a.Details.Skip(index).Take(20))Label(medals,(m.Unlocked?"已解锁    ":"进行中    ")+m.Name+"    ·    "+(m.Unlocked?ReadFields.Date(m.When):m.Goal),14,m.Unlocked?Ink:Dim);
+                if(a.Details.Count>20)Label(medals,(index+1)+" – "+Math.Min(index+20,a.Details.Count)+" / "+a.Details.Count+" 条缓存明细");
+            };
+            render();
+            if(a.Details.Count>20)Actions(p,Act("上一页",()=>{index=Math.Max(0,index-20);render();}),Act("下一页",()=>{if(index+20<a.Details.Count)index+=20;render();}));
         }
         Label(p,"存档进度",17,Mint,true);
         foreach(var s in progress.Saves)Label(p,s,15,Ink,true);
@@ -239,12 +246,12 @@ public partial class Dashboard {
         if(selected.Count==0){Empty(surface,X,392,CW,"game",data.Library.Count==0?"先登记游戏":"当前没有匹配的游戏","从「发现游戏」登记本体，在「资料设置」选择自动读取范围。");return;}
         int k=0;
         foreach(var item in selected.Skip(insightPage*5).Take(5)){
-            var g=item;double x=X+k*194;int seed=k++;
+            var g=item;double x=X+k*194;k++;
             var record=Store(g);var f=Facts(g);var a=f.Accounts.FirstOrDefault();
             Box(surface,x,307,182,364,Card,14,Line);
             var image=Picture(CoverFor(g));
-            if(image!=null)Box(surface,x+8,315,166,221,Bg,9).Background=new ImageBrush(image){Stretch=Stretch.UniformToFill};
-            else{Box(surface,x+8,315,166,221,"#222B3D",9);Art(surface,x+8,342,166,seed);}
+            if(image!=null)Box(surface,x+8,315,166,221,Bg,9).Background=new ImageBrush(image){Stretch=Stretch.Uniform};
+            else{Box(surface,x+8,315,166,221,"#222B3D",9);Icon(surface,"game",x+66,388,50,Muted);Txt(surface,"暂无封面",x+15,462,14,Dim,false,152,TextAlignment.Center);}
             Txt(surface,g.Display,x+13,551,15,Ink,true,155).ToolTip=g.Display;
             string label=a!=null?(f.Accounts.Count==1?"成就  "+Tally(a):f.Accounts.Count+" 个成就档案"):f.Saves.Count>0?"已读取存档进度":record.Warning!=""?"待核对资料":record.At>0?"已补全资料":"尚未匹配";
             Txt(surface,label,x+13,585,13,a!=null||f.HasFacts?Mint:Dim,false,156);

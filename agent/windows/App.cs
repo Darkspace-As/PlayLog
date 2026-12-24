@@ -134,15 +134,17 @@ public partial class Dashboard : Window {
         if(i==1)Txt(c,data.Library.Count.ToString(),129,12,13,Muted,true,34,TextAlignment.Right);
     }
     void Sidebar(){
-        Box(surface,0,0,L,H,Nav);Box(surface,L-1,0,1,H,"#242938");
+        Box(surface,0,0,L,surface.Height,Nav);Box(surface,L-1,0,1,surface.Height,"#242938");
         Logo();
         NavButton(0,"游戏概览","overview",103);NavButton(5,"发现游戏","scan",154);
         NavButton(1,"游戏库","game",205);NavButton(2,"游玩记录","clock",256);
         Box(surface,28,318,157,1,Line);
         NavButton(6,"截图与存档","photo",337);NavButton(3,"导出到手机","phone",388);
         NavButton(8,"资料与进度","medal",439);
-        NavButton(7,"使用说明","help",526);
-        var folder=Click(surface,16,578,181,46,"打开数据目录","Transparent","#202636",()=>Folder());
+        var platforms=Click(surface,16,490,181,45,"平台","Transparent","#202636",()=>Platforms());
+        var content=new Canvas();platforms.Child=content;Icon(content,"computer",17,13,20,Dim);Txt(content,"平台",51,11,15,Dim);
+        NavButton(7,"使用说明","help",540);
+        var folder=Click(surface,16,586,181,44,"打开数据目录","Transparent","#202636",()=>Folder());
         var c=new Canvas();folder.Child=c;Icon(c,"folder",17,13,20,Dim);Txt(c,"数据目录",51,11,15,Dim);
         NavButton(4,"设置","settings",631);
         Box(surface,24,698,165,1,Line);
@@ -154,7 +156,7 @@ public partial class Dashboard : Window {
     void Chrome(){
         string[] icons={"minus","max","close"};string[] names={"最小化","最大化或还原","关闭窗口，后台记录由托盘控制"};
         for(int i=0;i<3;i++){
-            int k=i;var b=Click(surface,W-132+44*i,0,44,32,names[i],"Transparent",i==2?"#CA4753":"#293043",()=>{
+            int k=i;var b=Click(surface,surface.Width-132+44*i,0,44,32,names[i],"Transparent",i==2?"#CA4753":"#293043",()=>{
                 if(k==0)WindowState=WindowState.Minimized;else if(k==1)ToggleSize();else Close();
             },0);
             var c=new Canvas();b.Child=c;Icon(c,icons[i],12,6,19,Dim,1.45);b.ToolTip=names[i];
@@ -173,6 +175,7 @@ public partial class Dashboard : Window {
             Btn(surface,X+CW-269,44,138,41,"添加目录","folder",AddFolder);
             Btn(surface,X+CW-119,44,119,41,"单独 EXE","plus",Choose);
         }
+        if(page==4)Btn(surface,X+CW-305,44,148,41,"平台与安装",null,()=>Platforms());
         if(page==0||page==4||page==5)Btn(surface,X+CW-(page==5?550:page==4?142:448),44,136,41,prefs.ScopeVersion<4?"设置读取范围":"采集状态",null,Tasks);
         if(page==1)Btn(surface,X+CW-448,44,142,41,"资料与进度",null,()=>Go(8));
         if(page<3) {
@@ -310,7 +313,7 @@ public partial class Dashboard : Window {
     void Settings(){
         Setting(111,"后台记录",data.Running?"关闭窗口后继续在托盘记录。完全退出请右键托盘图标。":"开始后，仅记录已经确认的游戏。",data.Running?"暂停记录":"开始记录",Toggle);
         Setting(227,"登录 Windows 时启动 PlayLog","仅用于当前账户，保留上次暂停状态。移动 EXE 前请关闭。",login?"关闭自启动":"开启自启动",Login);
-        Setting(343,"本地档案",Agent.Root,"打开目录",Folder);
+        Setting(343,"本地档案",@"%LOCALAPPDATA%\PlayLogAgent","打开目录",Folder);
         Setting(459,"自动扫描与归档","管理自动确认、Steam 本地历史、截图快捷键和媒体归档范围。","管理自动化",Configure);
         Setting(575,"检查本地档案","校验本地索引与归档内容。若发现异常，请先备份整个数据目录。","开始检查",Doctor);
         Txt(surface,"PlayLog    /    档案中心  0.4    ·    x64    ·    构建 "+BuildIdentity.Revision,X,720,14,Muted);
@@ -318,7 +321,17 @@ public partial class Dashboard : Window {
         Btn(surface,X+CW-162,704,136,41,"完全退出",null,ExitAll);
     }
     void Go(int index){if(working)return;page=index;offset=0;list=null;Draw();if(index==4)Refresh();}
+    void FitHost(){
+        if(preview||ActualWidth<=0||ActualHeight<=0)return;
+        double z=Math.Min(ActualWidth/W,ActualHeight/H);
+        surface.LayoutTransform=new ScaleTransform(z,z);
+        surface.Width=page==5?Math.Max(W,ActualWidth/z):W;
+        surface.Height=page==5?Math.Max(H,ActualHeight/z):H;
+        if(discoveryGrid!=null){discoveryGrid.Width=surface.Width-X-34;discoveryGrid.Height=surface.Height-193;}
+    }
     void Draw(){
+        restoreListFocus=page==5&&results!=null&&results.IsKeyboardFocusWithin;
+        FitHost();
         if(titles.Count>0)Decorate();
         if(list!=null)offset=list.VerticalOffset;
         list=null;surface.Children.Clear();Sidebar();Chrome();
@@ -431,7 +444,7 @@ public partial class Dashboard : Window {
             bool changed=!ready||error!=""||data.Total!=next.Total||data.Library.Count!=next.Library.Count||data.Running!=next.Running||(page==0&&(next.Active.Count>0||data.Active.Count>0))||login!=previousLogin||page==3||message!=""||
                 next.Library.Where((g,i)=>data.Library[i].Title!=g.Title||data.Library[i].Enabled!=g.Enabled||data.Library[i].Shots!=g.Shots||data.Library[i].Saves!=g.Saves||data.Library[i].Videos!=g.Videos||data.Library[i].Protected!=g.Protected).Any();
             data=next;ready=true;error="";if(titles.Count>0)Decorate();
-            if(changed){Draw();if(DateTime.Now>=reset)message="";}
+            if(changed&&!(page==5&&KeyboardFocusOnInput())){Draw();if(DateTime.Now>=reset)message="";}
         }catch(Exception e){error=e.Message;Draw();}
         finally{reading=false;}
     }
@@ -449,11 +462,15 @@ public partial class Dashboard : Window {
         WindowChrome.SetWindowChrome(this,new WindowChrome{ResizeBorderThickness=new Thickness(5),CaptionHeight=0,GlassFrameThickness=new Thickness(0),CornerRadius=new CornerRadius(0),UseAeroCaptionButtons=false});
         surface.Background=B(Bg);
         TextOptions.SetTextFormattingMode(surface,TextFormattingMode.Ideal);
-        Content=new Viewbox{Child=surface,Stretch=Stretch.Uniform};
+        var host=new Grid{ClipToBounds=true,UseLayoutRounding=true};
+        surface.VerticalAlignment=VerticalAlignment.Top;
+        surface.HorizontalAlignment=HorizontalAlignment.Center;
+        host.Children.Add(surface);Content=host;
+        if(!preview)host.SizeChanged+=(o,e)=>FitHost();
         using(var f=typeof(Dashboard).Assembly.GetManifestResourceStream("twilight.png")){
             scene.BeginInit();scene.CacheOption=BitmapCacheOption.OnLoad;scene.StreamSource=f;scene.EndInit();scene.Freeze();
         }
-        surface.MouseLeftButtonDown+=(o,e)=>{var pt=e.GetPosition(surface);if(pt.Y<36&&pt.X<W-135){if(e.ClickCount==2)ToggleSize();else if(e.LeftButton==MouseButtonState.Pressed)DragMove();}};
+        surface.MouseLeftButtonDown+=(o,e)=>{var pt=e.GetPosition(surface);if(pt.Y<36&&pt.X<surface.Width-135){if(e.ClickCount==2)ToggleSize();else if(e.LeftButton==MouseButtonState.Pressed)DragMove();}};
         Closing+=(o,e)=>{if(working||scanning||taking){e.Cancel=true;HideToTray();return;}if(!quitting&&tray!=null&&ready&&(Agent.Recording||prefs.Approved)){e.Cancel=true;HideToTray();}};
         Closed+=(o,e)=>{timer.Stop();quitting=true;RestartExtras();Unhook();};
         timer.Tick+=(o,e)=>{if(ready&&prefs.Auto&&!scanning&&!working&&DateTime.UtcNow>nextScan)ScanNow(false);Pump();if(IsVisible&&WindowState!=WindowState.Minimized)Refresh();};

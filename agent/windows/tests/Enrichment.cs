@@ -79,6 +79,11 @@ static class Enrichment {
         mountain.Paths.Add(Path.Combine(t,"Celeste.exe"));
         Write(Path.Combine(t,@"Saves\0.celeste"),"<SaveData><TotalStrawberries>21</TotalStrawberries><TotalDeaths>91</TotalDeaths></SaveData>");
         var facts=ProgressReader.Read(new List<Item>{official,local,farm,mountain,unsupported},new[]{steam,steam},new Watch[0],t,token);
+        var merged=Game("two editions","");
+        merged.SteamIds.AddRange(new[]{"42","44"});
+        Write(Path.Combine(a,"44.json"),@"[[""achievements"",{""data"":{""nAchieved"":11,""nTotal"":11}}]]");
+        var editions=ProgressReader.Read(new List<Item>{merged},new[]{steam},new Watch[0],t,token)[merged.Id];
+        Expect(editions.Accounts.Count==3&&editions.Accounts.Any(x=>x.Earned==11&&x.Account.Contains("44")),"multi-edition identities");
         var scores=facts[official.Id].Accounts;
         Expect(scores.Count==2&&scores.Any(x=>x.Earned==0&&x.Total==11),"account separation and measured zero");
         var best=scores.Single(x=>x.Earned==3);

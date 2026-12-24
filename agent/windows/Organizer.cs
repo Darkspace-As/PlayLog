@@ -30,14 +30,6 @@ public static partial class Organizer {
         if(prefs.Media)await Media(c,prefs,system).ConfigureAwait(false);
         return c;
     }
-    static IEnumerable<string> Children(string root) {
-        var list=new List<string>();
-        if(Libraries.Folder(root)=="")return list;
-        try{foreach(var p in Directory.EnumerateDirectories(root).Take(100)){
-            var dir=Libraries.Folder(p);if(dir!="")list.Add(dir);
-        }}catch(IOException){}catch(UnauthorizedAccessException){}
-        return list;
-    }
     static async Task Attach(Catalog cat,Preferences prefs,List<Watch> watches,string kind,string dir,string game,string account="",string file=""){
         var root=Libraries.Folder(dir);if(root=="")return;
         string real=kind=="steam"?Path.Combine(root,"userdata",account,"760"):root;
@@ -108,6 +100,7 @@ public static partial class Organizer {
             await Attach(cat,prefs,watches,plan.Item1,plan.Item2,plan.Item3).ConfigureAwait(false);
         }
         if(prefs.Inbox){
+            cat.Inbox.Clear();
             var roots=new Dictionary<string,string>(IC);
             if(system&&Captures()!="")roots[Captures()]="";
             foreach(string path in prefs.MediaRoots)roots[path]="";

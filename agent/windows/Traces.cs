@@ -11,11 +11,17 @@ public static partial class Agent {
         Index(db=>Query(db,"SELECT DISTINCT CAST(h.app_id AS TEXT) FROM steam_history h LEFT JOIN identities i ON i.provider='Steam' AND i.scope='' AND i.product_id=CAST(h.app_id AS TEXT) WHERE i.game_id IS NULL AND h.app_id>0 AND h.app_id<=2147483647 AND (h.cumulative_minutes IS NOT NULL OR h.last_played_unix>0)",q=>ids.Add(Text(q,0))));
         return ids;
     }
-    public static async Task<Dictionary<string,string>> TraceIds(string source,IEnumerable<string> ids){
+    public static async Task<Dictionary<string,string>> TraceIds(string source,IEnumerable<string> ids,Dictionary<string,string> labels=null){
         var result=new Dictionary<string,string>();
         var rows=ids.Where(ReadFields.Id).Distinct().ToList();
-        for(int i=0;i<rows.Count;i+=400){
-            var reply=await Cli("desktop-traces","--origin",source,"--apps",string.Join(",",rows.Skip(i).Take(400))).ConfigureAwait(false);
+        for(int i=0;i<rows.Count;i+=32){
+            var batch=rows.Skip(i).Take(32).ToArray();
+            var args=new List<string>{"desktop-traces","--origin",source,"--apps",string.Join(",",batch)};
+            if(labels!=null){
+                var names=batch.Where(labels.ContainsKey).ToDictionary(id=>id,id=>labels[id]);
+                if(names.Count>0)args.AddRange(new[]{"--labels",Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(Preferences.Serializer().Serialize(names)))});
+            }
+            var reply=await Cli(args.ToArray()).ConfigureAwait(false);
             foreach(var e in Preferences.Serializer().Deserialize<Dictionary<string,string>>(reply))result.Add(e.Key,e.Value);
         }
         return result;
@@ -46,13 +52,17 @@ public static partial class Organizer {
             }
         }
         keys.ExceptWith(Agent.Read().Library.SelectMany(g=>g.SteamIds));
+        var titles=new Dictionary<string,string>();
         keys.ExceptWith(new[]{"753","760","228980","480"});
         foreach(string root in cat.SteamRoots){
             if(keys.Count==0)break;
             var info=SteamInfo.Load(root,keys,cat);
-            foreach(var i in info)if(i.Value.Type!=""&&!i.Value.Game)keys.Remove(i.Key);
+            foreach(var i in info){
+                if(i.Value.Type!=""&&!i.Value.Game)keys.Remove(i.Key);
+                else if(!string.IsNullOrWhiteSpace(i.Value.Title)&&i.Value.Title.Length<=120&&!i.Value.Title.Any(char.IsControl))titles[i.Key]=i.Value.Title.Trim();
+            }
         }
-        await Agent.TraceIds("Steam",keys).ConfigureAwait(false);
+        await Agent.TraceIds("Steam",keys.OrderByDescending(titles.ContainsKey),titles).ConfigureAwait(false);
     }
     // Independently authored, narrow rules. Never enumerate a profile tree or a whole drive.
     public static async Task Residual(Catalog cat,Preferences prefs,List<Watch> watches,string docs,string roaming,string local){

@@ -79,9 +79,23 @@ class Journey {
             File.Delete(p);
             row=InboxIndex.Scan(many,"",new Catalog(),watches,snap).Single(x=>!x.Video);
             Expect(row.Offline&&InboxIndex.ReadPoster(row)!=null,"cached offline preview");
+            string app="PlayLog.Example_abcdefgh12345!Game";
+            var store=Cli("desktop-package","--product",app,"--title","Microsoft demo");
+            Expect(store==Cli("desktop-package","--product",app,"--title","Microsoft demo"),"idempotent Store registration");
+            var ms=Agent.Read().Library.Single(x=>x.Apps.Contains(app));
+            Expect(ms.Paths.Count==0&&ms.Count==0,"Store registration is not a process confirmation");
+            string account=Path.GetDirectoryName(Put(@"Packages\Test\SystemAppData\wgs\sample\containers.index"));
+            var folder=Path.Combine(account,new string('a',32));
+            Put(Path.Combine(folder,"container.1"));var blob=Put(Path.Combine(folder,new string('b',32)));
+            string source=Agent.Track("save",account,ms.Id).Result;
+            Cli("capture-scan","--source",source);
+            Expect(Agent.Archive(ms.Id,"save").Single().Count==3,"WGS snapshot");
+            File.Delete(blob);
+            try{Cli("capture-scan","--source",source);}catch{}
+            Expect(Agent.Archive(ms.Id,"save").Single().Count==3,"incomplete WGS must not replace good version");
             var zip=Path.Combine(home,"export.zip");Agent.Export(zip).Wait();
             Expect(Agent.Read().Total==0,"never invent sessions");
-            Console.WriteLine("PASS traces, 100h history, 7 save sets, restore, busy file, reinstall, 2514 inbox, offline, export");
+            Console.WriteLine("PASS traces, 100h history, 7 save sets, restore, busy file, reinstall, 2514 inbox, offline, Store package, WGS, export");
             return 0;
         }catch(Exception e){Console.Error.WriteLine(e.ToString());return 1;}
     }

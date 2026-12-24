@@ -51,12 +51,23 @@ public partial class Dashboard {
     public static IEnumerable<Item> SortGames(IEnumerable<Item> src,DeskBook personal,int order,string word,bool fav){
         var rows=src.Where(x=>personal.Match(x,word)&&(!fav||personal.Card(x.Id).Star));
         if(order==1)return rows.OrderBy(x=>x.Display,StringComparer.CurrentCultureIgnoreCase);
-        if(order==2)return rows.OrderByDescending(x=>x.Total).ThenBy(x=>x.Display);
+        if(order==2)return rows.OrderByDescending(x=>SortTime(x,personal)).ThenBy(x=>x.Display);
         return rows;
     }
+    static long SortTime(Item game,DeskBook journal){
+        var i=game.HistoryKeys.IndexOf(journal.Card(game.Id).TimeSource);
+        if(i<0&&game.History.Count==1)i=0;
+        return i<0?game.Total:game.History[i]*60000;
+    }
     int availability;
-    static string LibraryTime(Item g){
-        if(g.History.Count==1)return (g.History[0]/60)+" 小时 "+(g.History[0]%60)+" 分";
+    int TimeSource(Item g){
+        int i=g.HistoryKeys.IndexOf(book.Card(g.Id).TimeSource);
+        return i>=0?i:g.History.Count==1?0:-1;
+    }
+    string LibraryTime(Item g){
+        int i=TimeSource(g);
+        if(i>=0)return (g.History[i]/60)+" 小时 "+(g.History[i]%60)+" 分";
+
         if(g.Count>0)return Duration(g.Total);
         return g.History.Count>1?"多份历史":"时长未知";
     }
@@ -108,7 +119,7 @@ public partial class Dashboard {
             string sub=games?SourceName(g)+"    ·    "+(g.Installed?BuildLabel(g):"仅历史 / 离线"):r.Start.ToString("yyyy-MM-dd   HH:mm:ss")+"    ·    "+SourceName(g);
             Txt(panel,sub,91,y+43,13,Dim,false,304).ToolTip=sub;
             Txt(panel,games?LibraryTime(g):TimeCode(r.Ms),410,y+16,16,Ink,true,164);
-            Txt(panel,games?(g.History.Count==1?"Steam 累计":g.Count>0?"本机 · "+g.Count+" 场":g.History.Count>1?"按账号查看":"无计时证据"):note.Excluded?"已排除本机趋势":"观察运行时长",410,y+44,13,Dim,false,165);
+            Txt(panel,games?(TimeSource(g)>=0?(g.Count>0?"Steam 累计 · 本机 "+g.Count+" 场":"Steam 累计"):g.Count>0?"本机 · "+g.Count+" 场":g.History.Count>1?"按账号查看":"无计时证据"):note.Excluded?"已排除本机趋势":"观察运行时长",410,y+44,13,Dim,false,165);
             string top=games?(!prefs.Media&&g.Shots+g.Videos+g.Saves==0?"自动归档未启用":g.Shots+" 图   "+g.Videos+" 录像   "+g.Saves+" 存档"):Reason(r);
             string detail=games?(g.Protected>0?"保护中 · "+g.Protected+" 个存档目录":g.Saves>0?"有备份 · 未启用保护":"尚未找到存档来源"):note.Text!=""?note.Text:"已知前台 "+TimeCode(r.Front);
             Txt(panel,top,586,y+17,14,games&&g.Protected>0?Mint:Ink,true,191).ToolTip=top;

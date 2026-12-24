@@ -43,7 +43,7 @@ public partial class Dashboard {
     Window Popup(string title,double width,double height,out StackPanel panel){
         var w=new Window{Title="PlayLog   ·   "+title,Owner=this,ShowInTaskbar=false,Width=width,Height=Math.Min(height,SystemParameters.WorkArea.Height-20),MaxWidth=SystemParameters.WorkArea.Width-20,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=B(Bg),Foreground=B(Ink),ResizeMode=ResizeMode.CanResize,FontFamily=Body};
         panel=new StackPanel{Margin=new Thickness(26,23,26,25)};
-        w.Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        w.Content=new ScrollViewer{Content=panel,Background=B(Bg),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         Label(panel,title,23,Ink,true);
         return w;
     }
@@ -106,6 +106,11 @@ public partial class Dashboard {
             Label(p,dir,13);var selected=dir;
             Actions(p,Act("移除目录",()=>{if(scanning||working)return;if(Ask("不再扫描此自定义目录？已登记的游戏和归档来源保留，可分别停用。")){prefs.Roots.Remove(selected);prefs.Save();w.Close();ScanNow();}}));
         }
+        if(prefs.MediaRoots.Count>0)Label(p,"收件箱目录",16,Mint,true);
+        foreach(var path in prefs.MediaRoots.ToArray()){
+            Label(p,path,13);
+            Actions(p,Act("停止索引",()=>{if(scanning||working)return;prefs.MediaRoots.Remove(path);prefs.Save();w.Close();ScanNow();}));
+        }
         Label(p,"扫描提示",16,Mint,true);
         if(catalog.Issues.Count==0)Label(p,"未发现读取错误。");
         foreach(var s in catalog.Issues)Label(p,s,13);
@@ -114,13 +119,16 @@ public partial class Dashboard {
     void Configure(){
         if(scanning||working){MessageBox.Show(this,"请等当前扫描或操作结束后再修改设置。");return;}
         StackPanel p;var w=Popup("自动记录与归档",645,681,out p);
-        Label(p,"游戏记录保存在本机。平台历史单独保存，联网资料可以独立开关。");
+        Label(p,"原来的选择会保留。读取 Steam 历史会建立无安装档案，启用归档后按编号复制旧截图，请预留磁盘空间。联网补全单独选择。");
+        Label(p,"本机发现与记录",17,Mint,true);
         var auto=Option(p,"打开时和每 10 分钟重扫平台与自定义目录",prefs.Auto);
         var approve=Option(p,"自动登记可确定本体的平台游戏，启动时开启记录",prefs.Approved||!prefs.Configured);
         Label(p,"只采用明确的安装清单和可验证的本体。重名、多本体、普通文件夹和非商店快捷方式仍需确认。",13);
+        Label(p,"本机历史与文件",17,Mint,true);
         var history=Option(p,"读取本机 Steam 各账号的游戏时长、快捷方式和截图索引",prefs.History);
         var media=Option(p,"自动备份已识别的游戏截图、成品录像和常见存档目录",prefs.Media);
         Label(p,"归档只复制原件。Steam 截图需要同时打开上面两项。包括已登记游戏的专属目录。Game Bar 素材由你在收件箱确认归属。停用自动归档时请先暂停记录。",13);
+        var storeApps=Option(p,"枚举当前用户 Microsoft Store 应用入口，在设置中确认游戏",prefs.StoreApps);
         var residual=Option(p,"在文档及应用数据内按专属规则查找卸载游戏的存档并备份",prefs.Residual);
         var inbox=Option(p,"索引 Game Bar 和未识别的 Steam 素材，允许本机缓存缩略图",prefs.Inbox);
         Label(p,"这两项需开启自动归档。Steam 资料仍需授权历史读取。仅有存档、截图或平台历史也可建档，不生成场次。",13);
@@ -138,7 +146,7 @@ public partial class Dashboard {
             var changed=prefs.Copy();
             changed.Online=online.IsChecked==true;changed.NameLookup=names.IsChecked==true;changed.ReadProgress=progress.IsChecked==true;
             if((residual.IsChecked==true||inbox.IsChecked==true)&&media.IsChecked!=true){MessageBox.Show(w,"查找残留存档或索引收件箱需要自动归档。关闭归档时请同时取消这两项。");return;}
-            changed.Residual=residual.IsChecked==true;changed.Inbox=inbox.IsChecked==true;
+            changed.StoreApps=storeApps.IsChecked==true;changed.Residual=residual.IsChecked==true;changed.Inbox=inbox.IsChecked==true;
             changed.ScopeVersion=4;changed.Configured=true;changed.Approved=approve.IsChecked==true;changed.History=history.IsChecked==true;
             changed.Auto=auto.IsChecked==true;changed.Media=media.IsChecked==true;changed.Hotkey=hot.IsChecked==true;
             bool begin=changed.Approved&&!prefs.Approved;
@@ -159,7 +167,7 @@ public partial class Dashboard {
                     await Agent.Cli(enable?"capture-enable":"capture-disable","--source",source.Id);
                 }
             }
-            next.Save();prefs=next;RestartExtras();SetHotkey();
+            next.Save();prefs=next;if(!next.Inbox)catalog.Inbox.Clear();RestartExtras();SetHotkey();
         }catch(Exception e){Fail(e);working=false;Draw();return;}
         working=false;page=5;filter="";ScanNow(begin);
     }
@@ -206,50 +214,12 @@ public partial class Dashboard {
             bool current=(platform=="全部"?filter=="":filter==platform);
             int count=catalog.Games.Count(g=>Matches(g,platform));
             double wide=platform=="Amazon"?135:platform=="待确认"?125:108;
-            var control=Click(surface,left,110,wide,40,item,current?"#203E3D":Card,"#2B3B4C",()=>{filter=item=="全部"?"":item;discoveryPage=0;Go(5);},9,current?"#33766E":Line);
+            var control=Click(surface,left,110,wide,40,item,current?"#203E3D":Card,"#2B3B4C",()=>{filter=item=="全部"?"":item;selectedSource="";scanPosition=0;Go(5);},9,current?"#33766E":Line);
             var body=new Canvas();control.Child=body;
             Txt(body,platform+"  "+count,0,8,14,current?Mint:Dim,true,wide-2,TextAlignment.Center);left+=wide+9;
         }
-        Box(surface,X,168,CW,112,Card,15,Line);
-        Icon(surface,"scan",X+22,192,25,Mint);
-        int fresh=catalog.Games.Count(g=>g.Reliable&&!g.Bound);
-        string headline=scanning?"正在扫描平台和游戏目录…":catalog.Games.Count==0?"暂未发现可读取的游戏":catalog.Games.Count+" 个安装项   ·   "+catalog.Games.Count(g=>g.Bound)+" 个已登记   ·   "+fresh+" 个可自动登记";
-        Txt(surface,headline,X+60,188,17,Ink,true,570);
-        string status=scannedAt==default(DateTime)?"检查注册表、运行中的客户端和游戏库":scannedAt.ToString("HH:mm")+" 已扫描    ·    "+(prefs.Approved?"自动登记开启":"自动登记关闭")+"    ·    "+(prefs.Auto?"每 10 分钟复扫":"仅手动复扫")+"    ·    "+catalog.Issues.Count+" 条提示";
-        Txt(surface,status,X+24,232,13,Dim,false,580);
-        Btn(surface,X+637,203,130,42,"位置与提示",null,Scope);
-        Btn(surface,X+780,203,158,42,prefs.Approved?"管理自动化":"启用自动记录",null,Configure,true);
-        Box(surface,X,299,CW,463,Card,16,Line);
-        Txt(surface,"游戏与实际程序",X+24,317,13,Dim,true);Txt(surface,"来源与版本",X+393,317,13,Dim,true);Txt(surface,"识别状态",X+635,317,13,Dim,true);
-        Box(surface,X+22,353,CW-44,1,Line);
-        var shown=catalog.Games.Where(g=>Matches(g,filter)).OrderBy(g=>g.Bound).ToList();
-        if(shown.Count==0){Empty(surface,X,438,CW,"scan",scanning?"正在查找游戏":"这里还没有安装项","可以添加平台文件夹或整个游戏库。独立游戏可以直接选择 EXE。");return;}
-        int start=Math.Min(discoveryPage*60,((shown.Count-1)/60)*60);
-        if(shown.Count>60){
-            Btn(surface,X+755,305,71,37,"上一页",null,()=>{discoveryPage=Math.Max(0,start/60-1);offset=0;list=null;Draw();});
-            Btn(surface,X+835,305,81,37,"下一页",null,()=>{discoveryPage=Math.Min((shown.Count-1)/60,start/60+1);offset=0;list=null;Draw();});
-        }
-        list=new ScrollViewer{Width=CW-10,Height=392,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-        var canvas=new Canvas{Width=CW-34,VerticalAlignment=VerticalAlignment.Top,Height=Math.Min(60,shown.Count-start)*78};
-        int n=0;
-        foreach(var entry in shown.Skip(start).Take(60)){
-            var g=entry;int y=78*n;
-            if(n>0)Box(canvas,24,y,885,1,Line);
-            Tile(canvas,23,y+16,46,n%5,data.Library.FirstOrDefault(x=>x.Id==g.GameId),g.Provider=="Steam"?g.Product:"");
-            Txt(canvas,g.Title,84,y+13,15,Ink,true,294).ToolTip=g.Title;
-            Txt(canvas,g.Target==""?"本体不可用":Path.GetFileName(g.Target),84,y+41,12,Dim,false,293).ToolTip=g.Target;
-            Txt(canvas,g.Name,393,y+14,14,Ink,true,224);
-            Txt(canvas,g.BuildText,393,y+41,12,Dim,false,224).ToolTip=g.BuildText;
-            string note=g.Bound?"已登记":g.Reliable?"可靠待登记":"待确认";
-            Txt(canvas,note,635,y+27,14,g.Bound?Mint:g.Reliable?"#AEBFFF":"#F2C483",true,140).ToolTip=g.Reason;
-            Btn(canvas,792,y+19,118,39,g.Bound?"查看档案":g.Choices.Count>1?"选择本体":"查看详情",null,()=>{
-                if(!g.Bound)BindChoice(g);else{var game=data.Library.FirstOrDefault(a=>a.Id==g.GameId);if(game!=null)GameInfo(game);}
-            });
-            n++;
-        }
-        list.Content=canvas;Add(surface,list,X,357);if(offset>0)list.ScrollToVerticalOffset(offset);
+        BuildDiscovery();
     }
-    int discoveryPage;
     static bool Matches(Detection g,string platform){
         return platform==""||platform=="全部"||platform=="待确认"&&!g.Bound||g.Provider==platform||platform=="Steam"&&g.Provider=="SteamShortcut";
     }

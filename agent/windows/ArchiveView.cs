@@ -22,6 +22,7 @@ public partial class Dashboard {
         Label(p,"补充来源",16,Ink,true);
         Label(p,"选择只属于这款游戏的目录，或在混合目录内选择指定文件。后续会自动检查变化。",13);
         Actions(p,Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("存档目录",()=>{w.Close();AddWatch(g,"save");}),Act("指定存档文件",()=>{w.Close();AddWatch(g,"exact");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
+        AddWgs(p,w,g);
         Label(p,"已检测到的共享 Steam 截图按平台编号自动匹配。无法确认的内容保留在原目录。",13);
         w.ShowDialog();
     }
@@ -52,6 +53,7 @@ public partial class Dashboard {
             case "offline":return "原件离线或已移动";
             case "denied":return "访问权限受限";
             case "limit":return "超出安全扫描上限，请缩小范围";
+            case "busy":return n+"等待退出、规则启用或确认程序已停止";
             case "waiting":return n+"等待写入稳定";
             case "unavailable":return n+"占用、游戏仍在运行或读取失败，请检查";
             case "empty":return "未找到匹配文件";
@@ -133,9 +135,9 @@ public partial class Dashboard {
             new[]{"01   打开后怎么开始？","进入「发现游戏」，扫描结果会显示 Steam、Epic、Xbox、Amazon 和 GOG 的本地安装项。选择「启用自动记录」，确认范围并应用。可靠项目批量登记。若有多个程序，请在「待确认」选择实际游戏本体。以后照常从平台、快捷方式或游戏本体启动。"},
             new[]{"02   没有找到平台怎么办？","点「添加目录」，粘贴 Steam 客户端或 SteamLibrary 路径、Epic 清单或游戏文件夹、XboxGames、Amazon Games 等。也可以选择游戏总目录。路径保存在本机，重扫时复用。不要选择盘符根目录。独立游戏还可以点「单独 EXE」。受保护的目录不会强行读取。"},
             new[]{"03   游戏名、版本和游玩时长在哪里？","打开「游戏库 → 查看档案」。自动读取清单提供的名称、平台、商品 ID、可用版本和 EXE 信息。Steam 本地账号历史需单独授权。历史累计和本机观察时长绝不相加。不同账号分开列出，不能读取的资料保留为未知。暂停会结束本次观察，恢复时创建新的场次。"},
-            new[]{"04   我截的图和录像存在哪里？","在「管理自动化」开启自动归档。Steam 使用 F12，启用 Steam 本地历史后可按游戏编号归档原图。Game Bar 用 Win + Alt + Print Screen 截图，用 Win + Alt + R 录制。成品通常在「视频 → 捕获」。已识别的游戏专用截图、成品视频目录和可唯一匹配的捕获文件会自动接入。专用分段录像需先由平台导出成片。"},
+            new[]{"04   我截的图和录像存在哪里？","在「管理自动化」开启自动归档。Steam 使用 F12，启用 Steam 本地历史后可按游戏编号归档原图。Game Bar 用 Win + Alt + Print Screen 截图，用 Win + Alt + R 录制。成品通常在「视频 → 捕获」。专属目录可自动接入。在读取范围启用收件箱后，去「截图与存档 → 素材收件箱」浏览混合目录，确认作品后归档。专用分段录像需先由平台导出成片。"},
             new[]{"05   用 PlayLog 截图","开启 Alt + F10 后，在已登记的游戏窗口前台按下快捷键，PNG 原件放在「图片 → PlayLog → Highlights → 游戏编号」。仅按键时截取可见客户区，可能包含遮挡物。独占全屏可能黑屏，可改用系统截图。PlayLog 不持续录屏、不采集声音。归档对象经校验后可在「截图与存档 → 查看与恢复」另存。"},
-            new[]{"06   存档如何备份？","开启自动归档后，识别游戏目录下的 Saved、SaveGames、Saves 等常见位置。例如《黑神话：悟空》会查找 b1 → Saved → SaveGames。记录器运行时约每 15 秒检查，游戏退出且文件稳定后生成新版本。找不到时，在游戏详情补充具体目录。恢复前退出游戏并暂停记录，恢复只写入新目录。"},
+            new[]{"06   存档如何备份？","开启自动归档后，识别游戏目录下的 Saved、SaveGames、Saves 等常见位置。例如《黑神话：悟空》会查找 b1 → Saved → SaveGames。记录器运行时约每 15 秒检查，游戏退出且文件稳定后生成新版本。已卸载游戏可按专属规则查找存档。找不到时，在游戏详情补充专属目录或指定存档文件。恢复前退出游戏并暂停记录，恢复只写入新目录。"},
             new[]{"07   传到 iPhone","游戏结束后等约 3–5 秒，确认记录已结束。选择「导出到手机」，将 ZIP 放到自己 iPhone 的「文件」。在含 PC 游戏档案入口的 PlayLog 里打开「我的 → 同步与备份 → PC 游戏档案」，预览并导入。默认包只含记录和索引。选择附带原件时请留意隐私与体积。"},
             new[]{"08   后台运行、数据和卸载","关闭窗口会在记录或自动模式下收至托盘，双击图标恢复。右键可完全退出，也可在「设置」底部退出。故障可查看数据目录中 logs 下的 events.log。本机档案在 %LOCALAPPDATA%\\PlayLogAgent，独立运行组件在 %LOCALAPPDATA%\\PlayLogRuntime。换电脑时请先关闭自启动，退出程序，另备份完整档案。不要直接同步运行中的数据库。要清理时保留档案，只移除 EXE 和已退出的运行缓存。"}
         };

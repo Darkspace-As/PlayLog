@@ -32,7 +32,7 @@ public class Detection {
 }
 public class Preferences{
     public int ScopeVersion;
-    public bool Residual,Inbox;
+    public bool Residual,Inbox,StoreApps;
     public List<string> MediaRoots=new List<string>();
     public List<string> TraceSources=new List<string>();
     public bool Online=false,NameLookup=false,ReadProgress=false;
@@ -47,7 +47,7 @@ public class Preferences{
     public static Preferences Load(){
         if(!File.Exists(FileName))return new Preferences();
         var val=Serializer().Deserialize<Preferences>(File.ReadAllText(FileName,Encoding.UTF8));
-        if(val==null||val.Pins==null||val.Details==null||val.Roots==null||val.Managed==null||val.Versions==null)throw new Exception("桌面设置损坏，已停止自动扫描。请保留原设置并检查备份。");
+        if(val==null||val.TraceSources==null||val.MediaRoots==null||val.Pins==null||val.Details==null||val.Roots==null||val.Managed==null||val.Versions==null)throw new Exception("桌面设置损坏，已停止自动扫描。请保留原设置并检查备份。");
         return val;
     }
     public void Save(){
@@ -58,6 +58,7 @@ public class Preferences{
 }
 public sealed class Catalog {
     public bool MoreMedia;
+    public List<StoreEntry> Packages=new List<StoreEntry>();
     public List<InboxFile> Inbox=new List<InboxFile>();
     public List<Detection> Games=new List<Detection>();
     public List<string> Issues=new List<string>();
@@ -178,6 +179,9 @@ public class Libraries{
         Detection old;
         if(map.TryGetValue(k,out old)){
             if(old.Build=="")old.Build=build;
+            if(old.Product!=""&&product!=""&&old.Product!=product&&official&&old.Reliable){
+                old.Reliable=false;old.Reason="多个商品共用目录，手动核对身份";result.Warn("不同商品清单指向同一游戏目录 · "+home);return;
+            }
             if(old.Reliable||target==""&&!verifiedGame)return;
         }
         string exact=Full(home,target);
@@ -263,9 +267,9 @@ public class Libraries{
                 }
             }else if(IC.Equals(Path.GetExtension(f),".item")){
                 var m=Read(f);if(IC.Equals(V(m,"bIsIncompleteInstall"),"true")||IC.Equals(V(m,"bIsExecutable"),"false")||V(m,"AppName").StartsWith("UE_"))return;
-                Add("Epic",V(m,"CatalogItemId","AppName"),V(m,"DisplayName"),V(m,"InstallLocation"),V(m,"AppVersionString","BuildVersion","AppVersion"),V(m,"LaunchExecutable"));
+                Add("Epic",V(m,"CatalogItemId","AppName"),V(m,"DisplayName"),V(m,"InstallLocation"),V(m,"AppVersionString","BuildVersion","AppVersion"),V(m,"LaunchExecutable","LaunchExe","Executable"));
             }else if(name.StartsWith("goggame-",StringComparison.OrdinalIgnoreCase)&&name.EndsWith(".info",StringComparison.OrdinalIgnoreCase)){
-                var m=Read(f);var first=Rows(m,"playTasks").Where(t=>IC.Equals(V(t,"isPrimary"),"true")).Select(t=>V(t,"path")).FirstOrDefault()??"";
+                var m=Read(f);var first=Rows(m,"playTasks").Where(t=>(IC.Equals(V(t,"isPrimary"),"true")||V(t,"isPrimary")=="1")).Select(t=>V(t,"path")).FirstOrDefault()??"";
                 Add("GOG",V(m,"gameId","rootGameId"),V(m,"name"),parent,V(m,"buildId"),first);
             }else if(IC.Equals(name,"GameInstallInfo.sqlite")){
                 result.Found("Amazon",parent);
@@ -273,10 +277,10 @@ public class Libraries{
                     string target=entry.Target,home=Folder(entry.Root);
                     if(home=="")continue;
                     var fuel=Clean(Path.Combine(home,"fuel.json"));
-                    if(fuel!=""&&target=="")try{
+                    if(fuel!=""&&(target==""||!Good(Full(home,target))))try{
                         var config=Read(fuel);
                         var node=config.FirstOrDefault(k=>IC.Equals(k.Key,"main")).Value as Map;
-                        target=V(node,"command","Command");
+                        target=V(node,"command","Command","executable","Executable");
                     }catch{result.Warn("无法读取 Amazon 游戏启动清单 · "+home);}
                     Add("Amazon",entry.Product,entry.Title,home,entry.Build,target);
                 }
@@ -390,7 +394,7 @@ public class Libraries{
         }
     }
     public async Task<Catalog> Scan(bool system){
-        if(system)Defaults();
+        if(system){Defaults();if(options.StoreApps)result.Packages=Packages.Read(result);}
         foreach(string raw in options.Roots.Take(64)){
             string dir=Folder(raw);if(dir==""){result.Warn("已选目录不可用 · "+raw);continue;}
             extra.Add(dir);Inspect(dir,6,true);

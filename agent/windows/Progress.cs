@@ -75,11 +75,11 @@ public static class ProgressReader {
                 double cur=Numeric(ReadFields.Field(item,"flCurrentProgress")),max=Numeric(ReadFields.Field(item,"flMaxProgress"));
                 if(!m.Unlocked&&cur>=0&&max>0&&cur<=max)m.Goal=cur.ToString("0.##")+" / "+max.ToString("0.##");
                 if(m.Unlocked||m.Goal!="")score.Details.Add(m);
-                if(score.Details.Count>=100)break;
+
             }
         }
         if(score.Details.Count(x=>x.Unlocked)>score.Earned||score.Details.Count(x=>!x.Unlocked)>score.Total-score.Earned)score.Details.Clear();
-        score.Details=score.Details.OrderByDescending(x=>x.When).Take(30).ToList();
+        score.Details=score.Details.OrderByDescending(x=>x.When).ToList();
         return score;
     }
     static string Cache(string root,string name){
@@ -89,7 +89,7 @@ public static class ProgressReader {
     static object Load(string name,int bytes){return ReadFields.Json(LocalExtras.Read(name,bytes));}
     static void Steam(string root,Dictionary<string,List<Item>> games,Dictionary<string,GameProgress> results,HashSet<string> visited,CancellationToken stop){
         var baseDir=Libraries.Folder(Path.Combine(root,"userdata"));if(baseDir=="")return;
-        foreach(string user in Directory.EnumerateDirectories(baseDir).Take(80)){
+        foreach(string user in Directory.EnumerateDirectories(baseDir)){
             stop.ThrowIfCancellationRequested();
             string number=Path.GetFileName(user);uint account;
             if(!uint.TryParse(number,NumberStyles.None,CultureInfo.InvariantCulture,out account)||account==0)continue;
@@ -114,7 +114,7 @@ public static class ProgressReader {
                         if(stamp==File.GetLastWriteTimeUtc(file))stats=Details(data,stats,(long)(stamp-Agent.Epoch).TotalSeconds);
                     }
                 }catch{bad=true;}
-                if(stats!=null)stats.Account=tag;
+                if(stats!=null)stats.Account=tag+"    ·    商品 "+pair.Key;
                 foreach(var g in pair.Value){
                     if(stats!=null)results[g.Id].Accounts.Add(stats);
                     if(bad)results[g.Id].Note="部分 Steam 缓存损坏、过大或正被占用。";
@@ -186,7 +186,8 @@ public static class ProgressReader {
     }
     public static Dictionary<string,GameProgress> Read(List<Item> library,string[] roots,IEnumerable<Watch> watches,string roaming,CancellationToken stop){
         var results=library.ToDictionary(x=>x.Id,x=>new GameProgress());
-        var games=library.Where(x=>ReadFields.Id(x.SteamId)).GroupBy(x=>x.SteamId).ToDictionary(k=>k.Key,k=>k.ToList());
+        var games=library.SelectMany(x=>x.SteamIds.Concat(new[]{x.SteamId}).Where(ReadFields.Id).Distinct()
+            .Select(id=>new{Id=id,Game=x})).GroupBy(x=>x.Id).ToDictionary(k=>k.Key,k=>k.Select(y=>y.Game).ToList());
         if(games.Count>0){
             var visited=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var r in roots)try{Steam(r,games,results,visited,stop);}catch{stop.ThrowIfCancellationRequested();foreach(var g in library.Where(x=>x.SteamId!=""))results[g.Id].Note="部分 Steam 账号目录无法读取。";}
