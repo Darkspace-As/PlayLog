@@ -1,0 +1,401 @@
+import Foundation
+import XCTest
+@testable import BookLogCore
+
+private struct Peer {
+    let root: URL
+    let location: BookArchiveLocation
+    let store: ReedenStore
+    let account: String
+
+    init(_ name: String) throws {
+        account = name
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        location = .init(original: root.appendingPathComponent("test.sqlite"))
+        store = try ReedenStore(path: location.original.path)
+    }
+
+    func clean() { try? FileManager.default.removeItem(at: root) }
+    func send() async throws -> BookExchangeDraft {
+        let draft = try await store.prepareExchangeExport(account: account)
+        try await store.confirmExchangeExport(draft, account: account)
+        return draft
+    }
+    func preview(_ draft: BookExchangeDraft) async throws -> BookExchangePreview {
+        try await store.previewExchange(draft.data, account: account)
+    }
+    @discardableResult func receive(_ draft: BookExchangeDraft, choice: BookExchangeChoice? = nil) async throws -> BookExchangeResult {
+        let plan = try await preview(draft)
+        var decisions: [String: BookExchangeChoice] = [:]
+        if let choice {
+            for difference in plan.conflicts { decisions[difference.id] = choice }
+        }
+        return try await store.commitExchange(plan, account: account, location: location, choices: decisions,
+                                              trustNewPair: true)
+    }
+    func status() async throws -> BookExchangeStatus? { try await store.exchangeStatus(account: account) }
+    func seed() async throws -> (LibraryWork, LibraryEdition, PersonalRound, ManualReadingEntry, PersonalNote) {
+        let work = try await store.createWork(account: account, title: "本地书名", author: "作者")
+        let edition = try await store.createEdition(account: account, workID: work.id, label: "版本甲",
+                                                    format: "EPUB", isbn: "9780141439518", publisher: "测试")
+        let round = try await store.startRound(account: account, editionID: edition.id, day: "2026-01-01")
+        let entry = ManualReadingEntry(runID: round.id, day: "2026-01-02", zone: "Asia/Shanghai",
+                                       seconds: 1200, words: 1500, progress: 750)
+        try await store.addManualEntry(account: account, entry: entry)
+        try await store.setPosition(account: account, runID: round.id, expected: nil,
+                                    value: .init(page: 12, chapter: "第一章"))
+        try await store.setFavorite(account: account, workID: work.id, enabled: true)
+        let note = try await store.createPersonalNote(account: account, workID: work.id, kind: .review,
+                                                     title: "书评", body: "合成笔记")
+        return (work, edition, round, entry, note)
+    }
+}
+
+final class BookExchangeTests: XCTestCase {
+    func testTwoDevicesSendDeltasBothWaysAndRecoverPreviousArchive() async throws {
+        let a = try Peer("PRIVATE_ACCOUNT_A"), b = try Peer("PRIVATE_ACCOUNT_B")
+        defer { a.clean(); b.clean() }
+        let (work, edition, run, entry, _) = try await a.seed()
+        let first = try await a.send()
+        XCTAssertEqual(first.count, 7)
+        XCTAssertFalse(String(decoding: first.data, as: UTF8.self).contains(a.account))
+        let result = try await b.receive(first)
+        XCTAssertEqual(result.applied, 7)
+        let old = try XCTUnwrap(result.recoveryID)
+        let backup = try ReedenStore(path: b.location.databaseURL(id: old).path)
+        let prior = try await backup.works(account: b.account)
+        XCTAssertTrue(prior.isEmpty)
+        let active = try await b.store.works(account: b.account)
+        let entries = try await b.store.manualEntries(account: b.account, runID: run.id)
+        let bookmark = try await b.store.position(account: b.account, runID: run.id)
+        let favorite = try await b.store.favorite(account: b.account, workID: work.id)
+        XCTAssertEqual(active, [work])
+        XCTAssertEqual(entries, [entry])
+        XCTAssertEqual(bookmark?.page, 12)
+        XCTAssertTrue(favorite)
+        try await b.store.editWork(account: b.account, expected: work, title: "乙方改名", author: work.author)
+        try await b.store.closeRound(account: b.account, runID: run.id, day: "2026-01-03", state: .finished)
+        let secondRun = try await b.store.startRound(account: b.account, editionID: edition.id, day: "2026-01-04")
+        let reply = try await b.send()
+        XCTAssertEqual(reply.count, 3)
+        XCTAssertLessThan(reply.data.count, first.data.count)
+        let plan = try await a.preview(reply)
+        XCTAssertEqual(plan.updated, 2)
+        XCTAssertTrue(plan.conflicts.isEmpty)
+        let accepted = try await a.receive(reply)
+        let current = try await a.store.workByID(account: a.account, id: work.id)
+        XCTAssertEqual(current?.title, "乙方改名")
+        let history = try await a.store.rounds(account: a.account, editionID: edition.id)
+        XCTAssertEqual(history.first?.id, secondRun.id)
+        XCTAssertEqual(history.last?.seconds, 1200)
+        let unchanged = try await a.send()
+        XCTAssertEqual(unchanged.count, 0)
+        let empty = try await b.receive(unchanged)
+        XCTAssertNil(empty.recoveryID)
+        let previous = try XCTUnwrap(accepted.recoveryID)
+        let recovery = ArchiveRecoveryCoordinator(location: a.location, account: a.account)
+        try await recovery.switchTo(previous)
+        let restored = try ReedenStore(path: a.location.activeURL().path)
+        let earlier = try await restored.workByID(account: a.account, id: work.id)
+        let status = try await restored.exchangeStatus(account: a.account)
+        XCTAssertEqual(earlier, work)
+        XCTAssertNil(status)
+    }
+
+    func testConcurrentNotesKeepBothAndConverge() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        let (work, _, _, _, note) = try await a.seed()
+        try await b.receive(a.send())
+        try await a.store.updatePersonalNote(account: a.account, expected: note, kind: .note, title: "A", body: "first")
+        try await b.store.updatePersonalNote(account: b.account, expected: note, kind: .quote, title: "B", body: "second")
+        let draft = try await b.send()
+        let plan = try await a.preview(draft)
+        XCTAssertEqual(plan.conflicts.count, 1)
+        XCTAssertTrue(plan.conflicts[0].canKeepBoth)
+        XCTAssertEqual(plan.conflicts[0].context, work.title)
+        do { try await a.receive(draft); XCTFail() } catch BookExchangeError.unresolved {}
+        let merged = try await a.receive(draft, choice: .keepBothNotes)
+        XCTAssertEqual(merged.copied, 1)
+        let back = try await a.send()
+        XCTAssertEqual(back.count, 1)
+        try await b.receive(back)
+        let mine = try await a.store.personalNotes(account: a.account)
+        let theirs = try await b.store.personalNotes(account: b.account)
+        XCTAssertEqual(Set(mine.map(\.id)), Set(theirs.map(\.id)))
+        XCTAssertEqual(Set(theirs.map(\.body)), ["first", "second"])
+    }
+
+    func testDeletionsNeedExplicitChoiceAndKeptEntriesReturnAsNew() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        let (work, _, run, entry, note) = try await a.seed()
+        try await b.receive(a.send())
+        try await b.store.deleteManualEntry(account: b.account, expected: entry)
+        try await b.store.setFavorite(account: b.account, workID: work.id, enabled: false)
+        let position = try await b.store.position(account: b.account, runID: run.id)
+        try await b.store.setPosition(account: b.account, runID: run.id, expected: position, value: nil)
+        try await b.store.deletePersonalNote(account: b.account, expected: note)
+        let draft = try await b.send()
+        XCTAssertEqual(draft.deletions, 4)
+        let plan = try await a.preview(draft)
+        XCTAssertEqual(plan.conflicts.count, 4)
+        let decisions = Dictionary(uniqueKeysWithValues: plan.conflicts.map {
+            ($0.id, $0.kind == .entry ? BookExchangeChoice.keepLocal : BookExchangeChoice.acceptPeer)
+        })
+        let result = try await a.store.commitExchange(plan, account: a.account, location: a.location, choices: decisions)
+        XCTAssertEqual(result.applied, 3)
+        XCTAssertEqual(result.kept, 1)
+        let noteAfter = try await a.store.personalNote(account: a.account, id: note.id)
+        XCTAssertNil(noteAfter)
+        let reply = try await a.send()
+        XCTAssertEqual(reply.count, 1)
+        try await b.receive(reply)
+        let seconds = try await b.store.manualSeconds(account: b.account)
+        XCTAssertEqual(seconds, 1200)
+    }
+
+    func testPairIdentityReplayOldPreviewAndReset() async throws {
+        let a = try Peer("A"), b = try Peer("B"), c = try Peer("C")
+        defer { a.clean(); b.clean(); c.clean() }
+        _ = try await a.seed()
+        let draft = try await a.store.prepareExchangeExport(account: a.account)
+        let before = try await a.status()
+        XCTAssertNil(before)
+        try await a.store.confirmExchangeExport(draft, account: a.account)
+        do { _ = try await a.send(); XCTFail() } catch BookExchangeError.unexpectedTurn {}
+        let plan = try await b.preview(draft)
+        do {
+            _ = try await b.store.commitExchange(plan, account: b.account, location: b.location, choices: [:])
+            XCTFail()
+        } catch BookExchangeError.wrongPair {}
+        let secondConnection = try ReedenStore(path: b.location.original.path)
+        _ = try await secondConnection.createWork(account: b.account, title: "unrelated write")
+        do {
+            _ = try await b.store.commitExchange(plan, account: b.account, location: b.location, choices: [:], trustNewPair: true)
+            XCTFail()
+        } catch BookExchangeError.stale {}
+        try await b.receive(draft)
+        do { _ = try await b.preview(draft); XCTFail() } catch BookExchangeError.repeatedFile {}
+        do { try await b.receive(c.send()); XCTFail() } catch BookExchangeError.wrongPair {}
+        let token = try await b.status()?.token
+        try await b.store.disconnectExchange(account: b.account, expected: XCTUnwrap(token))
+        let after = try await b.status()
+        let preserved = try await b.store.works(account: b.account)
+        XCTAssertNil(after)
+        XCTAssertEqual(preserved.count, 2)
+    }
+
+    func testNoSourceIdentityCredentialOrOtherAccountAndNoReceiptInBackups() async throws {
+        let a = try Peer("A")
+        defer { a.clean() }
+        let source = try ReedenBackup.decodeRow(table: "book", payload:
+            Data(#"{"title":"PRIVATE_SOURCE","id":"PRIVATE_ID","update_at":"2026-01-01 11:00:00"}"#.utf8))
+        _ = try await a.store.apply(.init(rows: [source]), account: a.account,
+                                    receipt: .init(resource: "PRIVATE_HOST", etag: "PRIVATE_ETAG"))
+        _ = try await a.store.createPersonalNote(account: a.account, workID: "source:PRIVATE_ID", kind: .note,
+                                                title: "PRIVATE_NOTE", body: "PRIVATE_TEXT")
+        _ = try await a.store.createWork(account: "other", title: "PRIVATE_OTHER")
+        _ = try await a.seed()
+        let packet = try await a.send()
+        XCTAssertEqual(packet.count, 7)
+        XCTAssertFalse(String(decoding: packet.data, as: UTF8.self).contains("PRIVATE_"))
+        try await a.store.forgetSyncReceipts(account: a.account)
+        let current = try await a.status()
+        XCTAssertNotNil(current)
+        let copy = try await a.store.exportSnapshot(directory: a.root)
+        let restored = try ReedenStore(path: copy.path)
+        let saved = try await restored.exchangeStatus(account: a.account)
+        XCTAssertNil(saved)
+        try await a.store.holdSource(account: a.account)
+        do { _ = try await a.status(); XCTFail() } catch BookExchangeError.held {}
+        let receipt = try await a.store.receipt(account: a.account, resource: ExchangeCursor.resource)
+        XCTAssertNil(receipt)
+    }
+
+    func testInvalidDayAggregateRollsBackEveryWriteAndRecoveryCopy() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        let (_, _, run, _, _) = try await a.seed()
+        try await b.receive(a.send())
+        for peer in [a,b] {
+            try await peer.store.addManualEntry(account: peer.account,
+                entry: .init(runID: run.id, day: "2026-01-02", zone: "Asia/Shanghai", seconds: 45_000))
+        }
+        let reply = try await b.send()
+        let before = try await a.status()
+        do { try await a.receive(reply); XCTFail() } catch BookExchangeError.invalidHistory {}
+        let seconds = try await a.store.manualSeconds(account: a.account)
+        let after = try await a.status()
+        XCTAssertEqual(before, after)
+        XCTAssertEqual(seconds, 46_200)
+        XCTAssertEqual(try a.location.choices().count, 1)
+    }
+
+    func testTamperingInvalidReferencesAndDuplicateIdentityAreRejected() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        _ = try await a.seed()
+        let draft = try await a.send()
+        var damaged = draft.data
+        damaged[damaged.count-1] ^= 1
+        do { _ = try await b.store.previewExchange(damaged, account: b.account); XCTFail() }
+        catch BookExchangeError.invalidFile {}
+        let bad = ExchangeRecord(kind: .work, id: "source:fake", fields: ["fake", nil])
+        let missing = ExchangeRecord(kind: .favorite, id: "local:" + UUID().uuidString, fields: [])
+        let removed = ExchangeRecord(kind: .work, id: "local:" + UUID().uuidString, fields: nil)
+        for changes in [[bad], [missing], [missing,missing], [removed]] {
+            let data = try BookExchangeFile.pack(.init(pair: UUID(), turn: 1, token: UUID(), replyTo: nil, changes: changes))
+            do { _ = try await b.store.previewExchange(data, account: b.account); XCTFail() }
+            catch is BookExchangeError {}
+        }
+        XCTAssertEqual(try b.location.choices().count, 1)
+    }
+}
+
+extension BookExchangeTests {
+    func testFingerprintsStableAcrossProcessesAndNoPlaintextInCursor() async throws {
+        let record = ExchangeRecord(kind: .work, id: "example", fields: ["example", nil])
+        XCTAssertEqual(try record.stamp(), "BMeErAs6eRjiiij90LUZroMO0knbDZCxCns+iCNxMNw=")
+        let a = try Peer("A")
+        defer { a.clean() }
+        _ = try await a.seed()
+        let packet = try await a.send()
+        let cursor = try await a.store.receipt(account: a.account, resource: ExchangeCursor.resource)
+        let saved = try XCTUnwrap(cursor)
+        XCTAssertFalse(saved.contains("合成笔记"))
+        XCTAssertFalse(saved.contains("本地书名"))
+        XCTAssertFalse(saved.contains("作者"))
+        let reopened = try ReedenStore(path: a.location.original.path)
+        let state = try await reopened.exchangeStatus(account: a.account)
+        XCTAssertEqual(state?.turn, packet.turn)
+        XCTAssertTrue(state?.waitingForReply == true)
+    }
+}
+
+extension BookExchangeTests {
+    func testReplacedDatabaseAndStaleSavedFileCannotAdvance() async throws {
+        let a = try Peer("A")
+        defer { a.clean() }
+        let draft = try await a.store.prepareExchangeExport(account: a.account)
+        _ = try await a.seed()
+        do { try await a.store.confirmExchangeExport(draft, account: a.account); XCTFail() }
+        catch BookExchangeError.stale {}
+        let status = try await a.status()
+        XCTAssertNil(status)
+        let latest = try await a.store.prepareExchangeExport(account: a.account)
+        // Synthetic file only. A different inode at the same path must not
+        // accept the result of a previous document-picker session.
+        let copy = try await a.store.exportSnapshot(directory: a.root)
+        try FileManager.default.moveItem(at: a.location.original, to: a.root.appendingPathComponent("old.sqlite"))
+        try FileManager.default.copyItem(at: copy, to: a.location.original)
+        do { try await a.store.confirmExchangeExport(latest, account: a.account); XCTFail() }
+        catch BookExchangeError.stale {}
+    }
+
+    func testConcurrentEditsRequireExactChoiceAndStayScopedToArchive() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        let (work,_,_,_,_) = try await a.seed()
+        try await b.receive(a.send())
+        try await a.store.editWork(account: a.account, expected: work, title: "A-side", author: nil)
+        try await b.store.editWork(account: b.account, expected: work, title: "B-side", author: nil)
+        let reply = try await b.send()
+        let review = try await a.preview(reply)
+        let conflict = try XCTUnwrap(review.conflicts.first)
+        XCTAssertEqual(conflict.kind, .work)
+        do {
+            _ = try await a.store.commitExchange(review, account: a.account, location: a.location,
+                                                 choices: [conflict.id: .keepBothNotes])
+            XCTFail()
+        } catch BookExchangeError.unresolved {}
+        do {
+            _ = try await a.store.commitExchange(review, account: a.account, location: b.location,
+                                                 choices: [conflict.id: .acceptPeer])
+            XCTFail()
+        } catch BookExchangeError.stale {}
+        try await a.receive(reply, choice: .keepLocal)
+        let back = try await a.send()
+        XCTAssertEqual(back.count, 1)
+        try await b.receive(back)
+        let title = try await b.store.workByID(account: b.account, id: work.id)?.title
+        XCTAssertEqual(title, "A-side")
+        let logs = try await b.store.diagnostics(account: b.account)
+        XCTAssertEqual(logs.first?.code, "EXCHANGE_APPLIED")
+    }
+
+    #if os(Linux)
+    func testIndependentProcessReopensPeerAndReturnsOnlyChanges() async throws {
+        let childKey = "BOOKLOG_SYNTHETIC_PEER"
+        if let token = ProcessInfo.processInfo.environment[childKey] {
+            let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            guard UUID(uuidString: token)?.uuidString == token, root.lastPathComponent == token,
+                  root.deletingLastPathComponent().standardizedFileURL.path == FileManager.default.temporaryDirectory.standardizedFileURL.path
+            else { throw BookExchangeError.invalidFile }
+            let location = BookArchiveLocation(original: root.appendingPathComponent("test.sqlite"))
+            let store = try ReedenStore(path: location.original.path, existingOnly: true)
+            let data = try BoundedLocalFile.read(root.appendingPathComponent("in.booklogsync"), maxBytes: BookExchangeFile.maximumBytes)
+            let plan = try await store.previewExchange(data, account: "B")
+            _ = try await store.commitExchange(plan, account: "B", location: location, choices: [:], trustNewPair: true)
+            if plan.turn == 1 { _ = try await store.createWork(account: "B", title: "Child added") }
+            let reply = try await store.prepareExchangeExport(account: "B")
+            try reply.data.write(to: root.appendingPathComponent("out-\(reply.turn).booklogsync"), options: .withoutOverwriting)
+            try await store.confirmExchangeExport(reply, account: "B")
+            return
+        }
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        _ = try await a.seed()
+        for expectedTurn in [2,4] {
+            let sent = try await a.send()
+            try sent.data.write(to: b.root.appendingPathComponent("in.booklogsync"), options: .atomic)
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+            child.currentDirectoryURL = b.root
+            child.arguments = ["BookLogCoreTests.BookExchangeTests/testIndependentProcessReopensPeerAndReturnsOnlyChanges"]
+            var environment = ProcessInfo.processInfo.environment
+            environment[childKey] = b.root.lastPathComponent
+            child.environment = environment
+            child.standardOutput = FileHandle.nullDevice
+            try child.run()
+            child.waitUntilExit()
+            XCTAssertEqual(child.terminationStatus, 0)
+            let response = try Data(contentsOf: b.root.appendingPathComponent("out-\(expectedTurn).booklogsync"))
+            let preview = try await a.store.previewExchange(response, account: a.account)
+            XCTAssertEqual(preview.turn, expectedTurn)
+            XCTAssertEqual(preview.differences.count, expectedTurn == 2 ? 1 : 0)
+            XCTAssertEqual(preview.unchanged, 0)
+            _ = try await a.store.commitExchange(preview, account: a.account, location: a.location, choices: [:])
+        }
+    }
+    #endif
+}
+
+extension BookExchangeTests {
+    func testLostFileCanBeSavedAgainWithoutAdvancingOrRecoveringDeletedText() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        let (_, _, _, _, note) = try await a.seed()
+        let first = try await a.send()
+        let reopened = try ReedenStore(path: a.location.original.path)
+        _ = try await reopened.createWork(account: a.account, title: "outside prior batch")
+        let again = try await reopened.prepareExchangeExport(account: a.account, resend: true)
+        XCTAssertEqual(first.data, again.data)
+        try await reopened.confirmExchangeExport(again, account: a.account)
+        let status = try await a.status()
+        XCTAssertEqual(status?.turn, 1)
+        try await b.receive(again)
+        try await reopened.deletePersonalNote(account: a.account, expected: note)
+        do { _ = try await reopened.prepareExchangeExport(account: a.account, resend: true); XCTFail() }
+        catch BookExchangeError.cannotResend {}
+        let back = try await b.send()
+        try await a.receive(back)
+        let third = try await a.send()
+        XCTAssertEqual(third.count, 2)
+        XCTAssertEqual(third.deletions, 1)
+        let thirdCopy = try await a.store.prepareExchangeExport(account: a.account, resend: true)
+        XCTAssertEqual(thirdCopy.data, third.data)
+        XCTAssertFalse(String(decoding: thirdCopy.data, as: UTF8.self).contains("合成笔记"))
+    }
+}
