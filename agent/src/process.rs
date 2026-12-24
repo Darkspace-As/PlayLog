@@ -171,10 +171,11 @@ mod native {
         }
         let hwnd = unsafe { GetForegroundWindow() };
         let mut foreground = 0u32;
-        if !hwnd.is_null() && unsafe { GetWindowThreadProcessId(hwnd, &mut foreground) } != 0 {
-            if foreground != 0 {
-                result.foreground_pid = Some(foreground);
-            }
+        if !hwnd.is_null()
+            && unsafe { GetWindowThreadProcessId(hwnd, &mut foreground) } != 0
+            && foreground != 0
+        {
+            result.foreground_pid = Some(foreground);
         }
         result
     }

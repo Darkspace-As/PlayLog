@@ -25,7 +25,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const HELP: &str = "PlayLog Agent alpha — local-only observation prototype
+const HELP: &str = "PlayLog Agent — local-first Windows game recorder
 Usage: playlog-agent [--data-dir DIR] COMMAND
   register --title NAME --exe PATH [--platform NAME]
   register --game-id UUID [--installation-id UUID] --exe PATH   attach another verified executable
@@ -56,6 +56,7 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   archive-policy [--max-bytes N] [--keep-days N] | changes [--since N]
   package-preview [--include sessions,media,saves,history] [--files none|thumbnails|media|saves|all] [--games UUID,UUID] [--from UNIX] [--to UNIX] [--since N]
   package-export --destination NEW_ZIP [same selection flags]
+  package-json --destination NEW_JSON [same selection flags, --files none]
   package-verify --file ZIP | package-ack --file ZIP | package-receipts
   legacy-events-preview [--games UUID,UUID] [--from UNIX] [--to UNIX]
   sync-config --kind folder|webdav --destination ROOT_OR_HTTPS --interval-sec 60..86400 [selection flags except --since]
@@ -71,10 +72,10 @@ export-preview writes experimental JSON to stdout, NOT the mobile import format.
 fn default_dir() -> Result<PathBuf> {
     #[cfg(windows)]
     {
-        return Ok(PathBuf::from(
+        Ok(PathBuf::from(
             env::var_os("LOCALAPPDATA").context("LOCALAPPDATA unavailable; use --data-dir")?,
         )
-        .join("PlayLogAgent"));
+        .join("PlayLogAgent"))
     }
     #[cfg(not(windows))]
     {
@@ -314,38 +315,6 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
     result
 }
 
-fn request_stop(dir: &Path) -> Result<()> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(dir.join("recorder.lock"))
-        .context("no recorder lock found")?;
-    // If we can take the lock the recorder is not running. Only an actual
-    // contention error indicates a live owner; permissions are not evidence.
-    match FileExt::try_lock_exclusive(&file) {
-        Ok(()) => {
-            FileExt::unlock(&file)?;
-            bail!("recorder is not running");
-        }
-        Err(e)
-            if e.kind() == std::io::ErrorKind::WouldBlock
-                || e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {}
-        Err(e) => return Err(e).context("cannot inspect recorder lock"),
-    }
-    let raw =
-        fs::read_to_string(dir.join("run.state")).context("recorder is starting; retry shortly")?;
-    let generation = Uuid::parse_str(raw.trim()).context("recorder is starting; retry shortly")?;
-    let path = dir.join(format!("stop-{generation}.request"));
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(_) => eprintln!("Stop requested; records close at the last confirmed observation."),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            eprintln!("Stop already requested.")
-        }
-        Err(e) => return Err(e.into()),
-    }
-    Ok(())
-}
-
 fn unix_now() -> Result<i64> {
     Ok(i64::try_from(
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
@@ -422,6 +391,10 @@ fn since(args: &[String]) -> Result<Option<i64>> {
 }
 fn main_impl() -> Result<()> {
     let mut args: Vec<String> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if args.is_empty() {
+        args.push("tray".into());
+    }
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!("{HELP}");
         return Ok(());
@@ -441,7 +414,7 @@ fn main_impl() -> Result<()> {
     }
     if command == "stop" {
         ensure!(args.is_empty(), "stop has no extra arguments");
-        return request_stop(&dir);
+        return desktop::request_stop(&dir);
     }
     if command == "run" {
         check_flags(&args, &["--poll-ms", "--capture-poll-ms"])?;
@@ -611,6 +584,7 @@ fn main_impl() -> Result<()> {
             "capture-retention",
             "package-preview",
             "package-export",
+            "package-json",
             "package-ack",
             "package-receipts",
             "legacy-events-preview",
@@ -844,10 +818,10 @@ fn main_impl() -> Result<()> {
                 Path::new(&flag(&args, "--destination").context("--destination required")?),
             )
         }
-        "package-preview" | "package-export" => {
+        "package-preview" | "package-export" | "package-json" => {
             check_flags(
                 &args,
-                if command == "package-export" {
+                if command != "package-preview" {
                     &[
                         "--destination",
                         "--include",
@@ -874,13 +848,12 @@ fn main_impl() -> Result<()> {
                 print_json(&exchange::preview(&db, &dir, selection, since)?)
             } else {
                 let dest = flag(&args, "--destination").context("--destination required")?;
-                print_json(&exchange::export(
-                    &db,
-                    &dir,
-                    Path::new(&dest),
-                    selection,
-                    since,
-                )?)
+                let export = if command == "package-json" {
+                    exchange::export_json
+                } else {
+                    exchange::export
+                };
+                print_json(&export(&db, &dir, Path::new(&dest), selection, since)?)
             }
         }
         "package-ack" => {
@@ -1108,6 +1081,12 @@ fn main_impl() -> Result<()> {
 fn main() {
     if let Err(e) = main_impl() {
         // Do not dump context chains that could contain private absolute paths.
+        #[cfg(windows)]
+        if env::args().len() == 1
+            || matches!(env::args().skip(1).collect::<Vec<_>>().as_slice(), [cmd] | [_, _, cmd] if cmd == "tray")
+        {
+            desktop::startup_error(&e.to_string());
+        }
         eprintln!("Agent: {e}");
         std::process::exit(1);
     }

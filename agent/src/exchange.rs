@@ -1090,6 +1090,57 @@ fn write_zip(p: &Prepared, tmp: &Path) -> Result<()> {
     f.sync_all()?;
     Ok(())
 }
+/// Native UTF-8 envelope, no shell encoding or external runtime required.
+pub fn export_json(
+    db: &Database,
+    root: &Path,
+    destination: &Path,
+    selection: Selection,
+    since: Option<i64>,
+) -> Result<PackageReport> {
+    ensure!(
+        !selection.thumbnails && !selection.media_files && !selection.save_files,
+        "JSON supports indexes only; omit --files or use ZIP"
+    );
+    let p = collect(db, root, selection, since)?;
+    let bytes = json(&serde_json::json!({"manifest": &p.manifest, "records": &p.records}))?;
+    let parent = destination
+        .parent()
+        .filter(|x| !x.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()?;
+    ensure!(
+        !parent.starts_with(root.canonicalize()?),
+        "choose a folder outside managed storage"
+    );
+    let dest = parent.join(destination.file_name().context("invalid destination")?);
+    let temp = parent.join(format!(".playlog-{}.partial", Uuid::new_v4()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let result = (|| -> Result<()> {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        ensure!(
+            read_limit(File::open(&temp)?, MAX_JSON)? == bytes,
+            "JSON verification failed"
+        );
+        publish_new(&temp, &dest)
+    })();
+    if let Err(e) = result {
+        let _ = fs::remove_file(temp);
+        return Err(e);
+    }
+    Ok(report(
+        &p.manifest,
+        &p.records,
+        digest(&bytes),
+        bytes.len() as u64,
+    ))
+}
+
 pub fn export(
     db: &Database,
     root: &Path,

@@ -1,6 +1,6 @@
 [package]
 name = "playlog-agent"
-version = "0.1.0-alpha.1"
+version = "0.1.0-rc.1"
 edition = "2021"
 description = "Local-first, launcher-independent game session collector"
 publish = false

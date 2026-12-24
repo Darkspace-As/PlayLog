@@ -482,7 +482,7 @@ fn gog_registry() -> Discovery {
                 &mut n,
             )
         };
-        if res != 0 || kind != REG_SZ || n % 2 != 0 || n as usize > data.len() * 2 {
+        if res != 0 || kind != REG_SZ || !n.is_multiple_of(2) || n as usize > data.len() * 2 {
             return None;
         }
         let n = n as usize / 2;
