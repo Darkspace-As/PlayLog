@@ -1259,7 +1259,7 @@ struct ReceptionStore {
     // sequence and the same durable progress markers after each store.
     private func writeStores(_ merge:TransferMerge,revision:Int,personal:PlayerJournalModel,
                              cursor:inout ReceptionStore.Cursor,grant:GameRelay.CloudGrant?,
-                             journal:GameJournalUpdate?=nil) throws {
+                             journal:GameJournalUpdate?=nil,accounts:CloudAccounts.Update?=nil) throws {
         try Task.checkCancellation()
         func commit(_ step:PendingReception.Step,_ write:() throws -> Void) throws {
             do {
@@ -1273,8 +1273,10 @@ struct ReceptionStore {
         }
         if merge.changedAccounts>0 {
             try commit(.accounts) {
-                try grant?.check()
-                _=try AccountLedger(scope:"local").commit(merge.profiles,at:revision)
+                if let grant {
+                    guard let accounts else {throw TransferFailure.invalid}
+                    try accounts.publish(authorize:grant.check)
+                } else {_=try AccountLedger(scope:"local").commit(merge.profiles,at:revision)}
             }
         }
         if !merge.events.isEmpty {
@@ -1293,8 +1295,39 @@ struct ReceptionStore {
         }
     }
 
+    // Reuse the ledger's validation and encoding away from the main actor.
+    // Only a packet that touches accounts needs this additional source image.
+    struct CloudAccounts:Sendable {
+        private static let limit=MobileTransfer.limit*2
+        private let original:Data
+        let book:AccountLedger.Book
+        init() throws {
+            let bytes=try TransferDisk.read(AccountLedger(scope:"local").file,limit:Self.limit)
+            book=try AccountLedger.decode(bytes)
+            original=bytes
+        }
+        struct Update:Sendable {
+            fileprivate let original,bytes:Data
+            func publish(authorize:() throws -> Void) throws {
+                let url=AccountLedger(scope:"local").file
+                do {try TransferDisk.verify(url,expected:original)}
+                catch TransferFailure.changedFile {throw LedgerError.stale}
+                catch TransferFailure.large {throw LedgerError.stale}
+                try Task.checkCancellation()
+                try authorize()
+                try bytes.write(to:url,options:[.atomic,.completeFileProtection])
+            }
+        }
+        func preparing(_ accounts:[BrowserProfile]) throws -> Update {
+            try Task.checkCancellation()
+            let bytes=try AccountLedger.encode(.init(version:1,revision:book.revision+1,accounts:accounts))
+            guard bytes.count<=Self.limit else {throw TransferFailure.large}
+            return Update(original:original,bytes:bytes)
+        }
+    }
     fileprivate struct CloudArrival:Sendable {
         let cursor:ReceptionStore.Cursor
+        let accounts:CloudAccounts.Update?
         let journal:GameJournalUpdate?
         let merge:TransferMerge
         let revision:Int
@@ -1315,7 +1348,8 @@ struct ReceptionStore {
         try reception.start(cursor)
         needsRecovery=true
         defer {changed+=1}
-        try writeStores(input.merge,revision:input.revision,personal:personal,cursor:&cursor,grant:grant,journal:input.journal)
+        try writeStores(input.merge,revision:input.revision,personal:personal,cursor:&cursor,grant:grant,
+                        journal:input.journal,accounts:input.accounts)
         try grant.check()
         try relayStore.publish(input.publication)
         generation=UUID()
@@ -1528,6 +1562,7 @@ struct ReceptionStore {
 
     private struct Snapshot {
         let book:AccountLedger.Book
+        let accounts:FolderSync.CloudAccounts?
         let journal:GameJournalUpdate.Source?
         let link:GameRelay.Link
         let current:MobileTransfer
@@ -1577,9 +1612,11 @@ struct ReceptionStore {
         guard let link=state.link,link.turn>=2,link.partner != nil else {return nil}
         return state
     }
-    private nonisolated static func snapshot(_ link:GameRelay.Link,preparingJournal:Bool=false) throws -> Snapshot {
+    private nonisolated static func snapshot(_ link:GameRelay.Link,preparingJournal:Bool=false,
+                                             preparingAccounts:Bool=false) throws -> Snapshot {
         guard try ReceptionStore().read()==nil else {throw TransferFailure.unfinished}
-        let book=try AccountLedger(scope:"local").read()
+        let accounts=try preparingAccounts ? FolderSync.CloudAccounts():nil
+        let book=try accounts?.book ?? AccountLedger(scope:"local").read()
         let journal=try preparingJournal ? LocalJournal.cloudSource():nil
         let current=MobileTransfer(device:link.owner,accounts:book.accounts.map(PortableAccount.init),
                                    rows:try journal?.rows ?? LocalJournal.read(),personal:try PlayerJournalModel.checkedLocalBundle())
@@ -1590,7 +1627,7 @@ struct ReceptionStore {
         try link.index.verifyCoverage(current,legacy:link.children==nil)
         let present=try GameRelay.CloudReceipt.members(current)
         if let children=link.children,!present.isSuperset(of:children) {throw TransferFailure.conflict}
-        return Snapshot(book:book,journal:journal,link:link,current:current,members:present)
+        return Snapshot(book:book,accounts:accounts,journal:journal,link:link,current:current,members:present)
     }
 
     static func binding() async throws -> Data {
@@ -1658,7 +1695,7 @@ struct ReceptionStore {
     private nonisolated static func arrival(_ input:Mailbox,binding:Data) throws -> FolderSync.CloudArrival {
         guard let remote=input.remote else {throw TransferFailure.invalid}
         let link=input.link,peer=remote.changes
-        let base=try snapshot(link,preparingJournal:!peer.rows.isEmpty)
+        let base=try snapshot(link,preparingJournal:!peer.rows.isEmpty,preparingAccounts:!peer.accounts.isEmpty)
         try link.index.verifyOwners(peer.accounts)
         let (prior,known)=try input.state.comparison(peer,current:base.current)
         let unlinked=try link.index.unlinked(peer,current:base.current)
@@ -1668,6 +1705,11 @@ struct ReceptionStore {
         guard PlayerJournalModel.validTransferBundle(peer.personal),
               PlayerJournalModel.validTransferBundle(merge.personal) else {throw TransferFailure.invalid}
         let (result,journal)=try base.preflight(merge)
+        var accounts:FolderSync.CloudAccounts.Update?
+        if merge.changedAccounts>0 {
+            guard let source=base.accounts else {throw TransferFailure.invalid}
+            accounts=try source.preparing(merge.profiles)
+        }
         try Task.checkCancellation()
         var operation=PendingReception(packet:peer,folderID:nil,paired:false,transaction:UUID(),
                                        relay:remote.header,keepExisting:false)
@@ -1678,7 +1720,7 @@ struct ReceptionStore {
         next.link?.cloud=receipt
         let publication=try GameRelay.Store().prepare(next,replacing:input.state,owner:link.owner)
         let cursor=try ReceptionStore.prepare(operation)
-        return FolderSync.CloudArrival(cursor:cursor,journal:journal,merge:merge,revision:base.book.revision,
+        return FolderSync.CloudArrival(cursor:cursor,accounts:accounts,journal:journal,merge:merge,revision:base.book.revision,
                                        approval:receipt.approval,publication:publication)
     }
 

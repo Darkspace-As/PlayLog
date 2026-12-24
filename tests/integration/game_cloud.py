@@ -284,6 +284,31 @@ final class ReadGate:@unchecked Sendable {
     } catch TransferFailure.invalid {}
 }
 
+@MainActor func checkAccountWrite(_ account:BrowserProfile) async throws {
+    let ledger=AccountLedger(scope:"local"),initial=try ledger.read()
+    let original=try Data(contentsOf:ledger.file)
+    let source=try FolderSync.CloudAccounts()
+    var large=account
+    large.games=(1...5000).map{Candidate(title:"Synthetic "+String($0),appId:String($0),cover:"")}
+    let draft=try source.preparing([large])
+    await rejects {try draft.publish {throw CancellationError()}}
+    check(try Data(contentsOf:ledger.file)==original)
+    var changed=original
+    changed[original.count-2] ^= 1
+    try changed.write(to:ledger.file,options:.atomic)
+    await rejects {try draft.publish {fatalError("damaged source accepted")}}
+    check(try Data(contentsOf:ledger.file)==changed)
+    try FileManager.default.removeItem(at:ledger.file)
+    await rejects {try draft.publish {fatalError("missing ledger recreated")}}
+    try original.write(to:ledger.file,options:.atomic)
+    try draft.publish {}
+    let loaded=try ledger.read()
+    check(loaded.accounts.first?.library.count==5000 && loaded.revision==initial.revision+1)
+    await rejects {try draft.publish {fatalError("obsolete draft reused")}}
+    try original.write(to:ledger.file,options:.atomic)
+    print("PASS: 5,000-product account preflight rejects cancellation, source loss, equal-size mutation and stale reuse")
+}
+
 @MainActor func exercise() async throws {
     let revocations=Revocations()
     let observer=NotificationCenter.default.addObserver(forName:GameRelayCloud.pairingRevoked,object:nil,queue:nil) {
@@ -312,6 +337,7 @@ final class ReadGate:@unchecked Sendable {
     let ledger=AccountLedger(scope:"local")
     let book=try ledger.load()
     _=try ledger.commit([account],at:book.revision)
+    try await checkAccountWrite(account)
     let first=try a.exportManual()
     await rejects {_=try await GameRelayCloud.binding()}
     try b.importManual(first)
@@ -485,7 +511,18 @@ final class ReadGate:@unchecked Sendable {
     print("PASS: all-or-nothing conflict freeze, late revocation, failed write, explicit recovery invalidates old cloud binding")
 
     a.key=try await GameRelayCloud.binding()
+    var fresh=BrowserProfile(site:.steam,alias:"New local account",id:UUID(),externalID:"id/tester",automatic:true)
+    fresh.transferID=String(repeating:"d",count:64)
+    let current=try ledger.read()
+    _=try ledger.commit(current.accounts+[fresh],at:current.revision)
     let seventh=try await a.step(sixth)!
+    let seventhPacket=try GameRelay.decode(seventh)
+    check(seventhPacket.changes.accounts.map(\.alias)==[fresh.alias])
+    _=try await b.step(seventh)
+    let imported=try ledgerB.read().accounts.first{$0.alias==fresh.alias}
+    check(imported?.automatic==false && imported?.externalID==fresh.externalID)
+    a.boot()
+    print("PASS: two-device account addition round trip retains the player and never imports an automatic opt-in")
     let expected=try FolderSync.shared.relayStatus()!
     try FolderSync.shared.closeRelay(expected)
     check(revocations.total==2)

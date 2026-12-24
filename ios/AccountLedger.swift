@@ -430,8 +430,9 @@ struct AccountLedger {
     let scope:String
     var directory:URL = .applicationSupportDirectory
     var file:URL {directory.appendingPathComponent("accounts-"+SHA256.hash(data:Data(scope.utf8)).map{String(format:"%02x",$0)}.joined()+".json")}
-    func read() throws -> Book {
-        let book=try JSONDecoder().decode(Book.self,from:Data(contentsOf:file))
+    func read() throws -> Book {try Self.decode(Data(contentsOf:file))}
+    static func decode(_ bytes:Data) throws -> Book {
+        let book=try JSONDecoder().decode(Book.self,from:bytes)
         try book.validate()
         return book
     }
@@ -458,10 +459,13 @@ struct AccountLedger {
         try write(next)
         return next.revision
     }
-    private func write(_ book:Book) throws {
+    static func encode(_ book:Book) throws -> Data {
         try book.validate()
+        return try JSONEncoder().encode(book)
+    }
+    private func write(_ book:Book) throws {
+        let data=try Self.encode(book)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
-        let data=try JSONEncoder().encode(book)
         #if os(iOS)
         try data.write(to:file,options:[.atomic,.completeFileProtection])
         #else
