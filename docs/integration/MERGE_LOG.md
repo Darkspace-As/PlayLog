@@ -241,3 +241,54 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | feat/film-prototype | dc74d5c203b46ff60b6724951210fd8837209d2c | Document FilmLog backup protection, sync measurements and migration evidence |
 
 [联合回归基线](https://github.com/Darkspace-As/PlayLog/commit/2fa4599ff7f09fb92119ff784355337307140e73)包含全部运行时代码、回环和测试用例，后续两次合并仅同步模块文档。见[测试矩阵](TEST_MATRIX.md)、[交接](HANDOFF.md)和[文件归属](OWNERSHIP.md)。留存本轮完整远端结果时，以推送后的四个分支头、Actions 查询与独立验收报告为准。没有签名或发行。
+
+## 第十轮 · 2026-12-24
+
+整合起点 477dc579b1a7b9a6df9448f9ce94fac0e8a6191f。沿用应用开发分支和独立工作树。预先核对远端、共同祖先、变更清单、文件归属、工作区和预合并树，普通合并后比对实际树。一次远端查询时 TLS 连接中断，合并当即停止。重新读取各分支后校验通过。未改动 main、工作流、历史分支或独立 Agent。
+
+| 分支 | 第九轮远端 | 第十轮交接 |
+|---|---|---|
+| Games | af036426b98672b9b62b542789e126b8d4dfcc54 | b0978821e3317ac76b645f4e8d398f129bdaebbe |
+| feat/book-prototype | a9b8363195be892304fc8e8ddccf1a93a761a0f7 | 092a769d6f74a4d1e1e8c4ffe99432115531585c |
+| feat/film-prototype | dc74d5c203b46ff60b6724951210fd8837209d2c | f4f72f589046570296a353fa7807284a772f4f3b |
+
+| 次序与内容 | 整合分支提交 | 合入提交 |
+|---|---|---|
+| 1 · 游戏分块回执 | 9d6f73e9e6951b9c227eecfb1a04d9bd3c06bd82 | bcbc8d0651c4c03a7242d443939b532fc1852cdd |
+| 2 · 书籍分轮发送 | bca81ffe1bd02c96977668dd880cf665cf24fff2 | e8553f2ca9ab8ea2c2b985b49bb40f3b4561d686 |
+| 3 · 游戏档案预编码 | 59f4b7dba1d809760cac48075157ab9352885c07 | d9113cb12764badcbb4c4acbaa41df32b4490567 |
+| 4 · 书籍中断核对 | babe0f6059d8e6d0e73c48fe5b9787a6884ade9b | bffe51d70a7e839a9486d27df0b28a9f43060f64 |
+| 5 · 按应用暂停与服务器等待 | 45084920df72848d6bf8a67d794d51040c30da49 | 宿主提交 |
+| 6 · 影视分页及 Simkl 接入 | 1467f2636af038e66dfc11e03c374bc4ede2e92f | be525dfed53e2e2bb8bda051eb65b919ff1cdcdb |
+| 7 · 单项备份加密导出 | e7c54b3cd57587ca6de5c838d8fdde8e202c4316 | 宿主提交 |
+| 8 · 书籍拒绝访问保护 | a20ea21889c75003da439d74cf7e1918ecaf15b3 | 20963d8687ec1deffc6c5f98baa7c9cb93c64f4b |
+| 9 · 书籍行数边界与交接 | ffdf757a4235a25bd1497811621aa3c2cf77a316 | 092a769d6f74a4d1e1e8c4ffe99432115531585c |
+| 10 · 游戏限流及日期上限 | 3b982c2138a15987b524f0e83a1c904d9df9b369 | cdffc1a1a00a2b45672e809c63f279d78bf5bed4 |
+| 11 · 游戏导入取消 | 3a8ec63821be9434ba1ca2929d21b09aae75775c | 114b29f3f5022d0fef6e456b0afbc6f22139db3c |
+| 12 · 本机诊断与大书库密文联测 | 935819669cd8195ff2c438ae51e9621316326ca4 | 宿主提交 |
+| 13 · 影视恢复与容量回滚 | 9e09d51c839af67fb9f03a487e08840e580fff64 | 27e06cccf5dd7262aeffd592a41e1e8adbc8120f |
+| 14 · 游戏交接 | f3a8cdb89daec141bbc3cac5befadb25a05eaa14 | b0978821e3317ac76b645f4e8d398f129bdaebbe |
+| 15 · 影视交接 | 96742388186047b3c86c5ec041b371fe4be0ef70 | f4f72f589046570296a353fa7807284a772f4f3b |
+
+### 业务提交
+
+| 分支 | 提交 | 内容 |
+|---|---|---|
+| Games | bcbc8d0651c4c03a7242d443939b532fc1852cdd | Prepare game receipts once and finish the durable step on cancellation |
+| Games | d9113cb12764badcbb4c4acbaa41df32b4490567 | Stage cloud journal revisions in memory and recheck exact source before publishing |
+| Games | 9deb034bcf44f5ae64b31e0013abe6260b784ea5 | Honor GOG Retry-After across authorized accounts and surface retry time |
+| Games | cdffc1a1a00a2b45672e809c63f279d78bf5bed4 | Bound GOG retries to one day and repair excessive saved delays once |
+| Games | 114b29f3f5022d0fef6e456b0afbc6f22139db3c | Cancel inactive game imports and discard obsolete file previews |
+| Games | b0978821e3317ac76b645f4e8d398f129bdaebbe | Record Games receipt, large-library and provider delay evidence |
+| feat/book-prototype | e8553f2ca9ab8ea2c2b985b49bb40f3b4561d686 | Stream oversized BookLog note libraries through bounded existing exchange turns |
+| feat/book-prototype | bffe51d70a7e839a9486d27df0b28a9f43060f64 | Recover interrupted manual sends with local file verification before advancing the BookLog cursor |
+| feat/book-prototype | 20963d8687ec1deffc6c5f98baa7c9cb93c64f4b | Pause saved Reeden automation after denied access until a verified manual refresh |
+| feat/book-prototype | d51d6bc8e17bcd449df32890b58265cf3f90e840 | Reject BookLog merges exceeding the live library row limit before creating a snapshot |
+| feat/book-prototype | 092a769d6f74a4d1e1e8c4ffe99432115531585c | Document BookLog batch bounds, interrupted-save recovery and denied access validation |
+| feat/film-prototype | 8b535c28ebf9c45d25c819054589fe886c44f83e | Coordinate Simkl automatic retry intervals and disconnect across windows |
+| feat/film-prototype | cf78b0a2c7c39621f7cf6a27c28cfec0a785eb63 | Stream ordered film archive pages and resume only verified acknowledgements |
+| feat/film-prototype | be525dfed53e2e2bb8bda051eb65b919ff1cdcdb | Integrate Simkl scheduling and cross-window cancellation |
+| feat/film-prototype | 27e06cccf5dd7262aeffd592a41e1e8adbc8120f | Review overlapping film watches and keep restored archives exportable |
+| feat/film-prototype | f4f72f589046570296a353fa7807284a772f4f3b | Record FilmLog transfer benchmarks, restore safeguards and test scope |
+
+[联合回归基线](https://github.com/Darkspace-As/PlayLog/commit/9e09d51c839af67fb9f03a487e08840e580fff64)已含全部运行时代码和联测。后两次合并只更新游戏与影视交接文件。随后提交 [74419ce412b0b600dba8b099e367e7207c3089aa](https://github.com/Darkspace-As/PlayLog/commit/74419ce412b0b600dba8b099e367e7207c3089aa)，运行 bash tests/integration/check_cloud_upgrade.sh 跨版本验证 180 组云授权回执，全部通过。最终整合文档提交以 git rev-parse HEAD 及远端报告为准。详见[测试矩阵](TEST_MATRIX.md)、[交接](HANDOFF.md)与[文件归属](OWNERSHIP.md)。无签名、无发行。
