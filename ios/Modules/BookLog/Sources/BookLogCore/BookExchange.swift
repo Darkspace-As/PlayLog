@@ -106,6 +106,66 @@ public struct BookExchangePreview: Sendable, Identifiable {
     let checkpoint: ImportCheckpoint
 }
 
+public enum BookExchangeReviewFilter: String, CaseIterable, Sendable {
+    case all, unresolved, selected, deletions, history, notes
+}
+
+public struct BookExchangeReviewSummary: Sendable {
+    public fileprivate(set) var choices: [BookExchangeDifference] = []
+    public fileprivate(set) var automatic: [BookExchangeDifference] = []
+    public fileprivate(set) var matchingChoices = 0
+    public fileprivate(set) var matchingAutomatic = 0
+    public fileprivate(set) var required = 0
+    public fileprivate(set) var unresolved = 0
+    public fileprivate(set) var deletions = 0
+    public fileprivate(set) var copied = 0
+    public fileprivate(set) var kept = 0
+    public fileprivate(set) var applied = 0
+    public fileprivate(set) var complete = false
+}
+
+public extension BookExchangePreview {
+    /// Filtering and pagination change visibility only. Calculate confirmation
+    /// totals over the entire plan, including hidden deletes and unresolved rows.
+    func review(_ filter: BookExchangeReviewFilter, decisions: [String: BookExchangeChoice],
+                limit: Int = 100) -> BookExchangeReviewSummary {
+        var result = BookExchangeReviewSummary()
+        let page = min(max(1, limit), BookExchangeFile.maximumRows)
+        for row in differences {
+            let choice = decisions[row.id]
+            let valid = choice != nil && (choice != .keepBothNotes || row.canKeepBoth)
+                && (!row.alignsRound || choice == .acceptPeer)
+            if row.needsChoice {
+                result.required += 1
+                if !valid { result.unresolved += 1 }
+                else if choice == .keepLocal { result.kept += 1 }
+                else {
+                    result.applied += 1
+                    if row.incoming == nil { result.deletions += 1 }
+                    if choice == .keepBothNotes { result.copied += 1 }
+                }
+            } else { result.applied += 1 }
+            switch filter {
+            case .all: break
+            case .unresolved: guard row.needsChoice && !valid else { continue }
+            case .selected: guard row.needsChoice && valid else { continue }
+            case .deletions: guard row.incoming == nil else { continue }
+            case .history: guard [.round, .entry, .position].contains(row.kind) else { continue }
+            case .notes: guard row.kind == .note else { continue }
+            }
+            if row.needsChoice {
+                result.matchingChoices += 1
+                if result.choices.count < page { result.choices.append(row) }
+            } else {
+                result.matchingAutomatic += 1
+                if result.automatic.count < page { result.automatic.append(row) }
+            }
+        }
+        result.complete = result.unresolved == 0 && decisions.count == result.required
+        return result
+    }
+}
+
 public struct BookExchangeResult: Sendable {
     public let applied: Int
     public let kept: Int

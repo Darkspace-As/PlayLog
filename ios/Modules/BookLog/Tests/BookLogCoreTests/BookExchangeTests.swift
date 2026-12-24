@@ -580,3 +580,83 @@ extension BookExchangeTests {
         XCTAssertEqual(works.map(\.title), ["Local"])
     }
 }
+
+extension BookExchangeTests {
+    func testReviewFiltersNeverHideOutstandingDecisionsOrChangeDeleteTotals() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        let (work, _, _, entry, note) = try await a.seed()
+        try await b.receive(a.send())
+        try await b.store.deleteManualEntry(account: b.account, expected: entry)
+        try await b.store.deletePersonalNote(account: b.account, expected: note)
+        try await b.store.setFavorite(account: b.account, workID: work.id, enabled: false)
+        _ = try await b.store.createWork(account: b.account, title: "新增作品")
+        let draft = try await b.send()
+        let preview = try await a.preview(draft)
+        let one = preview.review(.all, decisions: [:], limit: 1)
+        XCTAssertEqual(one.choices.count, 1)
+        XCTAssertEqual(one.matchingChoices, 3)
+        XCTAssertEqual(one.matchingAutomatic, 1)
+        XCTAssertEqual(one.unresolved, 3)
+        XCTAssertFalse(one.complete)
+        let entryKey = "entry|" + entry.id
+        let partial = preview.review(.notes, decisions: [entryKey: .acceptPeer])
+        XCTAssertEqual(partial.choices.map(\.kind), [.note])
+        XCTAssertEqual(partial.unresolved, 2)
+        XCTAssertEqual(partial.deletions, 1)
+        XCTAssertFalse(partial.complete)
+        XCTAssertFalse(preview.review(.all, decisions: [entryKey: .keepBothNotes]).complete)
+        let decisions = Dictionary(uniqueKeysWithValues: preview.conflicts.map {
+            ($0.id, $0.kind == .note ? BookExchangeChoice.keepLocal : BookExchangeChoice.acceptPeer)
+        })
+        for filter in BookExchangeReviewFilter.allCases {
+            let subset = preview.review(filter, decisions: decisions, limit: 1)
+            XCTAssertTrue(subset.complete)
+            XCTAssertEqual(subset.deletions, 2)
+            XCTAssertEqual(subset.kept, 1)
+            XCTAssertEqual(subset.applied, 3)
+            if filter == .unresolved { XCTAssertTrue(subset.choices.isEmpty) }
+            if filter == .selected || filter == .deletions { XCTAssertEqual(subset.matchingChoices, 3) }
+            if filter == .history { XCTAssertEqual(subset.choices.map(\.kind), [.entry]) }
+        }
+        let result = try await a.store.commitExchange(preview, account: a.account, location: a.location, choices: decisions)
+        XCTAssertEqual(result.applied, 3)
+        XCTAssertEqual(result.kept, 1)
+        let saved = try await a.store.personalNote(account: a.account, id: note.id)
+        XCTAssertEqual(saved, note)
+    }
+
+    func testBatchLimitsSentKeysIndependentlyOfSmallPayloadAndRejectsUnrepresentableBaseline() throws {
+        guard ProcessInfo.processInfo.environment["BOOKLOG_SCALE"] == "1" else {
+            throw XCTSkip("Set BOOKLOG_SCALE=1 to exercise an almost-full 16 MiB cursor")
+        }
+        // Pure budget fixture: large reader-assigned identity strings and a
+        // small update payload. No library is opened or persisted.
+        let stamp = String(repeating: "x", count: 44)
+        let suffix = String(repeating: "i", count: 991)
+        let base = Dictionary(uniqueKeysWithValues: (0..<15_500).map {
+            ("entry|" + String(format: "%05d", $0) + suffix, stamp)
+        })
+        let additions = (0..<4500).map { _ in
+            ExchangeRecord(kind: .work, id: "local:" + UUID().uuidString, fields: ["Title", nil])
+        }
+        var local = Set(base.keys).union(additions.map(\.key))
+        let packet = ExchangePacket(pair: UUID(), turn: 3, token: UUID(), replyTo: UUID(), changes: [])
+        var batch = try ExchangeBatch(packet: packet, base: base, local: local)
+        for row in additions { try batch.append(row) }
+        let changes = try batch.orderedChanges()
+        XCTAssertGreaterThan(changes.count, 0)
+        XCTAssertGreaterThan(batch.deferredRecords, 0)
+        XCTAssertEqual(changes.count + batch.deferredRecords, additions.count)
+        let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: true,
+                                    stamps: batch.stamps, sentKeys: changes.map(\.key), replyTo: packet.replyTo,
+                                    deferredRecords: batch.deferredRecords)
+        let bytes = try BookExchangeFile.encode(cursor).count
+        XCTAssertLessThanOrEqual(bytes, BookExchangeFile.maximumBytes)
+        print("BOOK-CURSOR \(bytes) bytes, selected=\(changes.count), deferred=\(batch.deferredRecords)")
+        for i in 0..<100 { local.insert("entry|extra\(i)" + suffix) }
+        XCTAssertThrowsError(try ExchangeBatch(packet: packet, base: base, local: local)) {
+            XCTAssertEqual($0 as? BookExchangeError, .tooLarge)
+        }
+    }
+}
