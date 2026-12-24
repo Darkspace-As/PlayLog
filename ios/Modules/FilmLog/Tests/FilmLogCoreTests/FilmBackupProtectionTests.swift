@@ -123,6 +123,27 @@ final class FilmBackupProtectionTests: XCTestCase {
         XCTAssertThrowsError(try FilmBackupFile.read(file.deletingLastPathComponent()))
     }
 
+    func testExportPreflightsSnapshotLimitAndNeverOverwritesExistingPath() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let backup = file.appendingPathExtension("backup")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: backup)
+        }
+        let store = try FilmStore(url: file)
+        let profile = UUID()
+        try await store.save(item: .manual(title: "Synthetic", kind: .movie), status: .planned, profile: profile)
+        await rejected { try await store.exportBackup(to: backup, limit: 128) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+        try await store.exportBackup(to: backup)
+        let before = try FilmBackupFile.read(backup)
+        let plan = try FilmRestorePlan(bytes: before, profile: profile)
+        XCTAssertEqual(plan.inspection.libraryRows, 1)
+        try await store.save(item: .manual(title: "Other", kind: .movie), status: .completed, profile: profile)
+        await rejected { try await store.exportBackup(to: backup) }
+        XCTAssertEqual(try FilmBackupFile.read(backup), before)
+    }
+
     #if canImport(CryptoKit)
     func testRestorablePackageChecksumAndExplicitLegacyMode() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

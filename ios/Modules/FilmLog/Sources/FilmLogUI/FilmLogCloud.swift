@@ -92,11 +92,11 @@ public extension EnvironmentValues {
             object: nil, queue: .main) { _ in task.cancel() }
         defer { NotificationCenter.default.removeObserver(observer) }
         #endif
-        let (bytes, updated) = try await withTaskCancellationHandler(operation: {
+        let (bytes, updated, changedStatus) = try await withTaskCancellationHandler(operation: {
             try await task.value
         }, onCancel: { task.cancel() })
         if updated { NotificationCenter.default.post(name: changed, object: databaseURL) }
-        NotificationCenter.default.post(name: statusChanged, object: databaseURL)
+        if changedStatus { NotificationCenter.default.post(name: statusChanged, object: databaseURL) }
         try Task.checkCancellation()
         try authorize()
         return bytes

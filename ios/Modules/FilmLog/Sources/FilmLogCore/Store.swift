@@ -95,6 +95,9 @@ public actor FilmStore {
         }; return rows
     }
     public func library(profile: UUID) throws -> [LibraryEntry] {
+        try unsortedLibrary(profile: profile).sorted { ($0.updatedAt, $0.id.uuidString) > ($1.updatedAt, $1.id.uuidString) }
+    }
+    private func unsortedLibrary(profile: UUID) throws -> [LibraryEntry] {
         var rows: [LibraryEntry] = []
         try statement("SELECT payload FROM library WHERE profile=?") { s in
             try bind(s,1,profile.uuidString)
@@ -103,7 +106,7 @@ public actor FilmStore {
                 let row = try JSONDecoder().decode(LibraryEntry.self,from:payload(s)); guard row.profile == profile else { throw FilmError.invalid }; rows.append(row)
             }
         }
-        return rows.sorted { ($0.updatedAt, $0.id.uuidString) > ($1.updatedAt, $1.id.uuidString) }
+        return rows
     }
     @discardableResult public func save(item: CatalogItem, status: LibraryStatus, profile: UUID, at date: Date = Date()) throws -> LibraryEntry {
         let item = try item.validated(); guard date.timeIntervalSince1970.isFinite else { throw FilmError.invalid }
@@ -132,6 +135,32 @@ public actor FilmStore {
         guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
     }
     public func backup(to url: URL) throws {
+        try copyBackup(to: url)
+    }
+
+    /// Pin a read snapshot before checking the size. Exporting an oversized
+    /// archive must not create the plaintext destination, even temporarily.
+    package func exportBackup(to url: URL, limit: Int = FilmBackupInspector.maximumBytes) throws {
+        try Task.checkCancellation()
+        guard limit > 0, limit <= FilmBackupInspector.maximumBytes else { throw FilmError.invalid }
+        try Self.exec(db, "BEGIN")
+        var copied = false
+        do {
+            _ = try scalar("SELECT count(*) FROM main.sqlite_master")
+            let pages = try scalar("PRAGMA main.page_count"), size = try scalar("PRAGMA main.page_size")
+            guard size > 0, pages > 0, pages <= Int64(limit) / size else { throw FilmError.invalid }
+            try copyBackup(to: url)
+            copied = true
+            try Task.checkCancellation()
+            try Self.exec(db, "COMMIT")
+        } catch {
+            try? Self.exec(db, "ROLLBACK")
+            if copied { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
+    }
+
+    private func copyBackup(to url: URL) throws {
         // Destination must be new; reserve atomically. Never overwrite a prior backup.
         #if os(iOS)
         try Data().write(to: url, options: [.withoutOverwriting, .completeFileProtection])
@@ -141,8 +170,16 @@ public actor FilmStore {
         var dest: OpaquePointer?; var success = false
         defer { if let dest { sqlite3_close(dest) }; if !success { try? FileManager.default.removeItem(at:url) } }
         guard sqlite3_open_v2(url.path,&dest,SQLITE_OPEN_READWRITE,nil) == SQLITE_OK, let dest, let b = sqlite3_backup_init(dest,"main",db,"main") else { throw FilmError.storage("backup init") }
-        let rc = sqlite3_backup_step(b,-1), end = sqlite3_backup_finish(b)
-        guard rc == SQLITE_DONE, end == SQLITE_OK else { throw FilmError.storage("backup") }; success = true
+        var rc = SQLITE_OK
+        let step: Int32 = sqlite3_get_autocommit(db) == 0 ? 128 : -1
+        repeat {
+            if Task.isCancelled { break }
+            rc = sqlite3_backup_step(b, step)
+        } while rc == SQLITE_OK
+        let end = sqlite3_backup_finish(b)
+        try Task.checkCancellation()
+        guard rc == SQLITE_DONE, end == SQLITE_OK else { throw FilmError.storage("backup") }
+        success = true
     }
 }
 
@@ -928,6 +965,7 @@ extension FilmStore {
             guard (0..<Int.max).contains(state.sent), (0..<Int.max).contains(state.received),
                   state.peer != state.local, state.head?.count ?? 0 <= FilmCloudFrame.limit,
                   state.pending?.bytes.count ?? 0 <= FilmCloudFrame.limit,
+                  (state.earlier?.count ?? 0) <= 9,
                   state.conflicts.allSatisfy({ $0.key == $0.value.key })
             else { throw FilmError.invalid }
         }
@@ -999,6 +1037,7 @@ extension FilmStore {
             }
             let result = try body(&state)
             if save && (upgrade || state != saved) {
+                state.revision = UUID()
                 try saveCloud(&state, reset: saved?.local != state.local)
             }
             guard try simklArchiveID() == archive else { throw FilmError.conflict }
@@ -1028,7 +1067,7 @@ extension FilmStore {
                 manual.append(event)
             }
         }
-        return try FilmCloudShelf(works: library(profile: profile), seasons: allSeasons(profile: profile),
+        return try FilmCloudShelf(works: unsortedLibrary(profile: profile), seasons: allSeasons(profile: profile),
                                   personal: personalArchive(profile: profile), events: manual)
     }
 
@@ -1082,7 +1121,7 @@ extension FilmStore {
         try cloudTransaction { state in
             guard state.local == localID else { throw FilmError.conflict }
             if let expected {
-                guard expected.local == localID, expected.peer == state.peer,
+                guard expected.local == localID, expected.peer == state.peer, expected.revision == state.revision,
                       expected.sent == state.sent, expected.received == state.received,
                       expected.waiting == (state.pending != nil),
                       expected.conflicts.count == state.conflicts.count,
@@ -1104,7 +1143,10 @@ extension FilmStore {
         try cloudTransaction(save: false) { state in
             guard try state.binding() == binding else { return false }
             guard let outgoing else { return true }
-            return state.pending?.nonce == state.nonce && state.pending?.bytes == outgoing && state.pending?.observed == false
+            guard let pending = state.pending, pending.nonce == state.nonce, pending.bytes == outgoing,
+                  !pending.observed else { return false }
+            _ = try state.verifiedPending(pending)
+            return true
         }
     }
 
@@ -1130,15 +1172,19 @@ extension FilmStore {
             let shelf = state.conflicts.isEmpty && state.previous == nil ? nil : try cloudShelf()
             let rows = shelf?.rows ?? [:]
             let titles = shelf?.works.mapValues { $0.item.title } ?? [:]
-            var previous: FilmCloudConflict?
-            if let row = state.previous, let current = rows[row.key], current != row, state.conflicts[row.key] == nil {
-                previous = FilmCloudConflict(id: row.key, localID: state.local, local: current, remote: row, previous: true)
+            let history = [state.previous].compactMap { $0 } + (state.earlier ?? [])
+            let alternate = history.compactMap { row -> FilmCloudConflict? in
+                guard let current = rows[row.key], current != row, state.conflicts[row.key] == nil else { return nil }
+                return FilmCloudConflict(id: row.key, localID: state.local, local: current, remote: row, previous: true)
             }
             let conflicts = state.conflicts.values.sorted { $0.key < $1.key }.map {
                 FilmCloudConflict(id: $0.key, localID: state.local, local: rows[$0.key], remote: $0)
             }
             return FilmCloudStatus(local: state.local, peer: state.peer, conflicts: conflicts,
-                                   previous: previous, titles: titles, sent: state.sent,
+                                   previous: alternate.first, earlier: Array(alternate.dropFirst()), revision: state.revision,
+                                   observed: state.pending?.observed == true,
+                                   requiresOriginalDirectory: state.pending.map { $0.nonce != state.nonce } ?? false,
+                                   titles: titles, sent: state.sent,
                                    received: state.received, waiting: state.pending != nil)
         }
     }
@@ -1148,7 +1194,7 @@ extension FilmStore {
             var shelf = try cloudShelf()
             guard state.local == conflict.localID, shelf.rows[conflict.id] == conflict.local else { throw FilmError.conflict }
             if conflict.previous {
-                guard acceptRemote, state.previous == conflict.remote,
+                guard acceptRemote, state.previous == conflict.remote || state.earlier?.contains(conflict.remote) == true,
                       state.conflicts[conflict.id] == nil else { throw FilmError.conflict }
             } else {
                 guard state.conflicts[conflict.id] == conflict.remote else { throw FilmError.conflict }
@@ -1158,15 +1204,16 @@ extension FilmStore {
                 try writeCloudShelf(shelf)
             }
             state.checkpoint = nil
-            state.previous = acceptRemote ? conflict.local : conflict.remote
+            try state.remember(acceptRemote ? conflict.local : conflict.remote)
             state.conflicts[conflict.id] = nil
         }
     }
 
     package func cloudStep(binding: Data, incoming: Data?,
-                           authorize: @Sendable () throws -> Void) throws -> (Data?, Bool) {
+                           authorize: @Sendable () throws -> Void) throws -> (Data?, Bool, Bool) {
         try cloudTransaction(authorize: authorize) { state in
             guard try state.binding() == binding else { throw FilmError.conflict }
+            let previous = state
             var output: Data?
             var changed = false
             try statement("SELECT payload FROM filmcloud.baseline WHERE identity=?") { stmt in
@@ -1189,7 +1236,7 @@ extension FilmStore {
                     changed = shelf.changed
                 }
             }
-            return (output, changed)
+            return (output, changed, state != previous)
         }
     }
 }

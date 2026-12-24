@@ -33,6 +33,10 @@ package struct FilmCloudStatus {
     package let peer: UUID?
     package let conflicts: [FilmCloudConflict]
     package let previous: FilmCloudConflict?
+    package let earlier: [FilmCloudConflict]
+    package let revision: UUID?
+    package let observed: Bool
+    package let requiresOriginalDirectory: Bool
     package let titles: [String: String]
     package let sent: Int
     package let received: Int
@@ -69,6 +73,31 @@ struct FilmCloudFrame: Codable {
               !frame.receipt || (frame.acknowledges != nil && keys.isEmpty)
         else { throw FilmError.invalid }
         return frame
+    }
+}
+
+extension FilmCloudFrame {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        format = try container.decode(String.self, forKey: .format)
+        from = try container.decode(UUID.self, forKey: .from)
+        to = try container.decode(UUID.self, forKey: .to)
+        id = try container.decode(UUID.self, forKey: .id)
+        sequence = try container.decode(Int.self, forKey: .sequence)
+        acknowledges = try container.decodeIfPresent(UUID.self, forKey: .acknowledges)
+        receipt = try container.decode(Bool.self, forKey: .receipt)
+        var items = try container.nestedUnkeyedContainer(forKey: .rows)
+        guard let count = items.count, count <= Self.maxRows, !receipt || count == 0 else {
+            throw FilmError.invalid
+        }
+        var data = [FilmCloudRow]()
+        data.reserveCapacity(count)
+        while !items.isAtEnd {
+            try Task.checkCancellation()
+            guard data.count < count else { throw FilmError.invalid }
+            data.append(try items.decode(FilmCloudRow.self))
+        }
+        rows = data
     }
 }
 
@@ -114,9 +143,36 @@ struct FilmCloudState: Codable, Equatable {
     // current transaction. Persisted rows live in the indexed baseline table.
     var agreed: [String: FilmCloudRow] = [:]
     var conflicts: [String: FilmCloudRow] = [:]
-    // Keep the most recent displaced version locally. No choice history,
-    // conflict metadata or device identity is part of a business row.
+    // Retain one local alternative for each of the last ten reviewed items.
+    // These decisions and device identities never enter business rows.
     var previous: FilmCloudRow?
+    var earlier: [FilmCloudRow]?
+    var revision: UUID?
+
+    mutating func remember(_ displaced: FilmCloudRow?) throws {
+        guard let displaced else { return }
+        var seen: Set<String> = [displaced.key]
+        var retained = [FilmCloudRow]()
+        var size = try Self.data(displaced).count
+        guard size <= FilmCloudFrame.limit else { throw FilmError.invalid }
+        let history = [previous].compactMap { $0 } + (earlier ?? [])
+        for old in history where seen.insert(old.key).inserted {
+            size += try Self.data(old).count
+            if size > FilmCloudFrame.limit || retained.count == 9 { break }
+            retained.append(old)
+        }
+        previous = displaced
+        earlier = retained.isEmpty ? nil : retained
+    }
+
+    func verifiedPending(_ reservation: Reservation) throws -> FilmCloudFrame {
+        let frame = try FilmCloudFrame.read(reservation.bytes)
+        guard frame.from == local, frame.to == peer, frame.id != lastSent,
+              frame.acknowledges == lastReceived,
+              frame.sequence == sent + (frame.receipt ? 0 : 1),
+              !reservation.observed || !frame.receipt else { throw FilmError.conflict }
+        return frame
+    }
 
     static func data<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
@@ -135,9 +191,9 @@ struct FilmCloudState: Codable, Equatable {
                        baseline: (String) throws -> FilmCloudRow?) throws -> (Data?, FilmCloudShelf?) {
         guard let peer, let nonce else { throw FilmError.conflict }
         var receivedRows: [FilmCloudRow]?
-        if let bytes = incoming, bytes == pending?.bytes {
-            if pending?.observed == true { return (nil, nil) }
-            let own = try FilmCloudFrame.read(bytes)
+        if let bytes = incoming, let current = pending, bytes == current.bytes {
+            if current.observed { return (nil, nil) }
+            let own = try verifiedPending(current)
             pending?.observed = true
             guard own.receipt else { return (nil, nil) }
             pending = nil
@@ -145,6 +201,7 @@ struct FilmCloudState: Codable, Equatable {
         } else if incoming == head {
             if let pending {
                 guard pending.nonce == nonce, !pending.observed else { throw FilmError.conflict }
+                _ = try verifiedPending(pending)
                 return (pending.bytes, nil)
             }
             if incoming == nil && local.uuidString > peer.uuidString { return (nil, nil) }
@@ -156,7 +213,7 @@ struct FilmCloudState: Codable, Equatable {
                   head != nil || pending != nil || peer.uuidString < local.uuidString
             else { throw FilmError.conflict }
             if let pending {
-                let prior = try FilmCloudFrame.read(pending.bytes)
+                let prior = try verifiedPending(pending)
                 if !prior.receipt && packet.acknowledges == prior.id {
                     sent = prior.sequence
                     lastSent = prior.id
