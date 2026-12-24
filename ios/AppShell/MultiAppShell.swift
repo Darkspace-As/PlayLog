@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Keep a stable identity for each opened root, independent of the user's menu order.
-struct MultiAppShell<Root: View>: View {
+@MainActor struct MultiAppShell<Root: View>: View {
+    @ObservedObject private var automatic: AutomaticCheckStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(ShellPreferences.storageKey) private var stored = Data()
     @SceneStorage("app.darkspace.shell.window.v1") private var windowSelection = ""
@@ -12,26 +13,30 @@ struct MultiAppShell<Root: View>: View {
     @State private var opening: ModuleID?
     @State private var editingBase: ShellPreferences?
     @State private var settingsChanged = false
-    let root: (ModuleID, @escaping () -> Void) -> Root
+    let root: (ModuleID, Bool, @escaping () -> Void) -> Root
 
-    init(@ViewBuilder root: @escaping (ModuleID, @escaping () -> Void) -> Root) {
+    init(automatic: AutomaticCheckStore,
+         @ViewBuilder root: @escaping (ModuleID, Bool, @escaping () -> Void) -> Root) {
+        self.automatic = automatic
         self.root = root
     }
 
     private var preferences: ShellPreferences { ShellPreferences.restore(stored).forWindow(windowSelection) }
 
     var body: some View {
-        let current = preferences.current
+        let window = preferences
+        let current = window.current
         ZStack {
             ForEach(ModuleDescriptor.installed) { module in
                 let visible = current == module.id
                 if visible || mounted.contains(module.id) {
-                    root(module.id) {
+                    let permitted = automatic.value.permits(module.id, in: window, active: scenePhase == .active)
+                    root(module.id, permitted) {
                         guard preferences.current == module.id else { return }
                         editingBase = preferences
                         presenting = true
                     }
-                    .environment(\.scenePhase, visible ? scenePhase : .inactive)
+                    .environment(\.scenePhase, visible || scenePhase == .background ? scenePhase : .inactive)
                     .opacity(visible ? 1 : 0)
                     .allowsHitTesting(visible)
                     .accessibilityHidden(!visible)
@@ -61,7 +66,7 @@ struct MultiAppShell<Root: View>: View {
             stored = data
             windowSelection = shared.forWindow(pending.last).last
         }) {
-            ModuleSwitcher(draft: editingBase ?? preferences) { updated, target in
+            ModuleSwitcher(draft: editingBase ?? preferences, automatic: automatic) { updated, target in
                 pending = updated
                 opening = target
                 presenting = false
@@ -72,13 +77,15 @@ struct MultiAppShell<Root: View>: View {
     }
 }
 
-private struct ModuleSwitcher: View {
+@MainActor private struct ModuleSwitcher: View {
+    @ObservedObject var automatic: AutomaticCheckStore
     @State private var draft: ShellPreferences
     private let original: ShellPreferences
     @State private var showingDiscard = false
     @ScaledMetric(relativeTo: .title2) private var iconWidth: CGFloat = 36
 
-    init(draft: ShellPreferences, apply: @escaping (ShellPreferences, ModuleID?) -> Void) {
+    init(draft: ShellPreferences, automatic: AutomaticCheckStore, apply: @escaping (ShellPreferences, ModuleID?) -> Void) {
+        self.automatic = automatic
         original = draft
         _draft = State(initialValue: draft)
         self.apply = apply
@@ -133,6 +140,16 @@ private struct ModuleSwitcher: View {
                     } label: {
                         Label("备份与恢复", systemImage: "externaldrive")
                     }.accessibilityIdentifier("shell.backup")
+                    NavigationLink {
+                        AutomaticCheckControls(store: automatic, modules: ordered)
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("自动检查")
+                                Text(automatic.value.summary).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: "arrow.triangle.2.circlepath") }
+                    }.accessibilityIdentifier("shell.checks")
                 }
             }
             .navigationTitle("切换应用").navigationBarTitleDisplayMode(.inline)
@@ -213,7 +230,8 @@ private struct ModuleSwitcher: View {
 // Exercise distinct roots without mounting a real account or opening an archive.
 struct ShellPreview: PreviewProvider {
     static var previews: some View {
-        MultiAppShell { id, present in
+        let storage = UserDefaults(suiteName: "app.darkspace.shell.preview")!
+        return MultiAppShell(automatic: AutomaticCheckStore(defaults: storage)) { id, _, present in
             if id == .games {
                 NavigationStack { Button("切换应用", action: present).navigationTitle("示例一") }
             } else {
@@ -222,7 +240,7 @@ struct ShellPreview: PreviewProvider {
                     Text("示例").tabItem { Label("摘要", systemImage: "list.bullet") }
                 }
             }
-        }.defaultAppStorage(UserDefaults(suiteName: "app.darkspace.shell.preview")!)
+        }.defaultAppStorage(storage)
     }
 }
 #endif

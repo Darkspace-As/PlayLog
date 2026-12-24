@@ -27,7 +27,7 @@ struct GameSwitcherButton: View {
 @MainActor
 struct PlayLogHost: View {
     var body: some View {
-        MultiAppShell { id, present in
+        MultiAppShell(automatic: .shared) { id, _, present in
             switch id {
             case .games:
                 Home().environment(\.gameSwitcher, present)

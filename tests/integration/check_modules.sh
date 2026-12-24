@@ -7,6 +7,8 @@ trap 'rm -rf -- "$temp"' EXIT
 swift --version
 swiftc ios/AppShell/ModuleRegistry.swift tests/integration/shell_contract.swift -o "$temp/shell"
 "$temp/shell"
+swiftc ios/AppShell/{ModuleRegistry,AutomaticChecks}.swift tests/integration/automatic_checks.swift -o "$temp/automatic"
+"$temp/automatic"
 # Stage the actual host sources beside the two package products. Never alter a checkout.
 joint="$temp/tests/integration/Modules"
 mkdir -p "$joint/Sources/ModuleCheck"

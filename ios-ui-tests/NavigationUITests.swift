@@ -178,6 +178,40 @@ final class NavigationUITests: XCTestCase {
         expectRoot(app, "今天")
     }
 
+    @MainActor func testPauseChecksAndPreserveIndividualChoices() {
+        let app = launch()
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.checks")
+        let books = app.switches["shell.checks.books"].firstMatch
+        let games = app.switches["shell.checks.games"].firstMatch
+        XCTAssertTrue(books.waitForExistence(timeout: 10))
+        XCTAssertTrue(games.waitForExistence(timeout: 10))
+        let original = books.value as? String
+        let gameOriginal = games.value as? String
+        XCTAssertEqual(original, "1")
+        books.tap()
+        XCTAssertEqual(books.value as? String, "0")
+        tap(app, "shell.checks.all")
+        XCTAssertFalse(books.isEnabled)
+        XCTAssertFalse(games.isEnabled)
+        evidence(app, "shell-pause-automatic")
+        tap(app, "shell.checks.all")
+        tap(app, "恢复")
+        XCTAssertTrue(books.isEnabled)
+        XCTAssertEqual(books.value as? String, "0")
+        XCTAssertEqual(games.value as? String, gameOriginal)
+        books.tap()
+        tap(app, "取消")
+        XCTAssertEqual(books.value as? String, "0")
+        books.tap()
+        tap(app, "恢复")
+        XCTAssertEqual(books.value as? String, original)
+        back(app)
+        tap(app, "shell.done")
+        expectRoot(app, "今天")
+    }
+
     @MainActor func testDiscardModuleManagementDraft() {
         let app = launch()
         expectRoot(app, "今天")
