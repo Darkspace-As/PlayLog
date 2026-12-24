@@ -79,10 +79,10 @@ pub fn request_stop(dir: &Path) -> Result<()> {
     let generation = Uuid::parse_str(raw.trim()).context("recorder is starting; retry shortly")?;
     let path = dir.join(format!("stop-{generation}.request"));
     match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(_) => eprintln!("Stop requested; records close at the last confirmed observation."),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            eprintln!("Stop already requested.")
-        }
+        // Also called from the Win32 window procedure after FreeConsole.
+        // Standard handles can be closed. Printing here can panic across FFI.
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
     Ok(())

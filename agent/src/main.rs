@@ -192,7 +192,10 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
     marker.write_all(generation.to_string().as_bytes())?;
     marker.sync_all()?;
     drop(marker);
-    eprintln!("Agent running locally (recovered {recovered} unfinished sessions).");
+    let _ = writeln!(
+        std::io::stderr(),
+        "Agent running locally (recovered {recovered} unfinished sessions)."
+    );
     let start = Instant::now();
     let mut engine = Engine::new(
         db.device_id().to_owned(),
@@ -336,7 +339,10 @@ fn account_selection(args: &[String]) -> Result<Accounts> {
 fn event(dir: &Path, name: &str) {
     if let Ok(now) = unix_now() {
         if archive::log_event(dir, name, now).is_err() {
-            eprintln!("Diagnostic log unavailable; committed data is retained.");
+            let _ = writeln!(
+                std::io::stderr(),
+                "Diagnostic log unavailable; committed data is retained."
+            );
         }
     }
 }
@@ -414,7 +420,12 @@ fn main_impl() -> Result<()> {
     }
     if command == "stop" {
         ensure!(args.is_empty(), "stop has no extra arguments");
-        return desktop::request_stop(&dir);
+        desktop::request_stop(&dir)?;
+        let _ = writeln!(
+            std::io::stderr(),
+            "Stop requested; records close at the last confirmed observation."
+        );
+        return Ok(());
     }
     if command == "run" {
         check_flags(&args, &["--poll-ms", "--capture-poll-ms"])?;
@@ -1087,7 +1098,7 @@ fn main() {
         {
             desktop::startup_error(&e.to_string());
         }
-        eprintln!("Agent: {e}");
+        let _ = writeln!(std::io::stderr(), "Agent: {e}");
         std::process::exit(1);
     }
 }

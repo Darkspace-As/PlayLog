@@ -10,6 +10,8 @@
 
 - a02601d 已保留 Games 121fb7d。桌面能创建快捷方式，Windows runner 的 WScript.Shell 测试前置步骤返回 1。区分桌面快捷方式和无桌面独立启动器两种验证，各自要求首个实例已被观察才允许开启第二个；不改变 Agent 运行逻辑。
 
+- 576455b 的 CI 已通过，但 Windows 11 长一点的本地托盘采样发现退出时标准错误管道失效可导致 Win32 回调异常终止。复现为关闭启动方的 stderr 管道后退出，2/2 异常。移除共享停止逻辑中的打印，仅 CLI 尝试输出诊断；验证脚本主动关闭管道，要求正常退出。不要使用该旧构建，以草稿 PR 最新通过的 SHA 和附件为准。
+
 ## 2026-12-24 · 历史封存整理
 
 用户批准将 A1–A8 与最新 PlayLog 合并 main，暂停继续开发。Agent Rust 源码、锁文件和交换协议保持原样，README 精简，原完整命令移至 [使用指南](docs/USAGE.md)。本轮复跑实际 Linux Agent→iOS 同源 JS 交换测试通过；原生 Windows/iOS、Android 导入、真实云盘和 A9/A10 暂停，不启动新构建或发行。详见 [封存交接](../docs/development/FROZEN_STATUS.md)。

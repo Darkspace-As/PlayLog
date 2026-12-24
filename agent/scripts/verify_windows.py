@@ -137,7 +137,10 @@ def run(t, exe, tray, seconds, ludusavi, external_parent):
             cli("capture-add", "--kind", kind, *binding)
     cli("capture-scan")
     args = [] if tray else ["--data-dir", data, "run"]
-    proc = sp.Popen([exe, *args], env=env, creationflags=HIDDEN)
+    # The tray detaches from its console. A launcher may also close its
+    # stderr pipe before WM_CLOSE. Writing diagnostics must not abort shutdown.
+    proc = sp.Popen([exe, *args], env=env, creationflags=HIDDEN, stderr=sp.PIPE)
+    proc.stderr.close()
     direct = launcher = None
     try:
         until(lambda: (data / "run.state").exists() or proc.poll() is not None)
@@ -180,7 +183,8 @@ def run(t, exe, tray, seconds, ludusavi, external_parent):
             close_tray(proc.pid)
         else:
             cli("stop")
-        assert proc.wait(30) == 0
+        code = proc.wait(30)
+        assert code == 0, f"unexpected shutdown exit {code:#x}"
         assert not (data / "run.state").exists()
         assert cli("status")["open_sessions"] == 0
     finally:
