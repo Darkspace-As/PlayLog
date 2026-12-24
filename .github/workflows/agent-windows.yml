@@ -28,3 +28,17 @@ jobs:
           python ../tests/integration/agent_a8_exchange.py target/debug/playlog-agent.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test ../tests/javascript/agent-exchange.test.js
+      - name: Check formatting and Windows lints
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Build unsigned portable Agent and inspect native dependencies
+        run: ./scripts/package.ps1
+      - name: Upload portable Agent
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlayLog-Agent-0.1.0-rc.1-windows-x64
+          path: agent/target/portable/
+          if-no-files-found: error
+          retention-days: 30
