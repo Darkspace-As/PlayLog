@@ -135,7 +135,10 @@ def run(t):
     assert len(initial["Library"])==4
     g=next(a for a in initial["Library"] if a["Source"]=="Steam")
     assert g["Build"]=="Build 123456" and g["History"]==[73] and g["Total"]==0,g
-    assert len(g["Paths"])==1 and Path(g["Paths"][0])==target,g
+    # The runner may expose TEMP via an 8.3 alias. The recorder stores a long path.
+    # Require a single rule resolving to the actual Shipping file, not its launcher.
+    assert len(g["Paths"])==1 and target.samefile(g["Paths"][0]), (target,g)
+    assert not (root/"b1.exe").samefile(g["Paths"][0])
     print("consent, 4 platforms, recursive folder, cross-library, build and separate history PASS",flush=True)
     assert sum(x["archived"] for x in check("capture-scan"))==4
     assert sum(x["archived"] for x in check("capture-scan"))==0
@@ -167,4 +170,4 @@ def run(t):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="PL-win-") as directory:
-        run(Path(directory))
+        run(Path(directory).resolve(strict=True))
