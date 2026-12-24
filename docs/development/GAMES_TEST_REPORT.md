@@ -1,5 +1,13 @@
 # Games 第十六批 · 手动双向增量与分歧恢复
 
+## 追加 G-058 · 文件保护接入
+
+起点 `549b880453707f868172b6b72bcd0e4cc2441820`，实现 `efadae55bb01a818c90d48c1306345c32b9f36e1`。WSL Swift 6.1.2 复跑 `python3 -m tests.integration.game_relay` 8 组、`python3 -m tests.integration.game_folder_runner` 8 组、`python3 -m tests.integration.game_recovery` 12 组，全部通过。增量为一组检查，其余为复验。覆盖 NFC、重复密码、字符及字节限制、全空白、NUL、宿主拒绝、取消、返回明文、错误密码及解锁后无效内容。
+
+重新执行下方全部 iOS 语法解析。另对提取的后台工作方法加 Linux 状态替身执行 `swiftc -typecheck` 通过。模拟接口只使用固定测试标记，不验证算法。真机 SecureField、系统文件导出与取消、窗口隐藏、后台密码清理和真实宿主实现仍需单独验收。
+
+## G-055 至 G-057 · 交换与冲突
+
 2026-12-24，Games 起点 `8c0b3416eaf9ed60815910f74c5e0f196dffea80`。Windows 独立工作树和 WSL Swift 6.1.2，全部使用合成数据、临时目录及仓库测试样例。
 
 | 提交 | 验证范围 |
