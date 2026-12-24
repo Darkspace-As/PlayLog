@@ -39,3 +39,46 @@ public enum TraktReadRequest {
         return request
     }
 }
+
+extension HistoryImport {
+    public static func decodeCSV(_ data: Data, source: Source, allowedTargets: Set<Target>) throws -> [WatchEvent] {
+        guard source.provider == .file, data.count <= 8_000_000, let text = String(data:data,encoding:.utf8) else { throw FilmError.invalid }
+        var rows: [[String]] = [], row: [String] = [], field = ""
+        var quoted = false, closed = false
+        let chars = Array(text.unicodeScalars)
+        var i = 0
+        func finishField() { row.append(field); field = ""; closed = false }
+        func finishRow() throws {
+            finishField()
+            guard row.count == 5, rows.count < 50001 else { throw FilmError.invalid }
+            rows.append(row); row = []
+        }
+        while i < chars.count {
+            let c = chars[i]
+            if quoted {
+                if c == "\"" {
+                    if i+1 < chars.count && chars[i+1] == "\"" { field.append("\""); i += 1 }
+                    else { quoted = false; closed = true }
+                } else { field.unicodeScalars.append(c) }
+            } else if c == "," { finishField(); guard row.count < 5 else { throw FilmError.invalid } }
+            else if c == "\n" || c == "\r" {
+                if c == "\r", i+1 < chars.count, chars[i+1] == "\n" { i += 1 }
+                try finishRow()
+            } else if c == "\"" && field.isEmpty && !closed { quoted = true }
+            else { guard !closed, c != "\"" else { throw FilmError.invalid }; field.unicodeScalars.append(c) }
+            i += 1
+        }
+        guard !quoted else { throw FilmError.invalid }
+        if !row.isEmpty || !field.isEmpty || closed { try finishRow() }
+        guard rows.first == ["externalID","work","episode","watchedAt","observedSeconds"] else { throw FilmError.invalid }
+        let iso = ISO8601DateFormatter()
+        return try rows.dropFirst().map { row in
+            guard let work = UUID(uuidString:row[1]) else { throw FilmError.invalid }
+            let episode = UUID(uuidString:row[2]), date = iso.date(from:row[3]), seconds = Int(row[4])
+            guard (row[2].isEmpty || episode != nil), (row[3].isEmpty || date != nil), (row[4].isEmpty || seconds != nil) else { throw FilmError.invalid }
+            let target = Target(work:work,episode:episode)
+            guard allowedTargets.contains(target) else { throw FilmError.invalid }
+            return try WatchEvent(source:source,externalID:row[0],target:target,watchedAt:date,observedSeconds:seconds)
+        }
+    }
+}

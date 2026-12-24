@@ -181,7 +181,7 @@ extension FilmStore {
 }
 
 extension FilmStore {
-    public func importHistoryJSON(_ data: Data, profile: UUID, connection: UUID) throws -> [ImportResult] {
+    public func importHistoryJSON(_ data: Data, profile: UUID, connection: UUID, csv: Bool = false) throws -> [ImportResult] {
         var targets = Set<Target>()
         for entry in try library(profile:profile) {
             if entry.item.isFilm { targets.insert(Target(work:entry.id)) }
@@ -190,6 +190,6 @@ extension FilmStore {
             }
         }
         let source = Source(.file,connection:connection,profile:profile)
-        return try ingest(HistoryImport.decodeJSON(data,source:source,allowedTargets:targets))
+        return try ingest(csv ? HistoryImport.decodeCSV(data,source:source,allowedTargets:targets) : HistoryImport.decodeJSON(data,source:source,allowedTargets:targets))
     }
 }

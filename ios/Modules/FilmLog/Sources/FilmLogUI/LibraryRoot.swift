@@ -55,10 +55,10 @@ struct DiagnosticEntry: Identifiable {
     }
     private let directory: URL?
     private var store: FilmStore?
-    func importHistory(_ data: Data, connection: UUID) async throws -> [ImportResult] {
+    func importHistory(_ data: Data, connection: UUID, csv: Bool = false) async throws -> [ImportResult] {
         guard ready, !busy, let store else { throw FilmError.invalid }
         busy = true; defer { busy = false }
-        let result = try await store.importHistoryJSON(data,profile:profile,connection:connection)
+        let result = try await store.importHistoryJSON(data,profile:profile,connection:connection,csv:csv)
         do { try await refresh() } catch { log(.refreshFailed); errorMessage = "导入已保存，请重新读取档案。" }
         return result
     }
