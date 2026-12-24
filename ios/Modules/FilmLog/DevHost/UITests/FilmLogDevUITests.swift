@@ -1,11 +1,12 @@
 import XCTest
 
 final class FilmLogDevUITests: XCTestCase {
-    @MainActor private func launch(accessible: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(accessible: Bool = false, paused: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--film-ui-test", "-ApplePersistenceIgnoreState", "YES"]
         if accessible { app.launchArguments.append("--film-ui-accessible") }
+        if paused { app.launchArguments.append("--film-ui-paused") }
         app.launch()
         let library = app.tabBars.buttons["片库"]
         XCTAssertTrue(library.waitForExistence(timeout: 20))
@@ -150,6 +151,16 @@ final class FilmLogDevUITests: XCTestCase {
         XCTAssertTrue(element(app, "film.calendar.empty").exists)
         capture(app, "broadcast-empty")
         back(app, from: "追剧与新番日历", to: "追踪")
+    }
+
+    @MainActor func testDiscoveryPausedOffersExplicitWeeklyRequest() {
+        let app = launch(paused: true)
+        tap(app, "film.library.emptySearch")
+        expect(app, page: "影视发现")
+        let weekly = element(app, "film.discovery.weekly")
+        XCTAssertTrue(weekly.waitForExistence(timeout: 10))
+        XCTAssertTrue(weekly.isEnabled)
+        XCTAssertFalse(app.progressIndicators.firstMatch.exists)
     }
 
     @MainActor func testAccessibleDarkEmptyLibrary() {

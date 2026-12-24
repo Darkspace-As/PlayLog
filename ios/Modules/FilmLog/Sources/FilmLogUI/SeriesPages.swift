@@ -12,6 +12,10 @@ import FilmLogCore
     @State private var loading = false
     @State private var message: String?
     @State private var revision = UUID()
+    @Environment(\.filmLogAutomaticRefreshAllowed) private var automatic
+    @State private var requested = false
+    private struct Refresh: Equatable { let revision: UUID; let automatic: Bool }
+    private func requestRefresh() { requested = true; revision = UUID() }
     private var numbers: [Int] { Set(summaries.map(\.number) + cached.map(\.number)).sorted() }
     var body: some View {
         List {
@@ -20,7 +24,7 @@ import FilmLogCore
                     .disabled(model.busy)
             }
             if loading { ProgressView("读取季集…") }
-            if let message { Section { Label(message, systemImage: "info.circle").font(.subheadline); Button("重试") { revision = UUID() } } }
+            if let message { Section { Label(message, systemImage: "info.circle").font(.subheadline); Button("重试") { requestRefresh() } } }
             if !loading && numbers.isEmpty && message == nil { ContentUnavailableView("暂无季集资料", systemImage: "tv") }
             Section("季与特别篇") {
                 ForEach(numbers, id: \.self) { number in
@@ -40,16 +44,20 @@ import FilmLogCore
                 }
             }
         }.filmSurface().navigationTitle("季集管理").toolbar(.hidden, for:.tabBar)
-            .toolbar { ToolbarItem(placement:.topBarTrailing) { Button { revision = UUID() } label: { Image(systemName:"arrow.clockwise") }.disabled(loading).accessibilityLabel("刷新季集") } }
-            .task(id:revision) { await load() }
+            .toolbar { ToolbarItem(placement:.topBarTrailing) { Button { requestRefresh() } label: { Image(systemName:"arrow.clockwise") }.disabled(loading).accessibilityLabel("刷新季集") } }
+            .task(id: Refresh(revision: revision, automatic: automatic)) {
+                let manual = requested
+                requested = false
+                await load(online: manual || automatic)
+            }
             .sheet(isPresented: $showEpisode, onDismiss: { revision = UUID() }) {
                 NavigationStack { LocalEpisodePage(model: model, entry: entry) }
             }
     }
-    private func load() async {
+    private func load(online: Bool) async {
         loading = true; message = nil; defer { loading = false }
         do { cached = try await model.cachedSeasons(entry); guard !Task.isCancelled else { return }
-            guard entry.item.source == .tmdbTV else { return }
+            guard online, entry.item.source == .tmdbTV else { return }
             guard let token = try FilmCredential.read(), let id = Int64(entry.item.externalID) else { message = "未配置 TMDB，保留本地季集。"; return }
             let rows = try await TMDBSeries.seasons(seriesID:id,token:token); guard !Task.isCancelled else { return }; summaries = rows
         } catch { if !Task.isCancelled { message = "暂时无法刷新，已缓存的季集仍可使用。" } }
@@ -65,6 +73,10 @@ import FilmLogCore
     @State private var loading = false
     @State private var message: String?
     @State private var revision = UUID()
+    @Environment(\.filmLogAutomaticRefreshAllowed) private var automatic
+    @State private var requested = false
+    private struct Refresh: Equatable { let revision: UUID; let automatic: Bool }
+    private func requestRefresh() { requested = true; revision = UUID() }
     var body: some View {
         List {
             if let stored {
@@ -93,16 +105,24 @@ import FilmLogCore
                 if !retired.isEmpty { Section("历史资料") { ForEach(retired) { episode in NavigationLink(episode.remote.title) { EpisodePage(model:model,entry:entry,episode:episode) } } } }
             }
             if loading { ProgressView("读取剧集…") }
-            if let message { Section { Text(message).foregroundStyle(.secondary); Button("重试") { revision = UUID() } } }
+            if let message { Section { Text(message).foregroundStyle(.secondary); Button("重试") { requestRefresh() } } }
         }.filmSurface().navigationTitle(stored?.title ?? summary?.title ?? "季详情").toolbar(.hidden, for:.tabBar)
-            .toolbar { ToolbarItem(placement:.topBarTrailing) { Button { revision = UUID() } label: { Image(systemName:"arrow.clockwise") }.disabled(loading).accessibilityLabel("刷新剧集") } }
-            .task(id:revision) { await load() }
+            .toolbar { ToolbarItem(placement:.topBarTrailing) { Button { requestRefresh() } label: { Image(systemName:"arrow.clockwise") }.disabled(loading).accessibilityLabel("刷新剧集") } }
+            .task(id: Refresh(revision: revision, automatic: automatic)) {
+                let manual = requested
+                requested = false
+                await load(online: manual || automatic)
+            }
     }
-    private func load() async {
+    private func load(online: Bool) async {
         loading = true; message = nil; defer { loading = false }
         do {
             stored = try await model.cachedSeasons(entry).first { $0.number == number }
             guard !Task.isCancelled else { return }
+            guard online else {
+                if stored == nil { message = "尚无本地剧集，可手动刷新。" }
+                return
+            }
             guard let summary, let token = try FilmCredential.read(), let id = Int64(entry.item.externalID) else { if stored == nil { message = "尚无缓存，请先连接 TMDB 并刷新季集。" }; return }
             let started = Date(), remote = try await TMDBSeries.season(seriesID:id,summary:summary,token:token)
             try Task.checkCancellation(); let updated = try await model.cacheSeason(remote,entry:entry,seriesID:id,at:started)

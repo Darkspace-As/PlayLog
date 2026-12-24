@@ -473,13 +473,26 @@ private struct FilmRow: View {
     @State private var revision = UUID()
     @State private var showCredential = false
     @State private var showManual = false
-    private struct Key: Equatable { let query: String; let page: Int; let revision: UUID }
-    private var key: Key { Key(query: query, page: page, revision: revision) }
+    @Environment(\.filmLogAutomaticRefreshAllowed) private var automatic
+    @State private var requested = false
+    private struct Key: Equatable { let query: String; let page: Int; let revision: UUID; let weeklyAllowed: Bool }
+    private var key: Key {
+        Key(query: query, page: page, revision: revision,
+            weeklyAllowed: automatic || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
     var body: some View {
         List {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if loading { ProgressView("读取热门影视…") }
-                if let message { Section { Text(message).font(.subheadline).foregroundStyle(.secondary); Button("重试") { revision = UUID() } } }
+                else if let message {
+                    Section {
+                        Text(message).font(.subheadline).foregroundStyle(.secondary)
+                        Button("重试") { requested = true; revision = UUID() }
+                    }
+                } else if !automatic {
+                    Button("读取本周热门") { requested = true; revision = UUID() }
+                        .accessibilityIdentifier("film.discovery.weekly")
+                }
                 Section("TMDB 榜单") {
                     NavigationLink("高分电影") { RankingPage(model: model, ranking: .movie) }
                     NavigationLink("高分剧集") { RankingPage(model: model, ranking: .tv) }
@@ -512,6 +525,9 @@ private struct FilmRow: View {
         guard !Task.isCancelled, key == snapshot else { return }
         results = []; message = nil; totalPages = 0; loading = false
         let empty = snapshot.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let manual = requested
+        requested = false
+        guard !empty || snapshot.weeklyAllowed || manual else { return }
         loading = true
         defer { if key == snapshot { loading = false } }
         do {
