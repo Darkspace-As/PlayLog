@@ -160,7 +160,11 @@ struct ShelfQuery:Equatable {
                 (progressFilter.isEmpty || (progressFilter=="收藏" ? p.favorite : p.status==progressFilter)) &&
                 (collectionFilter.isEmpty || p.collections.contains(collectionFilter))
             }
-            return match && (term.isEmpty || displayTitle(group,rows,identity:identity).localizedCaseInsensitiveContains(term) || identity.title(rows).localizedCaseInsensitiveContains(term) || rows.contains { ($0.title+" "+$0.platform).localizedCaseInsensitiveContains(term) })
+            return match && (term.isEmpty || displayTitle(group,rows,identity:identity).localizedCaseInsensitiveContains(term) ||
+                identity.title(rows).localizedCaseInsensitiveContains(term) || rows.contains {
+                    ($0.title+" "+$0.platform).localizedCaseInsensitiveContains(term) ||
+                    ($0.appId ?? "").caseInsensitiveCompare(term) == .orderedSame
+                })
 
         }
         let index = SteamActivityService.index(observations)
@@ -201,6 +205,8 @@ enum GameShelfDensity {
 }
 
 struct GameShelf: View {
+    @Environment(\.scenePhase) private var scene
+    @State private var nextActivity:ContinuousClock.Instant?
     @Environment(\.playlogLayout) private var layout
     @Environment(\.playlogPalette) private var palette
     @Environment(\.playlogArchive) private var archive
@@ -475,18 +481,24 @@ struct GameShelf: View {
              guard !Task.isCancelled else {return}
              snapshot=value
          }
-         .task(id:scope) {
+         .task(id:scene == .active ? scope:nil) {
+             guard scene == .active else {return}
              await refreshCatalogue()
              let target = scope
+             if observationScope != target || target.base == nil {nextActivity=nil}
+             let clock=ContinuousClock()
              while !Task.isCancelled {
+                 if observationScope==target,let nextActivity {
+                     do {try await clock.sleep(until:nextActivity)} catch {return}
+                 }
+                 guard !Task.isCancelled,scene == .active,scope==target else {return}
                  await refreshActivity(target)
-                 if target.base == nil { break }
-                 do { try await Task.sleep(for:.seconds(60)) } catch { break }
+                 if target.base == nil || Task.isCancelled { break }
+                 nextActivity=clock.now.advanced(by:.seconds(60))
              }
          }
-         .onAppear {Task{await refreshCatalogue()}}
          .refreshable { retryArt=Date();await refreshCatalogue();await refreshActivity(scope);await personal.refresh() }
-         .searchable(text:$search,prompt:"搜索游戏")
+         .searchable(text:$search,prompt:"搜索游戏或完整商品 ID")
          .toolbar {
              ToolbarItemGroup(placement:.topBarTrailing) {
                  PlayLogRootLink {

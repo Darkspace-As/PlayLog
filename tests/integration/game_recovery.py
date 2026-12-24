@@ -21,6 +21,10 @@ def main():
     parts = [
         (ROOT / "Session.swift").read_text(encoding="utf-8"),
         declaration("Library/Editor.swift", "enum SyncProblem:"),
+        *(declaration("Library/SteamAchievements.swift", start) for start in (
+            "struct SteamAchievement:", "enum AchievementRate:", "enum SteamAchievementQuery ",
+            "struct AchievementSnapshot:",
+        )),
         *(declaration("Sync/Archive.swift", start) for start in (
             "struct GameConnection:", "struct GameConnectionIntent ",
             "struct GameSyncLocks ", "struct SessionDraft:",
@@ -173,6 +177,30 @@ print("PASS: version group stale edits, duplicate products, rollback, corrupt da
 
 let journal = PersonalCacheStore(defaults: defaults, scope: "synthetic")
 var profile = PersonalProfile(identity: PersonalIdentity(row))
+let achievements = [
+    SteamAchievement(id:"a",name:"Bronze",description:"Win",icon:"",unlocked:true,unlockTime:1,rarity:10),
+    SteamAchievement(id:"b",name:"Silver",description:"Win",icon:"",unlocked:false,unlockTime:nil,rarity:5),
+    SteamAchievement(id:"c",name:"Gold",description:"Win",icon:"",unlocked:false,unlockTime:nil,rarity:1),
+    SteamAchievement(id:"d",name:"隐藏成就",description:"",icon:"",unlocked:false,unlockTime:nil,rarity:nil),
+]
+func results(_ rate:AchievementRate,_ term:String="") -> [String] {
+    SteamAchievementQuery.select(achievements,mode:"未解锁",query:term,order:.common,rate:rate).map(\.id)
+}
+check(results(.all)==["b","c","d"])
+check(results(.five,"  win ")==["b","c"])
+check(results(.one)==["c"] && results(.unavailable)==["d"])
+check(!AchievementRate.ten.includes(nil) && AchievementRate.ten.includes(10))
+check(!AchievementRate.all.includes(-1) && !AchievementRate.all.includes(.infinity))
+check(AchievementSnapshot(entries:achievements,updated:12,stale:false).valid)
+check(!AchievementSnapshot(entries:achievements+achievements,updated:12,stale:false).valid)
+let invalid=SteamAchievement(id:"x",name:"Future",description:"",icon:"",unlocked:false,unlockTime:5,rarity:1)
+check(!AchievementSnapshot(entries:[invalid],updated:1,stale:false).valid)
+let proposal=profile.suggestingChallenge(" Silver ")!
+check(profile.challenges.isEmpty && proposal.challenges.count==1 && proposal.challenges.first?.doneAt==nil)
+check(proposal.suggestingChallenge("Ｓｉｌｖｅｒ")==nil && proposal.suggestingChallenge("隐藏成就")==nil)
+check(proposal.suggestingChallenge(String(repeating:"x",count:121))==nil)
+print("PASS: achievement rate boundaries, unavailable metadata, malformed snapshots and challenge drafts")
+
 profile.note = "v1"
 let legacy = try JSONEncoder().encode([profile])
 defaults.set(legacy, forKey: "playlog.personal.synthetic")
@@ -186,6 +214,16 @@ let shelf = SmartShelf(name:"Weekend", platform:"Steam", progress:"", collection
 let list = SmartShelfSnapshot(revision:1, items:[shelf])
 rejects { try journal.save(PersonalCache(profiles:secondWindow.profiles,shelves:list), replacing:secondWindow) }
 check(try journal.read() == changed)
+let renamed = try list.changing(shelf,to:.rename("  After work  "))
+check(renamed.first?.id==shelf.id && renamed.first?.name=="After work")
+let filter = SmartShelf(name:"New",platform:"Epic",progress:"收藏",collection:"Other",search:"sample")
+let updated = try list.changing(shelf,to:.replaceFilters(filter))
+check(updated.first?.id==shelf.id && updated.first?.name==shelf.name && updated.first?.search=="sample")
+check(try list.changing(shelf,to:.remove).isEmpty)
+rejects { _ = try list.changing(renamed[0],to:.remove) }
+rejects { _ = try list.changing(shelf,to:.rename(" ")) }
+rejects { _ = try SmartShelfSnapshot(revision:2,items:[shelf,filter]).changing(shelf,to:.rename("ＮＥＷ")) }
+print("PASS: shelf rename, duplicate, filter replacement and stale removal")
 let combined = PersonalCache(profiles:[profile], shelves:list)
 try journal.save(combined, replacing:changed)
 rejects { try journal.save(firstWindow, replacing:combined) }

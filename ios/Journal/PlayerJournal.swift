@@ -33,6 +33,17 @@ struct PersonalProfile: Codable, Identifiable, Equatable {
     var completionDates: [Int] {
         Array(Set((pastCompletions ?? []) + [completedAt].compactMap{$0})).sorted()
     }
+    // A challenge is a personal draft. It does not assert an unlock or import
+    // an account's progress into the product-level profile.
+    func suggestingChallenge(_ raw:String) -> Self? {
+        let title=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !title.isEmpty,title != "隐藏成就",title.count<=120,!title.contains("\u{0}"),challenges.count<30,
+              !challenges.contains(where:{PersonalIdentity.normalized($0.title)==PersonalIdentity.normalized(title)})
+        else {return nil}
+        var draft=self
+        draft.challenges.append(PersonalChallenge(title:title,doneAt:nil))
+        return draft
+    }
     mutating func retainPastRounds(from prior:PersonalProfile) throws {
         var dates=Set((pastCompletions ?? []) + (prior.pastCompletions ?? []))
         if prior.status=="通关",status != "通关",let date=prior.completedAt {dates.insert(date)}
@@ -57,6 +68,28 @@ struct SmartShelf: Codable, Identifiable, Equatable {
     var name,platform,progress,collection,search: String
 }
 struct SmartShelfSnapshot: Codable, Equatable {
+    enum Change {case rename(String), replaceFilters(SmartShelf), remove}
+
+    func changing(_ expected:SmartShelf, to change:Change) throws -> [SmartShelf] {
+        guard let index=items.firstIndex(of:expected) else {throw SyncProblem.conflict}
+        var next=items
+        switch change {
+        case let .rename(raw):
+            let name=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !name.isEmpty,name.count<=40,!name.contains("\u{0}"),
+                  !items.contains(where:{$0.id != expected.id && PersonalIdentity.normalized($0.name)==PersonalIdentity.normalized(name)})
+            else {throw SyncProblem.rejected}
+            next[index].name=name
+        case let .replaceFilters(filters):
+            next[index].platform=filters.platform
+            next[index].progress=filters.progress
+            next[index].collection=filters.collection
+            next[index].search=filters.search
+        case .remove:
+            next.remove(at:index)
+        }
+        return next
+    }
     var revision=0
     var items=[SmartShelf]()
 }
@@ -445,9 +478,9 @@ struct PersonalProfileEditor: View {
     @State private var original: PersonalProfile
     @State private var tags: String
     @State private var challenge = ""
-    init(row: Session,profile: PersonalProfile) {
+    init(row: Session,profile: PersonalProfile,proposed:PersonalProfile?=nil) {
         self.row = row
-        _draft = State(initialValue:profile)
+        _draft = State(initialValue:proposed ?? profile)
         _original = State(initialValue:profile)
         _tags = State(initialValue:profile.collections.joined(separator:"，"))
     }
@@ -489,7 +522,10 @@ struct PersonalProfileEditor: View {
                         let title = challenge.trimmingCharacters(in:.whitespacesAndNewlines)
                         guard !title.isEmpty,title.count<=120,draft.challenges.count<30 else { return }
                         draft.challenges.append(PersonalChallenge(title:title,doneAt:nil));challenge = ""
-                    }.disabled(challenge.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }.disabled(challenge.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || challenge.count>120 || draft.challenges.count>=30)
+                }
+                if challenge.count>120 || draft.challenges.count>=30 {
+                    Text(challenge.count>120 ? "挑战名称最多 120 字":"已达到 30 项挑战上限").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("个人笔记") { TextEditor(text:$draft.note).frame(minHeight:80) }
@@ -806,18 +842,40 @@ struct PersonalBackupView: View {
     }
 }
 
+private extension SmartShelf {
+    var summary:String {
+        let fields=[platform,progress,collection,search].filter{!$0.isEmpty}
+        return fields.isEmpty ? "全部游戏":fields.joined(separator:" · ")
+    }
+}
+
 struct SmartShelvesView: View {
     @EnvironmentObject private var model:PlayerJournalModel
     @Environment(\.dismiss) private var dismiss
     var current:SmartShelf
     let apply:(SmartShelf)->Void
     @State private var name=""
-    @State private var remove:SmartShelf?
+    @State private var target:SmartShelf?
+    @State private var rename=""
+    @State private var confirmingRename=false
+    @State private var confirmingUpdate=false
     @State private var confirmingRemoval=false
     @State private var message=""
+    private func change(_ item:SmartShelf,_ operation:SmartShelfSnapshot.Change) {
+        let snapshot=model.shelves
+        do {
+            let next=try snapshot.changing(item,to:operation)
+            Task {
+                if await model.saveShelves(next,revision:snapshot.revision) {message="已保存"}
+                else {message=model.error}
+            }
+        } catch SyncProblem.conflict {message="列表内容已变化，请核对后重试。"}
+        catch {message="列表名称重复、为空或超过 40 字。"}
+    }
     var body: some View {
         List {
             Section("智能列表") {
+                LabeledContent("当前筛选",value:current.summary)
                 HStack {
                     TextField("列表名称",text:$name)
                     Button("保存当前筛选") {
@@ -834,10 +892,18 @@ struct SmartShelvesView: View {
                     Button {apply(item);dismiss()} label:{
                         VStack(alignment:.leading,spacing:5){
                             Text(item.name).font(.headline)
-                            let summary=[item.platform,item.progress,item.collection,item.search].filter{!$0.isEmpty}.joined(separator:" · ")
-                            Text(summary.isEmpty ? "全部游戏":summary).font(.caption).foregroundStyle(.secondary)
+                            Text(item.summary).font(.caption).foregroundStyle(.secondary)
                         }
-                    }.swipeActions {Button("移除",role:.destructive){remove=item;confirmingRemoval=true}}
+                    }.swipeActions(allowsFullSwipe:false) {
+                        Button("移除",role:.destructive){target=item;confirmingRemoval=true}
+                        Button("重命名"){target=item;rename=item.name;confirmingRename=true}.tint(.indigo)
+                    }.contextMenu {
+                        Button {target=item;rename=item.name;confirmingRename=true} label:{Label("重命名",systemImage:"pencil")}
+                        Button {target=item;confirmingUpdate=true} label:{
+                            Label("用当前筛选更新",systemImage:"line.3.horizontal.decrease.circle")
+                        }
+                        Button(role:.destructive){target=item;confirmingRemoval=true} label:{Label("移除",systemImage:"trash")}
+                    }
                 }
                 if !message.isEmpty {Text(message).font(.caption).foregroundStyle(.secondary)}
             }
@@ -847,12 +913,18 @@ struct SmartShelvesView: View {
                 }
             }
         }.navigationTitle("收藏夹").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-        .alert("移除此智能列表？",isPresented:$confirmingRemoval,presenting:remove) { item in
-            Button("移除",role:.destructive) {
-                let snapshot=model.shelves;remove=nil
-                Task {if !(await model.saveShelves(snapshot.items.filter{$0.id != item.id},revision:snapshot.revision)) {message=model.error}}
-            }
-            Button("取消",role:.cancel){remove=nil}
+        .alert("重命名智能列表",isPresented:$confirmingRename,presenting:target) { item in
+            TextField("列表名称",text:$rename)
+            Button("保存"){change(item,.rename(rename))}
+            Button("取消",role:.cancel){}
+        }
+        .alert("用当前筛选更新列表？",isPresented:$confirmingUpdate,presenting:target) { item in
+            Button("更新"){change(item,.replaceFilters(current))}
+            Button("取消",role:.cancel){}
+        } message:{ item in Text("「"+item.name+"」将从「"+item.summary+"」改为「"+current.summary+"」。") }
+        .alert("移除此智能列表？",isPresented:$confirmingRemoval,presenting:target) { item in
+            Button("移除",role:.destructive){change(item,.remove)}
+            Button("取消",role:.cancel){}
         } message:{ _ in Text("游戏记录、个人收藏及标签不会被删除。")}
     }
 }
