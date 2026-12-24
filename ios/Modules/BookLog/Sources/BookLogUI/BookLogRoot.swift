@@ -95,7 +95,7 @@ private let summaryChanged = Notification.Name("BookLog.readingDigestChanged")
             switch result{case .success(let urls):if let url=urls.first{Task{await model.prepare(url)}};case .failure:Task{await model.fail("IMPORT_READ_FAILED")}}
         }
         .sheet(item:Binding<PendingImport?>(
-            get: { scenePhase == .active ? model.pending : nil },
+            get: { scenePhase == .active && model.visibility == .available ? model.pending : nil },
             set: { if scenePhase == .active { model.pending = $0 } }
         )){preview in
             NavigationStack {
@@ -288,7 +288,11 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         do {let value=try await Task.detached(priority:.userInitiated){()throws->ReedenPreview in
             let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}}
             return try ReedenBackup.read(BoundedLocalFile.read(url,maxBytes:100*1024*1024))
-        }.value;pending=PendingImport(value:value)}catch{await fail(Self.errorCode(error))}
+        }.value
+            guard visibility == .available else { return }
+            try session.check(window: window, archive: activeArchive)
+            pending = PendingImport(value: value)
+        } catch { await fail(Self.errorCode(error)) }
     }
     private static func errorCode(_ error:Error)->String {
         guard let e=error as? ReedenError else{return "IMPORT_PARSE_FAILED"}
@@ -306,11 +310,16 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         guard visibility == .available,!busy else{return};busy=true;defer{busy=false}
         do{let s=try database();let r=try await s.apply(value,account:account);await reload();message="新增 \(r.inserted) · 更新 \(r.updated) · 冲突 \(r.conflicts)"}catch{await fail("IMPORT_WRITE_FAILED")}
     }
+    private func refreshArchiveWindows() throws {
+        try session.visibilityChanged(window: window, archive: activeArchive)
+        NotificationCenter.default.post(name: selectionChanged, object: nil)
+    }
+
     func fail(_ code:String) async {
         if code == "IMPORT_PRIVACY_UNSUPPORTED" {
             visibility = .held;pending=nil;reloadToken=UUID();books=[];days=[];categories=[];summary=nil;manualTotal=nil
             do{try invalidateDigest(disable:true)}catch{message="摘要撤权失败，请勿使用旧摘要。"}
-            do{let s=try database();try await s.recordFailure(account:account,code:code);await reload()}
+            do{let s=try database();try await s.recordFailure(account:account,code:code);try refreshArchiveWindows()}
             catch{visibility = .unavailable;message="无法持久化隐私保护状态，档案已停止展示。";return}
             message="来源含未支持的私密或删除标记，旧档案已暂停展示，数据未删除。"+(digestWriteBlocked ? " 摘要撤权失败，请勿使用旧摘要。":"");return
         }
@@ -324,7 +333,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
         try invalidateDigest(disable:true)
         if allowExternalConnections {try ConnectionKeychain.remove(archive:activeArchive)}
         savedConnection=false;automaticRefresh=false;try notifyConnectionChange()
-        try await s.acknowledgeSourceHold(account:account,expected:currentHold);await reload()
+        try await s.acknowledgeSourceHold(account:account,expected:currentHold);try refreshArchiveWindows()
     }
     func bookDays(_ id:String) async throws->[DayTotal] {try await database().days(account:account,bookID:id)}
     func notes(_ id:String?,query:String="",offset:Int) async throws->[SourceNote] {try await database().notes(account:account,bookID:id,query:query,limit:100,offset:offset)}
@@ -534,7 +543,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
                 visibility = .held;pending=nil;reloadToken=UUID();books=[];days=[];categories=[];summary=nil;manualTotal=nil
                 do{try invalidateDigest(disable:true)}catch{message="摘要撤权失败，请勿使用旧摘要。"}
                 // The synchronizer normally persisted this already. Fail closed if it did not.
-                do{let s=try database();if try await s.sourcePrivacyHold(account:account)==nil {try await s.recordFailure(account:account,code:"SYNC_PRIVACY_UNSUPPORTED")};await reload()}
+                do{let s=try database();if try await s.sourcePrivacyHold(account:account)==nil {try await s.recordFailure(account:account,code:"SYNC_PRIVACY_UNSUPPORTED")};try refreshArchiveWindows()}
                 catch{visibility = .unavailable;message="无法持久化隐私保护状态，档案已停止展示。";return}
                 message="来源出现未支持的私密或删除标记，已暂停展示旧档案。"+(digestWriteBlocked ? " 摘要撤权失败，请勿使用旧摘要。":"")
             } else { await reload() }
