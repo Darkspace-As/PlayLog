@@ -8,7 +8,7 @@ import FoundationNetworking
 public enum JellyfinAccount {
     private struct User: Decodable { let Id: String }
 
-    private static func compactID(_ input: String) throws -> String {
+    static func compactID(_ input: String) throws -> String {
         let hex = input.replacingOccurrences(of: "-", with: "").lowercased()
         guard input.utf8.count == 32 || (input.utf8.count == 36 && UUID(uuidString: input) != nil),
               hex.utf8.count == 32, hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
