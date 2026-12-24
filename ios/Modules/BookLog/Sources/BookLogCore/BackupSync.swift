@@ -78,6 +78,26 @@ public actor BackupSynchronizer {
                                      backgroundCheck: nil, commitCheck: nil)
     }
 
+    /// Automatic foreground reads keep the normal foreground limits and one
+    /// transient retry. Re-check live consent for every attempt and commit.
+    public func synchronizeForeground(_ settings: DAVConnectionSettings, location: BookArchiveLocation,
+                                      account: String, load: @escaping @Sendable (String) throws -> DAVConnectionSettings?,
+                                      progress: (@Sendable (BackupSyncProgress) -> Void)? = nil) async throws -> BackupSyncResult {
+        guard let grant = settings.foregroundGrant, try settings.allowsForegroundRefresh(at: location),
+              let url = URL(string: settings.root) else { throw CancellationError() }
+        try await store.confirmReadTarget(grant, location: location)
+        let check: @Sendable () throws -> Void = {
+            try settings.confirmAuthorization(current: load(grant.archive), at: location, background: false)
+        }
+        try check()
+        let dav = try WebDAVReadOnly(root: url)
+        let credentials = settings.user.isEmpty && settings.password.isEmpty ? nil :
+            try DAVCredentials(username: settings.user, password: settings.password)
+        return try await synchronizeChecked(dav: dav, segments: settings.path.components(separatedBy: "/"),
+            account: account, credentials: credentials, receiptScope: settings.receiptScope, forceDownload: false,
+            progress: progress, backgroundCheck: nil, commitCheck: check)
+    }
+
     func synchronizeChecked(dav: WebDAVReadOnly, segments: [String], account: String,
                             credentials: DAVCredentials?, receiptScope: UUID?, forceDownload: Bool,
                             progress: (@Sendable (BackupSyncProgress) -> Void)?,
@@ -96,9 +116,11 @@ public actor BackupSynchronizer {
             let key=Self.receiptKey(resource:resource,scope:receiptScope)
             let previous=receiptScope == nil || forceDownload ? nil : try await store.receipt(account:account,resource:key)
             var request=try dav.download(segments:segments,etag:previous);credentials?.authorize(&request)
-            let response = try await fetch(request, account: account, progress: progress, backgroundCheck: backgroundCheck)
+            let response = try await fetch(request, account: account, progress: progress, backgroundCheck: backgroundCheck,
+                                           foregroundCheck: background ? nil : commitCheck)
             try Task.checkCancellation()
             try await backgroundCheck?()
+            if !background { try commitCheck?() }
             if response.status == 304 {
                 guard let previous, response.data.isEmpty, response.etag.map({ $0 == previous }) ?? true
                 else { throw BackupSyncError.unexpectedNotModified }
@@ -128,11 +150,13 @@ public actor BackupSynchronizer {
     // Do not retry offline, 429, auth, validation, certificate or redirect failures.
     private func fetch(_ request: URLRequest, account: String,
                        progress: (@Sendable (BackupSyncProgress) -> Void)?,
-                       backgroundCheck: (@Sendable () async throws -> Void)?) async throws -> DAVResponse {
+                       backgroundCheck: (@Sendable () async throws -> Void)?,
+                       foregroundCheck: (@Sendable () throws -> Void)?) async throws -> DAVResponse {
         for attempt in 0...1 {
             try Task.checkCancellation()
             try await store.requireSourceAvailable(account: account)
             try await backgroundCheck?()
+            try foregroundCheck?()
             try Task.checkCancellation()
             do {
                 progress?(.downloading(attempt: attempt + 1, bytes: 0, expected: nil))
@@ -197,5 +221,13 @@ public actor BackupSynchronizer {
         if let e=error as? ReedenError{return e == .unsupportedPrivacyState ? "SYNC_PRIVACY_UNSUPPORTED":e == .sourceHeld ? "SYNC_SOURCE_HELD":"SYNC_FORMAT_INVALID"};if error is DAVError{return "SYNC_CONFIG_INVALID"};if error is DAVDirectoryError{return "SYNC_DIRECTORY_INVALID"}
         guard let error=error as? BackupSyncError else{return "SYNC_FAILED"}
         switch error{case .httpStatus(401),.httpStatus(403):return "SYNC_AUTH_REQUIRED";case .httpStatus(404):return "SYNC_RESOURCE_MISSING";case .httpStatus(429):return "SYNC_RATE_LIMIT";case .httpStatus(let status) where (500...599).contains(status):return "SYNC_SERVER_ERROR";case .redirect:return "SYNC_REDIRECT_DENIED";case .limit:return "SYNC_DOWNLOAD_LIMIT";case .unsupportedResource,.invalidCredentials:return "SYNC_CONFIG_INVALID";default:return "SYNC_FAILED"}
+    }
+}
+
+extension ReedenStore {
+    func confirmReadTarget(_ grant: BookBackgroundGrant, location: BookArchiveLocation) throws {
+        guard let exchangeIdentity, exchangeIdentity == (grant.device, grant.inode, grant.created),
+              try location.activeURL().standardizedFileURL == URL(fileURLWithPath: archivePath).standardizedFileURL,
+              try grant.matchesFile(location: location) else { throw CancellationError() }
     }
 }

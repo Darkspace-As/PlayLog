@@ -956,3 +956,108 @@ extension ReedenTests {
         }
     }
 }
+
+
+private final class TestConsent: @unchecked Sendable {
+    let lock = NSLock()
+    private var item: DAVConnectionSettings?
+    init(_ item: DAVConnectionSettings?) { self.item = item }
+    func replace(_ newValue: DAVConnectionSettings?) {
+        lock.lock()
+        defer { lock.unlock() }
+        item = newValue
+    }
+    func read() -> DAVConnectionSettings? {
+        lock.lock()
+        defer { lock.unlock() }
+        return item
+    }
+}
+
+extension ReedenTests {
+    @MainActor func testForegroundConsentRequiresExplicitFileBindingAndOldConnectionsRemainManual() async throws {
+        let a = try BackgroundFixture(), b = try BackgroundFixture()
+        defer { a.cleanup(); b.cleanup() }
+        let initial = try XCTUnwrap(a.connection)
+        let old = try DAVConnectionSettings(root: initial.root, path: initial.path, user: "", password: "",
+                                            autoRefresh: true, refreshWhileOpen: true)
+        let restored = try JSONDecoder().decode(DAVConnectionSettings.self, from: JSONEncoder().encode(old))
+        XCTAssertFalse(try restored.allowsForegroundRefresh(at: a.location))
+        let enabled = try old.settingForegroundRefresh(true, whileOpen: true, location: a.location)
+        let current = try JSONDecoder().decode(DAVConnectionSettings.self, from: JSONEncoder().encode(enabled)).validated()
+        XCTAssertTrue(try current.allowsForegroundRefresh(at: a.location))
+        XCTAssertFalse(try current.allowsForegroundRefresh(at: b.location))
+        XCTAssertFalse(try current.allowsBackgroundRefresh(at: a.location))
+        let fake = MockDAV([.init(status: 200, etag: nil, data: backup())])
+        for item in [restored, current] {
+            let client = BackupSynchronizer(store: b.store, transport: fake)
+            do {
+                _ = try await client.synchronizeForeground(item, location: a.location, account: b.account, load: { _ in item })
+                XCTFail("Unauthorized read")
+            } catch is CancellationError {}
+        }
+        let requests = await fake.captured()
+        XCTAssertTrue(requests.isEmpty)
+        let client = BackupSynchronizer(store: a.store, transport: fake)
+        _ = try await client.synchronize(dav: WebDAVReadOnly(root: XCTUnwrap(URL(string: restored.root))),
+                                         segments: [restored.path], account: a.account, receiptScope: restored.receiptScope)
+        let summary = try await a.store.summary(account: a.account)
+        XCTAssertEqual(summary.seconds, 3600)
+    }
+
+    @MainActor func testForegroundRevocationDuringWriteOrRetryCannotCommitStaleContent() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        let cfg = try XCTUnwrap(env.connection).settingForegroundRefresh(true, whileOpen: true, location: env.location)
+        let fresh = try cfg.settingForegroundRefresh(true, whileOpen: true, location: env.location)
+        XCTAssertNotEqual(cfg.foregroundGrant, fresh.foregroundGrant)
+        let live = TestConsent(cfg)
+        let fake = MockDAV([.init(status: 200, etag: "\"first\"", data: backup()),
+                            .init(status: 200, etag: "\"second\"", data: backup(seconds: 6300, revision: "2026-02-01 12:00:00")),
+                            .init(status: 503, etag: nil, data: Data()),
+                            .init(status: 304, etag: "\"first\"", data: Data())])
+        let sync = BackupSynchronizer(store: env.store, transport: fake)
+        _ = try await sync.synchronizeForeground(cfg, location: env.location, account: env.account, load: { _ in live.read() })
+        do {
+            _ = try await sync.synchronizeForeground(cfg, location: env.location, account: env.account,
+                load: { _ in live.read() }, progress: { progress in
+                    if case .applying = progress { live.replace(fresh) }
+                })
+            XCTFail("Accepted revoked grant during import")
+        } catch is CancellationError {}
+        do {
+            _ = try await sync.synchronizeForeground(fresh, location: env.location, account: env.account,
+                load: { _ in live.read() }, progress: { progress in
+                    if case .retrying = progress { live.replace(nil) }
+                })
+            XCTFail("Retried after revocation")
+        } catch is CancellationError {}
+        let summary = try await env.store.summary(account: env.account)
+        XCTAssertEqual(summary.seconds, 3600)
+        let requests = await fake.captured()
+        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests.last?.value(forHTTPHeaderField: "If-None-Match"), "\"first\"")
+    }
+
+    @MainActor func testBackgroundReloadAtCommitRejectsNewCredentialCycleFor200And304() async throws {
+        let env = try BackgroundFixture()
+        defer { env.cleanup() }
+        try env.allow()
+        let first = await env.run(MockDAV([.init(status: 200, etag: "\"one\"", data: backup())]))
+        XCTAssertEqual(first, .updated)
+        let cfg = try XCTUnwrap(env.connection)
+        let fresh = try cfg.settingBackgroundRefresh(true, location: env.location)
+        for status in [200, 304] {
+            try env.session.connectionChanged(window: env.session.generation, archive: "original")
+            let response = DAVResponse(status: status, etag: status == 304 ? "\"one\"" : "\"two\"",
+                data: status == 304 ? Data() : backup(seconds: 900, revision: "2026-02-01 11:00:00"))
+            let result = await BookBackgroundWorker.run(location: env.location, digest: env.channel, load: env.load,
+                transport: MockDAV([response]), deadline: .seconds(4), commitLoad: { _ in fresh })
+            XCTAssertEqual(result, .cancelled)
+            let summary = try await env.store.summary(account: env.account)
+            XCTAssertEqual(summary.seconds, 3600)
+            let logs = try await env.store.diagnostics(account: env.account)
+            XCTAssertEqual(logs.first?.code, "SYNC_CANCELLED")
+        }
+    }
+}

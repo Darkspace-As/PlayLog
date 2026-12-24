@@ -46,7 +46,10 @@ private struct BookLogBackgroundSupportedKey: EnvironmentKey {
             Task { @MainActor in session.stopBackgroundRefresh() }
         }
         defer { center.removeObserver(lock) }
-        let outcome = await BookBackgroundWorker.perform(location: location, digest: readingDigestChannel, load: credential)
+        let outcome = await BookBackgroundWorker.perform(location: location, digest: readingDigestChannel,
+            load: credential, commitLoad: { archive in
+                try ConnectionKeychain.load(archive: archive, noninteractive: true)
+            })
         if session.generation != initial {
             center.post(name: selectionChanged, object: nil)
             center.post(name: authorizationDidChange, object: nil)
@@ -285,6 +288,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     @Published var activeArchive="original"
     @Published var savedConnection=false
     @Published var automaticRefresh=false
+    @Published private(set) var foregroundConsentNeeded = false
     @Published private(set) var downloading = false
     @Published private(set) var connectionUnavailable = false
     @Published private(set) var openConflicts = 0
@@ -727,13 +731,18 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         guard visibility == .available else { throw ReedenError.sourceHeld }
         return result
     }
-    func currentConnection() throws -> DAVConnectionSettings? {guard allowExternalConnections else{return nil};let _=try database();return try ConnectionKeychain.load(archive:activeArchive)}
+    func currentConnection(noninteractive: Bool = false) throws -> DAVConnectionSettings? {
+        guard allowExternalConnections else { return nil }
+        _ = try database()
+        return try ConnectionKeychain.load(archive: activeArchive, noninteractive: noninteractive)
+    }
     func readConnectionState() {
         do {
-            let settings = try currentConnection()
+            let settings = try currentConnection(noninteractive: true)
             savedConnection = settings != nil
-            automaticRefresh = settings?.autoRefresh ?? false
-            refreshWhileOpen = settings?.refreshWhileOpen ?? false
+            automaticRefresh = (try? settings?.allowsForegroundRefresh(at: location)) == true
+            foregroundConsentNeeded = settings?.autoRefresh == true && !automaticRefresh
+            refreshWhileOpen = automaticRefresh && settings?.refreshWhileOpen == true
             backgroundGranted = (try? settings?.allowsBackgroundRefresh(at: location)) == true
             connectionUnavailable = false
         } catch {
@@ -763,10 +772,8 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     func changeAutomaticRefresh(_ enabled: Bool, whileOpen: Bool? = nil) throws {
         guard sceneActive, (!busy || downloading), !revoking, visibility == .available,
               let existing = try currentConnection() else { throw ArchiveRecoveryError.busy }
-        let changed = try DAVConnectionSettings(root: existing.root, path: existing.path,
-            user: existing.user, password: existing.password, autoRefresh: enabled,
-            receiptScope: existing.receiptScope, refreshWhileOpen: whileOpen ?? existing.refreshWhileOpen)
-            .retainingScope(from: existing)
+        let changed = try existing.settingForegroundRefresh(enabled,
+            whileOpen: whileOpen ?? (automaticRefresh && existing.refreshWhileOpen), location: location)
         if !enabled || (existing.refreshWhileOpen && !changed.refreshWhileOpen) {
             session.stopAutomaticRefresh()
         }
@@ -802,7 +809,9 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         guard sceneActive, !busy, !revoking, try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
         busy = true
         defer { busy = false }
-        let s = try database(), cfg = try settings.retainingScope(from: nil)
+        let s = try database(), fresh = try settings.retainingScope(from: nil)
+        let cfg = try fresh.settingForegroundRefresh(fresh.autoRefresh,
+            whileOpen: fresh.refreshWhileOpen, location: location)
         try await s.requireSourceAvailable(account: account)
         try await s.forgetSyncReceipts(account:account)
         try Task.checkCancellation()
@@ -832,14 +841,16 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     func foregroundRefresh(periodic: Bool) async {
         guard !Task.isCancelled, hostAllowsAutomatic, sceneActive, pending == nil,
               visibility == .available, allowExternalConnections, !busy, !revoking,
-              let cfg = try? currentConnection(),
-              cfg.permitsAutomaticRefresh(hostAllowed: hostAllowsAutomatic, active: sceneActive, periodic: periodic)
+              let cfg = try? currentConnection(noninteractive: true),
+              cfg.permitsAutomaticRefresh(hostAllowed: hostAllowsAutomatic, active: sceneActive, periodic: periodic),
+              (try? cfg.allowsForegroundRefresh(at: location)) == true
         else { return }
         await synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
-                          quiet: true, receiptScope: cfg.receiptScope)
+                          quiet: true, receiptScope: cfg.receiptScope, automaticSettings: cfg)
     }
     func synchronize(root: String, path: String, user: String, password: String,
-                     quiet: Bool = false, receiptScope: UUID? = nil, forceDownload: Bool = false) async {
+                     quiet: Bool = false, receiptScope: UUID? = nil, forceDownload: Bool = false,
+                     automaticSettings: DAVConnectionSettings? = nil) async {
         guard !Task.isCancelled, sceneActive, pending == nil, visibility == .available, allowExternalConnections,
               !busy, !revoking, !quiet || hostAllowsAutomatic else { return }
         let request = UUID()
@@ -864,9 +875,16 @@ private func importSummary(_ r: ReedenImportResult) -> String {
                 }
             }
             downloading = true
+            let target = location
             let response = try await session.synchronize(window: window, archive: activeArchive, owner: owner,
                                                          automatic: quiet, saved: receiptScope != nil) {
-                try await sync.synchronize(dav: dav, segments: path.components(separatedBy: "/"),
+                if quiet {
+                    guard let automaticSettings else { throw CancellationError() }
+                    return try await sync.synchronizeForeground(automaticSettings, location: target, account: source,
+                        load: { archive in try ConnectionKeychain.load(archive: archive, noninteractive: true) },
+                        progress: report)
+                }
+                return try await sync.synchronize(dav: dav, segments: path.components(separatedBy: "/"),
                                            account: source, credentials: credentials, receiptScope: receiptScope,
                                            forceDownload: forceDownload, progress: report)
             }
@@ -1564,6 +1582,11 @@ private struct SyncPage: View {
                         do { try model.changeAutomaticRefresh(enabled); failed = false }
                         catch { failed = true; readSettings() }
                     }))
+                    if model.foregroundConsentNeeded {
+                        Text("档案或授权已变化。核对服务器和文件后，可重新开启前台自动刷新。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("book.sync.foregroundConsent")
+                    }
                     if model.automaticRefresh {
                         Toggle("前台每 15 分钟检查", isOn: Binding(get: {
                             model.refreshWhileOpen

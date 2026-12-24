@@ -81,8 +81,17 @@ struct BookBackgroundGrant: Codable, Sendable, Equatable {
                   transport: BoundedDAVTransport(maxBytes: maxBytes), deadline: .seconds(18))
     }
 
+    public typealias CommitLoad = @Sendable (String) throws -> DAVConnectionSettings?
+
+    public static func perform(location: BookArchiveLocation, digest: ReadingDigestChannel?,
+                               load: @escaping Load, commitLoad: @escaping CommitLoad) async -> Outcome {
+        await run(location: location, digest: digest, load: load,
+                  transport: BoundedDAVTransport(maxBytes: maxBytes), deadline: .seconds(18), commitLoad: commitLoad)
+    }
+
     static func run(location: BookArchiveLocation, digest: ReadingDigestChannel?,
-                    load: @escaping Load, transport: any DAVTransport, deadline: Duration) async -> Outcome {
+                    load: @escaping Load, transport: any DAVTransport, deadline: Duration,
+                    commitLoad: CommitLoad? = nil) async -> Outcome {
         guard !Task.isCancelled else { return .cancelled }
         let session = BookArchiveSession.shared(for: location)
         let window = session.generation, owner = UUID()
@@ -132,8 +141,12 @@ struct BookBackgroundGrant: Codable, Sendable, Equatable {
                 return try await sync.synchronizeChecked(dav: dav, segments: settings.path.components(separatedBy: "/"),
                     account: source, credentials: credentials, receiptScope: settings.receiptScope,
                     forceDownload: false, progress: nil, backgroundCheck: validate, commitCheck: {
-                        guard try settings.backgroundGrant?.matchesFile(location: location) == true
-                        else { throw CancellationError() }
+                        if let commitLoad {
+                            try settings.confirmAuthorization(current: commitLoad(archive), at: location, background: true)
+                        } else {
+                            guard try settings.backgroundGrant?.matchesFile(location: location) == true
+                            else { throw CancellationError() }
+                        }
                     })
             }
             guard let result else { return .skipped }
