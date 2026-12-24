@@ -245,3 +245,19 @@ git diff --check 684b285..HEAD
 - 覆盖缺失档案、未配对、只有首轮、绑定错配、双向增量和空包、丢失 PUT、重复读回、前驱被替换、待发笔记被删除、并行笔记手动保留两份、双方删除、提交前撤权、合并后回复前取消、重新配对、切换档案、隐私保护、重新授权及授权摘要失效。
 - CLI 13 项通过，5 项合法、8 项拒绝。规模回归导入 10,000 本书、100,000 条日记录、50,000 条笔记，含检查与重复导入共 21.194 秒，当时有并行测试。该值不代表真机性能或网络速度。
 - iOS 语法解析通过，Swift 6 严格类型检查仅覆盖 BookLogCloud 的 Linux 可用分支。增加独立宿主不出现云入口的原生用例，17 项原生界面用例均未运行。无 Apple SDK 类型检查、后台真机、文件服务和长期存储实测。HTTPS 回环、真实加密和云端条件写由总控单独验证。
+
+## V12.7.1 · 2026-12-24 · 自动合并前的本机空间检查
+
+验证 `7722b5e39ba27b7fb961eaf55dbf6562c8ab5db4`，在 `ios/Modules/BookLog` 使用 Swift 6.1.2 的 Linux 测试宿主。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogCore/*.swift Sources/BookLogUI/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift Tests/BookLogUITests/*.swift
+swift test --scratch-path /tmp/r7books -j 3 --filter BookCloudTests
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r7books -j 3 --skip LiveDAVLoopbackTests
+python3 -B Tools/verify_reeden_check.py /tmp/r7books/debug/booklog-reeden-check
+python3 -B Tools/verify_privacy_resources.py /tmp/r7books/debug
+```
+
+- 186 项 XCTest，0 失败。16 项云同步专项单独运行通过。新增三项覆盖可用空间不足和无法读取容量、增量与库页预算，以及连续 9 个空轮次及其逐次重发和读回。两端均无新增恢复副本。空间不足或无法核验时，原摘要、轮次、业务数据和副本清单均未变化，恢复容量后同一文件重试成功并记录 1 份副本。
+- 13 项 CLI 通过。万本合成档案、十万条日记录及五万条笔记规模回归总流程 8.684 秒。没有充满真实磁盘，容量异常由测试输入提供。
+- 两个 SwiftPM 输出中的隐私清单与源码逐字节相同，理由列表匹配。另用合成目录分别模拟文件被修改和缺失，验证脚本均拒绝。iOS 语法解析通过，Xcode 编译、归档与隐私报告、系统存储竞争和原生 UI 尚未验证。HTTPS 与云调度仍交总控验证。
