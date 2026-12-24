@@ -225,7 +225,8 @@ struct DiagnosticEntry: Identifiable {
         } catch { errorMessage = "保存失败或档案已更新，请重新打开编辑页面。"; return false }
     }
     // Reserved local profile; cloud profile identity will require a separate migration contract.
-    let profile = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+    static let localProfile = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+    let profile = LibraryModel.localProfile
     init(directory: URL?) {
         self.directory = directory
         simkl = SimklConnection(profile: profile, directory: directory)
@@ -857,6 +858,7 @@ private struct FilmHelpPage: View {
             Section("Simkl 授权") {
                 Text("系统登录需要 Simkl AUTH V2 移动应用登记回调 app.darkspace.filmlog://auth/simkl。系统浏览器会请求只读权限。可另选设备码，不会自动切换授权方式。")
                 Text("使用 AUTH V2 应用的公开 Client ID，前往 Simkl 批准只读访问。令牌仅存于本机钥匙串。可选择回到影视时检查变化，导入须先确认。只按明确的 TMDB 标识添加作品，已有作品默认保留原状态。不会根据状态补写观看日期或删除本机作品。")
+                Text("首次确认且取得有效增量时间后，可单独允许后台检查。系统决定运行时间。锁屏或暂停时不采集。小批变化暂存在本机钥匙串，较大批次仅保留数量和时间，回到前台再重新读取。放弃预览不会推进同步位置。")
                 Text("换账号前请先撤销当前授权。仅移除本机连接不会撤销服务端权限。若无法连接，可在 Simkl 的连接应用中撤销授权。")
             }
             Section("Jellyfin 连接") {

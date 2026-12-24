@@ -19,7 +19,8 @@ import XCTest
     let profile = UUID()
     var busy = false
     let store: FilmStore
-    init(_ file: URL) throws { store = try FilmStore(url: file) }
+    let file: URL
+    init(_ file: URL) throws { self.file = file; store = try FilmStore(url: file) }
     func checkSimkl(_ cursor: SimklCursor, account: Int64) async throws {
         try await store.checkSimklCursor(cursor, account: account, profile: profile)
     }
@@ -268,6 +269,182 @@ final class SimklConnectionTests: XCTestCase {
         other.load()
         XCTAssertTrue(other.suspended)
         XCTAssertTrue(other.message?.contains("另一个窗口") == true)
+    }
+}
+
+extension SimklConnectionTests {
+    private func deltaService(count: Int = 1) -> SimklService {
+        var api = service()
+        let first = api.fetch
+        api.fetch = { grant, account, profile, cursor, permitted in
+            guard let cursor else { return try await first(grant, account, profile, nil, permitted) }
+            return try await SimklSync.read(account: account, profile: profile, cursor: cursor) { endpoint, since in
+                guard await permitted() else { throw CancellationError() }
+                if endpoint == .activity {
+                    return Data(#"{"all":"2026-01-03T00:00:00Z","movies":{"completed":"2026-01-03T00:00:00Z"},"anime":{},"tv_shows":{}}"#.utf8)
+                }
+                XCTAssertEqual(since, "2026-01-01T00:00:00Z")
+                let entries = (1...count).map { index in
+                    """
+                    {"status":"completed","movie":{"title":"Offline \(index)","ids":{"simkl":\(index+50),"tmdb":"\(index+50)"}}}
+                    """
+                }
+                return Data("{\"movies\":[\(entries.joined(separator: ","))]}".utf8)
+            }
+        }
+        return api
+    }
+
+    @MainActor private func authorized() async throws -> (MemoryVault, ScratchArchive, SimklConnection) {
+        let vault = MemoryVault(), model = try archive()
+        let connection = SimklConnection(vault: vault, service: service())
+        connection.available = true
+        await connection.connect(clientID: "synthetic")
+        connection.setBackground(true)
+        XCTAssertFalse(connection.backgroundAuthorized, "must confirm a first read")
+        await connection.read(model, restart: false)
+        await connection.apply(model, changes: [], skip: false)
+        XCTAssertTrue(connection.canEnableBackground)
+        XCTAssertFalse(connection.backgroundAuthorized)
+        connection.setBackground(true)
+        XCTAssertTrue(connection.backgroundAuthorized)
+        XCTAssertFalse(connection.automatic, "independent foreground preference")
+        return (vault, model, connection)
+    }
+
+    @MainActor private func background(_ client: SimklConnection, _ model: ScratchArchive,
+                                       allowed: Bool = true) async -> FilmLogBackgroundRefresh.Outcome {
+        await client.runBackground(profile: model.profile, check: { cursor, account in
+            try await cursor.checkArchive(model.file, account: account, profile: model.profile)
+        }, permitted: { allowed })
+    }
+
+    @MainActor func testBackgroundOnlyStagesNormalizedDeltaAndResumesAfterRestart() async throws {
+        let (vault, model, _) = try await authorized()
+        let offline = SimklConnection(vault: vault, service: deltaService())
+        let before = try Data(contentsOf: model.file)
+        let result = await background(offline, model)
+        XCTAssertEqual(result, .updated)
+        XCTAssertEqual(try Data(contentsOf: model.file), before)
+        XCTAssertEqual(offline.reviewCount, 1)
+        XCTAssertNil(offline.pending)
+        let again = await background(offline, model)
+        XCTAssertEqual(again, .skipped)
+        var api = service()
+        api.fetch = { _,_,_,_,_ in XCTFail("resume must not fetch"); throw FilmError.invalid }
+        let restored = SimklConnection(vault: vault, service: api)
+        restored.available = true
+        await restored.foreground(model)
+        XCTAssertEqual(restored.pending?.additions.first?.item.title, "Offline 1")
+        XCTAssertEqual(try Data(contentsOf: model.file), before)
+        await restored.apply(model, changes: [], skip: false)
+        XCTAssertNil(restored.reviewCount)
+        let works = try await model.store.library(profile: model.profile)
+        let history = try await model.store.events(profile: model.profile)
+        XCTAssertEqual(works.count, 2)
+        XCTAssertTrue(history.isEmpty)
+        let reopened = SimklConnection(vault: vault, service: deltaService())
+        reopened.load()
+        XCTAssertNil(reopened.reviewCount)
+        XCTAssertTrue(reopened.backgroundAuthorized)
+    }
+
+    @MainActor func testLargeBackgroundDeltaRequiresReReadAndCannotApplySubset() async throws {
+        let (vault, model, _) = try await authorized()
+        let client = SimklConnection(vault: vault, service: deltaService(count: 17))
+        let result = await background(client, model)
+        XCTAssertEqual(result, .updated)
+        let next = SimklConnection(vault: vault, service: deltaService(count: 17))
+        next.available = true
+        await next.foreground(model)
+        XCTAssertEqual(next.reviewCount, 17)
+        XCTAssertNil(next.pending)
+        XCTAssertLessThan(try XCTUnwrap(vault.data).count, 3_900)
+        await next.read(model, restart: false)
+        XCTAssertEqual(next.pending?.additions.count, 17)
+        next.clearReview()
+        XCTAssertNil(next.reviewCount)
+        XCTAssertNil(next.pending)
+        let saved = try await model.store.library(profile: model.profile)
+        XCTAssertEqual(saved.count, 1)
+    }
+
+    @MainActor func testMissingOrCopiedArchiveAndLockedGateCannotReadNetwork() async throws {
+        let (vault, model, _) = try await authorized()
+        var api = service()
+        api.fetch = { _,_,_,_,_ in XCTFail("network must be blocked"); throw FilmError.invalid }
+        let client = SimklConnection(vault: vault, service: api)
+        let locked = await background(client, model, allowed: false)
+        XCTAssertEqual(locked, .unavailable)
+        let copy = model.file.appendingPathExtension("copy")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let missing = await client.runBackground(profile: model.profile, check: { cursor, account in
+            try await cursor.checkArchive(copy, account: account, profile: model.profile)
+        }, permitted: { true })
+        XCTAssertTrue(missing == .unavailable || missing == .failed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        try await model.store.backup(to: copy)
+        let replaced = await client.runBackground(profile: model.profile, check: { cursor, account in
+            try await cursor.checkArchive(copy, account: account, profile: model.profile)
+        }, permitted: { true })
+        XCTAssertEqual(replaced, .unavailable)
+        XCTAssertNil(client.reviewCount)
+    }
+
+    @MainActor func testStopDuringReadBlocksLateResultAndAnotherWindowCannotCommit() async throws {
+        let (vault, model, foreground) = try await authorized()
+        var api = deltaService()
+        let original = api.fetch
+        api.fetch = { grant, account, profile, cursor, permitted in
+            let delta = try await original(grant, account, profile, cursor, permitted)
+            foreground.setBackground(false)
+            return delta
+        }
+        let worker = SimklConnection(vault: vault, service: api)
+        let stopped = await background(worker, model)
+        XCTAssertEqual(stopped, .cancelled)
+        XCTAssertFalse(worker.backgroundAuthorized)
+        let before = try await model.store.library(profile: model.profile)
+        XCTAssertEqual(before.count, 1)
+        let next = await background(worker, model)
+        XCTAssertEqual(next, .skipped)
+        worker.load()
+        XCTAssertNil(worker.reviewCount)
+    }
+
+    @MainActor func testStagedReviewIsInvalidAfterAnotherWindowClearsIt() async throws {
+        let (vault, model, foreground) = try await authorized()
+        let worker = SimklConnection(vault: vault, service: deltaService())
+        let result = await background(worker, model)
+        XCTAssertEqual(result, .updated)
+        await foreground.foreground(model)
+        XCTAssertNotNil(foreground.pending)
+        worker.load()
+        worker.clearReview()
+        await foreground.apply(model, changes: [], skip: false)
+        XCTAssertNil(foreground.pending)
+        let library = try await model.store.library(profile: model.profile)
+        XCTAssertEqual(library.count, 1)
+    }
+
+    @MainActor func testRevokedAndExpiredBackgroundWorkNeverStageOrAdvance() async throws {
+        for revoke in [true, false] {
+            let (vault, model, _) = try await authorized()
+            var api = service()
+            api.fetch = { _,_,_,_,_ in
+                if revoke { throw SimklFailure.scope }
+                throw CancellationError()
+            }
+            let worker = SimklConnection(vault: vault, service: api)
+            let result = await background(worker, model)
+            XCTAssertEqual(result, revoke ? .unavailable : .cancelled)
+            worker.load()
+            XCTAssertEqual(worker.backgroundAuthorized, !revoke)
+            XCTAssertEqual(worker.suspended, revoke)
+            XCTAssertNil(worker.reviewCount)
+            let works = try await model.store.library(profile: model.profile)
+            XCTAssertEqual(works.count, 1)
+        }
     }
 }
 #endif
