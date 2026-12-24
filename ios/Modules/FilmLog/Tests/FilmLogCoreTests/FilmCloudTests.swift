@@ -367,6 +367,37 @@ final class FilmCloudTests: XCTestCase {
         XCTAssertNil(ready?.peer)
     }
 
+    func testObservedAndIdleCheckpointsStillHonorRevocationAndMissingRemote() async throws {
+        let (a, b) = try await pair()
+        let item = try CatalogItem.manual(title: "Gate", kind: .movie)
+        try await a.store.save(item: item, status: .planned, profile: profile)
+        let data = try await a.send()
+        try await a.expectIdle(data)
+        let observed = try sidecar(a) { try value($0, "SELECT payload FROM pairing") }
+        let gate = Gate()
+        await rejected { _ = try await a.step(data) { try gate.check() } }
+        await rejected { _ = try await a.step(nil) }
+        XCTAssertEqual(try sidecar(a) { try value($0, "SELECT payload FROM pairing") }, observed)
+        let ack = try await b.send(data)
+        try await a.expectIdle(ack)
+        let idle = try sidecar(a) { try value($0, "SELECT payload FROM pairing") }
+        let next = Gate()
+        await rejected { _ = try await a.step(ack) { try next.check() } }
+        await rejected { _ = try await a.step(nil) }
+        XCTAssertEqual(try sidecar(a) { try value($0, "SELECT payload FROM pairing") }, idle)
+        _ = try await FilmLogCloud.binding(databaseURL: a.url)
+        await rejected { _ = try await a.step(ack) }
+    }
+
+    func testScheduledOpenRefusesFileSymlinks() async throws {
+        let (a, _) = try await pair()
+        let link = a.url.deletingLastPathComponent().appendingPathComponent("alias.sqlite")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: a.url)
+        XCTAssertThrowsError(try FilmStore(cloudDatabaseURL: link))
+        let valid = try await FilmLogCloud.validate(databaseURL: a.url, binding: a.grant)
+        XCTAssertTrue(valid)
+    }
+
     func testLargeArchiveIdleAndRetry() async throws {
         let (a, b) = try await pair()
         let movie = try CatalogItem.manual(title: "Scale", kind: .movie)

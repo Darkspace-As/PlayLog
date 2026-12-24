@@ -31,8 +31,10 @@ public actor FilmStore {
     /// The scheduler must never recreate a missing archive or run migrations.
     package init(cloudDatabaseURL url: URL) throws {
         var handle: OpaquePointer?
-        guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]).isRegularFile == true,
-              try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
+        // Read the final path component without following a symlink. Requesting
+        // NSURL resource values twice also asks Foundation for volume metadata
+        // unrelated to opening this SQLite file.
+        guard url.isFileURL, try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeRegular,
               sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
               let h = handle else { if let handle { sqlite3_close(handle) }; throw FilmError.invalid }
         do {
@@ -925,8 +927,7 @@ extension FilmStore {
 
     private func attachCloud(create: Bool) throws {
         var url = cloudURL
-        if !FileManager.default.fileExists(atPath: url.path) {
-            guard create else { throw FilmError.conflict }
+        if create && !FileManager.default.fileExists(atPath: url.path) {
             try Data().write(to: url, options: .withoutOverwriting)
         }
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -1077,16 +1078,26 @@ extension FilmStore {
                 try Self.exec(db, "CREATE TABLE filmcloud." + Self.cloudLedger)
                 try Self.exec(db, "PRAGMA filmcloud.user_version=2")
             }
+            let priorChanges = sqlite3_total_changes(db)
             let result = try body(&state)
-            if save && (upgrade || state != saved) {
+            let changed = save && (upgrade || state != saved)
+            if changed {
                 state.revision = UUID()
                 try saveCloud(&state, reset: saved?.local != state.local)
             }
             guard try simklArchiveID() == archive else { throw FilmError.conflict }
             try Task.checkCancellation()
             try authorize()
-            try Self.exec(db, "COMMIT")
-            afterCommit(state.revision)
+            // An immediate transaction spans two rollback-journal databases.
+            // Even an empty COMMIT can sync a super-journal. End verified
+            // no-ops by releasing both locks without publishing anything.
+            if !changed {
+                guard priorChanges == sqlite3_total_changes(db) else { throw FilmError.invalid }
+                try Self.exec(db, "ROLLBACK")
+            } else {
+                try Self.exec(db, "COMMIT")
+                afterCommit(state.revision)
+            }
             return result
         } catch { try? Self.exec(db, "ROLLBACK"); throw error }
     }
@@ -1410,9 +1421,18 @@ extension FilmStore {
             if let priorVersion, let revision { witnessCloudWrite(revision: revision, priorVersion: priorVersion) }
         }) { state in
             guard try state.binding() == binding else { throw FilmError.conflict }
+            // Keep the same grant, archive, schema and cancellation checks as
+            // a write. No SQL needs preparing for an already observed upload.
+            if let waiting = state.pending, waiting.observed, let incoming, incoming == waiting.bytes {
+                return (nil, false, false)
+            }
+            let stamp = cloudStamp()
+            if state.pending == nil, state.continuation == nil, let stamp,
+               state.checkpoint == stamp, let incoming, incoming == state.head {
+                return (nil, false, false)
+            }
             let previous = state
             let version = try scalar("PRAGMA main.data_version")
-            let stamp = cloudStamp()
             let covered = FilmCloudWitness.shared.contains(state.revision, stamp: stamp)
             var output: Data?
             var changed = false
