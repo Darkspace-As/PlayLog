@@ -195,7 +195,7 @@ public enum SimklSync {
         let received = groups.reduce(0) { $0 + $1.1.count }
         guard current.all != nil || received == 0 else { throw SimklFailure.invalid }
         var matched = [SimklBatch.Mapped]()
-        var unique = Set<String>(), ambiguous = Set<String>(), ids = Set<Int64>()
+        var unique = Set<String>(), ambiguous = Set<String>()
         for (type, rows) in groups {
             for row in rows {
                 guard let candidate = type == .movie ? row.movie : row.show,
@@ -205,7 +205,6 @@ public enum SimklSync {
                       let item = try? CatalogItem(source: type == .movie ? .tmdbMovie : .tmdbTV,
                           externalID: external, title: title, year: candidate.year.flatMap { (1...9999).contains($0) ? String($0) : nil },
                           kind: type) else { continue }
-                guard ids.insert(providerID).inserted else { throw FilmError.conflict }
                 let status: LibraryStatus
                 switch row.status {
                 case "plantowatch": status = .planned

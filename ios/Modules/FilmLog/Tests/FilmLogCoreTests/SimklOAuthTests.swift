@@ -77,12 +77,34 @@ final class SimklOAuthTests: XCTestCase {
         } catch SimklFailure.expired {}
     }
 
+    func testRejectWiderGrantBeforeReturningItForStorage() async throws {
+        let code = try SimklOAuth.device(device, clientID: "fixture", now: date)
+        let widened = String(decoding: tokens, as: UTF8.self).replacingOccurrences(of: "media:read", with: "media:read media:write")
+        var cleanup = 0
+        do {
+            _ = try await SimklOAuth.poll(code, now: { self.date }, wait: { _ in },
+                discardUnusable: { _ in cleanup += 1 }, send: { _ in (Data(widened.utf8), 200) })
+            XCTFail("unexpected permission")
+        } catch SimklFailure.scope {}
+        XCTAssertEqual(cleanup, 1)
+    }
+
+    func testRefreshMustReplaceAccessWithoutChangingOriginalGrant() throws {
+        let original = try SimklOAuth.token(tokens, clientID: "fixture", now: date)
+        let changed = String(decoding: tokens, as: UTF8.self).replacingOccurrences(of: "fixture-access", with: "next")
+        let next = try SimklOAuth.renewed(Data(changed.utf8), prior: original, now: date)
+        XCTAssertEqual(next.access, "next")
+        XCTAssertThrowsError(try SimklOAuth.renewed(tokens, prior: original, now: date))
+        let wrong = changed.replacingOccurrences(of: "fixture-refresh", with: "different")
+        XCTAssertThrowsError(try SimklOAuth.renewed(Data(wrong.utf8), prior: original, now: date))
+    }
+
     func testLateSuccessfulReplyIsDiscardedAndNeverReturned() async throws {
         var time = date, discarded = 0
         let code = try SimklOAuth.device(device, clientID: "fixture", now: date)
         do {
             _ = try await SimklOAuth.poll(code, now: { time }, wait: { _ in },
-                discardLate: { _ in discarded += 1 }, send: { _ in
+                discardUnusable: { _ in discarded += 1 }, send: { _ in
                     time.addTimeInterval(901)
                     return (self.tokens, 200)
                 })

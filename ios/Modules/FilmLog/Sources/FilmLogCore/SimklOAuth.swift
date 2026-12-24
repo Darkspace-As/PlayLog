@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 
 public enum SimklFailure: Error, Equatable {
-    case client, expired, denied, scope, invalid, disconnected, rateLimited, unavailable, tooLarge
+    case client, expired, denied, scope, invalid, disconnected, rateLimited, unavailable, tooLarge, archiveTooLarge
 }
 
 public struct SimklDevice {
@@ -112,16 +112,21 @@ public enum SimklOAuth {
     }
 
     static func token(_ data: Data, clientID: String, now: Date) throws -> SimklGrant {
+        let value = try decodedGrant(data, clientID: clientID, now: now)
+        guard value.scope == "media:read" else { throw SimklFailure.scope }
+        return value.grant
+    }
+
+    private static func decodedGrant(_ data: Data, clientID: String, now: Date) throws -> (grant: SimklGrant, scope: String) {
         guard data.count <= 65_536 else { throw SimklFailure.invalid }
         let result = try JSONDecoder().decode(TokenReply.self, from: data)
-        guard result.scope == "media:read" else { throw SimklFailure.scope }
         guard result.token_type.lowercased() == "bearer", (1...31_536_000).contains(result.expires_in) else {
             throw SimklFailure.invalid
         }
         let value = SimklGrant(clientID: clientID, expires: now.addingTimeInterval(TimeInterval(result.expires_in)),
                                access: result.access_token, refresh: result.refresh_token)
         try value.validate()
-        return value
+        return (value, result.scope)
     }
 
     private static func check(_ response: (Data,Int)) throws {
@@ -141,7 +146,7 @@ public enum SimklOAuth {
 
     static func poll(_ device: SimklDevice, now: () -> Date, wait: (Int) async throws -> Void,
                      canPoll: () async -> Bool = { true },
-                     discardLate: (SimklGrant) async -> Void = { _ in },
+                     discardUnusable: (SimklGrant) async -> Void = { _ in },
                      send: (URLRequest) async throws -> (Data, Int)) async throws -> SimklGrant {
         var interval = device.interval
         while now() < device.expires {
@@ -159,9 +164,13 @@ public enum SimklOAuth {
                 if error.error == "slow_down" { interval = min(900, interval + 5); continue }
             }
             try check(reply)
-            let grant = try token(reply.0, clientID: device.clientID, now: now())
+            let (grant, scope) = try decodedGrant(reply.0, clientID: device.clientID, now: now())
+            guard scope == "media:read" else {
+                await discardUnusable(grant)
+                throw SimklFailure.scope
+            }
             if Task.isCancelled || now() >= device.expires {
-                await discardLate(grant)
+                await discardUnusable(grant)
                 try Task.checkCancellation()
                 throw SimklFailure.expired
             }
@@ -180,7 +189,7 @@ public enum SimklOAuth {
     public static func authorize(_ device: SimklDevice, canPoll: () async -> Bool) async throws -> SimklGrant {
         try await poll(device, now: Date.init,
                        wait: { try await Task.sleep(nanoseconds: UInt64($0) * 1_000_000_000) },
-                       canPoll: canPoll, discardLate: { grant in
+                       canPoll: canPoll, discardUnusable: { grant in
             // Best effort only. A cancelled parent must not cancel cleanup.
             let cleanup = Task { try? await revoke(grant) }
             await cleanup.value
@@ -190,7 +199,17 @@ public enum SimklOAuth {
     public static func refresh(_ grant: SimklGrant) async throws -> SimklGrant {
         let result = try await send(refreshRequest(grant))
         try check(result)
-        return try token(result.0, clientID: grant.clientID, now: Date())
+        return try renewed(result.0, prior: grant, now: Date())
+    }
+
+    static func renewed(_ data: Data, prior: SimklGrant, now: Date) throws -> SimklGrant {
+        let value = try token(data, clientID: prior.clientID, now: now)
+        // AUTH V2 documents a non-rotating refresh token and exactly one
+        // live access token per grant. Reject a changed grant boundary.
+        guard prior.refresh == value.refresh, prior.access != value.access else {
+            throw SimklFailure.disconnected
+        }
+        return value
     }
 
     /// A 200 acknowledges the request, not the previous validity of the token.

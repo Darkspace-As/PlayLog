@@ -514,17 +514,18 @@ extension FilmStore {
         return rows
     }
 
+    private func scalar(_ sql: String) throws -> Int64 {
+        var value: Int64 = 0
+        try statement(sql) { s in
+            guard sqlite3_step(s) == SQLITE_ROW else { throw FilmError.storage("read archive metadata") }
+            value = sqlite3_column_int64(s, 0)
+        }
+        return value
+    }
+
     // data_version is connection-relative and observes other writers.
     // total_changes() covers commits through this actor's own connection.
     private func storeVersion() throws -> StoreVersion {
-        func scalar(_ sql: String) throws -> Int64 {
-            var value: Int64 = 0
-            try statement(sql) { s in
-                guard sqlite3_step(s) == SQLITE_ROW else { throw FilmError.storage("read revision") }
-                value = sqlite3_column_int64(s, 0)
-            }
-            return value
-        }
         return try StoreVersion(connection: connectionID, local: scalar("SELECT total_changes()"),
                                 external: scalar("PRAGMA data_version"))
     }
@@ -789,6 +790,15 @@ extension FilmStore {
                     try bind(stmt, 2, profile.uuidString)
                     try bind(stmt, 3, row.item.id)
                     guard sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(db) == 1 else { throw FilmError.conflict }
+                }
+            }
+            // A split pull can be larger than a single service response.
+            // Keep the resulting SQLite snapshot within the restore reader's
+            // existing size limit. Check uncommitted pages under the write lock.
+            if !preview.additions.isEmpty || !selectedChanges.isEmpty {
+                guard try FilmBackupInspector.fits(pageCount: scalar("PRAGMA page_count"),
+                                                    pageSize: scalar("PRAGMA page_size")) else {
+                    throw SimklFailure.archiveTooLarge
                 }
             }
             let anchor = try library(profile: profile).last?.id

@@ -7,10 +7,15 @@ public struct BackupInspection: Equatable {
     public let eventRows: Int
 }
 public enum FilmBackupInspector {
+    static let maximumBytes = 64_000_000
+
+    static func fits(pageCount: Int64, pageSize: Int64) -> Bool {
+        pageCount > 0 && pageSize > 0 && pageCount <= Int64(maximumBytes) / pageSize
+    }
     // Read-only inspection, never migrate or replace the live database.
     public static func inspect(url: URL) throws -> BackupInspection {
         let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
-        guard size > 0, size <= 64_000_000 else { throw FilmError.invalid }
+        guard size > 0, size <= maximumBytes else { throw FilmError.invalid }
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path,&handle,SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,nil) == SQLITE_OK, let db = handle else {
             if let handle { sqlite3_close(handle) }; throw FilmError.invalid

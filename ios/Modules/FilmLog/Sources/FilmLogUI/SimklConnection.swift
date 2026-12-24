@@ -122,9 +122,13 @@ struct SimklService {
         catch SimklFailure.client { message = "请核对 Simkl AUTH V2 的公开 Client ID。" }
         catch SimklFailure.denied { message = "已拒绝授权。未连接 Simkl。" }
         catch SimklFailure.expired { message = "授权码已过期。若已经批准，请在 Simkl 核对连接后再申请。" }
-        catch SimklFailure.scope { message = "未取得预期的只读权限，请检查应用配置。" }
+        catch SimklFailure.scope {
+            if visibleSession != nil { denyFurtherReads() }
+            else { message = "未取得预期的只读权限，请核对 Simkl 应用配置和账号授权。" }
+        }
         catch SimklFailure.disconnected { denyFurtherReads() }
         catch SyncReadError.unauthorized { denyFurtherReads() }
+        catch SimklFailure.archiveTooLarge { message = "导入后会超出影视备份的恢复上限，已回滚本次更改。" }
         catch SimklFailure.tooLarge { message = "拆分后仍超过单次处理上限，片库和同步位置均未更新。" }
         catch SyncReadError.rateLimited { message = "服务限流，请稍后重试。" }
         catch SimklFailure.rateLimited { message = "服务限流，请稍后重试。" }
@@ -217,7 +221,7 @@ struct SimklService {
             suspended = false
             hasCursor = false
             needsRestart = false
-            message = remote ? "撤销请求已受理，本机连接已移除。" : "已移除本机连接，远端授权未更改。"
+            message = remote ? "撤销请求已受理，本机连接已移除。" : "仅移除本机连接，请在 Simkl 核对远端授权。"
         }
     }
 

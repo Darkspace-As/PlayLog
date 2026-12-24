@@ -162,8 +162,9 @@ struct PlaybackSnapshotsPage: View {
 
     private var quickConnect: some View {
         Section {
-            if paired != nil {
+            if let paired {
                 Label("已配对 · 临时会话", systemImage: "checkmark.shield")
+                LabeledContent("配对用户", value: String(paired.account.prefix(8))).privacySensitive()
                 Button("退出本次配对", role: .destructive) { leaveQuickConnect() }.disabled(loading)
             } else if loading {
                 ProgressView("正在连接…")
@@ -175,15 +176,20 @@ struct PlaybackSnapshotsPage: View {
                 Button("已在 Jellyfin 批准，读取预览") {
                     pairing = Task { await signIn(code) }
                 }.disabled(!available || !model.ready)
-                Button("取消配对", role: .cancel) { challenge = nil; message = nil }
+                Button("取消配对", role: .cancel) {
+                    challenge = nil
+                    message = "已取消。若已在其他设备批准，请在 Jellyfin 中核对本次会话。"
+                }
             } else {
                 Button("获取配对码") {
                     pairing = Task { await beginPairing() }
-                }.disabled(!validBase || !available || !model.ready)
+                }.disabled(!validBase || !available || !model.ready || !JellyfinQuickConnect.validExpectedAccount(userID)
+                           || !(0...1_000_000).contains(start))
                     .accessibilityIdentifier("film.server.quickConnect")
             }
         } header: { Text("Quick Connect") } footer: {
             if !permitted { Text("宿主已暂停配对读取。") }
+            else if !JellyfinQuickConnect.validExpectedAccount(userID) { Text("原用户 ID 需为 Jellyfin 用户标识，也可留空。") }
             else if challenge != nil { Text("请在已登录的 Jellyfin 设备上输入配对码。") }
             else { Text("个人会话可能具有写权限。FilmLog 只读取状态，离开时请求注销。") }
         }
