@@ -140,14 +140,18 @@ struct SimklService {
     }
     private func persist(_ value: Session, new: Bool = false) throws {
         let data = try JSONEncoder().encode(value)
-        var notify = false
+        var notify = false, scheduleChanged = false
         if !new {
             guard let old = try session(), old.id == value.id else { throw FilmError.conflict }
             notify = old.permitsBackground != value.permitsBackground
+            scheduleChanged = value.permitsBackground && backgroundPermission == nil &&
+                (old.review?.id != value.review?.id || old.automaticCheckedAt != value.automaticCheckedAt ||
+                 old.retryLevel != value.retryLevel)
         }
         try vault.save(data, new: new)
         showReview(value)
         if notify { NotificationCenter.default.post(name: FilmLogBackgroundRefresh.authorizationDidChange, object: nil) }
+        else if scheduleChanged { NotificationCenter.default.post(name: FilmLogBackgroundRefresh.scheduleDidChange, object: nil) }
         connected = true
         visibleSession = value.id
         suspended = value.suspended == true
@@ -405,9 +409,17 @@ struct SimklService {
         guard active.suspended != true else { throw SimklFailure.disconnected }
         guard canRequest else { throw CancellationError() }
         let expiring = active.grant.expires.timeIntervalSinceNow < 86400
-        func perform(_ value: Session) async throws -> T {
-            do { return try await operation(value) }
-            catch {
+        func perform(_ value: Session, justRenewed: Bool) async throws -> T {
+            do {
+                // An unchanged local slot is not evidence of the remote account.
+                // Renewal already verified the same grant immediately above.
+                if !justRenewed {
+                    let account = try await service.identify(value.grant)
+                    try checkRead(value)
+                    guard account == value.account else { throw SimklFailure.disconnected }
+                }
+                return try await operation(value)
+            } catch {
                 // An error from an old request must not suspend the live grant.
                 try checkRead(value)
                 throw error
@@ -415,10 +427,10 @@ struct SimklService {
         }
         do {
             if expiring { active = try await renew(active) }
-            do { return try await perform(active) }
+            do { return try await perform(active, justRenewed: expiring) }
             catch SyncReadError.unauthorized where !expiring {
                 active = try await renew(active)
-                return try await perform(active)
+                return try await perform(active, justRenewed: true)
             }
         } catch {
             // Retry only transient automatic reads. A cancellation, changed slot
@@ -583,8 +595,17 @@ struct SimklService {
 }
 
 extension SimklConnection {
+    var backgroundSchedule: FilmLogBackgroundRefresh.Schedule? {
+        do {
+            guard let active = try session(), active.permitsBackground else { return .unauthorized }
+            if active.review != nil { return .waitingForReview }
+            return .ready(notBefore: active.earliest(foreground: false, now: now()))
+        } catch { return nil }
+    }
+
     var backgroundAuthorized: Bool {
-        (try? session()?.permitsBackground) == true
+        guard let backgroundSchedule else { return false }
+        return backgroundSchedule != .unauthorized
     }
 
     private func showReview(_ value: Session?) {

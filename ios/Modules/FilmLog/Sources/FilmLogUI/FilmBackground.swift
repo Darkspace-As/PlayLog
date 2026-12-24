@@ -22,15 +22,24 @@ public extension EnvironmentValues {
         case updated, unchanged, skipped, unavailable, failed, cancelled
     }
 
+    // Only the device-local scheduling decision leaves this module.
+    public enum Schedule: Equatable, Sendable {
+        case unauthorized, waitingForReview, ready(notBefore: Date?)
+    }
+    public static let scheduleDidChange = Notification.Name("FilmLog.Simkl.ScheduleChanged")
     public static let authorizationDidChange = Notification.Name("FilmLog.Simkl.BackgroundAuthorizationChanged")
 
     #if os(iOS)
     public static func authorization() -> Bool {
-        guard UIApplication.shared.isProtectedDataAvailable,
-              FileManager.default.fileExists(atPath: URL.applicationSupportDirectory.appending(path: "FilmLog/film.sqlite").path)
-        else { return false }
-        let session = SimklConnection(profile: LibraryModel.localProfile, directory: nil)
-        return session.backgroundAuthorized
+        guard let state = schedule() else { return false }
+        return state != .unauthorized
+    }
+
+    public static func schedule() -> Schedule? {
+        guard UIApplication.shared.isProtectedDataAvailable else { return nil }
+        guard FileManager.default.fileExists(atPath: URL.applicationSupportDirectory.appending(path: "FilmLog/film.sqlite").path)
+        else { return .unauthorized }
+        return SimklConnection(profile: LibraryModel.localProfile, directory: nil).backgroundSchedule
     }
 
     public static func perform() async -> Outcome {
