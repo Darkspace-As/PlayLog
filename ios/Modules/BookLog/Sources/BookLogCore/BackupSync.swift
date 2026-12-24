@@ -15,13 +15,16 @@ public struct BoundedDAVTransport:DAVTransport {
         let delegate=Transfer(limit:method=="PROPFIND" ? min(maxBytes,DAVBackupDirectory.maxBytes):maxBytes,statuses:method=="PROPFIND" ? [207]:[200,304])
         return try await delegate.start(request)
     }
-    private final class Transfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
+    // Internal streaming primitive also used by the fixed-endpoint public catalog.
+    // Authorization and URL policy remain in each caller.
+    final class Transfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
         let limit:Int;let statuses:Set<Int>;var data=Data(),response:HTTPURLResponse?,failure:Error?,continuation:CheckedContinuation<DAVResponse,Error>?
         let lock=NSLock();var task:URLSessionDataTask?,cancelled=false
-        init(limit:Int,statuses:Set<Int>){self.limit=limit;self.statuses=statuses}
+        private let resourceTimeout: TimeInterval
+        init(limit:Int,statuses:Set<Int>,resourceTimeout:TimeInterval=120){self.limit=limit;self.statuses=statuses;self.resourceTimeout=resourceTimeout}
         func start(_ request:URLRequest) async throws -> DAVResponse {
             try await withTaskCancellationHandler(operation:{try await withCheckedThrowingContinuation{c in
-                continuation=c;let config=URLSessionConfiguration.ephemeral;config.urlCache=nil;config.httpCookieStorage=nil;config.httpShouldSetCookies=false;config.urlCredentialStorage=nil;config.requestCachePolicy = .reloadIgnoringLocalCacheData;config.timeoutIntervalForResource=120
+                continuation=c;let config=URLSessionConfiguration.ephemeral;config.urlCache=nil;config.httpCookieStorage=nil;config.httpShouldSetCookies=false;config.urlCredentialStorage=nil;config.requestCachePolicy = .reloadIgnoringLocalCacheData;config.timeoutIntervalForResource=resourceTimeout
                 let queue=OperationQueue();queue.maxConcurrentOperationCount=1
                 let session=URLSession(configuration:config,delegate:self,delegateQueue:queue);let t=session.dataTask(with:request)
                 lock.lock();task=t;let wasCancelled=cancelled;lock.unlock();t.resume();if wasCancelled{t.cancel()}

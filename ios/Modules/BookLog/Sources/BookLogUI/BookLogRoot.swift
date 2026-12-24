@@ -239,6 +239,14 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
 
     func localWorks(query:String,offset:Int) async throws->[LibraryWork] {try await database().works(account:account,localOnly:true,query:query,limit:100,offset:offset)}
     func work(_ source:String) async throws->LibraryWork? {try await database().workForSource(account:account,sourceBookID:source)}
+    var publicSearchEnabled: Bool { allowExternalConnections }
+    func saveCatalogEdition(_ item: CatalogEdition) async throws {
+        guard !busy, visibility == .available, allowExternalConnections else { throw CatalogError.unavailable }
+        busy = true
+        defer { busy = false }
+        _ = try await database().addCatalogEdition(account: account, item: item)
+        await reload()
+    }
     func addEPUB(title: String, author: String?, publisher: String?, isbn: String?) async throws {
         guard !busy, visibility == .available else { throw ArchiveRecoveryError.busy }
         busy = true
@@ -446,7 +454,19 @@ private struct ReadingHome:View {
 private struct LibraryPage:View {
     @ObservedObject var model:BookModel
     var body:some View {ScrollView{VStack(alignment:.leading,spacing:20){
-        Surface{NavigationLink{ShelfResults(model:model,heading:"全部书籍").bookDetail()}label:{Label("搜索书名、作者或标签",systemImage:"magnifyingglass").foregroundStyle(.secondary)}}
+        Surface {
+            NavigationLink { ShelfResults(model:model,heading:"全部书籍").bookDetail() } label: {
+                Label("搜索书名、作者或标签", systemImage:"magnifyingglass").foregroundStyle(.secondary)
+            }
+            if model.publicSearchEnabled {
+                Divider()
+                NavigationLink {
+                    CatalogSearchPage { item in try await model.saveCatalogEdition(item) }.bookDetail()
+                } label: {
+                    Label("在线查找书籍", systemImage: "globe")
+                }
+            }
+        }
         Surface {
             NavigationLink("自建书籍与版本") { PersonalWorksPage(model: model) }
             Divider()
@@ -508,7 +528,7 @@ private struct NotePage:View {
 private struct SettingsPage:View {
     @ObservedObject var model:BookModel;@Binding var theme:String;let importFile:()->Void
     let presentSwitcher: (() -> Void)?
-    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("独立宿主支持授权生成近期汇总，摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden；切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("不确定的新旧版本会保留待处理，日志显示冲突数量。在帮助与诊断中比较记录；只有身份明确且受支持的冲突才能确认处理。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
+    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权指定 WebDAV .red 文件并启用进入应用时刷新。Reeden 云端内部同步布局及后台自动化仍待验证。")};Section("快捷指令与阅读摘要"){Text("独立宿主支持授权生成近期汇总，摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden；切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("不确定的新旧版本会保留待处理，日志显示冲突数量。在帮助与诊断中比较记录；只有身份明确且受支持的冲突才能确认处理。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
 }
 private struct ReadingAutomationPage:View {
     @ObservedObject var model:BookModel
