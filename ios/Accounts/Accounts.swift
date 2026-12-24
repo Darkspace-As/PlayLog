@@ -24,7 +24,7 @@ struct GamePublicStore {
 /// Serialize account reads across windows and stop the invisible Home poller
 /// while account management is open. Editors are held weakly by the runner.
 @MainActor final class GamePublicRunner {
-    static let shared=GamePublicRunner()
+    static let shared=GamePublicRunner(defaults:.standard)
     static let libraryChanged=Notification.Name("PlayLog.GamePublicLibraryChanged")
     static let publicOptInsRevoked=Notification.Name("PlayLog.GamePublicOptInsRevoked")
     final class Viewer {}
@@ -43,6 +43,37 @@ struct GamePublicStore {
     private var token:UUID?
     private var current:Viewer?
     private var request:Task<AccountReading,Error>?
+
+    // An interrupted revocation must not turn the prior ledger into consent
+    // on the next poll. Only local UUIDs (or a single all-accounts flag)
+    // survive a restart, never public IDs, credentials or provider details.
+    private static let pendingKey="playlog.games.public.pendingRevocation.v1"
+    private let defaults:UserDefaults?
+    private var pending=Set<String>()
+    init(defaults:UserDefaults?=nil) {
+        self.defaults=defaults
+        guard let raw=defaults?.object(forKey:Self.pendingKey) else {return}
+        if let saved=raw as? [String],!saved.isEmpty,
+           saved.allSatisfy({UUID(uuidString:$0)?.uuidString==$0}) {
+            pending=Set(saved)
+        } else {pending=["*"]}
+    }
+    private func savePending() {
+        if pending.isEmpty {defaults?.removeObject(forKey:Self.pendingKey)}
+        else {defaults?.set(pending.sorted(),forKey:Self.pendingKey)}
+    }
+    // A separate editor can finish removing a single local opt-in. Reading
+    // the latest successful ledger is enough to retire that one hold without
+    // asking the player to disable other accounts. Global holds are explicit.
+    func acknowledgeClosures(in book:AccountLedger.Book) {
+        guard !pending.isEmpty,!pending.contains("*") else {return}
+        let enabled=Set(book.accounts.filter{$0.hasPublicOptIn}.map{$0.id.uuidString})
+        guard !enabled.isSuperset(of:pending) else {return}
+        pending.formIntersection(enabled)
+        savePending()
+    }
+    var revocationPending:Bool {!pending.isEmpty}
+    func held(_ id:UUID)->Bool {pending.contains("*") || pending.contains(id.uuidString)}
 
     struct Summary {
         var checked=0,updated=0,failed=0,paused=0
@@ -73,15 +104,34 @@ struct GamePublicStore {
     // Unlike stopping a single viewer, a revocation applies to all windows.
     // Cancel first, then use the latest ledger so unrelated edits are kept.
     func revokeAll(store:GamePublicStore) throws -> AccountLedger.Book {
+        try revoke(nil,store:store)
+    }
+    func revoke(_ target:Target?,store:GamePublicStore) throws -> AccountLedger.Book {
         stop(current)
+        let previous=pending
+        if let target {
+            if !pending.contains("*") {pending.insert(target.id.uuidString)}
+        } else {pending=["*"]}
+        savePending()
+        defer {NotificationCenter.default.post(name:Self.publicOptInsRevoked,object:nil)}
         var book=try store.load()
-        if book.accounts.contains(where:\.hasPublicOptIn) {
-            for index in book.accounts.indices where book.accounts[index].hasPublicOptIn {
-                book.accounts[index].automatic=false
+        if let target {
+            guard let account=book.accounts.first(where:{$0.id==target.id}),Target(account)==target else {
+                pending=previous
+                savePending()
+                throw LedgerError.stale
             }
-            book.revision=try store.commit(book.accounts,book.revision)
         }
-        NotificationCenter.default.post(name:Self.publicOptInsRevoked,object:nil)
+        var changed=false
+        for index in book.accounts.indices where book.accounts[index].hasPublicOptIn {
+            guard target==nil || target?.id==book.accounts[index].id else {continue}
+            book.accounts[index].automatic=false
+            changed=true
+        }
+        if changed {book.revision=try store.commit(book.accounts,book.revision)}
+        if let target {pending.remove(target.id.uuidString)}
+        else {pending.removeAll()}
+        savePending()
         return book
     }
 
@@ -109,7 +159,7 @@ struct GamePublicStore {
             }
             selected=[account]
         } else {selected=initial.accounts}
-        let due=selected.filter{$0.publicRefreshDue(now:now,manual:manual)}
+        let due=selected.filter{!held($0.id) && $0.publicRefreshDue(now:now,manual:manual)}
         var result=Summary(),revision=initial.revision
         // A later cancellation or failed account acknowledgement cannot undo
         // a successful journal write. Notify all active windows exactly once.
@@ -172,8 +222,9 @@ struct GamePublicStore {
                     try persist(pending)
                     // Re-check the opt-in after saving a retryable preview.
                     let latest=try store.load()
-                    guard latest.revision==revision,latest.accounts.indices.contains(index),
-                          latest.accounts[index].id==profile.id,latest.accounts[index].publicRefreshEnabled else {throw LedgerError.stale}
+                    guard latest.revision==revision,latest.accounts.indices.contains(index),!held(profile.id),
+                          Target(latest.accounts[index])==Target(profile),
+                          latest.accounts[index].publicRefreshEnabled else {throw LedgerError.stale}
                     try check()
                     do {try store.save(plan.changes)}
                     catch {result.failed+=1;result.checked+=1;continue}
@@ -216,7 +267,9 @@ struct GamePublicStatusLabel:View {
     let account:BrowserProfile
     @Environment(\.gameAutomaticRefreshAllowed) private var allowed
     var body:some View {
-        if allowed,account.site == .gog,account.publicRefreshEnabled,
+        if account.hasPublicOptIn,GamePublicRunner.shared.held(account.id) {
+            Label("关闭设置待重试，检查已暂停",systemImage:"pause.circle")
+        } else if allowed,account.site == .gog,account.publicRefreshEnabled,
            let delay=GOGPublic.cooldown(defaults:.standard) {
             Label("GOG 暂停至 "+delay.until.formatted(date:.abbreviated,time:.standard),systemImage:"clock")
                 .accessibilityIdentifier("accounts.public.gogDelay")
@@ -790,8 +843,10 @@ struct Accounts: View {
     @State private var refreshViewer=GamePublicRunner.Viewer()
     @State private var manualRefresh=false
     @State private var confirmingPublicRevocation=false
+    @State private var selectedRevocation:GamePublicRunner.Target?
+    @State private var pendingRevocation=false
     @ViewBuilder private var publicRefreshActions:some View {
-        let eligible=browsers.filter(\.publicRefreshEnabled)
+        let eligible=browsers.filter{$0.publicRefreshEnabled && !GamePublicRunner.shared.held($0.id)}
         if !eligible.isEmpty {
             Button {Task {await refreshPublic(manual:true)}} label:{
                 Label("检查已授权账号",systemImage:"arrow.clockwise.circle")
@@ -810,14 +865,43 @@ struct Accounts: View {
             }.accessibilityIdentifier("accounts.public.choose")
         }
     }
-    private func revokePublicRefresh() {
+    @ViewBuilder private var revocationActions:some View {
+        let authorized=browsers.filter(\.hasPublicOptIn)
+        if pendingRevocation {
+            Label("上次关闭未确认。相关账号已暂停检查，请重新关闭。",systemImage:"exclamationmark.triangle")
+                .font(.subheadline).accessibilityIdentifier("accounts.public.pendingRevocation")
+        }
+        if authorized.count>1 {
+            Menu {
+                ForEach(authorized) {account in
+                    Button(account.site.rawValue+" · "+account.alias) {
+                        selectedRevocation=GamePublicRunner.Target(account)
+                    }
+                }
+            } label:{
+                Label("仅关闭一个账号的自动更新",systemImage:"person.crop.circle.badge.minus")
+            }
+            .disabled(revision==nil)
+            .accessibilityIdentifier("accounts.public.chooseRevocation")
+            .confirmationDialog("关闭这个账号的自动更新？",
+                isPresented:Binding(get:{selectedRevocation != nil},set:{if !$0 {selectedRevocation=nil}}),
+                titleVisibility:.visible,presenting:selectedRevocation) {target in
+                Button("关闭自动更新",role:.destructive) {revokePublicRefresh(target)}
+                Button("取消",role:.cancel) {}
+            } message:{target in
+                Text(target.site.rawValue+" · "+target.alias+"\n保留账号和游戏记录，其他账号的授权不变。")
+            }
+        }
+    }
+    private func revokePublicRefresh(_ target:GamePublicRunner.Target?=nil) {
         guard base==nil,scene == .active,route==nil else {return}
         stopRefresh()
         let runner=GamePublicRunner.shared
         do {
-            let book=try runner.revokeAll(store:runner.localStore)
+            let book=try runner.revoke(target,store:runner.localStore)
             loadedScope=scope;revision=book.revision;browsers=book.accounts
-            progress="已关闭所有公开游戏自动更新"
+            pendingRevocation=runner.revocationPending
+            progress=target.map{"已关闭 "+$0.alias+" 的自动更新"} ?? "已关闭所有公开游戏自动更新"
         } catch {
             readProfiles()
             message="未能保存关闭设置，请重新核对账号。"
@@ -875,9 +959,14 @@ struct Accounts: View {
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     private func readProfiles() {
         guard route==nil else {return}
+        pendingRevocation=base==nil && GamePublicRunner.shared.revocationPending
         if loadedScope != scope {revision=nil;browsers=[];loadedScope=scope}
         do {
             let book=try ledger.load()
+            if base==nil {
+                GamePublicRunner.shared.acknowledgeClosures(in:book)
+                pendingRevocation=GamePublicRunner.shared.revocationPending
+            }
             if revision != book.revision {browsers=book.accounts;revision=book.revision}
         } catch {revision=nil;message="暂时无法读取账号，已暂停写入。请解锁后下拉重试。"}
     }
@@ -1182,10 +1271,12 @@ struct Accounts: View {
 
     var body: some View {
         List {
-            if !browsers.isEmpty {
+            if !browsers.isEmpty || pendingRevocation {
                 Section {
-                    AccountDeck(profiles:browsers) {item in route=AccountRoute(item)}
-                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                    if !browsers.isEmpty {
+                        AccountDeck(profiles:browsers) {item in route=AccountRoute(item)}
+                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                    }
                     if base==nil {
                         if !automaticAllowed {
                             Label("自动检查已暂停，仍可手动更新",systemImage:"pause.circle")
@@ -1197,7 +1288,8 @@ struct Accounts: View {
                             if !progress.isEmpty {Text(progress).font(.caption).foregroundStyle(.secondary)}
                             publicRefreshActions
                         }
-                        if browsers.contains(where:\.hasPublicOptIn) {
+                        revocationActions
+                        if pendingRevocation || browsers.contains(where:\.hasPublicOptIn) {
                             Button(role:.destructive) {confirmingPublicRevocation=true} label:{
                                 Label("关闭所有公开游戏自动更新",systemImage:"pause.circle")
                             }
@@ -1356,7 +1448,7 @@ struct Accounts: View {
             }
         }
         .onChange(of:scene) { _,phase in
-            if phase != .active {stopRefresh()}
+            if phase != .active {stopRefresh();selectedRevocation=nil;confirmingPublicRevocation=false}
             registerRefreshViewer()
             if phase == .active && route==nil {readProfiles()}
         }

@@ -329,6 +329,66 @@ enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new ga
     } catch LedgerError.stale {}
     precondition(book.accounts[0].publicRefreshEnabled && writes==afterRevoke)
     print("PASS: revocation cancels another viewer, preserves newer edits, skips repeats and fails visibly on stale commit")
+    failCommit=false
+    precondition(runner.revocationPending && runner.held(authorized.id))
+    let frozen=try await runner.run(viewer:activeWindow,manual:false,store:store,active:{true},progress:{_,_,_ in}) {_,_ in
+        fatalError("failed all-account revocation fell back to older settings")
+    }
+    precondition(frozen?.checked==0)
+    _=try runner.revokeAll(store:store)
+    precondition(!runner.revocationPending && !book.accounts[0].hasPublicOptIn)
+    print("PASS: failed all-account write stops later requests until the user retries successfully")
+
+    let grantSuite="games-revoke-fixture-"+UUID().uuidString
+    let settings=UserDefaults(suiteName:grantSuite)!
+    defer {settings.removePersistentDomain(forName:grantSuite)}
+    let guardRunner=GamePublicRunner(defaults:settings)
+    book.accounts=[authorized,gog]
+    let selected=GamePublicRunner.Target(gog)
+    book.accounts[1].publicPlayerID="88"
+    do {
+        _=try guardRunner.revoke(selected,store:store)
+        fatalError("closed unrelated replacement with stale target")
+    } catch LedgerError.stale {}
+    precondition(!guardRunner.revocationPending && book.accounts[1].hasPublicOptIn)
+    book.accounts=[authorized,gog]
+    failCommit=true
+    do {
+        _=try guardRunner.revoke(selected,store:store)
+        fatalError("closure swallowed an unavailable disk")
+    } catch LedgerError.stale {}
+    let localFlag=settings.persistentDomain(forName:grantSuite)!
+    precondition(localFlag.count==1 && localFlag.values.first as? [String]==[gog.id.uuidString])
+    failCommit=false
+    let recoveredRunner=GamePublicRunner(defaults:UserDefaults(suiteName:grantSuite)!)
+    precondition(recoveredRunner.held(gog.id) && !recoveredRunner.held(authorized.id))
+    let blockedGOG=try await recoveredRunner.run(viewer:nil,manual:true,target:selected,store:store,
+                             active:{true},progress:{_,_,_ in}) {_,_ in fatalError("still revoked")}
+    precondition(blockedGOG?.checked==0)
+    let steamOnly=try await recoveredRunner.run(viewer:nil,manual:false,store:store,
+                             active:{true},progress:{_,_,_ in}) {profile,owner in
+        precondition(profile.id==authorized.id)
+        return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+    }
+    precondition(steamOnly?.checked==1)
+    _=try recoveredRunner.revoke(selected,store:store)
+    precondition(!recoveredRunner.revocationPending && book.accounts[0].hasPublicOptIn && !book.accounts[1].hasPublicOptIn)
+    precondition((settings.persistentDomain(forName:grantSuite) ?? [:]).isEmpty)
+    print("PASS: scoped closure checks stable identity, retry survives preferences reopen and unrelated Steam remains usable")
+
+    let diskKey=localFlag.keys.first!
+    settings.set([gog.id.uuidString],forKey:diskKey)
+    let alreadyClosed=GamePublicRunner(defaults:settings)
+    precondition(alreadyClosed.revocationPending)
+    alreadyClosed.acknowledgeClosures(in:book)
+    precondition(!alreadyClosed.revocationPending && book.accounts[0].hasPublicOptIn)
+    print("PASS: independently closed profile releases only its scoped hold without touching another opt-in")
+    settings.set(["unexpected"],forKey:diskKey)
+    let uncertain=GamePublicRunner(defaults:settings)
+    precondition(uncertain.held(gog.id) && uncertain.held(authorized.id))
+    _=try uncertain.revokeAll(store:store)
+    precondition(!uncertain.revocationPending)
+    print("PASS: malformed consent marker blocks all polling until confirmed closure")
 
     let suite="games-delay-fixture-"+UUID().uuidString
     let service=UserDefaults(suiteName:suite)!
