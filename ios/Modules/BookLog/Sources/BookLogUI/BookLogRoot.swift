@@ -56,7 +56,7 @@ private struct BookLogBackgroundSupportedKey: EnvironmentKey {
         }
         if outcome == .updated || outcome == .unchanged || outcome == .failed {
             center.post(name: summaryChanged, object: nil)
-            center.post(name: backgroundFinished, object: nil)
+            center.post(name: backgroundFinished, object: nil, userInfo: ["unchanged": outcome == .unchanged])
         }
         return outcome
     }
@@ -159,9 +159,10 @@ public extension EnvironmentValues {
             guard scenePhase == .active, model.visibility == .available else { return }
             Task { await model.backgroundDidFinish() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: backgroundFinished)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: backgroundFinished)) { event in
             guard scenePhase == .active, model.visibility == .available else { return }
-            Task { await model.backgroundDidFinish() }
+            let unchanged = event.userInfo?["unchanged"] as? Bool == true
+            Task { await model.backgroundDidFinish(unchanged: unchanged) }
         }
         .onReceive(NotificationCenter.default.publisher(for: summaryChanged)) { _ in
             model.readDigestState()
@@ -297,6 +298,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     @Published private(set) var syncProgress: BackupSyncProgress?
     @Published private(set) var revoking = false
     @Published private(set) var backgroundGranted = false
+    @Published private(set) var allowsAutomaticCellular = true
     private var hostAllowsAutomatic = true
     private var sceneActive = false
     private var activeRequest: UUID?
@@ -317,10 +319,26 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             session.stopBackgroundRefresh()
         }
     }
-    func backgroundDidFinish() async {
+    func backgroundDidFinish(unchanged: Bool = false) async {
         guard sceneActive, visibility == .available, !busy else { return }
         syncStatus = nil
-        await reload()
+        if unchanged { await refreshSyncMetadata() }
+        else { await reload() }
+    }
+
+    private func refreshSyncMetadata() async {
+        do {
+            let store = try database(), archive = activeArchive
+            let entries = try await store.diagnostics(account: account)
+            try await store.requireSourceAvailable(account: account)
+            try session.check(window: window, archive: archive)
+            guard !Task.isCancelled, sceneActive, visibility == .available else { return }
+            logs = entries
+            readConnectionState()
+            readDigestState()
+        } catch {
+            await reload()
+        }
     }
     func connectionDidChange() {
         previewTask?.cancel()
@@ -665,7 +683,8 @@ private func importSummary(_ r: ReedenImportResult) -> String {
                 return result
             },
             reset: { token in
-                try await self.exchangeStore().disconnectExchange(account: self.account, expected: token)
+                try await BookLogCloud.disconnect(store: self.exchangeStore(), account: self.account,
+                                                  location: self.location, expected: token)
                 await self.reload()
             },
             recover: { id in try await self.switchArchive(id) }
@@ -744,6 +763,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             foregroundConsentNeeded = settings?.autoRefresh == true && !automaticRefresh
             refreshWhileOpen = automaticRefresh && settings?.refreshWhileOpen == true
             backgroundGranted = (try? settings?.allowsBackgroundRefresh(at: location)) == true
+            allowsAutomaticCellular = settings?.allowsCellularForAutomatic ?? true
             connectionUnavailable = false
         } catch {
             connectionUnavailable = true
@@ -769,6 +789,18 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         NotificationCenter.default.post(name: connectionChanged, object: nil)
         NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
     }
+    func changeCellularAccess(_ allowed: Bool, expectedScope: UUID?) throws {
+        guard sceneActive, (!busy || downloading), !revoking, visibility == .available,
+              let connection = try currentConnection(), connection.receiptScope == expectedScope
+        else { throw ArchiveRecoveryError.busy }
+        session.stopAutomaticRefresh()
+        session.stopBackgroundRefresh()
+        try ConnectionKeychain.save(connection.settingAutomaticCellularAccess(allowed), archive: activeArchive)
+        allowsAutomaticCellular = allowed
+        NotificationCenter.default.post(name: connectionChanged, object: nil)
+        NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
+    }
+
     func changeAutomaticRefresh(_ enabled: Bool, whileOpen: Bool? = nil) throws {
         guard sceneActive, (!busy || downloading), !revoking, visibility == .available,
               let existing = try currentConnection() else { throw ArchiveRecoveryError.busy }
@@ -788,7 +820,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         do {
             guard let cfg = try currentConnection() else { readConnectionState(); return }
             await synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
-                              receiptScope: cfg.receiptScope, forceDownload: force)
+                              receiptScope: cfg.receiptScope, forceDownload: force, savedSettings: cfg)
         } catch { readConnectionState() }
     }
     func discoverBackups(root:String,user:String,password:String) async throws->[DAVBackupFile] {
@@ -846,11 +878,11 @@ private func importSummary(_ r: ReedenImportResult) -> String {
               (try? cfg.allowsForegroundRefresh(at: location)) == true
         else { return }
         await synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
-                          quiet: true, receiptScope: cfg.receiptScope, automaticSettings: cfg)
+                          quiet: true, receiptScope: cfg.receiptScope, savedSettings: cfg)
     }
     func synchronize(root: String, path: String, user: String, password: String,
                      quiet: Bool = false, receiptScope: UUID? = nil, forceDownload: Bool = false,
-                     automaticSettings: DAVConnectionSettings? = nil) async {
+                     savedSettings: DAVConnectionSettings? = nil) async {
         guard !Task.isCancelled, sceneActive, pending == nil, visibility == .available, allowExternalConnections,
               !busy, !revoking, !quiet || hostAllowsAutomatic else { return }
         let request = UUID()
@@ -878,9 +910,10 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             let target = location
             let response = try await session.synchronize(window: window, archive: activeArchive, owner: owner,
                                                          automatic: quiet, saved: receiptScope != nil) {
-                if quiet {
-                    guard let automaticSettings else { throw CancellationError() }
-                    return try await sync.synchronizeForeground(automaticSettings, location: target, account: source,
+                if quiet || receiptScope != nil {
+                    guard let savedSettings, savedSettings.receiptScope == receiptScope else { throw CancellationError() }
+                    return try await sync.synchronizeSaved(savedSettings, location: target, account: source,
+                        automatic: quiet, forceDownload: forceDownload,
                         load: { archive in try ConnectionKeychain.load(archive: archive, noninteractive: true) },
                         progress: report)
                 }
@@ -890,10 +923,14 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             }
             guard let result = response, activeRequest == request else { return }
             switch result {
-            case .notModified: syncStatus = "已是最新备份"
-            case .imported(let result): syncStatus = importSummary(result)
+            case .notModified:
+                syncStatus = "已是最新备份"
+                await refreshSyncMetadata()
+            case .imported(let result):
+                syncStatus = importSummary(result)
+                if result.inserted + result.updated + result.conflicts == 0 { await refreshSyncMetadata() }
+                else { await reload() }
             }
-            await reload()
         } catch {
             let privacy = (error as? ReedenError) == .unsupportedPrivacyState || (error as? ReedenError) == .sourceHeld
             guard activeRequest == request || privacy else { return }
@@ -1576,6 +1613,10 @@ private struct SyncPage: View {
                 Section("已授权连接") {
                     if let endpoint { LabeledContent("服务器", value: endpoint) }
                     if let file { LabeledContent("备份文件", value: file) }
+                    Button("立即同步") { Task { await model.refreshSavedConnection() } }.disabled(model.busy)
+                    Button("重新下载并核对") { showRecheck = true }.disabled(model.busy)
+                }.disabled(model.busy || phase != .active || model.revoking)
+                Section("自动检查") {
                     Toggle("进入应用时自动刷新", isOn: Binding(get: {
                         model.automaticRefresh
                     }, set: { enabled in
@@ -1601,8 +1642,12 @@ private struct SyncPage: View {
                             else { setBackground(false) }
                         })).accessibilityIdentifier("book.sync.background")
                     }
-                    Button("立即同步") { Task { await model.refreshSavedConnection() } }.disabled(model.busy)
-                    Button("重新下载并核对") { showRecheck = true }.disabled(model.busy)
+                    Toggle("自动检查允许蜂窝网络", isOn: Binding(get: {
+                        model.allowsAutomaticCellular
+                    }, set: { allowed in
+                        do { try model.changeCellularAccess(allowed, expectedScope: backgroundScope); failed = false }
+                        catch { failed = true; readSettings() }
+                    })).accessibilityIdentifier("book.sync.cellular")
                 }.disabled((model.busy && !model.downloading) || phase != .active || model.revoking)
             } else {
                 connection
@@ -1677,7 +1722,7 @@ private struct SyncPage: View {
         .confirmationDialog("允许后台检查这份备份？", isPresented: $showBackground, titleVisibility: .visible) {
             Button("允许当前档案") { setBackground(true) }
         } message: {
-            Text("系统安排时间，仅在设备解锁时读取此连接选定的备份，并合并到当前档案。可能使用移动网络。可随时关闭。")
+            Text("系统安排时间，仅在设备解锁时读取此连接选定的备份，并合并到当前档案。遵循自动检查的蜂窝网络设置，可随时关闭。")
         }
         .confirmationDialog("重新核对完整备份？", isPresented: $showRecheck, titleVisibility: .visible) {
             Button("重新下载") { Task { await model.refreshSavedConnection(force: true) } }
@@ -1741,14 +1786,17 @@ private struct SyncPage: View {
 
     @MainActor private func connect() async {
         do {
-            var cfg = try DAVConnectionSettings(root: root, path: path, user: user, password: password, autoRefresh: auto && save)
-            if save { cfg = try await model.saveConnection(cfg); readSettings() }
+            // A successful save broadcasts a form reset to every window.
+            // Keep the initiating choice even if that notification arrives first.
+            let persist = save
+            var cfg = try DAVConnectionSettings(root: root, path: path, user: user, password: password, autoRefresh: auto && persist)
+            if persist { cfg = try await model.saveConnection(cfg); readSettings() }
             password = ""
             confirm = false
             failed = false
             guard phase == .active else { return }
             await model.synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
-                                    receiptScope: save ? cfg.receiptScope : nil)
+                                    receiptScope: persist ? cfg.receiptScope : nil, savedSettings: persist ? cfg : nil)
         } catch { failed = true; readSettings() }
     }
 }

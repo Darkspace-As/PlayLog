@@ -62,6 +62,7 @@ private enum MailboxAction: Sendable {
     case readBack(UUID)
     case retry(UUID)
     case send(previous: UUID, predecessor: String?)
+    case acknowledge(ExchangePacket, predecessor: String, previous: UUID)
     case receive(BookExchangePreview)
 }
 
@@ -106,7 +107,10 @@ private extension ReedenStore {
             throw BookExchangeError.unexpectedTurn
         }
         guard packet.changes.allSatisfy({ $0.fields != nil }) else { throw BookExchangeError.unresolved }
-        let preview = try previewExchange(incoming, account: account)
+        if packet.changes.isEmpty {
+            return .acknowledge(packet, predecessor: stamp, previous: origin.token)
+        }
+        let preview = try previewValidatedPacket(packet, data: incoming, account: account, manualReview: false)
         guard preview.conflicts.isEmpty, !preview.pendingLocalDeletion, preview.deleted == 0 else {
             throw BookExchangeError.unresolved
         }
@@ -129,10 +133,11 @@ private extension ReedenStore {
         return draft.data
     }
 
-    func reserve(_ lease: BookCloudLease, previous: UUID, predecessor: String?) throws -> Data {
+    func reserve(_ lease: BookCloudLease, previous: UUID, predecessor: String?,
+                 acknowledging: ExchangePacket? = nil) throws -> Data {
         try lease.check()
         let account = BookCloudLease.account
-        let draft = try prepareExchangeExport(account: account)
+        let draft = try prepareExchangeExport(account: account, resend: false, acknowledging: acknowledging)
         guard draft.previous == previous, draft.cursor.pair == lease.grant.scope else { throw BookExchangeError.stale }
         guard draft.deletions == 0 else { throw BookExchangeError.unresolved }
         var cursor = draft.cursor
@@ -143,6 +148,7 @@ private extension ReedenStore {
             guard try pairedCursor(lease).token == previous else { throw BookExchangeError.stale }
             try requireCurrentDraft(draft, account: account)
             try saveExchange(cursor, account: account)
+            if acknowledging != nil { try exchangeEvent("EXCHANGE_APPLIED", account: account) }
             try exchangeEvent("CLOUD_RESERVED", account: account)
         }
         return draft.data
@@ -167,6 +173,8 @@ private extension ReedenStore {
             return try outgoing(lease, token: token)
         case .send(let previous, let predecessor):
             return try reserve(lease, previous: previous, predecessor: predecessor)
+        case .acknowledge(let packet, let predecessor, let previous):
+            return try reserve(lease, previous: previous, predecessor: predecessor, acknowledging: packet)
         case .receive(let plan):
             _ = try commitExchange(plan, account: account, location: lease.location,
                                    choices: [:], trustNewPair: false, cloud: lease)
@@ -211,8 +219,18 @@ private extension ReedenStore {
                        capacity: { try BookCloudStorage.available($0) }, authorize: authorize)
     }
 
+    /// Notify the UI only for a new receipt or a possible content change.
+    /// A repeated GET of an already verified packet leaves every view intact.
+    public static func step(location: BookArchiveLocation, binding: Data, incoming: Data?,
+                            digest: ReadingDigestChannel?, didUpdate: @MainActor @Sendable (Bool) -> Void,
+                            authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
+        try await step(location: location, binding: binding, incoming: incoming, digest: digest,
+                       didUpdate: didUpdate, capacity: { try BookCloudStorage.available($0) }, authorize: authorize)
+    }
+
     static func step(location: BookArchiveLocation, binding: Data, incoming: Data?,
-                     digest: ReadingDigestChannel?, capacity: @escaping BookCloudStorage.Capacity,
+                     digest: ReadingDigestChannel?, didUpdate: @MainActor @Sendable (Bool) -> Void = { _ in },
+                     capacity: @escaping BookCloudStorage.Capacity,
                      authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
         let session = BookArchiveSession.shared(for: location)
         let generation = session.generation
@@ -241,6 +259,10 @@ private extension ReedenStore {
             // notification; dormant windows wait until the next foreground.
             if affected, (try? session.beginDigestChange(window: generation, archive: archive)) != nil {
                 try? digest?.suspend()
+            }
+            switch action {
+            case .wait, .retry: break
+            case .receive, .readBack, .acknowledge, .send: didUpdate(affected)
             }
         }
         let data = try await store.apply(action, lease: lease)

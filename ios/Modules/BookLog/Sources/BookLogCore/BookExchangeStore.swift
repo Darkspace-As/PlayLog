@@ -113,27 +113,58 @@ extension ReedenStore {
 
     public func disconnectExchange(account: String, expected: UUID) throws {
         try withExchange(account, writing: true) {
-            guard try exchangeCursor(account)?.token == expected else { throw BookExchangeError.stale }
+            guard let current = try exchangeCursor(account), current.token == expected else { throw BookExchangeError.stale }
+            // Store only a local fingerprint of the retired random pair ID.
+            // Portable snapshots already remove every receipt before export.
+            try exec("INSERT OR IGNORE INTO sync_receipts(account,resource,etag) VALUES(?,?,?)",
+                     [account, try ExchangeCursor.retired(current.pair), "retired"])
             try exec("DELETE FROM sync_receipts WHERE account=? AND resource=?", [account, ExchangeCursor.resource])
             try exchangeEvent("EXCHANGE_RESET", account: account)
         }
     }
 
-    private func localExchangeRows(_ account: String) throws -> [String: ExchangeRecord] {
+    /// Retry and post-encryption validation only need the identities promised
+    /// in this packet. Keep all original joins and account/source predicates.
+    private func localExchangeRows(_ account: String, restricting keys: [String]? = nil) throws -> [String: ExchangeRecord] {
         var records: [String: ExchangeRecord] = [:]
+        var wanted: [BookExchangeKind: [String]] = [:]
+        if let keys {
+            guard keys.count <= BookExchangeFile.maximumRows, Set(keys).count == keys.count else {
+                throw BookExchangeError.invalidFile
+            }
+            for key in keys {
+                guard let bar = key.firstIndex(of: "|"), let kind = BookExchangeKind(rawValue: String(key[..<bar]))
+                else { throw BookExchangeError.invalidFile }
+                wanted[kind, default: []].append(String(key[key.index(after: bar)...]))
+            }
+        }
+        let dates = ExchangeDateValidation()
         var bytes = 0
         for kind in BookExchangeKind.allCases {
             let count = kind.columns.count
-            let _: [Void] = try rows(kind.query, [account]) { s in
-                if records.count.isMultiple(of: 128) { try Task.checkCancellation() }
-                guard let id = str(s, 0) else { throw BookExchangeError.invalidHistory }
-                let fields = (0..<count).map { str(s, Int32($0 + 1)) }
-                bytes += fields.reduce(id.utf8.count) { $0 + ($1?.utf8.count ?? 0) }
-                guard records.count < BookExchangeFile.maximumRows, bytes <= BookExchangeFile.maximumBytes * 2
-                else { throw BookExchangeError.tooLarge }
-                let record = ExchangeRecord(kind: kind, id: id, fields: fields)
-                try record.validate()
-                guard records.updateValue(record, forKey: record.key) == nil else { throw BookExchangeError.invalidHistory }
+            let ids = wanted[kind] ?? []
+            if keys != nil && ids.isEmpty { continue }
+            let batchSize = 256
+            for start in stride(from: 0, to: max(1, ids.count), by: batchSize) {
+                try Task.checkCancellation()
+                var sql = kind.query
+                var args: [String?] = [account]
+                if keys != nil {
+                    let batch = ids[start..<min(start + batchSize, ids.count)]
+                    sql += " AND x.\(kind.primary) IN (" + Array(repeating: "?", count: batch.count).joined(separator: ",") + ")"
+                    args += batch.map { $0 }
+                }
+                let _: [Void] = try rows(sql, args) { s in
+                    if records.count.isMultiple(of: 128) { try Task.checkCancellation() }
+                    guard let id = str(s, 0) else { throw BookExchangeError.invalidHistory }
+                    let fields = (0..<count).map { str(s, Int32($0 + 1)) }
+                    bytes += fields.reduce(id.utf8.count) { $0 + ($1?.utf8.count ?? 0) }
+                    guard records.count < BookExchangeFile.maximumRows, bytes <= BookExchangeFile.maximumBytes * 2
+                    else { throw BookExchangeError.tooLarge }
+                    let record = ExchangeRecord(kind: kind, id: id, fields: fields)
+                    try record.validate(dates: dates)
+                    guard records.updateValue(record, forKey: record.key) == nil else { throw BookExchangeError.invalidHistory }
+                }
             }
         }
         return records
@@ -142,11 +173,29 @@ extension ReedenStore {
     /// Preparing a file is read-only. Only a successful save in the system
     /// picker can advance the sender's turn.
     public func prepareExchangeExport(account: String, resend: Bool = false) throws -> BookExchangeDraft {
+        try prepareExchangeExport(account: account, resend: resend, acknowledging: nil)
+    }
+
+    /// The peer sent a valid empty turn. It contains no business writes and
+    /// cannot alter the common base. Reserve its reply in one local transaction
+    /// after a single projection, retaining the stored checkpoint for the CAS.
+    func prepareExchangeExport(account: String, resend: Bool, acknowledging ack: ExchangePacket?) throws -> BookExchangeDraft {
         try withExchange(account) {
-            let origin = try exchangeCursor(account)
+            let stored = try exchangeCursor(account)
+            let origin: ExchangeCursor?
+            if let ack {
+                guard !resend, let stored, stored.sent, ack.changes.isEmpty, stored.pair == ack.pair,
+                      ack.turn == stored.turn + 1, ack.replyTo == stored.token, ack.token != stored.token
+                else { throw BookExchangeError.unexpectedTurn }
+                origin = ExchangeCursor(pair: ack.pair, turn: ack.turn, token: ack.token, sent: false,
+                                        stamps: stored.stamps, cloudCopies: stored.cloudCopies)
+                try validateExchangeHistory(account)
+            } else {
+                origin = stored
+            }
             guard (origin?.sent == true) == resend else { throw BookExchangeError.unexpectedTurn }
             let checkpoint = try importCheckpoint(account: account)
-            let records = try localExchangeRows(account)
+            let records = try localExchangeRows(account, restricting: resend ? origin?.sentKeys : nil)
             if resend, let origin {
                 guard let keys = origin.sentKeys else { throw BookExchangeError.cannotResend }
                 var changes: [ExchangeRecord] = []
@@ -185,7 +234,7 @@ extension ReedenStore {
             }
             let packet = ExchangePacket(pair: cursor.pair, turn: turn, token: cursor.token, replyTo: origin?.token, changes: changes)
             return BookExchangeDraft(id: cursor.token, turn: turn, count: changes.count, deletions: deletions,
-                data: try BookExchangeFile.pack(packet), cursor: cursor, previous: origin?.token, checkpoint: checkpoint)
+                data: try BookExchangeFile.pack(packet), cursor: cursor, previous: stored?.token, checkpoint: checkpoint)
         }
     }
 
@@ -222,8 +271,12 @@ extension ReedenStore {
     }
 
     private func previewExchange(_ data: Data, account: String, manualReview: Bool) throws -> BookExchangePreview {
-        let packet = try BookExchangeFile.unpack(data)
-        return try withExchange(account) {
+        try previewValidatedPacket(BookExchangeFile.unpack(data), data: data, account: account, manualReview: manualReview)
+    }
+
+    func previewValidatedPacket(_ packet: ExchangePacket, data: Data, account: String,
+                                manualReview: Bool) throws -> BookExchangePreview {
+        try withExchange(account) {
             let origin = try exchangeCursor(account)
             if let origin {
                 guard packet.pair == origin.pair else { throw BookExchangeError.wrongPair }
@@ -231,7 +284,12 @@ extension ReedenStore {
                 guard origin.sent, packet.turn == origin.turn + 1, packet.replyTo == origin.token else {
                     throw BookExchangeError.unexpectedTurn
                 }
-            } else if packet.turn != 1 { throw BookExchangeError.wrongPair }
+            } else {
+                guard packet.turn == 1 else { throw BookExchangeError.wrongPair }
+                guard try receipt(account: account, resource: ExchangeCursor.retired(packet.pair)) == nil else {
+                    throw BookExchangeError.repeatedFile
+                }
+            }
             let checkpoint = try importCheckpoint(account: account)
             var local = try localExchangeRows(account)
             let base = origin?.stamps ?? [:]
@@ -414,7 +472,9 @@ extension ReedenStore {
                     throw BookExchangeError.invalidHistory
                 }
             }
-            let local = try localExchangeRows(account)
+            // The preview checkpoint was verified under BEGIN IMMEDIATE.
+            // Writes only need to know which action keys are already local.
+            let local = try localExchangeRows(account, restricting: actions.map(\.key))
             var copies = 0
             for kind in BookExchangeKind.allCases {
                 let group = actions.filter { $0.kind == kind }

@@ -6,6 +6,7 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
     public let root:String,path:String,user:String,password:String,autoRefresh:Bool
     public let receiptScope:UUID
     public let refreshWhileOpen: Bool
+    public private(set) var allowsCellularForAutomatic = true
     private(set) var backgroundGrant: BookBackgroundGrant?
     private(set) var foregroundGrant: BookBackgroundGrant?
     public init(root:String,path:String,user:String,password:String,autoRefresh:Bool,receiptScope:UUID=UUID(),refreshWhileOpen:Bool=false)throws {
@@ -22,6 +23,7 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
     public func retainingScope(from old:Self?)throws->Self {
         guard let old, sameResourceAndAuthorization(as:old) else{return try .init(root:root,path:path,user:user,password:password,autoRefresh:autoRefresh,refreshWhileOpen:refreshWhileOpen)}
         var value = try Self(root:root,path:path,user:user,password:password,autoRefresh:autoRefresh,receiptScope:old.receiptScope,refreshWhileOpen:refreshWhileOpen)
+        value.allowsCellularForAutomatic = old.allowsCellularForAutomatic
         value.backgroundGrant = old.backgroundGrant
         if autoRefresh && old.autoRefresh && refreshWhileOpen == old.refreshWhileOpen {
             value.foregroundGrant = old.foregroundGrant
@@ -31,6 +33,7 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
     public func validated() throws -> Self {
         var value = try Self(root: root, path: path, user: user, password: password, autoRefresh: autoRefresh,
                              receiptScope: receiptScope, refreshWhileOpen: refreshWhileOpen)
+        value.allowsCellularForAutomatic = allowsCellularForAutomatic
         if backgroundGrant?.scope == receiptScope { value.backgroundGrant = backgroundGrant }
         if autoRefresh && foregroundGrant?.scope == receiptScope { value.foregroundGrant = foregroundGrant }
         return value
@@ -51,9 +54,16 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
                                          location: BookArchiveLocation) throws -> Self {
         var changed = try Self(root: root, path: path, user: user, password: password, autoRefresh: enabled,
                                receiptScope: receiptScope, refreshWhileOpen: whileOpen)
+        changed.allowsCellularForAutomatic = allowsCellularForAutomatic
         changed.backgroundGrant = backgroundGrant
         changed.foregroundGrant = enabled ? try BookBackgroundGrant(location: location, scope: receiptScope) : nil
         return changed
+    }
+
+    public func settingAutomaticCellularAccess(_ allowed: Bool) -> Self {
+        var copy = self
+        copy.allowsCellularForAutomatic = allowed
+        return copy
     }
 
     public func allowsForegroundRefresh(at location: BookArchiveLocation) throws -> Bool {
@@ -67,6 +77,7 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
         try Task.checkCancellation()
         guard let current, current.receiptScope == receiptScope,
               current.sameResourceAndAuthorization(as: self),
+              current.allowsCellularForAutomatic == allowsCellularForAutomatic,
               let grant = background ? backgroundGrant : foregroundGrant,
               grant.scope == receiptScope,
               (background ? current.backgroundGrant : current.foregroundGrant) == grant,
@@ -76,10 +87,11 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
     }
 
     // Old Keychain blobs without a scope are deliberately given a fresh cache namespace.
-    private enum CodingKeys:String,CodingKey {case root,path,user,password,autoRefresh,receiptScope,refreshWhileOpen,backgroundGrant,foregroundGrant}
+    private enum CodingKeys:String,CodingKey {case root,path,user,password,autoRefresh,receiptScope,refreshWhileOpen,backgroundGrant,foregroundGrant,allowsCellularForAutomatic}
     public init(from decoder:Decoder)throws {
         let c=try decoder.container(keyedBy:CodingKeys.self)
         try self.init(root:c.decode(String.self,forKey:.root),path:c.decode(String.self,forKey:.path),user:c.decode(String.self,forKey:.user),password:c.decode(String.self,forKey:.password),autoRefresh:c.decode(Bool.self,forKey:.autoRefresh),receiptScope:c.decodeIfPresent(UUID.self,forKey:.receiptScope) ?? UUID(),refreshWhileOpen:c.decodeIfPresent(Bool.self,forKey:.refreshWhileOpen) ?? false)
+        allowsCellularForAutomatic = try c.decodeIfPresent(Bool.self, forKey: .allowsCellularForAutomatic) ?? true
         if let grant = try? c.decode(BookBackgroundGrant.self, forKey: .backgroundGrant), grant.scope == receiptScope {
             backgroundGrant = grant
         }
@@ -109,5 +121,10 @@ public struct ForegroundSyncGate:Sendable {
     public mutating func forget(archive:String){attempts.removeValue(forKey:archive)}
 }
 extension ReedenStore {
-    public func forgetSyncReceipts(account:String)throws {try exec("DELETE FROM sync_receipts WHERE account=? AND resource<>?",[account, ExchangeCursor.resource])}
+    public func forgetSyncReceipts(account: String) throws {
+        try exec("""
+            DELETE FROM sync_receipts WHERE account=? AND resource<>?
+                AND substr(resource,1,length(?))<>?
+            """, [account, ExchangeCursor.resource, ExchangeCursor.retiredPrefix, ExchangeCursor.retiredPrefix])
+    }
 }

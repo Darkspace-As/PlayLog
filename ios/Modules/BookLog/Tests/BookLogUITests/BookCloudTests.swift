@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 @testable import BookLogCore
-import BookLogUI
+@testable import BookLogUI
 
 private let local = "reeden.local-import"
 
@@ -445,5 +445,168 @@ final class BookCloudTests: XCTestCase {
         _ = try await b.packet(right, first)
         XCTAssertEqual(b.digest.status(), .awaitingRefresh)
         XCTAssertEqual(a.digest.status(), .disabled)
+    }
+}
+
+
+private extension ReedenStore {
+    func fillSyntheticCloudLibrary(count: Int) throws {
+        try exec("BEGIN IMMEDIATE")
+        do {
+            for index in 0..<count {
+                let work = "local:" + UUID().uuidString
+                try exec("INSERT INTO works_v5(account,id,title) VALUES(?,?,?)", [local, work, "书籍 \(index)"])
+                try exec("""
+                    INSERT INTO personal_notes_v6(account,id,work_id,kind,title,body,created,modified,revision)
+                    VALUES(?,?,?,'note','合成笔记',?,'2026-01-01T00:00:00Z','2026-01-02T00:00:00Z',1)
+                    """, [local, UUID().uuidString, work, "笔记 \(index) " + String(repeating: "样本", count: 32)])
+            }
+            try exec("COMMIT")
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
+}
+
+extension BookCloudTests {
+    func testLargePairingAndNoChangeRoundTrips() async throws {
+        guard ProcessInfo.processInfo.environment["BOOKLOG_SCALE"] == "1" else {
+            throw XCTSkip("Set BOOKLOG_SCALE=1 for the paired-library workload")
+        }
+        let a = try Device(), b = try Device(), count = 3000
+        try await a.store.fillSyntheticCloudLibrary(count: count)
+        let start = Date()
+        let (left, right) = try await a.pair(with: b)
+        let paired = Date()
+        let initialA = try a.location.choices(), initialB = try b.location.choices()
+        let first = try await a.packet(left)
+        let reserved = Date()
+        XCTAssertEqual(try BookExchangeFile.unpack(first).changes.count, 0)
+        let retry = try await a.packet(left)
+        let valid = try await a.valid(left, outgoing: first)
+        XCTAssertTrue(valid)
+        XCTAssertEqual(first, retry)
+        let validated = Date()
+        let echo = try await a.step(left, first)
+        XCTAssertNil(echo)
+        let observed = Date()
+        let packet = try await b.packet(right, first)
+        let returned = Date()
+        XCTAssertTrue(try BookExchangeFile.unpack(packet).changes.isEmpty)
+        XCTAssertEqual(try a.location.choices(), initialA)
+        XCTAssertEqual(try b.location.choices(), initialB)
+        let source = try await a.store.personalNotes(account: local, limit: 1)
+        let note = try XCTUnwrap(source.first)
+        try await a.store.updatePersonalNote(account: local, expected: note, kind: note.kind,
+                                              title: note.title, body: "单条更新")
+        let delta = try await a.packet(left, packet)
+        XCTAssertEqual(try BookExchangeFile.unpack(delta).changes.count, 1)
+        let deltaAllowed = try await a.valid(left, outgoing: delta)
+        XCTAssertTrue(deltaAllowed)
+        let changed = Date()
+        _ = try await b.packet(right, delta)
+        let results = try await b.store.personalNotes(account: local, query: "单条更新")
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(try b.location.choices().count, initialB.count + 1)
+        print(String(format: "BOOK-CLOUD 3000 works+3000 notes pair %.3f reserve %.3f retry+validate %.3f echo %.3f empty-reply %.3f one-change+validate %.3f apply+reply %.3f",
+            paired.timeIntervalSince(start), reserved.timeIntervalSince(paired), validated.timeIntervalSince(reserved),
+            observed.timeIntervalSince(validated), returned.timeIntervalSince(observed), changed.timeIntervalSince(returned),
+            Date().timeIntervalSince(changed)))
+    }
+}
+
+extension BookCloudTests {
+    func testLocalRevocationOnlyAnnouncesCommittedDisconnectAndRejectsOldFirstFile() async throws {
+        let a = try Device(), b = try Device(), c = try Device()
+        let first = try await a.send()
+        try await b.receive(first)
+        let snapshot = try await b.status()
+        let token = try XCTUnwrap(snapshot).token
+        let published = expectation(description: "only a committed local revocation is announced")
+        published.assertForOverFulfill = true
+        let observer = NotificationCenter.default.addObserver(forName: BookLogCloud.pairingRevoked, object: nil,
+                                                              queue: nil) { note in
+            guard note.object as? URL == b.location.original else { return }
+            MainActor.preconditionIsolated()
+            published.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        await rejected(.stale) {
+            try await BookLogCloud.disconnect(store: b.store, account: local, location: b.location, expected: UUID())
+        }
+        try await BookLogCloud.disconnect(store: b.store, account: local, location: b.location, expected: token)
+        await fulfillment(of: [published], timeout: 1)
+        try await b.store.forgetSyncReceipts(account: local)
+        await rejected(.repeatedFile) { try await b.receive(first) }
+        try await b.receive(c.send())
+        let status = try await b.status()
+        XCTAssertNotEqual(status?.token, token)
+        XCTAssertEqual(status?.turn, 1)
+    }
+
+    func testHoldAcknowledgementDoesNotReactivateOldPairViaArchivedFirstFile() async throws {
+        let a = try Device(), b = try Device()
+        let first = try await a.send()
+        try await b.receive(first)
+        try await b.store.holdSource(account: local)
+        let hold = try await b.store.sourcePrivacyHold(account: local)
+        try await b.store.acknowledgeSourceHold(account: local, expected: XCTUnwrap(hold))
+        await rejected(.repeatedFile) { try await b.receive(first) }
+        let state = try await b.status()
+        XCTAssertNil(state)
+    }
+}
+
+
+extension BookCloudTests {
+    func testEmptyPeerTurnWithLocalDeletionDoesNotAdvanceEitherReceipt() async throws {
+        let a = try Device(), b = try Device()
+        let work = try await a.work("本机待删除")
+        try await a.store.setFavorite(account: local, workID: work.id, enabled: true)
+        let (left, right) = try await a.pair(with: b)
+        let empty = try await a.packet(left)
+        XCTAssertTrue(try BookExchangeFile.unpack(empty).changes.isEmpty)
+        try await b.store.setFavorite(account: local, workID: work.id, enabled: false)
+        let before = try await b.status(), copies = try b.location.choices()
+        await rejected(.unresolved) { try await b.step(right, empty) }
+        let after = try await b.status()
+        XCTAssertEqual(before, after)
+        XCTAssertEqual(copies, try b.location.choices())
+        try await b.receive(empty)
+        let manual = try await b.send()
+        XCTAssertEqual(try BookExchangeFile.unpack(manual).changes.filter { $0.fields == nil }.count, 1)
+    }
+
+    func testLargeRetryChecksEachBatchAndDoesNotReloadContentForEmptyTurns() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        let root = b.file
+        let unexpected = expectation(description: "a receipt is not a bookshelf change")
+        unexpected.isInverted = true
+        let observer = NotificationCenter.default.addObserver(forName: .init("BookLog.exchangeChanged"),
+                                                              object: nil, queue: nil) { note in
+            if note.object as? URL == root { unexpected.fulfill() }
+        }
+        let empty = try await a.packet(left)
+        let reply = try await b.packet(right, empty)
+        _ = try await b.step(right, reply)
+        _ = try await b.step(right, reply)
+        NotificationCenter.default.removeObserver(observer)
+        await fulfillment(of: [unexpected], timeout: 0.02)
+        try await a.store.fillSyntheticCloudLibrary(count: 522)
+        let packet = try await a.packet(left, reply)
+        let repeated = try await a.packet(left, reply)
+        XCTAssertEqual(repeated, packet)
+        let valid = try await a.valid(left, outgoing: packet)
+        XCTAssertTrue(valid)
+        let records = try BookExchangeFile.unpack(packet).changes
+        XCTAssertEqual(records.count, 1044)
+        let lastNote = try XCTUnwrap(records.last { $0.kind == .note })
+        let old = try await a.store.personalNote(account: local, id: lastNote.id)
+        try await a.store.deletePersonalNote(account: local, expected: XCTUnwrap(old))
+        let revoked = try await a.valid(left, outgoing: packet)
+        XCTAssertFalse(revoked)
+        await rejected(.cannotResend) { try await a.step(left, reply) }
     }
 }

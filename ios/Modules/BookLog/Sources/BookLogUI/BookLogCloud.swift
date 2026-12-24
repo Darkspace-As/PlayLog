@@ -21,6 +21,17 @@ public extension EnvironmentValues {
 /// key storage and scheduling. The module handles only the local half-turn.
 @MainActor public enum BookLogCloud {
     public typealias StorageIssue = BookCloudStorageIssue
+    nonisolated static let cursorChanged = Notification.Name("BookLog.exchangeCursorChanged")
+    public nonisolated static let pairingRevoked = Notification.Name("BookLog.pairingRevoked")
+
+    /// Notify only after the local disconnection has committed. The URL
+    /// identifies the root, including when a recovered archive was selected.
+    static func disconnect(store: ReedenStore, account: String, location: BookArchiveLocation,
+                           expected: UUID) async throws {
+        try await store.disconnectExchange(account: account, expected: expected)
+        NotificationCenter.default.post(name: pairingRevoked, object: location.original)
+        NotificationCenter.default.post(name: .init("BookLog.exchangeChanged"), object: nil)
+    }
 
     private static func checkAvailable() throws {
         try Task.checkCancellation()
@@ -60,17 +71,21 @@ public extension EnvironmentValues {
         let digest = folder.lastPathComponent == "Database" ? ReadingDigestChannel(directory: directory) : nil
         let job = Task {
             try await BookCloudWorker.step(location: .init(original: databaseURL), binding: binding,
-                                           incoming: incoming, digest: digest, authorize: authorize)
+                                           incoming: incoming, digest: digest, didUpdate: { content in
+                let center = NotificationCenter.default
+                if content {
+                    center.post(name: .init("BookLog.exchangeChanged"), object: databaseURL)
+                    center.post(name: .init("BookLog.readingDigestChanged"), object: databaseURL)
+                } else {
+                    center.post(name: cursorChanged, object: databaseURL)
+                }
+            }, authorize: authorize)
         }
         #if os(iOS)
         let center = NotificationCenter.default
         let lock = center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
                                       object: nil, queue: .main) { _ in job.cancel() }
-        defer {
-            center.removeObserver(lock)
-            center.post(name: .init("BookLog.exchangeChanged"), object: nil)
-            center.post(name: .init("BookLog.readingDigestChanged"), object: nil)
-        }
+        defer { center.removeObserver(lock) }
         #endif
         let result = try await withTaskCancellationHandler {
             try await job.value
