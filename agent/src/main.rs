@@ -64,8 +64,9 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   sync-now --target UUID | sync-now-all | sync-verify-ready --file READY_JSON
   webdav-credential --target UUID --username NAME | webdav-forget --target UUID
   desktop-steam --root PATH --local-paths yes [--account all|ID] (private desktop paths)
+  desktop-traces --origin Steam|SaveRule --apps APPID,...
   desktop-bind --platform NAME --product ID --root DIR --exe PATH --title NAME [--account ID] [--game-id UUID] [--old-owner UUID --replace PATH]
-  desktop-watch --kind screenshot|recording|save|steam --root DIR [--game-id UUID] [--account ID] [--file MEDIA_FILENAME]
+  desktop-watch --kind screenshot|recording|save|steam --root DIR [--game-id UUID] [--account ID] [--file FILENAME]
   tray | autostart-status | autostart-enable | autostart-disable
   enable UUID | disable UUID
   run [--poll-ms 500..10000] [--capture-poll-ms 2000..60000] | stop
@@ -577,6 +578,7 @@ fn main_impl() -> Result<()> {
     // Open/create only for supported local commands.
     ensure!(
         [
+            "desktop-traces",
             "desktop-bind",
             "desktop-watch",
             "register",
@@ -634,6 +636,12 @@ fn main_impl() -> Result<()> {
     fs::create_dir_all(&dir)?;
     let mut db = Database::open(&dir.join("agent.db"))?;
     match command.as_str() {
+        "desktop-traces" => {
+            check_flags(&args, &["--origin", "--apps"])?;
+            let source = flag(&args, "--origin").context("missing origin")?;
+            let apps = flag(&args, "--apps").context("no evidence IDs")?;
+            print_json(&db.desktop_traces(&source, &apps)?)
+        }
         "desktop-bind" => {
             check_flags(
                 &args,

@@ -121,6 +121,9 @@ public partial class Dashboard {
         var history=Option(p,"读取本机 Steam 各账号的游戏时长、快捷方式和截图索引",prefs.History);
         var media=Option(p,"自动备份已识别的游戏截图、成品录像和常见存档目录",prefs.Media);
         Label(p,"归档只复制原件。Steam 截图需要同时打开上面两项。包括已登记游戏的专属目录及可唯一匹配的 Game Bar 文件。停用自动归档时请先暂停记录。",13);
+        var residual=Option(p,"在文档及应用数据内按专属规则查找卸载游戏的存档并备份",prefs.Residual);
+        var inbox=Option(p,"索引 Game Bar 和未识别的 Steam 素材，允许本机缓存缩略图",prefs.Inbox);
+        Label(p,"这两项需开启自动归档。Steam 资料仍需授权历史读取。仅有存档、截图或平台历史也可建档，不生成场次。",13);
         var hot=Option(p,"启用 Alt + F10 截取当前已登记游戏窗口并归档 PNG",prefs.Hotkey);
         Label(p,"仅在自己按键时截取前台游戏的可见客户区。请移开遮挡窗口，独占全屏或受保护内容可能无法截取。",13);
         Label(p,"游戏资料与进度",17,Mint,true);
@@ -134,6 +137,8 @@ public partial class Dashboard {
             }
             var changed=prefs.Copy();
             changed.Online=online.IsChecked==true;changed.NameLookup=names.IsChecked==true;changed.ReadProgress=progress.IsChecked==true;
+            if((residual.IsChecked==true||inbox.IsChecked==true)&&media.IsChecked!=true){MessageBox.Show(w,"查找残留存档或索引收件箱需要自动归档。关闭归档时请同时取消这两项。");return;}
+            changed.Residual=residual.IsChecked==true;changed.Inbox=inbox.IsChecked==true;
             changed.ScopeVersion=4;changed.Configured=true;changed.Approved=approve.IsChecked==true;changed.History=history.IsChecked==true;
             changed.Auto=auto.IsChecked==true;changed.Media=media.IsChecked==true;changed.Hotkey=hot.IsChecked==true;
             bool begin=changed.Approved&&!prefs.Approved;
@@ -145,10 +150,10 @@ public partial class Dashboard {
         if(working||scanning)return;
         working=true;Draw();
         try{
-            if(prefs.Media!=next.Media||prefs.History!=next.History){
+            if(prefs.Media!=next.Media||prefs.History!=next.History||prefs.Residual!=next.Residual){
                 var sources=Agent.WatchList().Where(src=>prefs.Managed.Contains(src.Id)).ToList();
                 foreach(var source in sources){
-                    bool enable=next.Media&&(source.Kind!="steam"||next.History);
+                    bool enable=next.Media&&(source.Kind!="steam"||next.History)&&(!prefs.TraceSources.Contains(source.Id)||next.Residual);
                     if(enable==source.Enabled)continue;
                     if(Agent.Recording)throw new Exception("请先暂停，再重新启用或关闭已管理的来源。");
                     await Agent.Cli(enable?"capture-enable":"capture-disable","--source",source.Id);

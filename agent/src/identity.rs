@@ -267,7 +267,20 @@ pub(crate) fn confirm(
         );
     }
     let rule:Option<GameKey>=tx.query_row("SELECT i.game_id,i.id FROM rules r JOIN installations i ON i.id=r.installation_id WHERE r.executable_key=?1",[&exe],|r|Ok(GameKey{game_id:r.get(0)?,installation_id:r.get(1)?})).optional()?;
-    let wanted = requested_game.or(product_game.as_deref());
+    let residual: Option<String> =
+        if c.provider == "Steam" && product_game.is_none() && requested_game.is_none() {
+            tx.query_row(
+                "SELECT g.id FROM meta m JOIN games g ON g.id=m.value WHERE m.key=?1",
+                [format!("desktop.trace.{}", c.product)],
+                |r| r.get(0),
+            )
+            .optional()?
+        } else {
+            None
+        };
+    let wanted = requested_game
+        .or(product_game.as_deref())
+        .or(residual.as_deref());
     if let Some(existing) = c.confirmed.as_deref() {
         let current = rule
             .as_ref()

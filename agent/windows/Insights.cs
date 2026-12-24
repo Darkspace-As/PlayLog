@@ -37,7 +37,7 @@ public partial class Dashboard {
             var local=book.Card(g.Id);
             bool personal=local.ManualName??(book.Cards.ContainsKey(g.Id)&&local.Original!=g.Title);
             g.ShowTitle=!string.IsNullOrEmpty(row.Display)&&!personal&&
-                (!ReadFields.Han(g.Title)||row.Display==g.Title)&&(ReadFields.Han(row.Display)||string.Equals(g.Title,row.Display,StringComparison.OrdinalIgnoreCase));
+                (!ReadFields.Han(g.Title)||row.Display==g.Title)&&(g.Title.StartsWith("Steam #")||ReadFields.Han(row.Display)||string.Equals(g.Title,row.Display,StringComparison.OrdinalIgnoreCase));
         }
     }
     void RestartExtras(){

@@ -33,7 +33,7 @@ public partial class Dashboard {
         StackPanel p;var w=Popup("采集状态与范围",738,735,out p);
         Label(p,"一次选择读取范围。停用功能会保留已有档案，暂停计时后仍能浏览、查询资料和发现历史。");
         Actions(p,Act("设置读取范围",()=>{w.Close();Configure();}),Act("位置与提示",()=>{w.Close();Scope();}),Act("保存脱敏诊断",()=>SaveDigest(w)));
-        Label(p,"本机    ·    "+BuildIdentity.Revision,17,Mint,true);
+        Label(p,"本机    ·    "+BuildIdentity.Revision+"    ·    存档规则 "+Organizer.Rules,17,Mint,true);
         LineItem(p,"记录器",data.Running?"记录中，等待已确认游戏":"已暂停，自动备份也在等待记录器",data.Running);
         LineItem(p,"平台与文件夹",scanning?"正在扫描…":scannedAt==default(DateTime)?"尚未扫描":scannedAt.ToString("HH:mm")+"   "+catalog.Games.Count+" 项，"+catalog.Games.Count(x=>!x.Bound)+" 项待登记，"+catalog.Issues.Count+" 条提示");
         LineItem(p,"历史与账号",SwitchState(prefs.History)+"    "+data.Library.Count(x=>x.History.Count>0)+" 款已有 Steam 累计快照");

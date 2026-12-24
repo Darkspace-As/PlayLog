@@ -282,6 +282,83 @@ impl Database {
         Ok(result)
     }
 
+    /// Confirmed local traces can create a work without granting it a process rule,
+    /// session, entitlement or play time. Save signatures are not Steam identities.
+    pub fn desktop_traces(
+        &mut self,
+        source: &str,
+        ids: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        ensure!(
+            matches!(source, "Steam" | "SaveRule") && ids.len() <= 8192,
+            "invalid source"
+        );
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut found = std::collections::BTreeMap::new();
+        for id in ids.split(',') {
+            let n = id.parse::<i32>()?;
+            ensure!(n > 0 && n.to_string() == id, "bad product number");
+            let known = match n {
+                1245620 => "ELDEN RING",
+                489830 => "Skyrim Special Edition",
+                377160 => "Fallout 4",
+                1086940 => "Baldur's Gate 3",
+                413150 => "Stardew Valley",
+                504230 => "Celeste",
+                2358720 => "Black Myth: Wukong",
+                _ => "",
+            };
+            ensure!(source == "Steam" || !known.is_empty(), "unknown save rule");
+            let existing:Option<String>=tx.query_row("SELECT game_id FROM identities WHERE provider='Steam' AND product_id=?1 AND scope=''",[id],|r|r.get(0)).optional()?;
+            let alias = format!("desktop.trace.{id}");
+            let local: Option<String> = tx
+                .query_row(
+                    "SELECT g.id FROM meta m JOIN games g ON g.id=m.value WHERE m.key=?1",
+                    [&alias],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let game = if let Some(game) = existing.or(local) {
+                game
+            } else {
+                let game = Uuid::new_v4().to_string();
+                let title:Option<String>=tx.query_row("SELECT title FROM steam_installations WHERE app_id=?1 AND title!='' ORDER BY observed_at_unix DESC LIMIT 1",[n],|r|r.get(0)).optional()?;
+                let title = title.unwrap_or_else(|| {
+                    if known.is_empty() {
+                        format!("Steam #{id}")
+                    } else {
+                        known.to_owned()
+                    }
+                });
+                validate_label(&title, "title", 512)?;
+                tx.execute(
+                    "INSERT INTO games(id,title,platform) VALUES(?1,?2,?3)",
+                    params![
+                        game,
+                        title,
+                        if source == "Steam" { "Steam" } else { "Local" }
+                    ],
+                )?;
+                tx.execute(
+                    "INSERT INTO meta(key,value) VALUES(?1,?2)",
+                    params![alias, game],
+                )?;
+                game
+            };
+            if source == "Steam" {
+                tx.execute(
+                    "INSERT OR IGNORE INTO identities VALUES('Steam',?1,'',?2)",
+                    params![id, game],
+                )?;
+            }
+            found.insert(id.to_string(), game);
+        }
+        tx.commit()?;
+        Ok(found)
+    }
+
     pub fn import_candidates(
         &mut self,
         scan: &crate::discovery::catalog::Discovery,

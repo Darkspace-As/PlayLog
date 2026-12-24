@@ -905,7 +905,11 @@ fn game_quiet(db: &Database, s: &Source) -> Result<bool> {
         .filter(|(_, g)| g.game_id == game)
         .collect::<Vec<_>>();
     if game_rules.is_empty() {
-        return Ok(false);
+        // A trace-only work has no known executable. Permit stable snapshots only for
+        // enabled traces that have never had an installation. Disabled games stay off.
+        return Ok(s.profile_id.is_none() && s.installation_id.is_none() && db.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM games g JOIN meta m ON m.value=g.id AND m.key GLOB 'desktop.trace.*' WHERE g.enabled=1 AND g.id=?1 AND NOT EXISTS(SELECT 1 FROM installations i WHERE i.game_id=g.id) AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.game_id=g.id AND s.end_reason IS NULL))",
+            [game],|r|r.get::<_,bool>(0))?);
     }
     if let Some(install) = &s.installation_id {
         if !game_rules

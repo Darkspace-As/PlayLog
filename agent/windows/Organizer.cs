@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 
-public static class Organizer {
+public static partial class Organizer {
     static readonly StringComparer IC=StringComparer.OrdinalIgnoreCase;
     public static readonly string Pictures=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"PlayLog");
     public static string PictureFolder(string id){return Path.Combine(Pictures,"Highlights",Guid.Parse(id).ToString());}
@@ -26,6 +26,7 @@ public static class Organizer {
             if(g.Bound&&g.Note!="")prefs.Details[g.GameId]=g.Note;
             if(g.Bound&&g.BuildText!="版本未知")prefs.Versions[g.GameId]=g.BuildText;
         }
+        if(prefs.History)await TraceSteam(c,prefs).ConfigureAwait(false);
         if(prefs.Media)await Media(c,prefs,system).ConfigureAwait(false);
         return c;
     }
@@ -51,9 +52,10 @@ public static class Organizer {
     }
     public static async Task Media(Catalog cat,Preferences prefs,bool system){
         var watches=Agent.WatchList();
+        if(system&&prefs.Residual)await Residual(cat,prefs,watches,Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),Environment.GetEnvironmentVariable("LOCALAPPDATA")).ConfigureAwait(false);
         var data=Agent.Read();
         if(prefs.History)foreach(var root in cat.SteamRoots){
-            foreach(var account in Children(Path.Combine(root,"userdata"))){
+            foreach(var account in Dirs(Path.Combine(root,"userdata"),cat)){
                 uint number;if(!uint.TryParse(Path.GetFileName(account),out number)||number==0)continue;
                 await Attach(cat,prefs,watches,"steam",root,"",number.ToString()).ConfigureAwait(false);
             }
