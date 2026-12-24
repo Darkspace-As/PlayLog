@@ -90,6 +90,13 @@ final class Stop:@unchecked Sendable {
     a.rows=[initial]
     a.personal=PersonalBundle(profiles:[PersonalProfile(identity:PersonalIdentity(initial),revision:"v1",
         challenges:[PersonalChallenge(title:"known")])],shelves:[])
+    a.boot()
+    var account=BrowserProfile(site:.steam,alias:"Fixture",id:UUID())
+    account.transferID=String(repeating:"e",count:64)
+    try account.receive([Candidate(title:"Synthetic",appId:"42",cover:"")])
+    let ledger=AccountLedger(scope:"local")
+    let book=try ledger.load()
+    _=try ledger.commit([account],at:book.revision)
     let first=try a.exportManual()
     await rejects {_=try await GameRelayCloud.binding()}
     try b.importManual(first)
@@ -100,8 +107,12 @@ final class Stop:@unchecked Sendable {
     check(try await !GameRelayCloud.validateOutgoing(binding:b.key,data:manual))
     try a.importManual(manual)
     a.key=try await GameRelayCloud.binding()
-    check(a.key != b.key && a.key.count==32 && b.key.count==32)
+    check(a.key != b.key && a.key.count==48 && b.key.count==48)
     check(try await !GameRelayCloud.validate(binding:b.key))
+    let secondConfiguration=try await GameRelayCloud.binding()
+    check(secondConfiguration != a.key)
+    var changedNonce=secondConfiguration;changedNonce[0] ^= 1
+    check(try await !GameRelayCloud.validate(binding:changedNonce))
     print("PASS: read-only cold start, reciprocal manual pairing required, no implicit manual publication")
 
     a.rows[0].note="A updated";a.rows[0].rev+=1
@@ -110,25 +121,50 @@ final class Stop:@unchecked Sendable {
     let third=try await a.step(nil)!
     check(try GameRelay.decode(third).header.turn==3)
     check(try await GameRelayCloud.validateOutgoing(binding:a.key,data:third))
+    let rawLedger=try Data(contentsOf:GameRelay.Store().url)
+    check(!String(decoding:rawLedger,as:UTF8.self).contains(a.key.base64EncodedString()))
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:manual))
     check(try await a.step(nil)==third)
-    check(try await a.step(third)==nil)
+    check(try await !GameRelayCloud.validate(binding:secondConfiguration))
+    let originalBinding=a.key
+    a.key=try await GameRelayCloud.binding()
+    check(a.key != originalBinding)
+    check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
+    await rejects {_=try await a.step(nil)}
+    a.key=originalBinding
+    check(try await a.step(nil)==third)
+    print("PASS: fresh configuration nonce and old unpublished outbox cannot be reused at another endpoint")
     a.rows[0].note="edited after encryption";a.boot()
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
     await rejects {_=try await a.step(nil)}
     a.rows[0].note="A updated"
+    check(try await a.step(third)==nil)
+    check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
+    await rejects {_=try await a.step(nil)}
     print("PASS: first PUT, pre-authorization failure, local commit before transport, exact retry and stale upload gate")
 
     var added=initial;added.id="B-new";added.title="B";added.rev=1
     b.rows.append(added)
-    let fourth=try await b.step(third)!
+    let interruption=Stop()
+    await rejects {_=try await b.step(third,check:{try interruption.after(7)})}
+    check(try b.state().link?.turn==3)
     check(b.rows[0].note=="A updated" && b.rows[0].rev==2)
+    let mergedWrites=LocalJournal.writes
+    let fourth=try await b.step(third)!
+    check(b.rows[0].note=="A updated" && b.rows[0].rev==2 && mergedWrites==LocalJournal.writes)
+    print("PASS: interruption after durable receive before reply does not reapply an accepted journal")
     check(try GameRelay.decode(fourth).changes.rows.map(\.id)==["B-new"])
     check(try await b.step(third)==fourth)
+    b.key=try await GameRelayCloud.binding()
+    await rejects {_=try await b.step(third)}
+    check(try await !GameRelayCloud.validateOutgoing(binding:b.key,data:fourth))
     check(try await b.step(fourth)==nil)
+    await rejects {_=try await b.step(third)}
     await rejects {_=try await b.step(nil)}
     await rejects {_=try await b.step(first)}
     check(try b.state().link?.turn==4)
+    a.boot()
+    a.key=try await GameRelayCloud.binding()
     let fifth=try await a.step(fourth)!
     check(a.rows.count==2 && a.rows[1].id=="B-new")
     check(try GameRelay.decode(fifth).changes.rows.isEmpty)
@@ -138,6 +174,8 @@ final class Stop:@unchecked Sendable {
 
     let before=b.rows
     b.rows.removeLast()
+    b.boot()
+    check(try await GameRelayCloud.validate(binding:b.key))
     await rejects {_=try await b.step(fifth)}
     check(try b.state().link?.turn==4)
     b.rows=before
@@ -152,6 +190,19 @@ final class Stop:@unchecked Sendable {
     await rejects {_=try await b.step(dropped)}
     check(try b.state().link?.turn==4)
     check(b.personal.profiles==prior.profiles)
+    let ledgerB=AccountLedger(scope:"local")
+    let originalBook=try ledgerB.read()
+    var swapped=account
+    swapped.externalID="id/fixture"
+    var replaced=try GameRelay.decode(fifth)
+    replaced.changes.accounts=[PortableAccount(swapped)]
+    await rejects {_=try await b.step(replaced.encode())}
+    var emptyAccount=account
+    emptyAccount.games=[];emptyAccount.selectedIDs=[]
+    replaced.changes.accounts=[PortableAccount(emptyAccount)]
+    await rejects {_=try await b.step(replaced.encode())}
+    check(try ledgerB.read().revision==originalBook.revision)
+    print("PASS: automatic reception cannot reassign a linked player or drop a nested platform game")
     print("PASS: local deletion, missing challenge and inbound nested removal freeze without a partial import")
 
     b.rows[0].note="B edit";b.rows[0].rev+=1
@@ -172,6 +223,7 @@ final class Stop:@unchecked Sendable {
     await rejects {_=try await a.step(sixth)}
     LocalJournal.fail=false
     check(try ReceptionStore().read()?.relay?.turn==6)
+    check(try await GameRelayCloud.validate(binding:a.key))
     await rejects {_=try await a.step(sixth)}
     try a.importManual(sixth)
     check(a.rows.count==3 && a.rows[0].note=="B edit")
