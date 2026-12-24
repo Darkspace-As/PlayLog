@@ -45,7 +45,7 @@ extension AutomaticChecks {
         switch id {
         case .games: return "平台账号自动读取与资料匹配"
         case .books: return "检查已授权的阅读备份"
-        case .film: return "海报、热门、季集与 Simkl 授权和同步"
+        case .film: return "海报、热门、季集、Simkl 与 Jellyfin 配对"
         case .music: return ""
         }
     }
@@ -107,7 +107,7 @@ extension AutomaticChecks {
                 } header: {
                     Text(policy.pauseAll ? "已全部暂停 · 保留以下选择" : "允许应用按自身设置检查")
                 } footer: {
-                    Text("暂停 FilmLog 也会暂停 Simkl 连接的手动读取，仍可断开连接。")
+                    Text("暂停 FilmLog 也会暂停 Simkl 和 Jellyfin 配对的授权、读取与确认保存。仍可退出连接，或手动使用个人令牌读取 Jellyfin。")
                 }
             }
             BookWakeStatusSection(bridge: .shared)

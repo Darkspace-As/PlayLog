@@ -28,7 +28,7 @@ search_contract() {
 
 # Each check is independent. A failed tool must not hide other modules' results.
 run_check source python3 verify_source.py --integration --recorder --performance --swift-contract
-for test in game_recovery game_pc_receipts game_accounts game_peer_sync game_folder_runner game_public_updates game_journal; do
+for test in game_recovery game_pc_receipts game_accounts game_peer_sync game_relay game_folder_runner game_public_updates game_journal; do
     run_check "$test" python3 -m "tests.integration.$test"
 done
 run_check search search_contract
@@ -37,7 +37,7 @@ for scheme in PlayLog BookLogDev FilmLogDev; do
     run_check "$scheme-inventory" python3 -m tests.integration.native_evidence --scheme "$scheme"
 done
 run_check modules bash tests/integration/check_modules.sh
-echo 'Separate checks: browser, isolated HTTPS DAV, Xcode, devices and authorized services.'
+echo 'Separate checks: browser, isolated HTTPS DAV and FilmLog pairing, Xcode, devices and authorized services.'
 if (( ${#failed[@]} )); then
     printf 'Incomplete: %s\n' "${failed[@]}" >&2
     exit 1
