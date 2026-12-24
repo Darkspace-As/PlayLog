@@ -1,3 +1,41 @@
+# Games 第二十批 · 有序收件、大库写入与公开服务等待
+
+2026-12-24，起点 `af036426b98672b9b62b542789e126b8d4dfcc54`。在隔离工作树和 WSL Swift 6.1.2 下使用合成输入、临时目录和回环服务。
+
+| 提交 | 范围 |
+| --- | --- |
+| `bcbc8d0651c4c03a7242d443939b532fc1852cdd` | G-071 收件与取消 |
+| `d9113cb12764badcbb4c4acbaa41df32b4490567` | G-072 本机记录准备与发布 |
+| `9deb034bcf44f5ae64b31e0013abe6260b784ea5` | G-073 GOG 公开服务重试 |
+| `cdffc1a1a00a2b45672e809c63f279d78bf5bed4` | G-074 等待上限与旧值修正 |
+| `114b29f3f5022d0fef6e456b0afbc6f22139db3c` | G-075 手动停止与预览失效 |
+
+## 已执行
+
+九个入口共 81 组通过。
+
+| 命令 | 组数 |
+| --- | ---: |
+| `python3 -m tests.integration.game_cloud` | 17 |
+| `python3 -m tests.integration.game_public_updates` | 14 |
+| `python3 -m tests.integration.game_relay` | 8 |
+| `python3 -m tests.integration.game_folder_runner` | 10 |
+| `python3 -m tests.integration.game_recovery` | 12 |
+| `python3 -m tests.integration.game_accounts` | 4 |
+| `python3 -m tests.integration.game_peer_sync` | 5 |
+| `python3 -m tests.integration.game_journal` | 6 |
+| `python3 -m tests.integration.game_pc_receipts` | 5 |
+
+- 模拟落库完成时取消，重读进度后本机删除仍保留。66 万字节样本在第 50 万字节附近改变时阻止推进。双端各增加 12 MB 备注时，合并包超过上限，写库及回执均被阻止。
+- `game_journal` 使用实际 `LocalJournal` 和临时路径，核对 10,001 条记录的排序、版本、目录内容、发布前拒绝授权、原档替换或消失。`game_cloud` 单独使用存储替身和确定性摘要测试双端业务。
+- 合成 GOG 响应覆盖秒数溢出、远期日期、旧缓存异常、较长合法等待及独立偏好域重新打开。模拟慢文件读取，停止后启动新任务，迟到结果不更新预览。
+- `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过。136 项 Python、31 个 Node 脚本、夏令时、JS 语法、临时进程、回环 HTTP、离线重试、队列及快照恢复、性能采样和 Swift Foundation 契约。未启用浏览器。
+- `find ios ios-tests ios-ui-tests -name "*.swift" | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过。提取新增三个 XCTest 方法和相关业务配合 Linux 替身执行 `swiftc -j 1 -typecheck` 通过。`git diff --check origin/Games..HEAD` 通过。
+
+## 未验收
+
+无 Xcode、iOS SDK、模拟器及真机，原生构建、XCTest、截图、多窗口与系统重启未执行。未使用真实账号、WebDAV、密钥链、设备后台调度或 Instruments。临时目录验证不覆盖真实文件保护、断电和磁盘耗尽。未触发远端 CI、签名、发行。
+
 # Games 第十九批 · 后台核对与多窗口撤权
 
 2026-12-24，起点 `78bf70304c0f6692a2c0792e3bc679fbbed47798`。Windows 隔离工作树，WSL Swift 6.1.2，仅用合成档案、临时目录与回环测试服务。
