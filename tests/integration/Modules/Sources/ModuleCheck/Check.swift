@@ -52,6 +52,9 @@ enum ModuleCheck {
         guard CommandLine.arguments.count == 2 else { throw Failure.wrongRecord }
         let fixture = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
         try await Incremental.run(dir: dir, fixture: fixture)
+        #if CHECK_BACKUP_LOCK
+        try await CloudTest.run(dir)
+        #endif
         try BackupTests.run(dir: dir, portable: portable, filmData: filmBytes, bookData: bookBytes)
         #endif
         let unpacked = try PortableBackup.unpack(portable, directory: dir)

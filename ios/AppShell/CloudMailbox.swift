@@ -1,0 +1,225 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+enum CloudLane: String, CaseIterable, Codable, Sendable {
+    case games, books
+    var filename: String { self == .games ? "PlayLog.gamerelay" : "BookLog.booklogsync" }
+    var service: String { "app.darkspace.playlog.\(rawValue).mailbox.v1" }
+}
+
+enum CloudFailure: String, Error, Codable, Sendable {
+    case configuration, authentication, incompatible, altered, conflict, disappeared, stale, temporary, storage
+}
+
+/// Only the device-local secret store holds this record. The app-specific
+/// binding is opaque to the transport. It is never sent to the server.
+struct CloudAccount: Codable, Sendable {
+    let lane: CloudLane
+    let grant: UUID
+    let binding: Data
+    let directory: String
+    let username: String
+    let access: String
+    let passphrase: String
+
+    func endpoint() throws -> URL {
+        let clean = CharacterSet.controlCharacters.union(.whitespacesAndNewlines)
+        guard (1...4096).contains(binding.count), (1...1024).contains(directory.utf8.count),
+              !directory.contains("\\"), directory.rangeOfCharacter(from: clean) == nil,
+              let parts = URLComponents(string: directory), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil, (1...65535).contains(parts.port ?? 443),
+              parts.path.hasPrefix("/"), parts.path.hasSuffix("/"),
+              !parts.path.contains("\\"), !parts.path.contains("%"), !parts.path.contains("//"),
+              !parts.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              !parts.percentEncodedPath.lowercased().contains("%2f"),
+              parts.path.rangeOfCharacter(from: .controlCharacters) == nil,
+              let base = parts.url, !username.contains(":"), username.utf8.count <= 256,
+              access.utf8.count <= 1024,
+              [username, access].allSatisfy({
+                  !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                  $0.rangeOfCharacter(from: .controlCharacters) == nil
+              }),
+              access.precomposedStringWithCanonicalMapping != passphrase.precomposedStringWithCanonicalMapping
+        else { throw CloudFailure.configuration }
+        return base.appendingPathComponent(lane.filename, isDirectory: false)
+    }
+}
+
+struct CloudResponse: Sendable {
+    let status: Int
+    let tag: String?
+    let bytes: Data
+}
+
+protocol CloudTransport: Sendable {
+    func send(_ request: URLRequest, limit: Int) async throws -> CloudResponse
+}
+
+/// A single rolling encrypted object per module. A weak or missing validator
+/// cannot authorize replacement. There is no unconditional PUT or DELETE.
+struct CloudMailbox: Sendable {
+    struct Object: Sendable {
+        let tag: String
+        let bytes: Data
+    }
+    let account: CloudAccount
+    let limit: Int
+    let transport: any CloudTransport
+
+    private func request() throws -> URLRequest {
+        var request = URLRequest(url: try account.endpoint(), cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 10)
+        let credential = Data((account.username + ":" + account.access).utf8).base64EncodedString()
+        request.httpShouldHandleCookies = false
+        request.setValue("Basic " + credential, forHTTPHeaderField: "Authorization")
+        request.setValue("no-store, no-cache", forHTTPHeaderField: "Cache-Control")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        return request
+    }
+
+    private func failure(_ status: Int) -> CloudFailure {
+        switch status {
+        case 401, 403: return .authentication
+        case 408, 423, 429, 500...599: return .temporary
+        case 409, 412: return .stale
+        default: return .incompatible
+        }
+    }
+
+    private func valid(_ tag: String) -> Bool {
+        let bytes = tag.utf8
+        return (3...512).contains(bytes.count) && bytes.first == 34 && bytes.last == 34 &&
+            bytes.dropFirst().dropLast().allSatisfy { $0 == 33 || (35...126).contains($0) }
+    }
+
+    func fetch() async throws -> Object? {
+        try Task.checkCancellation()
+        let response = try await transport.send(request(), limit: limit)
+        try Task.checkCancellation()
+        if response.status == 404 { return nil }
+        guard response.status == 200 else { throw failure(response.status) }
+        guard let tag = response.tag, valid(tag), !response.bytes.isEmpty, response.bytes.count <= limit else {
+            throw CloudFailure.incompatible
+        }
+        return Object(tag: tag, bytes: response.bytes)
+    }
+
+    func put(_ bytes: Data, replacing prior: Object?) async throws {
+        guard !bytes.isEmpty, bytes.count <= limit else { throw CloudFailure.incompatible }
+        var upload = try request()
+        upload.httpMethod = "PUT"
+        upload.httpBody = bytes
+        upload.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        if let prior {
+            guard valid(prior.tag) else { throw CloudFailure.incompatible }
+            upload.setValue(prior.tag, forHTTPHeaderField: "If-Match")
+        } else {
+            upload.setValue("*", forHTTPHeaderField: "If-None-Match")
+        }
+        try Task.checkCancellation()
+        let response = try await transport.send(upload, limit: 64 * 1024)
+        try Task.checkCancellation()
+        guard [200, 201, 204].contains(response.status) else { throw failure(response.status) }
+    }
+}
+
+struct CloudHTTPS: CloudTransport {
+    func send(_ request: URLRequest, limit: Int) async throws -> CloudResponse {
+        guard let url = request.url, url.scheme?.lowercased() == "https", limit > 0 else {
+            throw CloudFailure.configuration
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 15
+        let delegate = Receiver(url: url, limit: limit)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                delegate.begin(task, continuation)
+            }
+        } onCancel: { delegate.stop() }
+    }
+
+    // One serial delegate queue owns the buffer. Only begin, stop and
+    // completion share the task and continuation across executors.
+    private final class Receiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        let url: URL
+        let limit: Int
+        private var http: HTTPURLResponse?
+        private var body = Data()
+        private var invalid = false
+        private let lock = NSLock()
+        private var running: URLSessionDataTask?
+        private var stopped = false
+        private var reply: CheckedContinuation<CloudResponse, Error>?
+
+        init(url: URL, limit: Int) { self.url = url; self.limit = limit }
+
+        func begin(_ task: URLSessionDataTask, _ reply: CheckedContinuation<CloudResponse, Error>) {
+            lock.lock()
+            guard !stopped else {
+                lock.unlock()
+                task.cancel()
+                reply.resume(throwing: CancellationError())
+                return
+            }
+            running = task
+            self.reply = reply
+            task.resume()
+            lock.unlock()
+        }
+
+        func stop() {
+            lock.lock()
+            stopped = true
+            let task = running
+            lock.unlock()
+            task?.cancel()
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            invalid = true
+            completionHandler(nil)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard let value = response as? HTTPURLResponse, value.url == url, http == nil,
+                  value.expectedContentLength <= Int64(limit),
+                  value.value(forHTTPHeaderField: "Content-Range") == nil,
+                  (value.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity"
+            else { invalid = true; completionHandler(.cancel); return }
+            http = value
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard !invalid, data.count <= limit - body.count else { invalid = true; dataTask.cancel(); return }
+            body.append(data)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            lock.lock()
+            let result = reply, cancelled = stopped
+            reply = nil
+            running = nil
+            lock.unlock()
+            if cancelled { result?.resume(throwing: CancellationError()) }
+            else if invalid { result?.resume(throwing: CloudFailure.incompatible) }
+            else if let error { result?.resume(throwing: error) }
+            else if let http {
+                result?.resume(returning: CloudResponse(status: http.statusCode,
+                    tag: http.value(forHTTPHeaderField: "ETag"), bytes: body))
+            } else { result?.resume(throwing: CloudFailure.temporary) }
+        }
+    }
+}

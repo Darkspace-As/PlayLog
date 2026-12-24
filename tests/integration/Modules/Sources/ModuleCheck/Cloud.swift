@@ -1,0 +1,144 @@
+#if CHECK_BACKUP_LOCK
+import Foundation
+import FoundationNetworking
+import BookLogCore
+import BookLogUI
+
+/// Faults straddle the server commit point. No engine receives the
+/// counterpart's local archive or an unencrypted network fixture.
+private actor Server: CloudTransport {
+    private var packet: Data?
+    private(set) var revision = 0
+    private var failures = [412, 503]
+    private var dropConfirmation = true
+    private var corrupt = false
+    func tamper() { corrupt = true }
+    func loseObject() { packet = nil }
+    func send(_ request: URLRequest, limit: Int) throws -> CloudResponse {
+        guard request.url?.absoluteString == "https://example.invalid/test/BookLog.booklogsync" else {
+            throw Failure.wrongRecord
+        }
+        let tag = "\"r\(revision)\""
+        if request.httpMethod == "GET" {
+            guard var packet else { return .init(status: 404, tag: nil, bytes: Data()) }
+            if corrupt { packet[42] ^= 1 }
+            return .init(status: 200, tag: tag, bytes: packet)
+        }
+        guard request.httpMethod == "PUT", let data = request.httpBody,
+              request.value(forHTTPHeaderField: "If-Match") == (packet == nil ? nil : tag),
+              request.value(forHTTPHeaderField: "If-None-Match") == (packet == nil ? "*" : nil),
+              BackupLock.Purpose.bookExchange.recognizes(data),
+              !BackupLock.Purpose.gameRelay.recognizes(data),
+              data.range(of: Data("synthetic-".utf8)) == nil else { throw Failure.wrongRecord }
+        if !failures.isEmpty { return .init(status: failures.removeFirst(), tag: nil, bytes: Data()) }
+        packet = data
+        revision += 1
+        if dropConfirmation {
+            dropConfirmation = false
+            throw URLError(.networkConnectionLost)
+        }
+        return .init(status: 204, tag: nil, bytes: Data())
+    }
+}
+
+@MainActor private final class BookDevice {
+    static let profile = "reeden.local-import"
+    let store: ReedenStore
+    let file: URL
+    let settings: UserDefaults
+    let suite = UUID().uuidString
+    var authorization: CloudAccount!
+    var permit: CloudPermit!
+
+    init(_ directory: URL) throws {
+        let db = directory.appendingPathComponent(UUID().uuidString + "/Database")
+        try FileManager.default.createDirectory(at: db, withIntermediateDirectories: true)
+        file = db.appendingPathComponent("private.sqlite")
+        store = try ReedenStore(path: file.path)
+        settings = UserDefaults(suiteName: suite)!
+        settings.set(try JSONEncoder().encode(ShellPreferences()), forKey: ShellPreferences.storageKey)
+    }
+
+    func send(to peer: BookDevice) async throws {
+        let draft = try await store.prepareExchangeExport(account: Self.profile)
+        try await store.confirmExchangeExport(draft, account: Self.profile)
+        let preview = try await peer.store.previewExchange(draft.data, account: Self.profile)
+        _ = try await peer.store.commitExchange(preview, account: Self.profile, location: .init(original: peer.file),
+                                                 choices: [:], trustNewPair: true)
+    }
+
+    func configure(_ secret: String) async throws {
+        let binding = try await BookLogCloud.binding(databaseURL: file)
+        let config = CloudAccount(lane: .books, grant: UUID(), binding: binding,
+            directory: "https://example.invalid/test/", username: "fixture", access: UUID().uuidString, passphrase: secret)
+        authorization = config
+        var receipt = CloudConsent(grant: config.grant)
+        receipt.conclude(.uploading, now: Date())
+        try receipt.save(.books, replacing: nil, in: settings)
+        permit = CloudPermit(lane: .books, grant: config.grant, defaults: settings)
+        precondition(!receipt.due(.halfHour, now: Date()))
+        precondition(CloudConsent.read(.games, in: settings) == nil)
+        precondition(settings.data(forKey: CloudLane.books.service)?.range(of: Data(secret.utf8)) == nil)
+    }
+
+    @discardableResult func run(_ server: Server, recovery: Bool = false) async throws -> CloudCycle.Result {
+        let file = file, binding = authorization.binding
+        let authorize: @Sendable () throws -> Void = { [permit = self.permit!] in try permit.check() }
+        let request = CloudCycle(account: authorization, observed: CloudConsent.read(.books, in: settings)!.observed,
+            transport: server, authorize: authorize, validate: { outgoing in
+                if let outgoing {
+                    return try await BookLogCloud.validateOutgoing(databaseURL: file, binding: binding, data: outgoing)
+                }
+                return try await BookLogCloud.validate(databaseURL: file, binding: binding)
+            }, step: { incoming in
+                try await BookLogCloud.step(databaseURL: file, binding: binding, incoming: incoming, authorize: authorize)
+            }, markObserved: { [settings] in
+                let previous = CloudConsent.read(.books, in: settings)!
+                var next = previous
+                next.observed = true
+                try next.save(.books, replacing: previous, in: settings)
+            })
+        return try await request.run(recoveryOnly: recovery)
+    }
+}
+
+enum CloudTest {
+    @MainActor static func run(_ dir: URL) async throws {
+        let a = try BookDevice(dir), b = try BookDevice(dir), server = Server()
+        defer { for device in [a, b] { device.settings.removePersistentDomain(forName: device.suite) } }
+        try await a.send(to: b)
+        try await b.send(to: a)
+        let key = UUID().uuidString
+        try await a.configure(key)
+        try await b.configure(key)
+        _ = try await a.store.createWork(account: BookDevice.profile, title: "synthetic-a")
+        _ = try await b.store.createWork(account: BookDevice.profile, title: "synthetic-b")
+        guard try await b.run(server) == .waiting else { throw Failure.wrongRecord }
+        do { try await a.run(server); throw Failure.wrongRecord } catch CloudFailure.stale {}
+        do { try await a.run(server); throw Failure.wrongRecord } catch CloudFailure.temporary {}
+        do { try await a.run(server); throw Failure.wrongRecord } catch let error as URLError {
+            guard error.code == .networkConnectionLost else { throw error }
+        }
+        guard try await a.run(server) == .waiting,
+              case .recovery(let bytes) = try await b.run(server, recovery: true),
+              BackupLock.Purpose.bookExchange.recognizes(bytes),
+              try await b.store.localWorkCount(account: BookDevice.profile) == 1,
+              try await b.run(server) == .uploaded, try await a.run(server) == .uploaded,
+              try await b.run(server) == .uploaded, await server.revision == 4 else { throw Failure.wrongRecord }
+        for device in [a, b] {
+            guard try await device.store.localWorkCount(account: BookDevice.profile) == 2 else { throw Failure.wrongRecord }
+        }
+        await server.tamper()
+        do { try await a.run(server); throw Failure.wrongRecord } catch CloudFailure.altered {}
+        await server.loseObject()
+        do { try await a.run(server); throw Failure.wrongRecord } catch CloudFailure.disappeared {}
+        b.permit.cancel()
+        do { try await b.run(server); throw Failure.wrongRecord } catch is CancellationError {}
+        let checks = AutomaticChecks()
+        a.settings.set(checks.updating(.pause(.books), seen: checks), forKey: AutomaticChecks.key)
+        do { try await a.run(server); throw Failure.wrongRecord } catch is CancellationError {}
+        guard await server.revision == 4 else { throw Failure.wrongRecord }
+        print("PASS: two SQLite archives, encrypted cloud turns, 412, 503, lost reply, recovery, tamper, loss and revoke")
+    }
+}
+#endif

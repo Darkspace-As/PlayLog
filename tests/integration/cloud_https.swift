@@ -1,0 +1,48 @@
+import Foundation
+
+@main enum HTTPSChecks {
+    static func main() async throws {
+        let root = CommandLine.arguments[1]
+        func mailbox(_ path: String, lane: CloudLane = .games) -> CloudMailbox {
+            let account = CloudAccount(lane: lane, grant: UUID(), binding: Data([1]), directory: root + path + "/",
+                username: "fixture", access: "testing", passphrase: "synthetic-passphrase")
+            return CloudMailbox(account: account, limit: 256, transport: CloudHTTPS())
+        }
+        func reject(_ failure: CloudFailure, _ work: () async throws -> Void) async throws {
+            do { try await work(); fatalError("unexpected success") }
+            catch let error as CloudFailure { precondition(error == failure) }
+        }
+        for bad in ["http://example.invalid/", "https://user@localhost/", root + "../",
+                    root + "%2e%2e/", root + "a%2fb/", root + "x?query/", root + "x#fragment/",
+                    root + "two//paths/", root + "%0d/", root + "no-trailing-slash"] {
+            let account = CloudAccount(lane: .books, grant: UUID(), binding: Data([0]), directory: bad,
+                username: "x", access: "y", passphrase: "synthetic-passphrase")
+            precondition((try? account.endpoint()) == nil)
+        }
+        let box = mailbox("ok")
+        let first = try await box.fetch()
+        precondition(first == nil)
+        let a = Data("opaque-1".utf8), b = Data("opaque-2".utf8)
+        try await box.put(a, replacing: nil)
+        try await reject(.stale) { try await box.put(b, replacing: nil) }
+        let before = try await box.fetch()!
+        precondition(before.bytes == a)
+        try await box.put(b, replacing: before)
+        try await reject(.stale) { try await box.put(a, replacing: before) }
+        let after = try await box.fetch()!
+        precondition(after.bytes == b && before.tag != after.tag)
+        let other = try await mailbox("ok", lane: .books).fetch()
+        precondition(other == nil)
+        for path in ["weak", "missing", "multiple", "redirect", "large", "stream", "partial", "encoded"] {
+            try await reject(.incompatible) { _ = try await mailbox(path).fetch() }
+        }
+        try await reject(.authentication) { _ = try await mailbox("auth").fetch() }
+        try await reject(.temporary) { _ = try await mailbox("busy").fetch() }
+        try await reject(.incompatible) { try await mailbox("redirect").put(b, replacing: nil) }
+        let pending = Task { try await mailbox("slow").fetch() }
+        try await Task.sleep(for: .milliseconds(200))
+        pending.cancel()
+        do { _ = try await pending.value; fatalError("ignored cancellation") } catch is CancellationError {}
+        print("PASS: scoped conditional writes, stale writers, bounded reads, redirects, revocation and cancellation")
+    }
+}
