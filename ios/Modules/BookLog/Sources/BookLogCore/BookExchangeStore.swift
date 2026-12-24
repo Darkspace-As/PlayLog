@@ -29,8 +29,8 @@ private extension BookExchangeKind {
     func query(keysOnly: Bool, context: Bool = false) -> String {
         var selected = ([primary] + (keysOnly ? [] : columns)).map { "x." + $0 }.joined(separator: ",")
         if keysOnly && context {
-            if self == .work { selected += ",substr(x.title,1,120)" }
-            if self == .edition { selected += ",substr(x.label,1,120),x.work_id" }
+            if self == .work { selected += ",substr(x.title,1,121)" }
+            if self == .edition { selected += ",substr(x.label,1,121),x.work_id" }
         }
         let base = "SELECT \(selected) FROM \(table) x "
         let work = "JOIN works_v5 w ON w.account=x.account AND w.id="
@@ -204,7 +204,9 @@ extension ReedenStore {
                       index.keys.insert(key).inserted else { throw BookExchangeError.invalidHistory }
                 if context, kind == .work || kind == .edition, let label = str(row, 1) {
                     let parent = kind == .edition ? str(row, 2).map { "work|" + $0 } : nil
-                    index.labels[key] = (label, parent)
+                    let title = label.unicodeScalars.count > 120
+                        ? String(label.unicodeScalars.prefix(120)) + "…" : label
+                    index.labels[key] = (title, parent)
                 }
             }
         }

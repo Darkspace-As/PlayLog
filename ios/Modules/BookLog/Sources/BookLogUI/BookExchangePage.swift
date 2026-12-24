@@ -562,9 +562,11 @@ private func exchangeMessage(_ error: Error) -> String {
     @State private var merging = false
     @State private var failure: String?
     @State private var limit = 100
+    @State private var filter = BookExchangeReviewFilter.all
     @State private var writing: Task<Void, Never>?
 
     var body: some View {
+        let review = plan.review(filter, decisions: decisions, limit: limit)
         NavigationStack {
             List {
                 Section("第 \(plan.turn) 轮") {
@@ -574,9 +576,35 @@ private func exchangeMessage(_ error: Error) -> String {
                     LabeledContent("无变化", value: String(plan.unchanged))
                     if plan.turn == 1 { Toggle("信任此文件并建立配对", isOn: $trust) }
                 }
-                if !plan.conflicts.isEmpty {
-                    Section("需确认 · \(decisions.count) / \(plan.conflicts.count)") {
-                        ForEach(plan.conflicts) { difference in
+                if !plan.differences.isEmpty {
+                    Section {
+                        Picker("查看变动", selection: $filter) {
+                            Text("全部").tag(BookExchangeReviewFilter.all)
+                            Text("未处理").tag(BookExchangeReviewFilter.unresolved)
+                            Text("已选择").tag(BookExchangeReviewFilter.selected)
+                            Text("删除").tag(BookExchangeReviewFilter.deletions)
+                            Text("阅读历史").tag(BookExchangeReviewFilter.history)
+                            Text("笔记").tag(BookExchangeReviewFilter.notes)
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("book.exchange.filter")
+                        .onChange(of: filter) { _, _ in limit = 100 }
+                        if review.required > 0 {
+                            LabeledContent("本轮尚未处理", value: "\(review.unresolved) / \(review.required)")
+                                .accessibilityIdentifier("book.exchange.unresolved")
+                        }
+                        if review.applied > 0 && review.deletions > 0 {
+                            Label("已确认删除 \(review.deletions) 条", systemImage: "trash")
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    if review.matchingChoices == 0 && review.matchingAutomatic == 0 {
+                        Text("没有符合筛选条件的变动").foregroundStyle(.secondary)
+                    }
+                }
+                if !review.choices.isEmpty {
+                    Section("逐项确认 · \(review.matchingChoices)") {
+                        ForEach(review.choices) { difference in
                             NavigationLink {
                                 ExchangeComparison(item: difference, selection: Binding(
                                     get: { decisions[difference.id] }, set: { decisions[difference.id] = $0 }))
@@ -584,18 +612,20 @@ private func exchangeMessage(_ error: Error) -> String {
                                 summary(difference, decided: decisions[difference.id] != nil)
                             }
                         }
+                        if review.matchingChoices > review.choices.count {
+                            Button("显示更多待核对变动") { limit += 100 }
+                        }
                     }
                 }
                 if merging { ProgressView("正在保存…") }
                 if let failure { Text(failure).foregroundStyle(.secondary) }
-                let automatic = plan.differences.filter { !$0.needsChoice }
-                if !automatic.isEmpty {
-                    Section("其他变动") {
-                        ForEach(automatic.prefix(limit)) { difference in
+                if !review.automatic.isEmpty {
+                    Section("其他变动 · \(review.matchingAutomatic)") {
+                        ForEach(review.automatic) { difference in
                             NavigationLink { ExchangeComparison(item: difference, selection: .constant(nil)) }
                                 label: { summary(difference, decided: false) }
                         }
-                        if automatic.count > limit { Button("显示更多") { limit += 100 } }
+                        if review.matchingAutomatic > review.automatic.count { Button("显示更多") { limit += 100 } }
                     }
                 }
             }
@@ -605,11 +635,13 @@ private func exchangeMessage(_ error: Error) -> String {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("合并") { confirming = true }
-                        .disabled((plan.turn == 1 && !trust) || decisions.count != plan.conflicts.count)
+                        .disabled((plan.turn == 1 && !trust) || !review.complete)
                 }
             }
             .confirmationDialog("确认合并到当前档案？", isPresented: $confirming, titleVisibility: .visible) {
-                Button("确认合并") {
+                Button(review.deletions > 0 ? "确认删除并合并" : "确认合并",
+                       role: review.deletions > 0 ? .destructive : nil) {
+                    guard review.complete, phase == .active, !merging else { return }
                     merging = true
                     writing = Task {
                         defer { merging = false; writing = nil }
@@ -617,7 +649,9 @@ private func exchangeMessage(_ error: Error) -> String {
                         catch { failure = exchangeMessage(error) }
                     }
                 }
-            } message: { Text("写入变动前会保留独立恢复副本。可在本机档案中切换回来。") }
+            } message: {
+                Text("整轮将应用 \(review.applied) 条变动，含删除 \(review.deletions) 条。保留本机 \(review.kept) 条，另存笔记 \(review.copied) 条。写入变动前保留独立恢复副本。")
+            }
         }
         .privacySensitive()
         .interactiveDismissDisabled(merging)
@@ -648,6 +682,7 @@ private func exchangeMessage(_ error: Error) -> String {
 
     var body: some View {
         List {
+            if !item.context.isEmpty { Section("关联记录") { Text(item.context).font(.headline) } }
             if item.alignsRound {
                 Section {
                     choose(.acceptPeer, "确认是同一次阅读")
@@ -660,6 +695,7 @@ private func exchangeMessage(_ error: Error) -> String {
                     choose(.keepLocal, "保留本机")
                     choose(.acceptPeer, item.incoming == nil ? "确认删除" : "采用对端")
                     if item.canKeepBoth { choose(.keepBothNotes, "保留两份笔记") }
+                    if selection != nil { Button("取消选择") { selection = nil } }
                 }
             }
             Section("本机") { Text(item.local ?? "本机没有这项记录") }
