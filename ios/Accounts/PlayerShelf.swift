@@ -63,8 +63,127 @@ extension Candidate {
         return (Double(minutes)/60).formatted(.number.precision(.fractionLength(0...1)))+" h"
     }
     var trophyLabel:String {
-        guard let earned else {return "—"}
-        return "\(earned) / "+(total.map(String.init) ?? "—")
+        guard earned != nil || total != nil else {return "—"}
+        return (earned.map(String.init) ?? "—") + " / " + (total.map(String.init) ?? "—")
+    }
+}
+
+struct AccountLibraryOverview {
+    struct Bucket: Identifiable {
+        let id: Int
+        let label: String
+        var count = 0
+    }
+    static func included(_ game: Candidate) -> Bool {
+        game.productKind != "dlc" && game.productKind != "other"
+    }
+    let games: [Candidate]
+    let buckets: [Bucket]
+    let unknownTime: Int
+    let knownEarned: Int?
+    let earnedCoverage: Int
+    let pairedCoverage: Int
+    let pairedEarned: Int
+    let pairedTotal: Int
+    let perfect: Int
+    var completion: Double? {
+        pairedTotal > 0 ? Double(pairedEarned) / Double(pairedTotal) : nil
+    }
+    init(_ source: [Candidate]) {
+        let games = source.filter(Self.included)
+        self.games = games
+        var bins = ["0h", "<1h", "1–3h", "3–10h", "10–30h", "30–100h", "100h+"].enumerated().map { Bucket(id: $0.offset, label: $0.element) }
+        var missing = 0, earnedSum = 0, earnedCount = 0
+        var pairCount = 0, pairEarned = 0, pairTotal = 0, perfectCount = 0
+        for game in games {
+            if let minutes = game.minutes, minutes >= 0 {
+                let index: Int
+                switch minutes {
+                case 0: index = 0
+                case 1..<60: index = 1
+                case 60..<180: index = 2
+                case 180..<600: index = 3
+                case 600..<1800: index = 4
+                case 1800..<6000: index = 5
+                default: index = 6
+                }
+                bins[index].count += 1
+            } else { missing += 1 }
+            if let earned = game.earned, earned >= 0 {
+                earnedSum += earned
+                earnedCount += 1
+                if let total = game.total, total >= earned {
+                    pairCount += 1
+                    pairEarned += earned
+                    pairTotal += total
+                    if total > 0 && total == earned { perfectCount += 1 }
+                }
+            }
+        }
+        buckets = bins
+        unknownTime = missing
+        knownEarned = earnedCount == 0 ? nil : earnedSum
+        earnedCoverage = earnedCount
+        pairedCoverage = pairCount
+        pairedEarned = pairEarned
+        pairedTotal = pairTotal
+        perfect = perfectCount
+    }
+}
+
+struct AccountTimeDistribution: View {
+    let overview: AccountLibraryOverview
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.playlogAccent) private var accent
+    private var maximum: Int { max(1, overview.buckets.map(\.count).max() ?? 0) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: PlayLogUI.small) {
+            PlayLogSectionHeading(title: "游戏时长分布")
+            if overview.games.count == overview.unknownTime {
+                Text("暂未取得平台游玩时长").foregroundStyle(.secondary)
+            } else if type.isAccessibilitySize {
+                ForEach(overview.buckets) { bucket in
+                    LabeledContent(bucket.label, value: bucket.count.formatted())
+                }
+            } else {
+                HStack(alignment: .bottom, spacing: PlayLogUI.tiny) {
+                    ForEach(overview.buckets) { bucket in
+                        VStack(spacing: PlayLogUI.tiny) {
+                            Text(bucket.count.formatted()).font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
+                            RoundedRectangle(cornerRadius: 4).fill(accent)
+                                .frame(height: bucket.count == 0 ? 0 : max(2, 100 * CGFloat(bucket.count) / CGFloat(maximum)))
+                            Text(bucket.label).font(.caption2).foregroundStyle(.secondary)
+                                .lineLimit(2, reservesSpace: true).minimumScaleFactor(0.7)
+                        }.frame(maxWidth: .infinity)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(bucket.label)，\(bucket.count) 款")
+                    }
+                }
+            }
+            Text("已知时长 \(overview.games.count - overview.unknownTime)/\(overview.games.count) · 未提供 \(overview.unknownTime) 款")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("0h 仅表示来源明确提供零时长；未知不计入图表。")
+                .font(.caption2).foregroundStyle(.secondary)
+        }.modifier(PlayLogCard(inset: PlayLogUI.small))
+    }
+}
+
+struct AccountAchievementSummary: View {
+    let overview: AccountLibraryOverview
+    let site: LibrarySite
+    var body: some View {
+        VStack(alignment: .leading, spacing: PlayLogUI.small) {
+            PlayLogSectionHeading(title: site == .psn ? "我的奖杯" : "我的成就")
+            PlayLogDetailMetrics(values: [
+                (overview.knownEarned.map { $0.formatted() } ?? "—", "已知解锁"),
+                (overview.completion.map { $0.formatted(.percent.precision(.fractionLength(1))) } ?? "—", "已知完成度"),
+                (overview.pairedCoverage > 0 ? overview.perfect.formatted() : "—", "已知全成就")
+            ])
+            Text("解锁数覆盖 \(overview.earnedCoverage)/\(overview.games.count) 款 · 完成度覆盖 \(overview.pairedCoverage)/\(overview.games.count) 款")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("完成度仅计算同时取得个人解锁数与总数的游戏。")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -223,6 +342,7 @@ struct AccountGameTile:View {
     let site:LibrarySite
     let grid:Bool
     let maxMinutes:Int
+    var showAchievementBadge = true
     var body:some View {
         if grid {
             Color.clear.aspectRatio(0.72,contentMode:.fit).overlay {game.artwork(site,.poster)}
@@ -235,6 +355,15 @@ struct AccountGameTile:View {
                         .frame(maxWidth:.infinity,alignment:.leading)
                         .background(LinearGradient(colors:[.clear,.black.opacity(0.94)],startPoint:.top,endPoint:.bottom))
                 }.clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                .overlay(alignment: .topTrailing) {
+                    if showAchievementBadge && (game.earned != nil || game.total != nil) {
+                        Text(game.trophyLabel).font(.caption2.bold().monospacedDigit())
+                            .padding(5).foregroundStyle(.white)
+                            .background(.black.opacity(0.72), in: .rect(cornerRadius: 6))
+                            .padding(PlayLogUI.tiny)
+                            .accessibilityLabel("个人成就 " + game.trophyLabel)
+                    }
+                }
         } else {
             HStack(spacing:PlayLogUI.small) {
                 game.artwork(site,resolution:.thumbnail).frame(width:109,height:61).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))

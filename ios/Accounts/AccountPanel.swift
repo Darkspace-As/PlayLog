@@ -228,6 +228,7 @@ struct AccountPanel:View {
         artMessage="本次已匹配 \(solved) 款；待补资料可稍后重试。"
     }
     @State private var selectingGames=false
+    @State private var showAllGames=false
     @State private var selectedGame:Candidate?
     @Environment(\.dynamicTypeSize) private var textSize
     private var showingGrid:Bool {grid && !textSize.isAccessibilitySize}
@@ -247,7 +248,7 @@ struct AccountPanel:View {
         VStack(spacing:PlayLogUI.small) {
             HStack {
                 Text("我的游戏").font(.headline)
-                Text("\(filtered.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text("\(filtered.filter(AccountLibraryOverview.included).count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
                 Menu {
                     Picker("排序",selection:$ordering) {
@@ -280,15 +281,17 @@ struct AccountPanel:View {
         }.buttonStyle(.borderless)
     }
     private var collection:some View {
-        let items=results.filter{$0.productKind != "dlc" && $0.productKind != "other"}
-        let longest=profile.library.compactMap(\.minutes).max() ?? 0
+        let items=results.filter(AccountLibraryOverview.included)
+        let longest=profile.library.filter(AccountLibraryOverview.included).compactMap(\.minutes).max() ?? 0
+        let expanded=showAllGames || selectingGames || !search.isEmpty
+        let visible=expanded ? items : Array(items.prefix(showingGrid ? 6 : 5))
         let columns=Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:showingGrid ? 3:1)
         return LazyVGrid(columns:columns,spacing:showingGrid ? PlayLogUI.tight:PlayLogUI.standard){
-            ForEach(items) { game in
+            ForEach(visible) { game in
                 Button {
                     if selectingGames {choose(game)} else {selectedGame=game}
                 } label:{
-                    AccountGameTile(game:game,site:profile.site,grid:showingGrid,maxMinutes:longest)
+                    AccountGameTile(game:game,site:profile.site,grid:showingGrid,maxMinutes:longest,showAchievementBadge:!selectingGames)
                         .overlay(alignment:.topTrailing) {
                             if selectingGames {
                                 Image(systemName:profile.checked.contains(game.id) ? "checkmark.circle.fill":"circle")
@@ -356,7 +359,8 @@ struct AccountPanel:View {
     }
 
     private var dashboard:some View {
-        ScrollView {
+        let overview=AccountLibraryOverview(profile.library)
+        return ScrollView {
             LazyVStack(alignment:.leading,spacing:PlayLogUI.standard) {
                 PlayerBanner(profile)
                 if base == nil { importSummary }
@@ -418,6 +422,52 @@ struct AccountPanel:View {
                 }
                 libraryControls
                 collection
+                if search.isEmpty && !selectingGames && overview.games.count > (showingGrid ? 6 : 5) {
+                    Button { showAllGames.toggle() } label: {
+                        Label(showAllGames ? "收起为游戏预览" : "全部游戏 · \(overview.games.count)", systemImage: showAllGames ? "chevron.up" : "chevron.down")
+                            .frame(maxWidth: .infinity, minHeight: PlayLogUI.touchTarget)
+                            .modifier(PlayLogCard(inset: PlayLogUI.tiny))
+                    }.buttonStyle(.plain).accessibilityIdentifier("account.games.expand")
+                }
+                if !overview.games.isEmpty && search.isEmpty && !selectingGames {
+                    AccountTimeDistribution(overview: overview)
+                    AccountAchievementSummary(overview: overview, site: profile.site)
+                    NavigationLink {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: PlayLogUI.standard) {
+                                AccountAchievementSummary(overview: overview, site: profile.site)
+                                let games = overview.games.filter { $0.earned != nil || $0.total != nil }
+                                if games.isEmpty { Text("尚未取得这个账号的游戏成就数据。").foregroundStyle(.secondary) }
+                                ForEach(games) { game in
+                                    NavigationLink {
+                                        PlayerGamePage(profile:profile,game:game,local:base==nil) { candidate in
+                                            match([candidate.id:candidate.cover])
+                                        }
+                                    } label: {
+                                        HStack(spacing:PlayLogUI.small) {
+                                            game.artwork(profile.site,resolution:.thumbnail)
+                                                .frame(width:84,height:48).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                                            VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                                                Text(game.displayTitle).font(.subheadline.bold()).lineLimit(2)
+                                                Text(game.trophyLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                                if let earned=game.earned,let total=game.total,total>0,earned<=total {
+                                                    ProgressView(value:Double(earned),total:Double(total))
+                                                        .accessibilityLabel("个人成就进度")
+                                                }
+                                            }
+                                            Spacer(minLength:PlayLogUI.tiny)
+                                            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                                        }.modifier(PlayLogCard(inset:PlayLogUI.small))
+                                    }.buttonStyle(.plain)
+                                }
+                            }.padding(PlayLogUI.pageMargin)
+                        }.modifier(PlayLogPageSurface()).modifier(PlayLogPageChrome(title:profile.site == .psn ? "游戏奖杯进度":"游戏成就进度"))
+                    } label: {
+                        Label(profile.site == .psn ? "全部游戏奖杯进度":"全部游戏成就进度",systemImage:"chevron.right")
+                            .frame(maxWidth:.infinity,minHeight:PlayLogUI.touchTarget)
+                            .modifier(PlayLogCard(inset:PlayLogUI.tiny))
+                    }.buttonStyle(.plain).accessibilityIdentifier("account.achievements.all")
+                }
             }.padding(.horizontal,PlayLogUI.pageMargin).padding(.bottom,PlayLogUI.section)
         }.modifier(PlayLogPageSurface()).environment(\.artworkRetry,retryArt)
         .safeAreaInset(edge:.bottom) {

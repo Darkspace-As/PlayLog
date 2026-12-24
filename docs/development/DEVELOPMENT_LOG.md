@@ -1,5 +1,9 @@
 # PlayLog 开发日志与执行计划
 
+## 2026-12-24 · 恢复开发 N0/N2
+用户授权继续，以九张参考图为主、开源为辅，保留原创视觉。远端 main d0a4bc0，独立 work/ios-recovery。首批修改 PlayerShelf 与 AccountPanel：有限预览和展开完整库、成就角标、时长分布及未知值、已知成就统计与覆盖、每款游戏成就进度。新增两个 AccountDisplayTests。未改数据格式、授权、Agent 或 CI。使用脱敏 Candidate stub 的独立 Swift 计算测试通过；容器 DNS 无法直接 clone GitHub，无 Xcode，未重跑全仓回归、实际 XCTest、UI、真机或真实账号。上一轮 N1 原生失败仍待修复。未触发远端构建、候选、签名或发行。
+
+
 ## 2026-12-24 · 封存整理
 
 用户授权将最新 PlayLog 与 Agent 源码统一至 main 并暂停开发。核对此前产品分支均已包含；保留独立历史诊断分支。整理 iOS 功能组、Python 服务内部包、打包及 Compose 映射，保留现有运行、资源与协议入口；重写双项目 README，将历史授权、详细 CLI、计划和日志保留在独立文档。135 Python、31 Node、HTTP/进程/恢复、临时 portable 入口及实际 Agent→JS 协议通过。原生 Xcode/Windows 与真实账户仍未验收，不生成正式构建或 Release。详见 [封存交接](FROZEN_STATUS.md)。

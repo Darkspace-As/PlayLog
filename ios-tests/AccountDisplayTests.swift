@@ -50,4 +50,46 @@ final class AccountDisplayTests: XCTestCase {
         XCTAssertEqual(PlayerStats([noImage,withImage],site:.gog).top.first?.id,"42")
         XCTAssertEqual(PlayerStats([noImage,withImage],site:.steam).top.first?.id,"41")
     }
+
+    func testAccountOverviewTimeBucketsAndUnknown() {
+        let boundaries = [0,1,59,60,179,180,599,600,1799,1800,5999,6000]
+        var games = boundaries.enumerated().map {
+            Candidate(title:"Game \($0.offset)",appId:"\($0.offset)",cover:"",minutes:$0.element)
+        }
+        games.append(Candidate(title:"Unknown",appId:"unknown",cover:""))
+        games.append(Candidate(title:"DLC",appId:"dlc",cover:"",minutes:0,productKind:"dlc"))
+        games.append(Candidate(title:"Other",appId:"other",cover:"",minutes:6000,productKind:"other"))
+        let overview = AccountLibraryOverview(games)
+        XCTAssertEqual(overview.games.count,13)
+        XCTAssertEqual(overview.buckets.map(\.count),[1,2,2,2,2,2,1])
+        XCTAssertEqual(overview.unknownTime,1)
+        XCTAssertNil(overview.knownEarned)
+        XCTAssertNil(overview.completion)
+    }
+
+    func testAccountOverviewUsesOnlyPairedPersonalCountsForCompletion() {
+        let games = [
+            Candidate(title:"A",appId:"a",cover:"",earned:4,total:8),
+            Candidate(title:"B",appId:"b",cover:"",earned:2,total:2),
+            Candidate(title:"C",appId:"c",cover:"",earned:9),
+            Candidate(title:"D",appId:"d",cover:"",total:12),
+            Candidate(title:"E",appId:"e",cover:"",earned:0,total:0),
+            Candidate(title:"DLC",appId:"dlc",cover:"",earned:50,total:50,productKind:"dlc")
+        ]
+        let overview = AccountLibraryOverview(games)
+        XCTAssertEqual(overview.knownEarned,15)
+        XCTAssertEqual(overview.earnedCoverage,4)
+        XCTAssertEqual(overview.pairedCoverage,3)
+        XCTAssertEqual(overview.pairedEarned,6)
+        XCTAssertEqual(overview.pairedTotal,10)
+        XCTAssertEqual(overview.completion,0.6)
+        XCTAssertEqual(overview.perfect,1)
+        XCTAssertEqual(games[3].trophyLabel,"— / 12")
+        let zero = AccountLibraryOverview([games[4]])
+        XCTAssertEqual(zero.knownEarned,0)
+        XCTAssertNil(zero.completion)
+        XCTAssertEqual(zero.perfect,0)
+        XCTAssertNil(AccountLibraryOverview([]).knownEarned)
+    }
+
 }
