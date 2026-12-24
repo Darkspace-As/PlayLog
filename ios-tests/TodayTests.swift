@@ -128,6 +128,12 @@ final class TodayTests:XCTestCase {
         let steam=ShelfQuery(entries:[first,second,note],groups:[],profiles:[],observations:[],platform:"Steam",account:"shared",order:"名称",search:"",progressFilter:"",collectionFilter:"",day:.now)
         XCTAssertEqual(steam.result().games.count,1)
         XCTAssertEqual(steam.result().count,1)
+        func matches(_ id:String,_ platform:String) -> [String] {
+            ShelfQuery(entries:[first,second,note],groups:[],profiles:[],observations:[],platform:platform,account:"shared",order:"名称",search:id,progressFilter:"",collectionFilter:"",day:.now).result().games.map{ $0.title }
+        }
+        XCTAssertEqual(matches(" 1 ","Steam"),["Game A"])
+        XCTAssertEqual(matches("1","Epic"),[])
+        XCTAssertEqual(matches("2","Epic"),["Game B"])
     }
 
     func testV47RejectsInvalidPlatformSnapshots() throws {

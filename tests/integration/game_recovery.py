@@ -214,6 +214,16 @@ let shelf = SmartShelf(name:"Weekend", platform:"Steam", progress:"", collection
 let list = SmartShelfSnapshot(revision:1, items:[shelf])
 rejects { try journal.save(PersonalCache(profiles:secondWindow.profiles,shelves:list), replacing:secondWindow) }
 check(try journal.read() == changed)
+let renamed = try list.changing(shelf,to:.rename("  After work  "))
+check(renamed.first?.id==shelf.id && renamed.first?.name=="After work")
+let filter = SmartShelf(name:"New",platform:"Epic",progress:"收藏",collection:"Other",search:"sample")
+let updated = try list.changing(shelf,to:.replaceFilters(filter))
+check(updated.first?.id==shelf.id && updated.first?.name==shelf.name && updated.first?.search=="sample")
+check(try list.changing(shelf,to:.remove).isEmpty)
+rejects { _ = try list.changing(renamed[0],to:.remove) }
+rejects { _ = try list.changing(shelf,to:.rename(" ")) }
+rejects { _ = try SmartShelfSnapshot(revision:2,items:[shelf,filter]).changing(shelf,to:.rename("ＮＥＷ")) }
+print("PASS: shelf rename, duplicate, filter replacement and stale removal")
 let combined = PersonalCache(profiles:[profile], shelves:list)
 try journal.save(combined, replacing:changed)
 rejects { try journal.save(firstWindow, replacing:combined) }
