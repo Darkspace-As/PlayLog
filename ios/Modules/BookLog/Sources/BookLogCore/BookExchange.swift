@@ -47,6 +47,8 @@ public struct BookExchangeStatus: Equatable, Sendable {
     public let turn: Int
     public let waitingForReply: Bool
     public let token: UUID
+    /// nil for a manual transfer, false until the sent packet is seen in the mailbox.
+    public let cloudReadBack: Bool?
 }
 
 public struct BookExchangeDraft: Sendable, Identifiable {
@@ -80,6 +82,7 @@ public struct BookExchangePreview: Sendable, Identifiable {
     public let differences: [BookExchangeDifference]
     public var conflicts: [BookExchangeDifference] { differences.filter(\.needsChoice) }
     let changes: [ExchangeRecord]
+    let pendingLocalDeletion: Bool
     let cursor: ExchangeCursor
     let checkpoint: ImportCheckpoint
 }
@@ -101,7 +104,16 @@ struct ExchangeCursor: Codable, Sendable {
     // The outbox contains only record identities and the return token.
     var sentKeys: [String]? = nil
     var replyTo: UUID? = nil
-    var status: BookExchangeStatus { .init(turn: turn, waitingForReply: sent, token: token) }
+    // Optional so V12.6 receipts still decode. No packet or deleted content is cached.
+    var packetStamp: String? = nil
+    var outbox: CloudOutbox? = nil
+    var status: BookExchangeStatus {
+        .init(turn: turn, waitingForReply: sent, token: token, cloudReadBack: outbox?.readBack)
+    }
+    struct CloudOutbox: Codable, Sendable {
+        let predecessor: String?
+        var readBack = false
+    }
 }
 
 struct ExchangePacket: Codable, Sendable {
@@ -128,15 +140,7 @@ struct ExchangeRecord: Codable, Sendable, Equatable {
         guard let fields else { return nil }
         // Local-only fingerprints. Neither the previous note nor its checksum
         // needs to travel in a change packet or be retained after deletion.
-        let bytes = try BookExchangeFile.encode(fields)
-        #if canImport(CryptoKit)
-        return Data(SHA256.hash(data: bytes)).base64EncodedString()
-        #elseif os(Linux)
-        guard let provider = ExchangeDigest.provider else { throw BookExchangeError.unavailable }
-        return try provider.hash(bytes).base64EncodedString()
-        #else
-        throw BookExchangeError.unavailable
-        #endif
+        return try BookExchangeFile.fingerprint(BookExchangeFile.encode(fields))
     }
 
     var display: String? {
@@ -235,6 +239,17 @@ public enum BookExchangeFile {
     public static let maximumBytes = 16 * 1024 * 1024
     static let maximumRows = 50_000
     static let header = Data("BOOKLOGSYNC1\n".utf8)
+
+    static func fingerprint(_ bytes: Data) throws -> String {
+        #if canImport(CryptoKit)
+        return Data(SHA256.hash(data: bytes)).base64EncodedString()
+        #elseif os(Linux)
+        guard let provider = ExchangeDigest.provider else { throw BookExchangeError.unavailable }
+        return try provider.hash(bytes).base64EncodedString()
+        #else
+        throw BookExchangeError.unavailable
+        #endif
+    }
 
     static func encode<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()

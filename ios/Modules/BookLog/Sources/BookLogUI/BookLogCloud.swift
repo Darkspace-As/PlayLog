@@ -1,0 +1,80 @@
+import Foundation
+import BookLogCore
+
+#if os(iOS)
+import UIKit
+import SwiftUI
+
+private struct BookLogCloudKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+public extension EnvironmentValues {
+    var bookLogCloudSupported: Bool {
+        get { self[BookLogCloudKey.self] }
+        set { self[BookLogCloudKey.self] = newValue }
+    }
+}
+#endif
+
+/// The host owns the single encrypted mailbox, HTTPS conditional requests,
+/// key storage and scheduling. The module handles only the local half-turn.
+@MainActor public enum BookLogCloud {
+    private static func checkAvailable() throws {
+        try Task.checkCancellation()
+        #if os(iOS)
+        guard UIApplication.shared.isProtectedDataAvailable else { throw BookExchangeError.unavailable }
+        #endif
+    }
+
+    public static func binding(databaseURL: URL) async throws -> Data {
+        try checkAvailable()
+        let result = try await BookCloudWorker.binding(location: .init(original: databaseURL))
+        try checkAvailable()
+        return result
+    }
+
+    public static func validate(databaseURL: URL, binding: Data) async throws -> Bool {
+        try checkAvailable()
+        return try await BookCloudWorker.validate(location: .init(original: databaseURL), binding: binding)
+    }
+
+    public static func validateOutgoing(databaseURL: URL, binding: Data, data: Data) async throws -> Bool {
+        try checkAvailable()
+        let current = try await BookCloudWorker.validate(location: .init(original: databaseURL),
+                                                         binding: binding, outgoing: data)
+        try checkAvailable()
+        return current
+    }
+
+    public static func step(databaseURL: URL, binding: Data, incoming: Data?,
+                            authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
+        try checkAvailable()
+        try authorize()
+        let directory = databaseURL.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Automation", isDirectory: true)
+        let digest = ReadingDigestChannel(directory: directory)
+        let job = Task {
+            try await BookCloudWorker.step(location: .init(original: databaseURL), binding: binding,
+                                           incoming: incoming, digest: digest, authorize: authorize)
+        }
+        #if os(iOS)
+        let center = NotificationCenter.default
+        let lock = center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                      object: nil, queue: .main) { _ in job.cancel() }
+        defer {
+            center.removeObserver(lock)
+            center.post(name: .init("BookLog.exchangeChanged"), object: nil)
+            center.post(name: .init("BookLog.readingDigestChanged"), object: nil)
+        }
+        #endif
+        let result = try await withTaskCancellationHandler {
+            try await job.value
+        } onCancel: {
+            job.cancel()
+        }
+        try checkAvailable()
+        try authorize()
+        return result
+    }
+}

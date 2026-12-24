@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import Combine
 import UniformTypeIdentifiers
 import BookLogCore
 
@@ -49,6 +50,7 @@ private func exchangeMessage(_ error: Error) -> String {
 
 @MainActor struct BookExchangePage: View {
     let actions: BookExchangeActions
+    @Environment(\.bookLogCloudSupported) private var cloudSupported
     @Environment(\.scenePhase) private var phase
     @Environment(\.bookLogExchangeProtection) private var protection
     @State private var fileBytes: Data?
@@ -78,9 +80,15 @@ private func exchangeMessage(_ error: Error) -> String {
             } else {
                 Section("当前档案") {
                     if let status {
-                        LabeledContent("已完成", value: "第 \(status.turn) 轮")
-                        Label(status.waitingForReply ? "等待另一台设备回传" : "可以生成回传文件",
-                              systemImage: status.waitingForReply ? "tray.and.arrow.down" : "tray.and.arrow.up")
+                        LabeledContent("本机进度", value: "第 \(status.turn) 轮")
+                        if let verified = status.cloudReadBack {
+                            Label(verified ? "云端文件已核对，等待回传" : "已预留发送轮次，尚未从云端读回",
+                                  systemImage: verified ? "checkmark.icloud" : "icloud.and.arrow.up")
+                                .accessibilityIdentifier("book.exchange.cloud.state")
+                        } else {
+                            Label(status.waitingForReply ? "等待另一台设备回传" : "可以生成回传文件",
+                                  systemImage: status.waitingForReply ? "tray.and.arrow.down" : "tray.and.arrow.up")
+                        }
                     } else {
                         Label("尚未配对", systemImage: "arrow.left.arrow.right")
                     }
@@ -93,6 +101,16 @@ private func exchangeMessage(_ error: Error) -> String {
                     }
                 } else {
                     exchangeSection
+                    if cloudSupported {
+                        Section("加密云同步") {
+                            if (status?.turn ?? 0) < 2 {
+                                Text("先手动发送并接收一次回传，完成两台设备的配对。")
+                            } else {
+                                Text("在应用切换器的“加密云同步”中配置。遇到冲突或删除时，在那里取回文件，再到此处接收并核对。")
+                            }
+                        }
+                        .accessibilityIdentifier("book.exchange.cloud")
+                    }
                 }
             }
             if working { ProgressView("正在处理…") }
@@ -129,6 +147,11 @@ private func exchangeMessage(_ error: Error) -> String {
         .opacity(phase == .active ? 1 : 0)
         .accessibilityHidden(phase != .active)
         .task(id: phase) { if phase == .active && !working { await refresh() } }
+        .onReceive(NotificationCenter.default.publisher(for: .init("BookLog.exchangeChanged"))) { _ in
+            if phase == .active && !working && !importing && !exporting {
+                Task { await refresh() }
+            }
+        }
         .onDisappear {
             clearSecrets()
             if !exporting && !importing && preview == nil { discard() }
