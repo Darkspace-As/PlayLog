@@ -1,3 +1,28 @@
+# Games 第十四批 · 前台授权、回放与跨窗口检查
+
+2026-12-24，起点 `848f332c1624b6a951a32a8da7f89c564c91fafe`。使用 Windows 独立工作树和 WSL Swift 6.1.2，账号、目录、档案均为合成数据或仓库测试样例。
+
+| 提交 | 范围 |
+| --- | --- |
+| `15279c68e6b50b596207c032f3699eb26203ba2c` | G-048 已授权账号的前台更新、旧值保护与失败恢复 |
+| `97f072250c5bb39041f8c8d8e044e56f71c5e8e9` | G-049 多窗口、登录页和 Epic 匹配的自动检查暂停、状态入口 |
+| `b2721598cc6427fa9c2021564d720ae80d9a3998` | G-050 PC 索引回执及游标预检 |
+| `b5b31b3f69aed6597cc689d9ef6afc42ac97ccfd` | G-051 中断后的本机变更通知 |
+
+## 已执行
+
+- `python3 -m tests.integration.game_public_updates`，7 组通过。直接运行游戏更新执行器和模型，替换为内存账本、游戏库和请求闭包。覆盖未授权账号、公开读权限变化、失败等待、写入失败重试、累计时长和场次隔离、GOG ID、两窗口、隐藏编辑者、取消第二账号后首个提交只通知一次。
+- `python3 -m tests.integration.game_accounts` 4 组、`python3 -m tests.integration.game_recovery` 12 组、`python3 -m tests.integration.game_journal` 4 组、`python3 -m tests.integration.game_pc_receipts` 5 组通过。PC 新增范围游标超前、缺失、回退、设备或摘要异常。以上五个游戏入口共 32 组。
+- `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过，136 项 Python、31 个 Node 脚本、时区、JS 语法、临时记录器进程、回环 HTTP、断网和恢复、性能采样、Swift Foundation 合同。未开启浏览器参数。`node --test tests/javascript/agent-exchange.test.js` 另跑 11 项通过。
+- `cat ios/StoreSearch.swift ios-search-contract.swift | swift -` 通过。账号账本合同以临时 sha256sum 适配运行，迁移、重载、三账号、损坏和 Epic 原图等检查通过，未覆盖 Apple CryptoKit。
+- `find ios ios-tests ios-ui-tests -name "*.swift" | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过 56 文件。`git diff --check origin/Games..HEAD` 通过。
+
+综合回归在 97f0722 后运行。后续修改后复跑相应用例、PC 交换 11 项、游戏自动更新和恢复、全部 Swift 条件解析。脚本验证提取的 Swift 声明及合成服务，不含实际 WebKit、SwiftUI 通知和视图生命周期。
+
+## 待执行
+
+无 Xcode 或 iOS 设备，未执行 Apple SDK 类型检查、XCTest、原生导航、iPad 实际双窗口和宿主自动检查开关切换。未使用真实凭据或用户数据库，未验证公开服务授权、私密账号、真实云盘和设备断电。当前无法据此宣称最终发行验收通过。
+
 # Games 第十三批 · 回归与交接
 
 ## 追加回归 · Web 首屏连接队列
