@@ -1,6 +1,7 @@
 """Check every simulator XCTest method in the same source snapshot as the local build."""
 import argparse
 from pathlib import Path
+import plistlib
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,16 +47,30 @@ def verify(expected, log):
         raise ValueError("A failing test was reported")
 
 
+def verify_manifest(manifest):
+    if manifest.get("CFBundleIdentifier") != "app.darkspace.playlog":
+        raise ValueError("Unexpected application identifier")
+    if set(manifest.get("UIDeviceFamily", [])) != {1, 2}:
+        raise ValueError("Expected support for iPhone and iPad")
+    if manifest.get("UIApplicationSceneManifest", {}).get("UIApplicationSupportsMultipleScenes") is not True:
+        raise ValueError("Missing iPad scene support")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--scheme", choices=TARGETS, required=True)
     parser.add_argument("--log", type=Path)
+    parser.add_argument("--manifest", type=Path)
     args = parser.parse_args()
     names = discover(args.root, args.scheme)
     if args.log is None:
         print(f"{args.scheme}: {len(names)} expected XCTest methods (inventory only)")
         return
+    if args.scheme == "PlayLog":
+        if not args.manifest:
+            parser.error("PlayLog evidence requires the built app's Info.plist")
+        verify_manifest(plistlib.loads(args.manifest.read_bytes()))
     verify(names, args.log.read_text(encoding="utf-8", errors="replace"))
     print(f"{args.scheme}: {len(names)} passing XCTest methods verified")
 

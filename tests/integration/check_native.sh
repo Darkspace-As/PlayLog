@@ -34,7 +34,11 @@ run_project() {
         -derivedDataPath "$temp/Derived-$name" -resultBundlePath "$out/$name.xcresult" \
         -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test) 2>&1 | tee "$out/$name.log" || return 1
     test -s "$out/$name.xcresult/Info.plist" || return 1
-    python3 tests/integration/native_evidence.py --root "$temp" --scheme "$name" \
+    local args=(--root "$temp" --scheme "$name")
+    if [[ "$name" == PlayLog ]]; then
+        args+=(--manifest "$temp/Derived-PlayLog/Build/Products/Debug-iphonesimulator/PlayLog.app/Info.plist")
+    fi
+    python3 tests/integration/native_evidence.py "${args[@]}" \
         --log "$out/$name.log" 2>&1 | tee "$out/$name.evidence.txt"
 }
 
