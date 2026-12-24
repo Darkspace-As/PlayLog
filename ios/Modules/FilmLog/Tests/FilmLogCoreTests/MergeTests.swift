@@ -1,0 +1,199 @@
+import XCTest
+import CSQLite
+@testable import FilmLogCore
+
+final class MergeTests: XCTestCase {
+    private let profile = UUID()
+    private let day = Date(timeIntervalSince1970: 1000)
+
+    private func file() -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        return file
+    }
+
+    private func backup(_ db: FilmStore) async throws -> FilmRestorePlan {
+        let url = file()
+        try await db.backup(to: url)
+        return try FilmRestorePlan(bytes: Data(contentsOf: url), profile: profile)
+    }
+
+    func testMergeUsesProviderIDPreservesLocalEditsAndRetainsConflicts() async throws {
+        let local = try FilmStore(url: file()), origin = try FilmStore(url: file())
+        let film = try CatalogItem(source: .tmdbMovie, externalID: "12", title: "Fixture", kind: .movie)
+        let a = try await local.save(item: film, status: .planned, profile: profile)
+        let b = try await origin.save(item: film, status: .completed, profile: profile)
+        let c = try await origin.save(item: .manual(title: "Fixture", kind: .movie), status: .planned, profile: profile)
+        let eventID = UUID()
+        try await local.recordMovieWatch(entryID: a.id, profile: profile, watchedAt: day, eventID: eventID, diary: "Local")
+        try await origin.recordMovieWatch(entryID: b.id, profile: profile, watchedAt: day, eventID: eventID, diary: "Remote")
+        try await origin.recordMovieWatch(entryID: b.id, profile: profile, watchedAt: day.addingTimeInterval(500))
+        let list = UUID()
+        var personal = PersonalArchive()
+        personal.notes[a.id] = PersonalNote(rating: 9)
+        personal.collections = [FilmCollection(id: list, name: "Local", works: [a.id])]
+        try await local.savePersonalArchive(personal, profile: profile, expectedRevision: personal.revision)
+        var remote = PersonalArchive()
+        remote.notes[b.id] = PersonalNote(rating: 4)
+        remote.notes[c.id] = PersonalNote(favorite: true)
+        remote.collections = [FilmCollection(id: list, name: "Remote", works: [b.id]),
+                              FilmCollection(name: "New", works: [c.id, b.id])]
+        try await origin.savePersonalArchive(remote, profile: profile, expectedRevision: remote.revision)
+
+        let incoming = try await backup(origin)
+        let preview = try await local.previewMerge(incoming, profile: profile)
+        XCTAssertEqual(preview.works, [c])
+        XCTAssertEqual(preview.events.first?.target.work, a.id)
+        XCTAssertEqual(preview.conflicts.first?.diary, "Remote")
+        XCTAssertEqual(preview.skipped, [.work: 1, .note: 1, .collection: 1])
+        XCTAssertEqual(preview.addedNotes, 1)
+        XCTAssertEqual(preview.addedCollections, 1)
+        let before = try await local.library(profile: profile)
+        XCTAssertEqual(before, [a])
+        try await local.commitMerge(preview, profile: profile)
+        let saved = try await backup(local)
+        XCTAssertEqual(Set(saved.works), [a, c])
+        XCTAssertEqual(saved.personal?.notes[a.id]?.rating, 9)
+        XCTAssertEqual(saved.personal?.notes[c.id]?.favorite, true)
+        XCTAssertEqual(saved.personal?.collections.map(\.name), ["Local", "New"])
+        XCTAssertEqual(saved.personal?.collections.last?.works, [c.id, a.id])
+        XCTAssertEqual(saved.events.count, 2)
+        XCTAssertEqual(saved.events.compactMap(\.diary), ["Local"])
+        XCTAssertEqual(saved.conflicts.compactMap(\.diary), ["Remote"])
+        let other = try await local.historyConflicts(profile: UUID())
+        XCTAssertTrue(other.isEmpty)
+        let repeated = try await local.previewMerge(incoming, profile: profile)
+        XCTAssertFalse(repeated.hasChanges)
+    }
+
+    func testProfileConnectionAndStalePreviewsFailClosed() async throws {
+        let path = file()
+        let first = try FilmStore(url: path), second = try FilmStore(url: path)
+        let origin = try FilmStore(url: file())
+        try await origin.save(item: .manual(title: "New", kind: .series), status: .planned, profile: profile)
+        let plan = try await backup(origin)
+        do { _ = try await first.previewMerge(plan, profile: UUID()); XCTFail("foreign profile") }
+        catch FilmError.invalid {}
+        let preview = try await first.previewMerge(plan, profile: profile)
+        do { try await first.commitMerge(preview, profile: UUID()); XCTFail("wrong profile") }
+        catch FilmError.invalid {}
+        do { try await second.commitMerge(preview, profile: profile); XCTFail("wrong connection") }
+        catch FilmError.conflict {}
+        try await second.save(item: .manual(title: "External", kind: .movie), status: .planned, profile: profile)
+        do { try await first.commitMerge(preview, profile: profile); XCTFail("external write") }
+        catch FilmError.conflict {}
+        let newPreview = try await first.previewMerge(plan, profile: profile)
+        try await first.save(item: .manual(title: "Local", kind: .movie), status: .planned, profile: profile)
+        do { try await first.commitMerge(newPreview, profile: profile); XCTFail("own write") }
+        catch FilmError.conflict {}
+        let result = try await first.library(profile: profile)
+        XCTAssertEqual(Set(result.map(\.item.title)), ["Local", "External"])
+    }
+
+    func testMidMergeFailureRollsBackAddedWorks() async throws {
+        let path = file(), local = try FilmStore(url: path), origin = try FilmStore(url: file())
+        let existing = try await local.save(item: .manual(title: "Local", kind: .movie), status: .watching, profile: profile)
+        let entry = try await origin.save(item: .manual(title: "New", kind: .movie), status: .planned, profile: profile)
+        try await origin.recordMovieWatch(entryID: entry.id, profile: profile, watchedAt: day)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TRIGGER reject BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'fixture'); END", nil, nil, nil), SQLITE_OK)
+        let plan = try await backup(origin)
+        let preview = try await local.previewMerge(plan, profile: profile)
+        do { try await local.commitMerge(preview, profile: profile); XCTFail("simulated disk failure") }
+        catch FilmError.storage(_) {}
+        let after = try await local.library(profile: profile)
+        XCTAssertEqual(after, [existing])
+    }
+
+    func testSeasonRemappingAndImportedServerStatesUseLocalIdentities() async throws {
+        let local = try FilmStore(url: file()), origin = try FilmStore(url: file())
+        let series = try CatalogItem(source: .tmdbTV, externalID: "7", title: "Fixture", kind: .series)
+        let a = try await local.save(item: series, status: .watching, profile: profile)
+        let b = try await origin.save(item: series, status: .watching, profile: profile)
+        let season = RemoteSeason(id: 1, number: 1, title: "S", episodes: [
+            RemoteEpisode(id: 3, number: 2, title: "E", airDate: nil, runtimeMinutes: nil, special: false)
+        ])
+        let first = try await local.cacheSeason(season, work: a.id, profile: profile, seriesID: 7)
+        let second = try await origin.cacheSeason(season, work: b.id, profile: profile, seriesID: 7)
+        try await origin.recordEpisodeWatch(work: b.id, episode: second.episodes[0].id, profile: profile, watchedAt: day)
+        let source = Source(.emby, connection: UUID(), profile: profile)
+        let data = Data(#"{"Items":[{"Id":"a","Type":"Episode","ProviderIds":{"Tmdb":"3"},"UserData":{"Played":true}}]}"#.utf8)
+        _ = try await origin.saveServerSnapshots(data, source: source, capturedAt: day)
+        let plan = try await backup(origin)
+        let preview = try await local.previewMerge(plan, profile: profile)
+        let expected = Target(work: a.id, episode: first.episodes[0].id)
+        XCTAssertEqual(preview.events.first?.target, expected)
+        XCTAssertEqual(preview.snapshots.first?.target, expected)
+        try await local.commitMerge(preview, profile: profile)
+        let result = try await backup(local)
+        XCTAssertEqual(result.seasons, [first])
+        XCTAssertEqual(result.snapshots.first?.target, expected)
+    }
+
+    func testOverlappingProvidersAreReportedWithoutAddingHistory() async throws {
+        let local = try FilmStore(url: file()), origin = try FilmStore(url: file())
+        let movie = try CatalogItem.manual(title: "Fixture", kind: .movie)
+        let a = try await local.save(item: movie, status: .watching, profile: profile)
+        let b = try await origin.save(item: movie, status: .watching, profile: profile)
+        try await local.recordMovieWatch(entryID: a.id, profile: profile, watchedAt: day)
+        let other = try WatchEvent(source: Source(.file,connection: UUID(),profile:profile), externalID: "event",
+                                   target: Target(work: b.id), watchedAt: day.addingTimeInterval(60), observedSeconds: nil)
+        _ = try await origin.ingest([other])
+        let plan = try await backup(origin)
+        let preview = try await local.previewMerge(plan, profile: profile)
+        XCTAssertEqual(preview.skipped[.possibleDuplicate], 1)
+        XCTAssertFalse(preview.hasChanges)
+    }
+}
+
+extension MergeTests {
+    func testLocalEpisodeNumbersAndServerDatesAreNotMergeKeys() async throws {
+        let local = try FilmStore(url: file()), origin = try FilmStore(url: file())
+        let before = try await local.hasArchiveData()
+        XCTAssertFalse(before)
+        let series = try CatalogItem.manual(title: "Local series", kind: .anime)
+        let film = try CatalogItem(source: .tmdbMovie, externalID: "22", title: "Movie", kind: .movie)
+        let source = Source(.jellyfin, connection: UUID(), profile: profile)
+        for db in [local, origin] {
+            let show = try await db.save(item: series, status: .watching, profile: profile)
+            try await db.addLocalEpisode(work: show.id, profile: profile, season: 1, number: 2, title: "Fixture")
+            let all = try await db.allSeasons(profile: profile)
+            let episode = try XCTUnwrap(all.first?.episodes.first)
+            try await db.recordEpisodeWatch(work: show.id, episode: episode.id, profile: profile, watchedAt: day)
+            try await db.save(item: film, status: .watching, profile: profile)
+            let data = Data(#"{"Items":[{"Id":"a","Type":"Movie","ProviderIds":{"Tmdb":"22"},"UserData":{"Played":true}}]}"#.utf8)
+            _ = try await db.saveServerSnapshots(data, source: source, capturedAt: db === local ? day : day.addingTimeInterval(60))
+        }
+        let after = try await local.hasArchiveData()
+        XCTAssertTrue(after)
+        let preview = try await local.previewMerge(backup(origin), profile: profile)
+        XCTAssertEqual(preview.skipped, [.season: 1, .history: 1, .serverState: 1])
+        XCTAssertFalse(preview.hasChanges)
+    }
+}
+
+extension MergeTests {
+    func testOverlapWindowMatchesPairwiseReviewAcrossSourceRuns() async throws {
+        let local = try FilmStore(url: file()), origin = try FilmStore(url: file())
+        let film = try CatalogItem.manual(title: "Repeated", kind: .movie)
+        let a = try await local.save(item: film, status: .completed, profile: profile)
+        let b = try await origin.save(item: film, status: .completed, profile: profile)
+        let source = Source(.file, connection: UUID(), profile: profile)
+        let other = Source(.trakt, connection: UUID(), profile: profile)
+        let existing = try (0...300).map { i in
+            try WatchEvent(source: i == 200 ? other : source, externalID: "local-\(i)", target: Target(work: a.id),
+                           watchedAt: day.addingTimeInterval(Double(i)), observedSeconds: nil)
+        }
+        _ = try await local.ingest(existing)
+        let imported = try [79, 80, 200, 320, 321, 600].map { i in
+            try WatchEvent(source: source, externalID: "backup-\(i)", target: Target(work: b.id),
+                           watchedAt: day.addingTimeInterval(Double(i)), observedSeconds: nil)
+        }
+        _ = try await origin.ingest(imported)
+        let preview = try await local.previewMerge(backup(origin), profile: profile)
+        XCTAssertEqual(preview.skipped[.possibleDuplicate], 3)
+        XCTAssertEqual(Set(preview.events.map(\.externalID)), ["backup-79", "backup-321", "backup-600"])
+    }
+}

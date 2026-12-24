@@ -48,63 +48,62 @@ private struct FilmBackupDocument: FileDocument {
     @State private var inspecting = false
     @State private var staging = false
     @State private var plan: FilmRestorePlan?
+    @State private var merge: FilmMergePreview?
     @State private var confirm = false
     @State private var message: String?
+
+    private var busy: Bool { model.busy || staging || exporting || inspecting }
     var body: some View {
         List {
-            Section("独立数据库") {
-                Button { Task { await prepare() } } label: { Label("创建并导出备份",systemImage:"externaldrive.badge.plus") }
-                    .disabled(model.busy || !model.ready || exporting)
-                Text("备份包含私人影视档案、片库、观看历史及评价。请保存到可信位置。访问令牌不包含在数据库中。").font(.caption).foregroundStyle(.secondary)
+            Section {
+                Button { Task { await prepare() } } label: { Label("创建并导出备份", systemImage: "externaldrive.badge.plus") }
+                    .disabled(busy || !model.ready)
+            } footer: {
+                Text("备份含私人影视记录，未加密，不含访问令牌。请保存在可信位置。")
             }
-            Section("恢复到空档案") {
-                Button("选择并检查备份") { inspecting = true }
-                    .disabled(model.busy || exporting || staging)
-                if staging { ProgressView("检查档案…") }
+            Section("从文件恢复") {
+                Button("选择并检查备份") { inspecting = true }.disabled(busy || !model.ready)
+                if staging { ProgressView("正在处理档案…") }
                 if let plan {
-                    LabeledContent("片库", value: "\(plan.inspection.libraryRows) 部")
-                    LabeledContent("观看历史", value: "\(plan.inspection.eventRows) 条")
-                    if model.entries.isEmpty && model.events.isEmpty {
-                        Button("恢复此档案") { confirm = true }.disabled(model.busy || !model.ready)
-                    } else { Text("本机已有影视记录，无法覆盖。").foregroundStyle(.secondary) }
-                    Button("取消选择", role: .cancel) { self.plan = nil; message = nil }.disabled(model.busy)
+                    LabeledContent("备份片库", value: "\(plan.inspection.libraryRows) 部")
+                    LabeledContent("备份历史", value: "\(plan.inspection.eventRows) 条")
+                    if let merge {
+                        NavigationLink("查看合并明细") { MergeDetails(preview: merge, entries: model.entries) }
+                        if merge.hasChanges {
+                            Button("合并到本机") { confirm = true }
+                                .disabled(busy || !model.ready)
+                                .accessibilityIdentifier("film.backup.confirmMerge")
+                        } else { Text("没有可安全添加的内容。").foregroundStyle(.secondary) }
+                    } else {
+                        Button("恢复到空档案") { confirm = true }.disabled(busy || !model.ready)
+                    }
+                    Button("取消选择", role: .cancel) { clear() }.disabled(busy)
                 }
             }
             if let message { Section("结果") { Text(message) } }
-        }.filmSurface().navigationTitle("数据库备份").toolbar(.hidden,for:.tabBar)
-            .fileImporter(isPresented:$inspecting,allowedContentTypes:[.data]) { result in
-                plan = nil
-                message = nil
+        }.filmSurface().navigationTitle("备份与恢复").toolbar(.hidden, for: .tabBar)
+            .fileImporter(isPresented: $inspecting, allowedContentTypes: [.data]) { result in
+                clear()
                 guard let url = try? result.get() else { return }
-                staging = true
-                let profile = model.profile
-                Task {
-                    defer { staging = false }
-                    do {
-                        let (candidate, wrapped) = try await Task.detached(priority: .userInitiated) {
-                            try FilmBackupFile.read(url, profile: profile)
-                        }.value
-                        plan = candidate
-                        message = wrapped ? "校验和与档案检查通过。" : "旧版 SQLite 档案检查通过，无附带校验和。"
-                    } catch {
-                        model.log(.restoreFailed)
-                        message = "文件损坏、档案不匹配或版本不受支持。"
-                    }
-                }
+                Task { await inspect(url) }
             }
-            .confirmationDialog("将所选备份恢复到空白影视档案？", isPresented: $confirm, titleVisibility: .visible) {
-                Button("确认恢复") {
+            .confirmationDialog(merge == nil ? "将备份恢复到空档案？" : "确认只添加预览中的内容？",
+                                isPresented: $confirm, titleVisibility: .visible) {
+                Button(merge == nil ? "确认恢复" : "确认合并") {
                     guard let plan else { return }
-                    Task {
-                        do {
-                            try await model.restore(plan)
-                            self.plan = nil
-                            message = "档案已恢复。"
-                        } catch { message = "无法恢复，请确认本机影视档案为空。原数据保留。" }
-                    }
+                    let preview = merge
+                    Task { await apply(plan, preview: preview) }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                if let merge {
+                    Text("新增 \(merge.works.count) 部作品、\(merge.events.count) 条历史，另存 \(merge.conflicts.count) 条冲突。保留本机版本。未合并的项目仍在来源文件中。")
+                } else {
+                    Text("确认这是你本人的备份。现有档案不会被覆盖。")
                 }
             }
-            .fileExporter(isPresented:$exporting,document:document,contentType:.data,defaultFilename:"FilmLog-backup.filmlog") { result in
+            .fileExporter(isPresented: $exporting, document: document, contentType: .data,
+                          defaultFilename: "FilmLog-backup.filmlog") { result in
                 document = nil
                 switch result {
                 case .success: model.log(.backupSaved); message = "备份已导出。"
@@ -112,7 +111,53 @@ private struct FilmBackupDocument: FileDocument {
                 }
             }
     }
+    private func clear() {
+        plan = nil
+        merge = nil
+        message = nil
+    }
+    private func inspect(_ url: URL) async {
+        guard !staging else { return }
+        staging = true
+        defer { staging = false }
+        let profile = model.profile
+        do {
+            let (candidate, wrapped) = try await Task.detached(priority: .userInitiated) {
+                try FilmBackupFile.read(url, profile: profile)
+            }.value
+            // Select the path from the live store and freeze it before showing
+            // a confirmation. Neither path may silently fall back to the other.
+            if try await model.hasArchiveData() {
+                merge = try await model.previewMerge(candidate)
+            }
+            plan = candidate
+            message = wrapped ? "校验和与档案检查通过。" : "旧版 SQLite 档案检查通过，无附带校验和。"
+        } catch {
+            model.log(.restoreFailed)
+            message = "无法预览，请核对文件、档案归属和版本。"
+        }
+    }
+    private func apply(_ plan: FilmRestorePlan, preview: FilmMergePreview?) async {
+        guard !staging else { return }
+        staging = true
+        defer { staging = false }
+        clear()
+        do {
+            if let preview {
+                try await model.commitMerge(preview)
+                message = "已新增 \(preview.works.count) 部作品、\(preview.events.count) 条历史，另存 \(preview.conflicts.count) 条冲突。"
+            } else {
+                try await model.restore(plan)
+                message = "档案已恢复。"
+            }
+        } catch FilmError.conflict {
+            message = "档案已变化，未执行导入。请重新选择文件并核对预览。"
+        } catch { message = "导入失败，原数据保留。请重新检查备份。" }
+    }
     private func prepare() async {
+        guard !staging else { return }
+        staging = true
+        defer { staging = false }
         message = nil
         do {
             let url = try await model.makeBackup()
@@ -124,6 +169,100 @@ private struct FilmBackupDocument: FileDocument {
             }.value
             exporting = true
         } catch { model.log(.backupFailed); message = "无法创建备份，原数据库未被替换。" }
+    }
+}
+
+private extension FilmMergePreview.Issue {
+    var title: String {
+        switch self {
+        case .work: "作品身份、资料或观看状态不同"
+        case .season: "季集资料不同"
+        case .history: "无法确认归属的历史"
+        case .possibleDuplicate: "跨来源疑似重复"
+        case .serverState: "未合并的服务器状态"
+        case .note: "未合并的评分、影评或收藏"
+        case .collection: "未合并的片单"
+        }
+    }
+}
+
+@MainActor private struct MergeDetails: View {
+    let preview: FilmMergePreview
+    let entries: [LibraryEntry]
+
+    var body: some View {
+        List {
+            Section("可添加") {
+                LabeledContent("作品", value: "\(preview.works.count)")
+                LabeledContent("季", value: "\(preview.seasons.count)")
+                LabeledContent("观看事件", value: "\(preview.events.count)")
+                LabeledContent("服务器状态", value: "\(preview.snapshots.count)")
+                LabeledContent("作品笔记与收藏", value: "\(preview.addedNotes)")
+                LabeledContent("片单", value: "\(preview.addedCollections)")
+                if !preview.events.isEmpty {
+                    NavigationLink("预览新增历史") {
+                        HistoryPage(events: preview.events, entries: entries + preview.works)
+                    }
+                }
+            }
+            Section {
+                LabeledContent("已有相同记录", value: "\(preview.unchanged)")
+                if !preview.conflicts.isEmpty {
+                    NavigationLink("另存为冲突 · \(preview.conflicts.count)") {
+                        HistoryPage(events: preview.conflicts, entries: entries + preview.works)
+                    }
+                }
+                ForEach(FilmMergePreview.Issue.allCases, id: \.self) { issue in
+                    if let count = preview.skipped[issue] {
+                        LabeledContent(issue.title, value: "\(count)")
+                    }
+                }
+            } header: { Text("保留本机版本") } footer: { Text("另存的冲突不会计入统计。其余未合并项留在原备份，请保留来源文件。") }
+            if !preview.works.isEmpty {
+                Section("新增作品") {
+                    ForEach(preview.works) { entry in
+                        LabeledContent(entry.item.title, value: entry.item.kind.name)
+                    }
+                }
+            }
+        }.navigationTitle("合并预览").toolbar(.hidden, for: .tabBar)
+    }
+}
+
+@MainActor struct FilmConflictPage: View {
+    @ObservedObject var model: LibraryModel
+    var body: some View {
+        List {
+            if model.historyConflicts.isEmpty {
+                ContentUnavailableView("暂无历史冲突", systemImage: "checkmark.circle")
+            } else {
+                Section {
+                    ForEach(model.historyConflicts, id: \.self) { candidate in
+                        NavigationLink {
+                            List {
+                                if let original = model.events.first(where: { $0.source == candidate.source && $0.externalID == candidate.externalID }) {
+                                    Section("本机记录") { detail(original) }
+                                }
+                                Section("冲突副本") { detail(candidate) }
+                            }.navigationTitle("记录对比")
+                        } label: { detail(candidate) }
+                    }
+                } footer: { Text("冲突副本单独保存，不参与统计。") }
+            }
+        }.navigationTitle("历史冲突").toolbar(.hidden, for: .tabBar)
+    }
+    private func detail(_ event: WatchEvent) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(model.entries.first { $0.id == event.target.work }?.item.title ?? "未匹配作品").font(.headline)
+            if let episode = event.target.episode {
+                Text("单集标识 " + String(episode.uuidString.prefix(8))).font(.caption)
+            }
+            Text(event.source.provider.rawValue + " · " + String(event.source.connection.uuidString.prefix(8)))
+                .font(.caption).foregroundStyle(.secondary)
+            Text(event.watchedAt?.formatted() ?? "日期未知").foregroundStyle(.secondary)
+            Text(event.observedSeconds.map { "\($0) 秒" } ?? "观看时长未知").font(.caption)
+            if let diary = event.diary { Text(diary).textSelection(.enabled) }
+        }
     }
 }
 #endif

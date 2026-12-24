@@ -1,5 +1,13 @@
 # 研究记录
 
+## 2026-12-24 · F7-25 非空档案合并
+
+SQLite [PRAGMA data_version](https://www.sqlite.org/pragma.html#pragma_data_version) 只能在同一连接比较，针对其他连接的写入。[累计修改计数](https://www.sqlite.org/c3ref/total_changes.html) 用于本连接的变更。预览绑定连接 UUID、档案和两个计数。提交在 BEGIN IMMEDIATE 获取写锁之后重查，拒绝过期预览。预览只在内存中保留，无新增外部依赖。
+
+TMDB 作品按媒体类型和外部 ID 对齐，集按已确认的作品、季及远端集 ID 对齐。本地剧集编号只在各自作品内有意义，跨设备不得依据季号、集号或标题猜测同一集。影片推荐、片长与服务器位置均不生成观看事件。
+
+### 先前阶段
+
 ## 2026-12-24 · F3-24 多页读取
 
 参照 [Jellyfin BaseItemDtoQueryResult](https://typescript-sdk.jellyfin.org/interfaces/generated-client.BaseItemDtoQueryResult.html) 的可选偏移及总数和 [Emby 用户条目接口](https://dev.emby.media/reference/RestAPI/ItemsService/getUsersByUseridItems.html) 的 StartIndex、Limit 与用户授权要求。文档核对及合成响应不能代替真实授权。服务端不提供稳定快照时，偏移翻页无法证明不存在重排或漏项。
