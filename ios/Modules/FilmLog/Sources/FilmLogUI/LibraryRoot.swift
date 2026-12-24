@@ -30,6 +30,10 @@ enum FilmCredential {
 }
 
 enum DiagnosticCode: String {
+    case cacheCleared = "海报缓存已清空"
+    case backupSaved = "备份已导出", backupFailed = "备份未完成"
+    case importSaved = "历史导入完成", importFailed = "历史导入失败"
+    case snapshotsSaved = "服务器状态已处理", syncFailed = "来源读取或保存失败"
     case archiveLoaded = "档案读取成功", archiveFailed = "档案读取失败"
     case librarySaved = "片库保存成功", libraryFailed = "片库保存失败"
     case recordSaved = "观影记录保存成功", recordFailed = "观影记录保存失败"
@@ -67,7 +71,9 @@ struct DiagnosticEntry: Identifiable {
     func importTrakt(_ data: Data, connection: UUID) async throws -> [ImportResult] {
         guard ready, !busy, let store else { throw FilmError.invalid }
         busy = true; defer { busy = false }
-        let result = try await store.importTraktHistory(data,profile:profile,connection:connection)
+        let result: [ImportResult]
+        do { result = try await store.importTraktHistory(data,profile:profile,connection:connection); log(.importSaved) }
+        catch { log(.importFailed); throw error }
         do { try await refresh() } catch { errorMessage = "已导入，请重新读取档案。" }
         return result
     }
@@ -81,7 +87,9 @@ struct DiagnosticEntry: Identifiable {
     func importHistory(_ data: Data, connection: UUID, csv: Bool = false) async throws -> [ImportResult] {
         guard ready, !busy, let store else { throw FilmError.invalid }
         busy = true; defer { busy = false }
-        let result = try await store.importHistoryJSON(data,profile:profile,connection:connection,csv:csv)
+        let result: [ImportResult]
+        do { result = try await store.importHistoryJSON(data,profile:profile,connection:connection,csv:csv); log(.importSaved) }
+        catch { log(.importFailed); throw error }
         do { try await refresh() } catch { log(.refreshFailed); errorMessage = "导入已保存，请重新读取档案。" }
         return result
     }
@@ -163,7 +171,7 @@ extension MediaKind {
     var name: String { switch self { case .movie: "电影"; case .series: "剧集"; case .anime: "动漫" } }
 }
 
-/// Independent root. The optional switch action is a preview seam, not the unpublished shell contract.
+/// Independent root. DevHost omits the switch action.
 @MainActor public struct FilmLogRoot: View {
     @StateObject private var model: LibraryModel
     @AppStorage("FilmLog.theme") private var theme = FilmTheme.midnight
@@ -172,19 +180,25 @@ extension MediaKind {
     @AppStorage("FilmLog.minimizeBar") private var minimize = false
     @AppStorage("FilmLog.posterStyle") private var posterStyle = PosterLayout.gallery
     @Environment(\.dynamicTypeSize) private var dynamicType
-    @State private var status = LibraryStatus.completed
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var systemScheme
+    @SceneStorage("FilmLog.status") private var status = LibraryStatus.completed
+    @SceneStorage("FilmLog.tab") private var tab = 0
     @State private var showSearch = false
     @State private var showManual = false
     private let requestSwitch: (() -> Void)?
+    public init(presentSwitcher: (() -> Void)?) {
+        self.init(directory: nil, requestSwitch: presentSwitcher)
+    }
     public init(directory: URL? = nil, requestSwitch: (() -> Void)? = nil) {
         _model = StateObject(wrappedValue: LibraryModel(directory: directory)); self.requestSwitch = requestSwitch
     }
     public var body: some View {
-        nativeTabs.tint(theme.tint).preferredColorScheme(appearance.scheme)
+        nativeTabs.tint(theme.tint).environment(\.colorScheme, appearance.scheme ?? systemScheme)
             .task { await model.load() }
             .fullScreenCover(isPresented: $showSearch) { NavigationStack { SearchPage(model: model) }.tint(theme.tint).preferredColorScheme(appearance.scheme) }
             .sheet(isPresented: $showManual) { NavigationStack { ManualPage(model: model, defaultStatus: status) }.tint(theme.tint).preferredColorScheme(appearance.scheme) }
-            .alert("FilmLog", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) { Button("确定", role: .cancel) { model.errorMessage = nil } } message: { Text(model.errorMessage ?? "") }
+            .alert("FilmLog", isPresented: Binding(get: { phase == .active && model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) { Button("确定", role: .cancel) { model.errorMessage = nil } } message: { Text(model.errorMessage ?? "") }
     }
     @ViewBuilder private var nativeTabs: some View {
         #if compiler(>=6.2)
@@ -195,11 +209,11 @@ extension MediaKind {
         #endif
     }
     private var tabs: some View {
-        TabView {
-            NavigationStack { libraryPage }.tabItem { Label("片库", systemImage: "film.stack") }
-            NavigationStack { trackingPage }.tabItem { Label("追踪", systemImage: "calendar") }
-            NavigationStack { collectionsPage }.tabItem { Label("片单", systemImage: "rectangle.stack") }
-            NavigationStack { archivePage }.tabItem { Label("档案", systemImage: "chart.bar.xaxis") }
+        TabView(selection: $tab) {
+            NavigationStack { libraryPage }.tabItem { Label("片库", systemImage: "film.stack") }.tag(0)
+            NavigationStack { trackingPage }.tabItem { Label("追踪", systemImage: "calendar") }.tag(1)
+            NavigationStack { collectionsPage }.tabItem { Label("片单", systemImage: "rectangle.stack") }.tag(2)
+            NavigationStack { archivePage }.tabItem { Label("档案", systemImage: "chart.bar.xaxis") }.tag(3)
         }
     }
     private var libraryPage: some View {
@@ -208,7 +222,7 @@ extension MediaKind {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 4) { Text("我的片库").font(.title2.bold()); Text("\(model.entries.count) 部作品").font(.subheadline).foregroundStyle(.secondary) }
                     Spacer()
-                    if let requestSwitch { Button(action: requestSwitch) { Image(systemName: "square.grid.2x2") }.accessibilityLabel("切换应用") }
+                    if let requestSwitch { Button(action: requestSwitch) { Image(systemName: "square.grid.2x2").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("切换应用") }
                 }
                 HStack(spacing: 10) {
                     ForEach([LibraryStatus.completed, .watching, .planned], id: \.self) { item in
@@ -288,7 +302,7 @@ struct FilmPoster: View {
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(.quaternary)
             if let url = item.posterURL {
-                AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: { fallback }
+                FilmPosterImage(url: url, placeholder: Image(systemName: item.kind == .anime ? "sparkles.tv" : "film"))
             } else { fallback }
         }.aspectRatio(2.0/3.0, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
     }
@@ -460,8 +474,14 @@ struct HistoryPage: View {
     var body: some View {
         List {
             Section("外观") { NavigationLink("主题与色彩") { ThemePage(theme: $theme, appearance: $appearance) }; Toggle("滚动时收起悬浮栏（iOS 26+）", isOn: $minimize) }
-            Section("数据来源") { NavigationLink("TMDB 连接") { CredentialPage() }; NavigationLink("其他影视平台") { List { NavigationLink("Trakt") { TraktSyncPage(model:model) }; NavigationLink("Jellyfin") { ServerSyncPage(model:model,provider:.jellyfin) }; NavigationLink("Emby") { ServerSyncPage(model:model,provider:.emby) }; NavigationLink("Bangumi") { BangumiSyncPage() }; NavigationLink("Plex") { OtherProviderPage(provider:.plex) }; NavigationLink("Simkl") { OtherProviderPage(provider:.simkl) } }.navigationTitle("自动同步").toolbar(.hidden, for: .tabBar) } }
+            Section("数据来源") { NavigationLink("TMDB 连接") { CredentialPage() }; NavigationLink("其他影视平台") { List { NavigationLink("Trakt") { TraktSyncPage(model:model) }; NavigationLink("Jellyfin") { ServerSyncPage(model:model,provider:.jellyfin) }; NavigationLink("Emby") { ServerSyncPage(model:model,provider:.emby) }; NavigationLink("Bangumi") { BangumiSyncPage() }; NavigationLink("Plex") { OtherProviderPage(provider:.plex) }; NavigationLink("Simkl") { OtherProviderPage(provider:.simkl) } }.navigationTitle("平台连接").toolbar(.hidden, for: .tabBar) } }
             Section("数据管理") { NavigationLink("导入观看历史") { HistoryImportPage(model:model) }; NavigationLink("数据库备份") { FilmBackupPage(model:model) } }
+            Section("海报缓存") {
+                Button("清空内存缓存") {
+                    FilmPosterImage.clearCache()
+                    model.log(.cacheCleared)
+                }
+            }
             Section("帮助与维护") { NavigationLink("帮助与常见问题") { FilmHelpPage() }; NavigationLink("操作日志") { FilmDiagnosticsPage(model: model) } }
             Section("应用") { if let requestSwitch { Button("切换应用", action: requestSwitch) }; NavigationLink("关于 FilmLog") { List { Text("独立影视档案开发版"); Text("资料来源 TMDB。This product uses the TMDB API but is not endorsed or certified by TMDB."); Link("TMDB API 说明", destination: URL(string: "https://developer.themoviedb.org/docs/faq")!) }.navigationTitle("关于").toolbar(.hidden, for: .tabBar) } }
         }.navigationTitle("设置").toolbar(.hidden, for: .tabBar)
@@ -472,7 +492,7 @@ private struct FilmHelpPage: View {
         List {
             Section("搜索与入库") { Text("在 TMDB 连接页面保存访问令牌后即可搜索影视。选择想看、在看或已看即可自动保存到本地片库。离线时可手动添加。") }
             Section("观影记录") { Text("已看状态不会自动生成观看时间。电影的每次重看可在作品详情内单独记录。实际时长未知时不计入时长。") }
-            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。第三方观看历史与云同步仍待接入。当前片库保存在本机。") }
+            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 按页确认导入。Jellyfin 与 Emby 只保存匹配的播放状态。其余平台只读预览。当前档案保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }
 }

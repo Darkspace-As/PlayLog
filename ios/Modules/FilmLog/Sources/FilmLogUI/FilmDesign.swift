@@ -31,7 +31,7 @@ enum PosterLayout: String, CaseIterable { case gallery, cinema, dense, list
                 NavigationLink { WorkPage(model:model,item:lead) } label: {
                     HStack(alignment:.center,spacing:18) {
                         VStack(alignment:.leading,spacing:10) {
-                            Label("本周热映",systemImage:"sparkle").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                            Label("本周热门",systemImage:"sparkle").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
                             Text(lead.title).font(.title2.bold()).foregroundStyle(.primary).lineLimit(3)
                             Text([lead.year,lead.kind.name].compactMap{$0}.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
                             Text("查看详情").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -46,6 +46,45 @@ enum PosterLayout: String, CaseIterable { case gallery, cinema, dense, list
                 } }
             }
         }.padding(.vertical,8)
+    }
+}
+
+
+// Keep public posters in a module-owned memory cache. No shared HTTP cache,
+// authentication, redirects, persistent cookies, or browsing history on disk.
+@MainActor struct FilmPosterImage: View {
+    let url: URL
+    let placeholder: Image
+    @Environment(\.scenePhase) private var phase
+    @State private var loaded: (URL, UIImage)?
+    private static let images: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.totalCostLimit = 32 * 1024 * 1024
+        cache.countLimit = 120
+        return cache
+    }()
+    static func clearCache() { images.removeAllObjects() }
+
+    var body: some View {
+        Group {
+            if let loaded, loaded.0 == url {
+                Image(uiImage: loaded.1).resizable().scaledToFill()
+            } else { placeholder.font(.title2).foregroundStyle(.secondary) }
+        }
+        .task(id: phase == .active ? url : nil) {
+            guard phase == .active else { return }
+            if let hit = Self.images.object(forKey: url as NSURL) {
+                loaded = (url, hit)
+                return
+            }
+            guard url.host == "image.tmdb.org",
+                  let bytes = try? await SyncTransport.read(URLRequest(url: url, timeoutInterval: 15)),
+                  !Task.isCancelled, let image = UIImage(data: bytes),
+                  let thumbnail = await image.byPreparingThumbnail(ofSize: CGSize(width: 342, height: 513)),
+                  !Task.isCancelled else { return }
+            Self.images.setObject(thumbnail, forKey: url as NSURL, cost: 342 * 513 * 4)
+            loaded = (url, thumbnail)
+        }
     }
 }
 #endif

@@ -5,7 +5,7 @@ import FilmLogCore
 
 @MainActor struct HistoryImportPage: View {
     @ObservedObject var model: LibraryModel
-    @AppStorage("FilmLog.fileImportConnection") private var connection = UUID().uuidString
+    @AppStorage("FilmLog.fileImportConnection") private var connection = ""
     @State private var selecting = false
     @State private var pending: Data?
     @State private var csv = false
@@ -39,6 +39,9 @@ import FilmLogCore
             }
     }
     private func commit(_ data: Data) async {
+        // A random AppStorage default isn't written until the first mutation.
+        // Keep the same identity across views and restores of the local profile.
+        if connection.isEmpty { connection = model.profile.uuidString }
         guard let id = UUID(uuidString:connection) else { message = "导入来源标识无效。"; return }
         do {
             let rows = try await model.importHistory(data,connection:id,csv:csv)
