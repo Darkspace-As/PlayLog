@@ -30,6 +30,7 @@ enum FilmCredential {
 }
 
 enum DiagnosticCode: String {
+    case historyChoiceSaved = "观影版本已切换", historyChoiceFailed = "观影版本切换失败"
     case mergeSaved = "已合并影视备份", mergeFailed = "备份合并未完成"
     case restoreSaved = "影视档案已恢复", restoreFailed = "恢复已拒绝或未完成"
     case cacheCleared = "海报缓存已清空"
@@ -88,6 +89,20 @@ struct DiagnosticEntry: Identifiable {
         catch { log(.importFailed); throw error }
         do { try await refresh() } catch { errorMessage = "已导入，请重新读取档案。" }
         return result
+    }
+    func preferConflict(_ candidate: WatchEvent, over current: WatchEvent) async throws {
+        guard ready, !busy, let store else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        do { try await store.preferConflict(candidate, over: current, profile: profile) }
+        catch { log(.historyChoiceFailed); throw error }
+        log(.historyChoiceSaved)
+        do { try await refresh() }
+        catch {
+            log(.refreshFailed)
+            ready = false
+            errorMessage = "版本已切换，请重新读取档案。"
+        }
     }
     func hasArchiveData() async throws -> Bool {
         guard ready, let store else { throw FilmError.invalid }
@@ -724,6 +739,7 @@ struct HistoryPage: View {
                 NavigationLink("导入观看历史") { HistoryImportPage(model:model) }
                 NavigationLink("备份与恢复") { FilmBackupPage(model:model) }.accessibilityIdentifier("film.settings.backup")
                 NavigationLink("历史冲突") { FilmConflictPage(model: model) }
+                    .accessibilityIdentifier("film.settings.conflicts")
             }
             Section("海报缓存") {
                 Button("清空内存缓存") {
@@ -745,7 +761,7 @@ private struct FilmHelpPage: View {
                 Text("日历只列出想看或在看作品中有明确播出日期的单集。日期来自手动录入或缓存的 TMDB 资料，保留原日期，不推测具体播出时间。今天和未来七天按设备当地日期计算。已看标记仅依据手动单集记录。")
             }
             Section("备份与合并") {
-                Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突查看。其余未合并项目保留在来源文件。")
+                Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突逐项对比。选择计入统计的版本后，原版本保留为副本，可再次切换。其余未合并项目保留在来源文件。")
             }
             Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 每次读取 1–10 页，核对账号并复查续读边界。服务未返回分页信息时只读一页。离开或断开会话后如需撤销授权，请在 Trakt 账号中管理已授权应用。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。续读位置仅在当前页面保留，服务器片库变化后请从头重读。其余平台只读预览。当前档案保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
