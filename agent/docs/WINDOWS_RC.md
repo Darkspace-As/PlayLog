@@ -2,12 +2,20 @@
 
 [下载与入门](../README.md) · [随包说明](START.txt) · [使用与恢复](USAGE.md) · [草稿 PR #17](https://github.com/Darkspace-As/PlayLog/pull/17)
 
+## 单文件图形版
+
+- 延续下方基线，远端 Games 复查至 b097882，相关 Agent 接收和协议源码未变。保留 Games 后续更新，未替换手机目录。12bbf51 和 35cbc99 增加桌面发现、授权路径、重复登记复用、记录期间添加归档来源及共享目录单文件选择。原生采集器见 [Windows MSVC 运行](https://github.com/Darkspace-As/PlayLog/actions/runs/51606154425)。旧多文件附件仅用于工程复验。
+- 新版 Agent Windows 作业在打包后还会编译并测试单文件，上传内容仅 PlayLog.exe，归档名 PlayLog-Windows-x64。改在该运行的单文件步骤核对 SHA-256、提交和 EXE。完整资源、代码、使用说明均随文件嵌入。第三方说明可从使用说明页打开。GitHub 运行附件保留 30 天。
+- Windows 11 x64 26100 本地合成验证覆盖多库索引、中文空格目录、Steam v41 和 v42 合成缓存、Epic、Amazon、Xbox、混合 EXE、Steam 历史与 Build 分离、损坏清单、重复扫描、已授权 Steam 截图、游戏专属与共享成片、存档恢复、独立 Windows 进程、带和不带原件的 ZIP、iOS 同源导入和重复回放、八页离屏渲染。用同一卷的两个临时目录模拟多库。未读取真实用户游戏或媒体。
+- 本机桌面测试由独立 desktop.py 执行，使用真实 EXE 的后台打开方式，在全新临时档案关闭平台扫描、登录启动及热键，验证托盘模式初始化、窗口关闭和进程退出。人工确认仍需覆盖真实平台布局、登录启动、热键与独占全屏、托盘菜单、真实录像以及下方待设备项目。旧版时长与内存数据不能替代图形版测量。
+- 格式参考包括 [Steam 本地缓存](https://github.com/xPaw/SteamAppInfo#appinfovdf)、[Amazon 安装索引](https://github.com/JosefNemec/PlayniteExtensions/blob/master/source/Libraries/AmazonGamesLibrary/AmazonGamesLibrary.cs)、[Amazon 启动文件](https://github.com/JosefNemec/PlayniteExtensions/blob/master/source/Libraries/AmazonGamesLibrary/Models/GameConfiguration.cs) 和 [MicrosoftGame.config](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/system/microsoftgameconfig/microsoftgameconfig-schema?view=gdk-2510)。只提取本机名称、类型、版本、厂商和程序路径等可用字段，不执行清单中的命令行，也不查询在线所有权。格式不能识别时保留提示或退回手动选择。
+
 ## 基线和隔离
 
 - 2026-12-24 开工，远端 main d0a4bc0 已合入 feat/agent-a1 e6c45da，包括 b2bc5e7。Games bb0eef9 领先 main 46 个提交。integration/multi-app 2d12e58 包含该 Games 快照，相关 iOS Agent、同步与测试路径一致。四线 agent/ 相同。以 Games 为父线，不回拷 iOS；PR 仅贡献本轮变动。
 - 推送 67b1700 后复核，Games 已推进到 121fb7d，integration/multi-app 到 47a6fea。同步 Games 新增的四个提交，保留 G-059–061 的云端配对工作，协调两个共享 Markdown 章节。最新 Games 和本分支的 iOS、ios-tests 保持一致。
 - 既有工作流没有匹配本分支的 push 或 PR 触发器。新增 agent-windows.yml 用 windows-2025 和只读仓库权限，仅本分支 Agent 路径和显式提交标记 [agent-rc] 触发，也支持工作流注册后的手工调度。未改 main、Tags、Release、签名身份及手机构建。日后合入主线前另查 mobile.yml 对工作流文件路径的匹配。
-- 每次核对 PR 最新 SHA、Actions 的 head_sha、产物 BUILD.txt 与 SHA256。只采用对应成功运行的附件。30 天后附件可能过期，保留自己的下载副本。未签名，不使用身份或证书。依赖清单和第三方声明随包提供，完整发行许可审查待办。
+- 旧版多文件包每次核对 PR 最新 SHA、Actions 的 head_sha、产物 BUILD.txt 与 SHA256。只采用对应成功运行的附件。30 天后附件可能过期，保留自己的下载副本。未签名，不使用身份或证书。依赖清单和第三方声明随包提供，完整发行许可审查待办。
 
 ## 证据边界
 
@@ -35,6 +43,10 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 # 新工作树中打包，目的目录 target/portable 须不存在
 ./scripts/package.ps1
+./windows/build.ps1
+python -X utf8 windows/tests/verify.py target/single/PlayLog.exe
+# 仅本机交互式 Windows
+python -X utf8 windows/tests/desktop.py target/single/PlayLog.exe 60
 Pop-Location
 $exe = "agent/target/portable/playlog-agent.exe"
 python tests/integration/agent_a8_exchange.py $exe

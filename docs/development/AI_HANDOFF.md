@@ -8,6 +8,8 @@
 
 ## Windows Agent 接续 · 2026-12-24
 
+最新 Windows 入口为 PlayLog.exe。agent/windows 下的 WPF 从本机库和用户补选目录识别游戏，嵌入同版 Rust 引擎。先复跑 windows/tests/verify.py，另在 Windows 交互桌面运行 desktop.py。四平台、截图录像与恢复均使用隔离合成资料，需继续实际平台和 Apple 验收。
+
 从 Games bb0eef9 接续 A1–A8，用 feat/agent-windows-ready 交付独立 Windows 候选。[PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 指向 Games。验证范围、回滚、用户步骤与待办见 [Windows 交接](../../agent/docs/WINDOWS_RC.md)。保留既有 iOS、旧备份及投影回执，未授权跨产品 CI、合并 main、签名或发布。
 
 ## Games · 第十六批（2026-12-24）

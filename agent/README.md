@@ -2,16 +2,16 @@
 
 PlayLog 的独立 Windows 本地游戏采集器。无需从指定启动器启动游戏：对已登记的游戏进程进行观察，将游玩场次、媒体及存档整理成可供 PlayLog 导入的私人档案。
 
-> **0.1.0-rc.1 · Windows x64 便携测试候选**。未签名，须使用含 PC 游戏档案的 iPhone 版本。真实平台游戏与 iPhone 仍待验收。
+> **单文件图形候选版 · Windows x64**。未签名。已验证 Windows 11 x64 26100 合成环境，真实平台游戏和 iPhone 尚待验收。
 
 ## 下载和使用
 
-1. 登录 GitHub，打开 [Agent Windows 构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/agent-windows.yml?query=branch%3Afeat%2Fagent-windows-ready)，选中与 [PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 最新提交一致且成功的运行。在 Artifacts 下载 PlayLog-Agent-0.1.0-rc.1-windows-x64（保留 30 天）。核对来源与包内 BUILD.txt。
-2. 全部解压，双击 `playlog-agent.exe`。按提示选实际游戏 EXE，或右键托盘扫描平台并逐个确认。运行不需要 Rust、Cargo、Python 或独立 SQLite。
-3. 按平常方式打开游戏。左键看状态，退出游戏并等一至两次采样后右键导出 iPhone 档案 ZIP。普通软件保持未登记。
-4. 将 ZIP 保存到 iPhone「文件」。在 PlayLog 的「我的 → 同步与备份 → PC 游戏档案 → 导入电脑 ZIP 或 JSON」核对预览、确认导入。保留原包和独立备份。
+1. 直接取得 PlayLog.exe 时，放在固定的本地目录，双击即可。也可登录 GitHub，在 [Agent 专用构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/agent-windows.yml?query=branch%3Afeat%2Fagent-windows-ready) 选择与 [草稿 #17](https://github.com/Darkspace-As/PlayLog/pull/17) 当前 SHA 对应的成功运行。下载 PlayLog-Windows-x64（保留 30 天）。GitHub 自动压缩附件，取出其中唯一的 PlayLog.exe 即可。用 Get-FileHash 与该运行的构建日志核对。
+2. 「发现游戏」会自动找 Steam、Epic、Xbox、Amazon Games 和 GOG。点「启用自动记录」确认范围，按需勾选 Steam 本地历史、自动归档及 Alt + F10 截图，再点「应用并扫描」。平台没找到时粘贴或选择整个游戏目录。有歧义的程序留在「待确认」。独立程序可直接选 EXE。
+3. 照常打开游戏，结束后在「游玩记录」查看。「游戏库 → 查看」显示本机观察时间、平台累计、来源、可核实的版本及归档。「截图与存档」可另存原件或把版本恢复到新目录。左侧有内置使用说明。
+4. 选「导出到手机」，把 ZIP 放到 iPhone「文件」。用含 PC 档案入口的 PlayLog 在「我的 → 同步与备份 → PC 游戏档案」预览并导入。保留原包，另备份手机 PC 档案和兼容场次回执。
 
-[随包须知](docs/START.txt) · [使用与恢复](docs/USAGE.md) · [验证范围和交接](docs/WINDOWS_RC.md)
+[使用、备份、恢复和卸载](docs/USAGE.md) · [验证范围和交接](docs/WINDOWS_RC.md) · [旧版命令行托盘说明](docs/START.txt)
 
 ## 功能
 
@@ -30,6 +30,10 @@ Agent 使用本地 SQLite；默认不联网、不启用自启动，不监测未�
 cd agent
 cargo test --locked --all-targets
 cargo run --locked -- --help
+# Windows MSVC 及 .NET Framework
+./scripts/package.ps1
+./windows/build.ps1
+python -X utf8 windows/tests/verify.py target/single/PlayLog.exe
 ```
 
 完整的登记、运行、导入、导出及同步命令见 [使用指南](docs/USAGE.md)。正式用户版尚未发行。
@@ -38,6 +42,7 @@ cargo run --locked -- --help
 
 | 路径 | 说明 |
 | --- | --- |
+| `windows/` | WPF 桌面、平台发现、单文件打包与隔离验收 |
 | `src/` | 记录、身份、存储、发现、归档、交换与桌面适配 |
 | `schemas/` | 交换包格式 |
 | `tests/` | 合成夹具与集成测试 |

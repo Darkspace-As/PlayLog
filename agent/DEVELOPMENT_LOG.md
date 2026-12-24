@@ -1,5 +1,9 @@
 # PlayLog Agent 独立开发日志 / 接手
 
+## 2026-12-24 · 单文件图形候选
+
+12bbf51、35cbc99 接入本机清单与已确认规则，支持运行中授权单文件和目录。windows/ 采用 WPF 与已有 Rust 引擎。自动定位、可补选目录、账号授权、截图与存档、设置及使用说明集成在 PlayLog.exe。独立新档案验证合成四平台、真实 Windows 子进程、原件另存与存档恢复、iOS JS 去重和八页渲染。CI 仅上传单个 EXE，按对应提交的作业日志核验。未改手机协议、签名和发布设置。见[交接与复验](docs/WINDOWS_RC.md)。
+
 ## 2026-12-24 · Windows 0.1.0-rc.1
 
 - 经用户明确恢复。核实 main d0a4bc0 已含 feat/agent-a1 e6c45da 和 A8 b2bc5e7，Games bb0eef9 另有 PC 备份、空档案恢复、回执和冲突保护。以 Games 为父线创建 feat/agent-windows-ready，[草稿 #17](https://github.com/Darkspace-As/PlayLog/pull/17)，保持现有客户端、签名、发行和其他流水线不变。

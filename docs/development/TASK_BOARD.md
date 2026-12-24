@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | A1–A7 Windows | 原生合成验证 | SQLite 备份迁移、独立进程与外部启动、重复和重启、采集与交换测试。真实平台游戏、系统休眠、云盘待验 |
 | A8 Games | 协议回归，待设备 | 保留独立 PC 备份和兼容场次回执。需在 Apple 环境运行 AgentArchiveTests 和双端实测 |
-| A9 | 便携测试候选 | [草稿 PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) · [操作与证据](../../agent/docs/WINDOWS_RC.md)。未签名、未正式发布 |
+| A9 | 单文件 PlayLog.exe，平台自动发现、授权归档、内置说明和 Windows 合成验证 | [草稿 PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) · [操作与证据](../../agent/docs/WINDOWS_RC.md)。未签名、未正式发布 |
 | A10 | 后续 | Android、成就与通用进度、Mod、性能面板不在本轮 |
 
 ## Games · 第十六批（本地合成通过，原生待验）

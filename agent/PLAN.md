@@ -1,5 +1,7 @@
 # PlayLog Agent · Windows 采集器实施总计划
 
+> A9 图形候选改用单个 PlayLog.exe。自动定位平台与已安装目录，获准后登记可确定的游戏，按需自动归档。优先验收 Steam、Epic、Xbox、Amazon 实际客户端与 iPhone。
+
 > Windows 便携候选已恢复，最新证据与剩余验收见 [A9 交接](docs/WINDOWS_RC.md)。下文各早期检查点保留其当时结论。
 
 > A1–A8 已合入 main；本轮基于 Games bb0eef9。A9 交付独立 Windows 测试包，真实平台、Apple 原生与长期稳定性仍待验证。
