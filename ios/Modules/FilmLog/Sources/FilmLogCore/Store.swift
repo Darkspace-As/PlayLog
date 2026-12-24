@@ -958,6 +958,7 @@ extension FilmStore {
             } else {
                 var legacy = try JSONDecoder().decode(FilmCloudState.self, from: bytes)
                 legacy.checkpoint = nil
+                legacy.continuation = nil
                 result = legacy
             }
         }
@@ -1017,6 +1018,7 @@ extension FilmStore {
 
     private func cloudTransaction<T>(create: Bool = false, save: Bool = true,
                                      authorize: @Sendable () throws -> Void = {},
+                                     afterCommit: (UUID?) -> Void = { _ in },
                                      _ body: (inout FilmCloudState) throws -> T) throws -> T {
         try Task.checkCancellation()
         try authorize()
@@ -1044,31 +1046,163 @@ extension FilmStore {
             try Task.checkCancellation()
             try authorize()
             try Self.exec(db, "COMMIT")
+            afterCommit(state.revision)
             return result
         } catch { try? Self.exec(db, "ROLLBACK"); throw error }
     }
 
-    private func cloudShelf() throws -> FilmCloudShelf {
+    private func manualEvent(_ stmt: OpaquePointer, decoder: JSONDecoder) throws -> WatchEvent {
+        guard let id = sqlite3_column_text(stmt, 1) else { throw FilmError.invalid }
+        let event = try decoder.decode(WatchEvent.self, from: payload(stmt))
+        guard event.source == FilmCloudShelf.source, event.externalID == String(cString: id)
+        else { throw FilmError.invalid }
+        return event
+    }
+
+    private func cloudEntry(_ stmt: OpaquePointer, decoder: JSONDecoder) throws -> LibraryEntry {
+        let entry = try decoder.decode(LibraryEntry.self, from: payload(stmt))
+        guard let id = sqlite3_column_text(stmt, 1), entry.profile == FilmCloudShelf.profile,
+              entry.item.id == String(cString: id), try entry.item.validated() == entry.item
+        else { throw FilmError.invalid }
+        return entry
+    }
+
+    /// An inbound page only needs its referenced works and the matching
+    /// manual history keys. Notes and lists require the whole local aggregate.
+    private func cloudShelf(targeting records: [FilmCloudRow]? = nil,
+                            includeEvents: Bool = true) throws -> FilmCloudShelf {
         let profile = FilmCloudShelf.profile
-        var manual = [WatchEvent]()
-        let source = String(decoding: try encoder.encode(FilmCloudShelf.source), as: UTF8.self)
-        try statement("SELECT payload,external_id FROM events WHERE source=?") { stmt in
-            try bind(stmt, 1, source)
-            let decoder = JSONDecoder()
-            while true {
-                try Task.checkCancellation()
-                let rc = sqlite3_step(stmt)
-                if rc == SQLITE_DONE { break }
-                guard rc == SQLITE_ROW, let id = sqlite3_column_text(stmt, 1) else { throw FilmError.invalid }
-                let event = try decoder.decode(WatchEvent.self, from: payload(stmt))
-                guard event.source == FilmCloudShelf.source, event.externalID == String(cString: id) else {
-                    throw FilmError.invalid
-                }
-                manual.append(event)
+        var workKeys = Set<String>(), eventKeys = Set<String>()
+        var personal = records == nil
+        var episode = records == nil
+        for row in records ?? [] {
+            switch row {
+            case let .work(item, _): workKeys.insert(item.id)
+            case let .episode(work, _, _, _, _, _): workKeys.insert(work); episode = true
+            case let .watch(id, work, remote, _, _, _):
+                workKeys.insert(work)
+                eventKeys.insert(id.uuidString)
+                if remote != nil { episode = true }
+            case .note, .collection: personal = true
             }
         }
-        return try FilmCloudShelf(works: unsortedLibrary(profile: profile), seasons: allSeasons(profile: profile),
-                                  personal: personalArchive(profile: profile), events: manual)
+        let decoder = JSONDecoder()
+        var manual = [WatchEvent]()
+        let source = String(decoding: try encoder.encode(FilmCloudShelf.source), as: UTF8.self)
+        func placeholders(_ count: Int) -> String { Array(repeating: "?", count: count).joined(separator: ",") }
+        if includeEvents && (records == nil || !eventKeys.isEmpty) {
+            let ids = eventKeys.count <= 256 ? Array(eventKeys) : []
+            let suffix = ids.isEmpty ? "" : " AND external_id IN (\(placeholders(ids.count)))"
+            try statement("SELECT payload,external_id FROM events WHERE source=?" + suffix) { stmt in
+                try bind(stmt, 1, source)
+                for (i, id) in ids.enumerated() { try bind(stmt, Int32(i + 2), id) }
+                while true {
+                    try Task.checkCancellation()
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_DONE { break }
+                    guard rc == SQLITE_ROW else { throw FilmError.invalid }
+                    let event = try manualEvent(stmt, decoder: decoder)
+                    if event.target.episode != nil { episode = true }
+                    manual.append(event)
+                }
+            }
+        }
+        var entries: [LibraryEntry] = []
+        var scoped = !personal && !workKeys.isEmpty && workKeys.count <= 256
+        if scoped {
+            let ids = Array(workKeys)
+            try statement("SELECT payload,identity FROM library WHERE profile=? AND identity IN (\(placeholders(ids.count)))") { stmt in
+                try bind(stmt, 1, profile.uuidString)
+                for (i, id) in ids.enumerated() { try bind(stmt, Int32(i + 2), id) }
+                while true {
+                    try Task.checkCancellation()
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_DONE { break }
+                    guard rc == SQLITE_ROW else { throw FilmError.invalid }
+                    entries.append(try cloudEntry(stmt, decoder: decoder))
+                }
+            }
+            // A local event with the same UUID may target a different work.
+            // Keep that version available for review instead of guessing.
+            let found = Set(entries.map(\.id))
+            if manual.contains(where: { !found.contains($0.target.work) }) { scoped = false }
+        }
+        if !scoped { entries = try unsortedLibrary(profile: profile) }
+        var seasons: [StoredSeason] = []
+        if episode {
+            if scoped {
+                for entry in entries {
+                    try Task.checkCancellation()
+                    seasons += try self.seasons(work: entry.id, profile: profile)
+                }
+            } else { seasons = try allSeasons(profile: profile) }
+        }
+        return try FilmCloudShelf(works: entries, seasons: seasons,
+                                  personal: personal ? personalArchive(profile: profile) : PersonalArchive(),
+                                  events: manual)
+    }
+
+    /// Iterate in the same byte order as FilmCloudRow.key. The two largest
+    /// tables use indexed range seeks. Do not accumulate or sort all watches.
+    private func scanCloud(after: String?, emit: (FilmCloudRow) throws -> Bool) throws {
+        let low = after ?? ""
+        let profile = FilmCloudShelf.profile
+        let decoder = JSONDecoder()
+        var stop = false
+        if low < "1:" {
+            let bound = low.hasPrefix("0:") ? String(low.dropFirst(2)) : ""
+            try statement("SELECT payload,identity FROM library WHERE profile=? AND identity>? ORDER BY identity") { stmt in
+                try bind(stmt, 1, profile.uuidString)
+                try bind(stmt, 2, bound)
+                while true {
+                    try Task.checkCancellation()
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_DONE { break }
+                    guard rc == SQLITE_ROW else { throw FilmError.invalid }
+                    let entry = try cloudEntry(stmt, decoder: decoder)
+                    if try !emit(.work(entry.item, entry.status)) { stop = true; break }
+                }
+            }
+            if stop { return }
+        }
+        let source = String(decoding: try encoder.encode(FilmCloudShelf.source), as: UTF8.self)
+        var related = false
+        try statement("""
+            SELECT EXISTS(SELECT 1 FROM personal_archive WHERE profile=?)
+                OR EXISTS(SELECT 1 FROM season_catalog WHERE profile=?)
+                OR EXISTS(SELECT 1 FROM events WHERE source=?)
+            """) { stmt in
+            try bind(stmt, 1, profile.uuidString)
+            try bind(stmt, 2, profile.uuidString)
+            try bind(stmt, 3, source)
+            guard sqlite3_step(stmt) == SQLITE_ROW else { throw FilmError.invalid }
+            related = sqlite3_column_int(stmt, 0) != 0
+        }
+        guard related else { return }
+        let shelf = try cloudShelf(includeEvents: false)
+        let keys = shelf.rows.keys.filter { $0 > low && $0 >= "1:" }.sorted()
+        for key in keys where key < "3:" {
+            if let row = shelf.rows[key], try !emit(row) { return }
+        }
+        if low < "4:" {
+            let bound = low.hasPrefix("3:") ? String(low.dropFirst(2)) : ""
+            try statement("SELECT payload,external_id FROM events WHERE source=? AND external_id>? ORDER BY external_id") { stmt in
+                try bind(stmt, 1, source)
+                try bind(stmt, 2, bound)
+                while true {
+                    try Task.checkCancellation()
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_DONE { break }
+                    guard rc == SQLITE_ROW else { throw FilmError.invalid }
+                    let event = try manualEvent(stmt, decoder: decoder)
+                    if try !emit(shelf.portable(event)) { stop = true; break }
+                }
+            }
+            if stop { return }
+        }
+        for key in keys where key >= "4:" {
+            if let row = shelf.rows[key], try !emit(row) { return }
+        }
     }
 
     private func writeCloudShelf(_ shelf: FilmCloudShelf) throws {
@@ -1169,7 +1303,8 @@ extension FilmStore {
     package func cloudStatus() throws -> FilmCloudStatus? {
         guard try hasCloudFile() else { return nil }
         return try cloudTransaction(save: false) { state in
-            let shelf = state.conflicts.isEmpty && state.previous == nil ? nil : try cloudShelf()
+            let needed = Array(state.conflicts.values) + [state.previous].compactMap { $0 } + (state.earlier ?? [])
+            let shelf = needed.isEmpty ? nil : try cloudShelf(targeting: needed)
             let rows = shelf?.rows ?? [:]
             let titles = shelf?.works.mapValues { $0.item.title } ?? [:]
             let history = [state.previous].compactMap { $0 } + (state.earlier ?? [])
@@ -1191,7 +1326,7 @@ extension FilmStore {
 
     package func resolveCloud(_ conflict: FilmCloudConflict, acceptRemote: Bool) throws {
         try cloudTransaction { state in
-            var shelf = try cloudShelf()
+            var shelf = try cloudShelf(targeting: [conflict.remote])
             guard state.local == conflict.localID, shelf.rows[conflict.id] == conflict.local else { throw FilmError.conflict }
             if conflict.previous {
                 guard acceptRemote, state.previous == conflict.remote || state.earlier?.contains(conflict.remote) == true,
@@ -1204,21 +1339,43 @@ extension FilmStore {
                 try writeCloudShelf(shelf)
             }
             state.checkpoint = nil
+            state.continuation = nil
             try state.remember(acceptRemote ? conflict.local : conflict.remote)
             state.conflicts[conflict.id] = nil
         }
     }
 
+    /// A committed inbound write changes the main file header. Recheck the
+    /// same connection's data_version under a new read lock before retaining
+    /// the new stamp. A race, interruption or failed read simply loses a hint.
+    private func witnessCloudWrite(revision: UUID, priorVersion: Int64) {
+        guard !Task.isCancelled, sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK else { return }
+        defer { try? Self.exec(db, "ROLLBACK") }
+        guard (try? scalar("SELECT count(*) FROM main.sqlite_master")) != nil,
+              (try? scalar("PRAGMA main.data_version")) == priorVersion,
+              let stamp = cloudStamp() else { return }
+        FilmCloudWitness.shared.record(revision, stamp: stamp)
+    }
+
     package func cloudStep(binding: Data, incoming: Data?,
                            authorize: @Sendable () throws -> Void) throws -> (Data?, Bool, Bool) {
-        try cloudTransaction(authorize: authorize) { state in
+        var priorVersion: Int64?
+        return try cloudTransaction(authorize: authorize, afterCommit: { revision in
+            if let priorVersion, let revision { witnessCloudWrite(revision: revision, priorVersion: priorVersion) }
+        }) { state in
             guard try state.binding() == binding else { throw FilmError.conflict }
             let previous = state
+            let version = try scalar("PRAGMA main.data_version")
+            let stamp = cloudStamp()
+            let covered = FilmCloudWitness.shared.contains(state.revision, stamp: stamp)
             var output: Data?
             var changed = false
             try statement("SELECT payload FROM filmcloud.baseline WHERE identity=?") { stmt in
                 let decoder = JSONDecoder()
-                let (packet, shelf) = try state.step(incoming: incoming, stamp: cloudStamp(), load: cloudShelf) { key in
+                let (packet, witness) = try state.step(incoming: incoming, stamp: stamp, verifiedAfterCommit: covered,
+                    load: { try cloudShelf(targeting: $0) },
+                    persist: { try writeCloudShelf($0); changed = true },
+                    scan: scanCloud) { key in
                     guard sqlite3_reset(stmt) == SQLITE_OK else { throw FilmError.invalid }
                     try bind(stmt, 1, key)
                     let rc = sqlite3_step(stmt)
@@ -1231,10 +1388,7 @@ extension FilmStore {
                     return row
                 }
                 output = packet
-                if let shelf {
-                    try writeCloudShelf(shelf)
-                    changed = shelf.changed
-                }
+                if witness { priorVersion = version }
             }
             return (output, changed, state != previous)
         }

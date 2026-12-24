@@ -110,6 +110,28 @@ struct FilmCloudStamp: Codable, Equatable {
     let modified: Date
 }
 
+/// A post-commit stamp is an optional process-local hint. Keep no titles,
+/// watch records, credentials or file paths here. Cold starts rescan once.
+final class FilmCloudWitness: @unchecked Sendable {
+    static let shared = FilmCloudWitness()
+    private let lock = NSLock()
+    private var entries: [UUID: FilmCloudStamp] = [:]
+
+    func contains(_ revision: UUID?, stamp: FilmCloudStamp?) -> Bool {
+        guard let revision, let stamp else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[revision] == stamp
+    }
+
+    func record(_ revision: UUID, stamp: FilmCloudStamp) {
+        lock.lock()
+        defer { lock.unlock() }
+        if entries.count >= 8 { entries.removeAll(keepingCapacity: true) }
+        entries[revision] = stamp
+    }
+}
+
 struct FilmCloudControl: Codable {
     let state: FilmCloudState
 }
@@ -138,6 +160,13 @@ struct FilmCloudState: Codable, Equatable {
     var received = 0
     var lastSent: UUID?
     var lastReceived: UUID?
+    struct Continuation: Codable, Equatable {
+        let packet: UUID
+        // A write in this transaction invalidates its earlier file stamp.
+        // In that case only a verified post-commit observation may resume.
+        let stamp: FilmCloudStamp?
+    }
+    var continuation: Continuation?
     var checkpoint: FilmCloudStamp?
     // Loaded once from v1. In v2 this only contains changes made during the
     // current transaction. Persisted rows live in the indexed baseline table.
@@ -187,24 +216,32 @@ struct FilmCloudState: Codable, Equatable {
 
     /// A new grant may resume a previously visible packet or its valid
     /// successor. It must never create a pending old upload on a fresh path.
-    mutating func step(incoming: Data?, stamp: FilmCloudStamp?, load: () throws -> FilmCloudShelf,
-                       baseline: (String) throws -> FilmCloudRow?) throws -> (Data?, FilmCloudShelf?) {
+    mutating func step(incoming: Data?, stamp: FilmCloudStamp?, verifiedAfterCommit: Bool = false,
+                       load: ([FilmCloudRow]) throws -> FilmCloudShelf,
+                       persist: (FilmCloudShelf) throws -> Void,
+                       scan: @escaping (String?, (FilmCloudRow) throws -> Bool) throws -> Void,
+                       baseline: (String) throws -> FilmCloudRow?) throws -> (Data?, Bool) {
         guard let peer, let nonce else { throw FilmError.conflict }
         var receivedRows: [FilmCloudRow]?
+        var after: String?
+        var covered = stamp != nil && (checkpoint == stamp || verifiedAfterCommit) && continuation == nil
+        if verifiedAfterCommit, let stamp, let cursor = continuation, cursor.stamp == nil {
+            continuation = Continuation(packet: cursor.packet, stamp: stamp)
+        }
         if let bytes = incoming, let current = pending, bytes == current.bytes {
-            if current.observed { return (nil, nil) }
+            if current.observed { return (nil, false) }
             let own = try verifiedPending(current)
             pending?.observed = true
-            guard own.receipt else { return (nil, nil) }
+            guard own.receipt else { return (nil, false) }
             pending = nil
             head = bytes
         } else if incoming == head {
             if let pending {
                 guard pending.nonce == nonce, !pending.observed else { throw FilmError.conflict }
                 _ = try verifiedPending(pending)
-                return (pending.bytes, nil)
+                return (pending.bytes, false)
             }
-            if incoming == nil && local.uuidString > peer.uuidString { return (nil, nil) }
+            if incoming == nil && local.uuidString > peer.uuidString { return (nil, false) }
         } else {
             guard let incoming else { throw FilmError.conflict }
             let packet = try FilmCloudFrame.read(incoming)
@@ -215,10 +252,17 @@ struct FilmCloudState: Codable, Equatable {
             if let pending {
                 let prior = try verifiedPending(pending)
                 if !prior.receipt && packet.acknowledges == prior.id {
+                    // Resume only after this exact packet's authenticated ACK.
+                    // The high-water key comes from the validated packet itself.
+                    if pending.nonce == nonce, let stamp, let continuation,
+                       continuation.packet == prior.id, continuation.stamp == stamp {
+                        after = prior.rows.last?.key
+                    }
                     sent = prior.sequence
                     lastSent = prior.id
                     for row in prior.rows { agreed[row.key] = row }
                 } else {
+                    if !prior.receipt { covered = false }
                     // Two edits can race for the same ETag after an idle receipt.
                     // Only an unpublished reservation may lose this race.
                     guard !packet.receipt, packet.acknowledges == lastSent,
@@ -240,56 +284,79 @@ struct FilmCloudState: Codable, Equatable {
 
         // Identity, nonce, sequence and ACK checks above always run. In
         // particular, even an identical local file cannot authorize a 404.
-        if receivedRows == nil, head != nil, let stamp, checkpoint == stamp { return (nil, nil) }
-        var shelf = try load()
-        for row in receivedRows ?? [] {
-            try Task.checkCancellation()
-            let key = row.key
-            let local = shelf.rows[key]
-            let prior = try agreed[key] ?? baseline(key)
-            // Even a later version identical to the current local record
-            // cannot erase a different, still unreviewed alternative.
-            guard conflicts[key] == nil || conflicts[key] == row else { throw FilmError.conflict }
-            if local == row {
-                conflicts[key] = nil
-            } else if local == prior && conflicts[key] == nil {
-                try shelf.apply(row)
-            } else {
-                var candidate = shelf
-                try candidate.apply(row)
-                if candidate.dirtyPersonal {
-                    try candidate.personal.validate(works: Set(candidate.works.values.map(\.id)))
+        if receivedRows == nil, head != nil, covered {
+            checkpoint = stamp
+            return (nil, false)
+        }
+        continuation = nil
+        var wrote = false
+        if let receivedRows, !receivedRows.isEmpty {
+            var shelf = try load(receivedRows)
+            for row in receivedRows {
+                try Task.checkCancellation()
+                let key = row.key
+                let local = shelf.rows[key]
+                let prior = try agreed[key] ?? baseline(key)
+                guard conflicts[key] == nil || conflicts[key] == row else { throw FilmError.conflict }
+                if local == row {
+                    conflicts[key] = nil
+                } else if local == prior && conflicts[key] == nil {
+                    try shelf.apply(row)
+                } else {
+                    var candidate = shelf
+                    try candidate.apply(row)
+                    if candidate.dirtyPersonal {
+                        try candidate.personal.validate(works: Set(candidate.works.values.map(\.id)))
+                    }
+                    conflicts[key] = row
                 }
-                conflicts[key] = row
+                agreed[key] = row
             }
-            agreed[key] = row
+            if shelf.changed {
+                // The caller's SQLite transaction includes this write, the
+                // subsequent outbound scan, and the reservation/ledger write.
+                try persist(shelf)
+                wrote = true
+                if shelf.changedSiblingMetadata {
+                    after = nil
+                    covered = false
+                }
+            }
         }
         var rows = [FilmCloudRow]()
         var size = 1024
         var complete = true
-        for key in shelf.rows.keys.sorted() {
-            try Task.checkCancellation()
-            guard let row = shelf.rows[key], conflicts[key] == nil,
-                  row != (try agreed[key] ?? baseline(key)) else { continue }
-            size += try Self.data(row).count + 1
-            if size > FilmCloudFrame.limit || rows.count == FilmCloudFrame.maxRows {
-                guard !rows.isEmpty else { throw FilmError.invalid }
-                complete = false
-                break
+        if !covered {
+            var lastKey = after
+            try scan(after) { row in
+                try Task.checkCancellation()
+                let key = row.key
+                if let lastKey, key <= lastKey { throw FilmError.invalid }
+                lastKey = key
+                guard conflicts[key] == nil, row != (try agreed[key] ?? baseline(key)) else { return true }
+                size += try Self.data(row).count + 1
+                if size > FilmCloudFrame.limit || rows.count == FilmCloudFrame.maxRows {
+                    guard !rows.isEmpty else { throw FilmError.invalid }
+                    complete = false
+                    return false
+                }
+                rows.append(row)
+                return true
             }
-            rows.append(row)
         }
-        // Inbound writes will change the main database header on COMMIT.
-        // Never reuse a pre-commit stamp for a modified shelf.
-        checkpoint = complete && !shelf.changed ? stamp : nil
+        // Never persist a pre-commit stamp when this step changed the archive.
+        checkpoint = complete && !wrote ? stamp : nil
         let receipt = rows.isEmpty && head != nil
-        guard !receipt || receivedRows != nil else { return (nil, shelf) }
+        guard !receipt || receivedRows != nil else { return (nil, false) }
         guard sent < Int.max - 1 else { throw FilmError.invalid }
         let next = FilmCloudFrame(format: FilmCloudFrame.version, from: local, to: peer, id: UUID(),
                                   sequence: receipt ? sent : sent + 1, acknowledges: lastReceived,
                                   receipt: receipt, rows: rows)
         let bytes = try next.encoded()
         pending = Reservation(bytes: bytes, nonce: nonce)
-        return (bytes, shelf)
+        if !complete {
+            continuation = Continuation(packet: next.id, stamp: wrote ? nil : stamp)
+        }
+        return (bytes, wrote)
     }
 }
