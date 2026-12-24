@@ -83,8 +83,27 @@ struct AccountImport: Equatable {
     var summary: String { "新增 \(inserted) 款，更新 \(updated) 款，其中 \(covers) 款更新封面" }
 }
 
+enum ProfileReadIssue:Error {case empty,signIn,privateProfile}
+
 enum ProfileAccess: String, Codable {
     case signIn, unavailable, differentPlayer, noResults, privateProfile
+    var requiresConfirmation:Bool {
+        switch self {
+        case .signIn,.differentPlayer,.privateProfile: return true
+        case .unavailable,.noResults: return false
+        }
+    }
+
+    static func reason(for error:Error)->Self {
+        switch error {
+        case LedgerError.identity: return .differentPlayer
+        case ProfileReadIssue.privateProfile: return .privateProfile
+        case ProfileReadIssue.signIn: return .signIn
+        case ProfileReadIssue.empty: return .noResults
+        default: return .unavailable
+        }
+    }
+
     var title: String {
         switch self {
         case .signIn: return "需要重新登录"
@@ -146,6 +165,7 @@ struct BrowserProfile: Codable, Identifiable {
         lastAttempt=now
         issue=message
         accessIssue=reason
+        if reason.requiresConfirmation { automatic=false }
         observedFields=[:]
     }
     mutating func matchCovers(_ artwork:[String:String]) throws {
@@ -206,6 +226,7 @@ struct BrowserProfile: Codable, Identifiable {
         observedFields=Dictionary(uniqueKeysWithValues:rows.map {
             ($0.id,ObservedFields(minutes:$0.minutes != nil,artwork:!$0.cover.isEmpty && chosenCovers?.contains($0.id) != true))
         })
+        if accessIssue?.requiresConfirmation == true {automatic=false}
         accessIssue=nil
         games=merged;selectedIDs=checkedIDs;lastAttempt=now;lastRead=now;count=rows.count;issue=nil
     }
@@ -457,14 +478,78 @@ extension BrowserProfile {
     func steamRefreshDue(now:Date,manual:Bool) -> Bool {
         site == .steam && publicRefreshDue(now:now,manual:manual)
     }
+    var publicRefreshEnabled:Bool {
+        automatic==true && hasPublicRefresh && accessIssue?.requiresConfirmation != true
+    }
     func publicRefreshDue(now:Date,manual:Bool) -> Bool {
-        guard automatic==true,hasPublicRefresh else {return false}
+        guard publicRefreshEnabled else {return false}
         guard let lastAttempt else {return true}
         let elapsed=now.timeIntervalSince(lastAttempt)
         return elapsed<0 || elapsed >= (manual ? 10 : (issue==nil ? 1800 : 300))
     }
 }
 
+
+/// One foreground request, scoped to the ledger that granted it. Check
+/// again after each suspension, before touching the journal or the preview.
+struct GamePublicRequest {
+    let account:BrowserProfile
+    let revision:Int
+    let owner:String
+
+    init?(_ account:BrowserProfile,revision:Int,manual:Bool,now:Date) {
+        guard account.publicRefreshDue(now:now,manual:manual),let owner=account.externalID else {return nil}
+        self.account=account;self.revision=revision;self.owner=owner
+    }
+
+    func index(in book:AccountLedger.Book) throws -> Int {
+        guard book.revision==revision,let index=book.accounts.firstIndex(where:{$0.id==account.id}) else {
+            throw LedgerError.stale
+        }
+        let current=book.accounts[index]
+        guard current.publicRefreshEnabled,current.site==account.site,current.alias==account.alias,
+              current.externalID==owner,current.publicPlayerID==account.publicPlayerID,
+              current.transferID==account.transferID,current.lastAttempt==account.lastAttempt,
+              current.checked==account.checked else {throw LedgerError.stale}
+        return index
+    }
+
+    /// Automatic checks only refresh observed, previously imported products.
+    /// A stale total cannot lower a local observation. A direct user-initiated
+    /// read remains available to apply provider corrections.
+    func reconcile(_ reading:AccountReading,existing:[Session]) throws -> (BrowserProfile,AccountImport) {
+        var next=reading.profile
+        guard next.publicRefreshEnabled,next.id==account.id,next.site==account.site,next.alias==account.alias,next.externalID==owner,
+              account.publicPlayerID==nil || account.publicPlayerID==next.publicPlayerID else {throw LedgerError.identity}
+        var minutes=[String:Int]()
+        for game in account.library {
+            if let value=game.minutes { minutes[game.id]=value }
+        }
+        for row in existing where row.kind=="library" && row.deleted != true &&
+                row.platform==account.site.rawValue && row.account==account.alias {
+            if let id=row.appId,let value=row.minutes {
+                minutes[id]=max(minutes[id] ?? 0,value)
+            }
+        }
+        let observed=Set(reading.rows.map(\.id))
+        var held=0
+        var library=next.library
+        for index in library.indices {
+            let id=library[index].id
+            guard observed.contains(id),let known=minutes[id],let current=library[index].minutes,
+                  let fields=next.observedFields?[id],fields.minutes,known>current else {continue}
+            library[index].minutes=known
+            next.observedFields?[id]=ObservedFields(minutes:false,artwork:fields.artwork)
+            held+=1
+        }
+        if held>0 {
+            next.games=library
+            next.issue="\(held) 款游戏的公开时长较短，保留原值。请在账号页核对。"
+        }
+        let plan=next.importPlan(existing:existing,onlyKnown:true,observed:library.filter{observed.contains($0.id)})
+        return (next,plan)
+    }
+}
 
 /// Index catalogue links by platform, account and original product ID. No
 /// title-based merging of ownership, no cross-platform playtime attribution.

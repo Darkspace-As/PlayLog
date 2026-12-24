@@ -16,6 +16,42 @@ final class BuildFiveTests:XCTestCase {
         XCTAssertNil(LibrarySite.xbox.publicPlayer("https://psnprofiles.com/Player"))
         XCTAssertNil(LibrarySite.psn.publicPlayer("https://psnprofiles.com/trophies/1/Player"))
     }
+    func testRevokedPublicAccessRequiresANewOptIn() throws {
+        let owner="profiles/76561198000000000"
+        let old=Date(timeIntervalSince1970:10)
+        let item=Candidate(title:"Sample",appId:"42",cover:"",minutes:99)
+        for reason:ProfileAccess in [.privateProfile,.differentPlayer,.signIn] {
+            var account=BrowserProfile(site:.steam,alias:"Steam1",id:UUID(),externalID:owner,automatic:true)
+            try account.receive([item],owner:owner,now:old)
+            let pending=try XCTUnwrap(GamePublicRequest(account,revision:1,manual:false,now:Date()))
+            account.failed(reason,message:"blocked",now:old)
+            XCTAssertFalse(account.publicRefreshDue(now:Date(),manual:true))
+            XCTAssertThrowsError(try pending.index(in:.init(version:1,revision:1,accounts:[account])))
+            XCTAssertEqual(account.lastRead,old)
+            account.automatic=true // legacy opt-in saved before access was lost
+            try account.receive([item],owner:owner)
+            XCTAssertFalse(account.publicRefreshEnabled)
+        }
+    }
+
+    func testForegroundUpdatesNeverInsertOrRewindTime() throws {
+        let owner="profiles/76561198000000000"
+        let old=Date(timeIntervalSince1970:20)
+        var account=BrowserProfile(site:.steam,alias:"Steam1",id:UUID(),externalID:owner,automatic:true)
+        let item=Candidate(title:"Sample",appId:"42",cover:"",minutes:90)
+        try account.receive([item],owner:owner,now:old)
+        let request=try XCTUnwrap(GamePublicRequest(account,revision:2,manual:false,now:Date()))
+        let other=Candidate(title:"Other",appId:"1",cover:"",minutes:30)
+        let reading=try AccountReading(account,rows:[item,other],owner:owner,name:nil)
+        let saved=Session(id:"lib-test",title:"Sample",platform:"Steam",device:"Test",start:50,end:50,
+                          rev:2,account:"Steam1",kind:"library",appId:"42",minutes:120)
+        let result=try request.reconcile(reading,existing:[saved])
+        XCTAssertEqual(result.0.library.first?.minutes,120)
+        XCTAssertTrue(result.1.changes.isEmpty)
+        XCTAssertEqual(result.1.inserted,0)
+        XCTAssertThrowsError(try request.index(in:.init(version:1,revision:3,accounts:[account])))
+    }
+
     func testSteamRefreshIntervals() {
         let now=Date()
         var a=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())

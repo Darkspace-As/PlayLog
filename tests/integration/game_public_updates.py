@@ -1,0 +1,177 @@
+"""Exercise the Games foreground account updater with in-memory services.
+
+Run python3 -m tests.integration.game_public_updates. The Swift runner, account
+models and library plans are the actual iOS declarations. Any new import or
+filesystem access is forbidden in this updates-only path.
+"""
+import subprocess
+
+from tests.integration.game_recovery import ROOT, declaration
+
+
+def main():
+    ledger = (ROOT / "AccountLedger.swift").read_text(encoding="utf-8")
+    parts = [
+        (ROOT / "Session.swift").read_text(encoding="utf-8"),
+        """
+#if os(Linux)
+extension URL {static var applicationSupportDirectory:URL {fatalError("no production files")}}
+#endif
+enum SHA256 {static func hash(data:Data)->[UInt8] {fatalError("unexpected new game or ledger file")}}
+""",
+        ledger[ledger.index("enum LibrarySite:"):],
+        declaration("Accounts/Accounts.swift", "struct GamePublicStore "),
+        declaration("Accounts/Accounts.swift", "@MainActor final class GamePublicRunner "),
+        r"""
+@MainActor func exercise() async throws {
+    let now=Date(timeIntervalSince1970:1000)
+    let game=Candidate(title:"Test",appId:"42",cover:"",minutes:90)
+    let later=Candidate(title:"Test",appId:"42",cover:"",minutes:100)
+    let extra=Candidate(title:"Only in public list",appId:"100",cover:"",minutes:4)
+    let owner="profiles/76561198000000000"
+    var authorized=BrowserProfile(site:.steam,alias:"Steam1",id:UUID(),externalID:owner,automatic:true)
+    try authorized.receive([game],owner:owner,now:now)
+    var disabled=BrowserProfile(site:.steam,alias:"Steam2",id:UUID(),externalID:owner,automatic:false)
+    try disabled.receive([game],owner:owner,now:now)
+    var gog=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"fixture",publicPlayerID:"17",automatic:true)
+    try gog.receive([game],owner:"fixture",now:now)
+    let known=Session(id:"lib-fixture",title:"Test",platform:"Steam",device:"local",start:7,end:7,
+                      rev:3,account:"Steam1",kind:"library",appId:"42",minutes:90)
+    var other=known
+    other.id="lib-other";other.account="Steam2"
+    let history=Session(id:"play",title:"Test",platform:"Steam",device:"local",start:7,end:20,
+                        rev:1,account:"Steam1",appId:"42")
+    var book=AccountLedger.Book(version:1,revision:1,accounts:[authorized,disabled,gog])
+    var rows=[known,other,history],requested=[String](),writes=0,saves=0
+    var failJournal=false,active=true,failCommit=false
+    let store=GamePublicStore(load:{book},commit:{ profiles,expected in
+        guard book.revision==expected,!failCommit else {throw LedgerError.stale}
+        book.accounts=profiles;book.revision+=1
+        try book.validate()
+        writes+=1
+        return book.revision
+    },read:{rows},save:{ changes in
+        if failJournal {throw LedgerError.invalid}
+        precondition(changes.count==1 && changes[0].kind=="library" && changes[0].id==known.id)
+        precondition(changes[0].start==known.start && changes[0].end==known.end)
+        rows[0]=changes[0];saves+=1
+    })
+    let runner=GamePublicRunner()
+    func check(_ fetch:@escaping @MainActor (BrowserProfile,String) async throws->AccountReading) async throws -> GamePublicRunner.Summary? {
+        try await runner.run(viewer:nil,manual:false,store:store,active:{active},progress:{_,_,_ in},fetch:fetch)
+    }
+    let result=try await check { profile,owner in
+        requested.append(profile.alias)
+        if profile.site == .gog {throw ProfileReadIssue.privateProfile}
+        return try AccountReading(profile,rows:[later,extra],owner:owner,name:nil)
+    }
+    precondition(requested==["Steam1","GOG1"] && result?.updated==1 && result?.paused==1)
+    precondition(rows.count==3 && rows[0].minutes==100 && rows[1]==other && rows[2]==history && saves==1)
+    precondition(book.accounts[0].library.count==2 && book.accounts[0].lastImport != nil)
+    precondition(!book.accounts[2].publicRefreshEnabled && book.accounts[2].lastRead==now)
+    let idle=try await check {_,_ in fatalError("not due")}
+    precondition(idle?.checked==0)
+    print("PASS: opt-in only, two accounts, observed existing products, preserved history and paused private access")
+
+    for reason:ProfileAccess in [.privateProfile,.signIn,.differentPlayer] {
+        var profile=authorized
+        profile.failed(reason,message:"blocked",now:now)
+        precondition(profile.automatic==false && profile.library==[game] && profile.lastRead==now)
+        profile.automatic=true
+        precondition(!profile.publicRefreshDue(now:Date(),manual:true))
+        profile.automatic=false
+        try profile.receive([game],owner:owner)
+        precondition(!profile.publicRefreshEnabled)
+    }
+    var failed=authorized
+    failed.failed(.unavailable,message:"retry",now:now)
+    precondition(!failed.publicRefreshDue(now:now.addingTimeInterval(299),manual:false))
+    precondition(failed.publicRefreshDue(now:now.addingTimeInterval(300),manual:false))
+    print("PASS: login required, privacy and identity failures require opt-in again; transient failures back off")
+
+    let before=writes
+    book.accounts=[authorized]
+    do {
+        _=try await check { profile,owner in
+            book.accounts[0].automatic=false
+            return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+        }
+        fatalError("revoked while waiting")
+    } catch LedgerError.stale {}
+    book.accounts=[authorized]
+    do {
+        _=try await check {profile,owner in
+            book.revision+=1
+            return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+        }
+        fatalError("stale revision")
+    } catch LedgerError.stale {}
+    do {
+        _=try await check {profile,owner in
+            active=false
+            return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+        }
+        fatalError("inactive view")
+    } catch is CancellationError {}
+    active=true
+    do {
+        _=try await check {profile,owner in
+            runner.stop(nil)
+            return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+        }
+        fatalError("late completion")
+    } catch is CancellationError {}
+    precondition(writes==before && saves==1)
+    print("PASS: revoked opt-in, stale ledger, inactive UI and stopped same-account response never write")
+
+    rows[0]=known
+    failCommit=true
+    do {
+        _=try await check {try AccountReading($0,rows:[later],owner:$1,name:nil)}
+        fatalError("preview write failure")
+    } catch LedgerError.stale {}
+    precondition(rows[0].minutes==90 && saves==1)
+    failCommit=false;failJournal=true
+    let pending=try await check {try AccountReading($0,rows:[later],owner:$1,name:nil)}
+    precondition(pending?.failed==1 && book.accounts[0].issue != nil && book.accounts[0].lastImport==nil)
+    precondition(rows[0].minutes==90 && book.accounts[0].library[0].minutes==100)
+    failJournal=false;book.accounts[0].lastAttempt=now
+    let retry=try await check {try AccountReading($0,rows:[later],owner:$1,name:nil)}
+    precondition(retry?.updated==1 && rows[0].minutes==100 && saves==2)
+    let date=book.accounts[0].lastImport
+    for snapshot in [later,game,Candidate(title:"Test",appId:"42",cover:"")] {
+        book.accounts[0].lastAttempt=now
+        _=try await check {try AccountReading($0,rows:[snapshot],owner:$1,name:nil)}
+        precondition(rows[0].minutes==100 && book.accounts[0].library[0].minutes==100)
+        precondition(book.accounts[0].lastImport==date && saves==2)
+    }
+    print("PASS: failed preview, pending journal, retry, duplicate and older or unknown totals without false sessions")
+
+    book.accounts=[gog]
+    let mismatch=try await check { profile,owner in
+        var changed=profile;changed.publicPlayerID="18"
+        return try AccountReading(changed,rows:[later],owner:owner,name:nil)
+    }
+    precondition(mismatch?.paused==1 && book.accounts[0].publicPlayerID=="17" && !book.accounts[0].publicRefreshEnabled)
+    let viewer=GamePublicRunner.Viewer()
+    runner.register(viewer)
+    let hidden=try await check {_,_ in fatalError("home poller must yield to account page")}
+    precondition(hidden==nil)
+    book.accounts=[authorized]
+    let visible=try await runner.run(viewer:viewer,manual:true,store:store,active:{true},progress:{_,_,_ in}) {profile,owner in
+        let duplicate=try await check {_,_ in fatalError("overlap")}
+        precondition(duplicate==nil)
+        return try AccountReading(profile,rows:[later],owner:owner,name:nil)
+    }
+    precondition(visible?.checked==1 && rows.count==3 && rows[2]==history)
+    print("PASS: pinned GOG identity, interactive page priority, overlapping task exclusion and explicit refresh")
+}
+try await exercise()
+""",
+    ]
+    subprocess.run(["swift", "-"], input="\n".join(parts), text=True,
+                   encoding="utf-8", check=True, timeout=180)
+
+
+if __name__ == "__main__":
+    main()

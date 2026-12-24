@@ -856,6 +856,12 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 if !connected && !busy && editing == nil { await folderSync.run(personal,automatic:true) }
             }
         }
+        .task(id: publicAccountPolling) {
+            guard publicAccountPolling else {return}
+            await poll(every:.seconds(60), next:$nextPublicAccountPoll) {
+                await checkPublicAccounts()
+            }
+        }
         .task(id: presencePolling) {
             if !connected { recorderSnapshot = nil; recorderFailed = false }
             guard presencePolling else { return }
@@ -866,6 +872,29 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     @State private var sessionReady = false
     @State private var nextArchivePoll: ContinuousClock.Instant?
     @State private var nextFolderPoll: ContinuousClock.Instant?
+    @State private var nextPublicAccountPoll: ContinuousClock.Instant?
+    @Environment(\.gameAutomaticRefreshAllowed) private var automaticAccounts
+    private var publicAccountPolling:Bool {
+        sessionReady && mobilePhase == .active && !connected && automaticAccounts
+    }
+    private func checkPublicAccounts() async {
+        func current()->Bool {publicAccountPolling && !busy && editing==nil && !Task.isCancelled}
+        guard current() else {return}
+        do {
+            let result=try await GamePublicRunner.shared.refresh(active:current)
+            guard current(),let result,result.checked>0 else {return}
+            playerReload+=1
+            if result.updated>0 {loadLocal()}
+        } catch is CancellationError {return}
+        catch let error as NSError where error.domain==NSCocoaErrorDomain && error.code==NSFileReadNoSuchFileError {
+            // A foreground check never creates or migrates a missing ledger.
+            return
+        } catch {
+            guard current() else {return}
+            GameDiagnostics.shared.record(.accountChanged)
+            playerReload+=1
+        }
+    }
     @State private var nextPresencePoll: ContinuousClock.Instant?
     private var folderPolling: Bool { sessionReady && mobilePhase == .active && !connected }
     private var presencePolling: Bool { sessionReady && mobilePhase == .active && connected }
