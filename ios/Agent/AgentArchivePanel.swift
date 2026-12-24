@@ -87,80 +87,123 @@ struct AgentArchivePanel:View {
             prepared=nil;notice=item.summary.duplicate ? "此包已接收，未重复增加记录。" : "已接收 Agent 档案；本机手工记录未改动。"
         } catch{notice=error.localizedDescription;await vault.discard(item);prepared=nil}
     }
-    var body:some View {
-        List {
-            Section {
-                Button {selectFolder=false;importing=true} label:{Label("导入电脑 ZIP 或 JSON",systemImage:"doc.zipper")}
-                    .accessibilityIdentifier("agent.importZIP")
-                Button {selectFolder=true;importing=true} label:{Label(bookmark.isEmpty ? "选择云盘同步文件夹":"更换云盘同步文件夹",systemImage:"folder.badge.plus")}
-                if !bookmark.isEmpty {
-                    Button {Task{await scan(bookmark)}} label:{Label("检查新交换包",systemImage:"arrow.clockwise.icloud")}
-                    Button("取消目录授权",role:.destructive){bookmark=Data();items=[];pendingMarkers=0}
+    private func folderRow(_ item: AgentFolderItem) -> some View {
+        let state=AgentFolderReceiptState.resolve(index.receipts[item.packageKey],marker:item.ready,cursor:index.cursors[item.cursorKey])
+        let mode = item.ready.from_cursor == nil ? "全量" : "增量"
+        let size = agentBytes(Int64(item.ready.bytes))
+        return Button{Task{await folderItem(item)}} label:{
+            VStack(alignment:.leading,spacing:5){
+                HStack{
+                    Text(String(item.ready.device_id.prefix(8))).font(.headline)
+                    Spacer()
+                    switch state {
+                    case .received: Label("已接收",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                    case .metadataOnly: Label("仅索引",systemImage:"doc.text").font(.caption).foregroundStyle(.secondary)
+                    case .conflict: Label("包冲突",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    case .needsHistory: Label("缺少前序",systemImage:"clock.badge.exclamationmark").font(.caption).foregroundStyle(.orange)
+                    case .new: EmptyView()
+                    }
                 }
-                if busy {ProgressView("校验文件…")}
-                if !notice.isEmpty {Text(notice).font(.footnote)}
-            } header:{Text("接收数据")} footer:{
-                Text("支持 PlayLog Agent v1 ZIP 或仅索引的 JSON。可从“文件”选择 iCloud、坚果云或其他文件提供器中的包。同步目录只读取完成标记和对应 ZIP；不会上传、覆盖或删除电脑文件。导入前须确认预览。")
-            }
-            if scannedBookmark==bookmark && (!items.isEmpty || pendingMarkers>0 || conflictingPackages>0) {
-                Section("同步目录") {
-                    if conflictingPackages>0 {
-                        Label(String(conflictingPackages)+" 组同一包的标记互相冲突，已暂停接收。请核对电脑导出和云盘版本。",systemImage:"exclamationmark.triangle")
-                            .font(.subheadline).foregroundStyle(.orange)
-                    }
-                    ForEach(items){item in
-                        let state=AgentFolderReceiptState.resolve(index.receipts[item.packageKey],marker:item.ready,cursor:index.cursors[item.cursorKey])
-                        Button{Task{await folderItem(item)}} label:{
-                            VStack(alignment:.leading,spacing:5){
-                                HStack{
-                                    Text(String(item.ready.device_id.prefix(8))).font(.headline)
-                                    Spacer()
-                                    switch state {
-                                    case .received: Label("已接收",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary)
-                                    case .metadataOnly: Label("仅索引",systemImage:"doc.text").font(.caption).foregroundStyle(.secondary)
-                                    case .conflict: Label("包冲突",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                                    case .needsHistory: Label("缺少前序",systemImage:"clock.badge.exclamationmark").font(.caption).foregroundStyle(.orange)
-                                    case .new: EmptyView()
-                                    }
-                                }
-                                Text((item.ready.from_cursor==nil ? "全量":"增量")+" · "+String(item.ready.through_cursor)+" · "+agentBytes(Int64(item.ready.bytes))).font(.caption).foregroundStyle(.secondary)
-                                Text("范围 "+String(item.ready.scope_sha256.prefix(8))+" · 包 "+String(item.ready.package_id.prefix(8))).font(.caption2).foregroundStyle(.secondary)
-                                if state == .needsHistory,let start=item.ready.from_cursor {
-                                    Text("请先导入同范围全量包，或补齐至游标 "+String(start))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }.disabled(state == .received || state == .conflict || state == .needsHistory || busy)
-                    }
-                    if pendingMarkers>0 {Text("\(pendingMarkers) 个标记尚未下载或无法验证，请检查后刷新。").font(.caption)}
+                Text("\(mode) · \(String(item.ready.through_cursor)) · \(size)").font(.caption).foregroundStyle(.secondary)
+                Text("范围 "+String(item.ready.scope_sha256.prefix(8))+" · 包 "+String(item.ready.package_id.prefix(8))).font(.caption2).foregroundStyle(.secondary)
+                if state == .needsHistory,let start=item.ready.from_cursor {
+                    Text("请先导入同范围全量包，或补齐至游标 "+String(start))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("电脑档案") {
-                if index.devices.isEmpty {ContentUnavailableView("暂无电脑记录",systemImage:"desktopcomputer")}
-                ForEach(index.devices.keys.sorted(),id:\.self){device in
-                    if let archive=index.devices[device] {
-                        NavigationLink {
-                            AgentDevicePage(device:device,archive:archive,allowProjection:allowProjection,onProject:onProject)
-                        } label:{
-                            VStack(alignment:.leading,spacing:5) {
-                                Label("电脑 "+String(device.prefix(8)),systemImage:"desktopcomputer")
-                                Text("\(archive.games.count) 款游戏 · \(archive.sessions.count) 场次 · \(archive.assets.count) 资源").font(.caption).foregroundStyle(.secondary)
-                            }
+        }.disabled(state == .received || state == .conflict || state == .needsHistory || busy)
+    }
+
+    @ViewBuilder private var receiveSection:some View {
+        Section {
+            Button {selectFolder=false;importing=true} label:{Label("导入电脑 ZIP 或 JSON",systemImage:"doc.zipper")}
+                .accessibilityIdentifier("agent.importZIP")
+            Button {selectFolder=true;importing=true} label:{Label(bookmark.isEmpty ? "选择云盘同步文件夹":"更换云盘同步文件夹",systemImage:"folder.badge.plus")}
+            if !bookmark.isEmpty {
+                Button {Task{await scan(bookmark)}} label:{Label("检查新交换包",systemImage:"arrow.clockwise.icloud")}
+                Button("取消目录授权",role:.destructive){bookmark=Data();items=[];pendingMarkers=0}
+            }
+            if busy {ProgressView("校验文件…")}
+            if !notice.isEmpty {Text(notice).font(.footnote)}
+        } header:{Text("接收数据")} footer:{
+            Text("支持 PlayLog Agent v1 ZIP 或仅索引的 JSON。可从“文件”选择 iCloud、坚果云或其他文件提供器中的包。同步目录只读取完成标记和对应 ZIP；不会上传、覆盖或删除电脑文件。导入前须确认预览。")
+        }
+    }
+
+    @ViewBuilder private var folderSection:some View {
+        if scannedBookmark==bookmark && (!items.isEmpty || pendingMarkers>0 || conflictingPackages>0) {
+            Section("同步目录") {
+                if conflictingPackages>0 {
+                    Label(String(conflictingPackages)+" 组同一包的标记互相冲突，已暂停接收。请核对电脑导出和云盘版本。",systemImage:"exclamationmark.triangle")
+                        .font(.subheadline).foregroundStyle(.orange)
+                }
+                ForEach(items) { item in folderRow(item) }
+                if pendingMarkers>0 {Text("\(pendingMarkers) 个标记尚未下载或无法验证，请检查后刷新。").font(.caption)}
+            }
+        }
+    }
+
+    @ViewBuilder private var archiveSections:some View {
+        Section("电脑档案") {
+            if index.devices.isEmpty {ContentUnavailableView("暂无电脑记录",systemImage:"desktopcomputer")}
+            ForEach(index.devices.keys.sorted(),id:\.self){device in
+                if let archive=index.devices[device] {
+                    NavigationLink {
+                        AgentDevicePage(device:device,archive:archive,allowProjection:allowProjection,onProject:onProject)
+                    } label:{
+                        VStack(alignment:.leading,spacing:5) {
+                            Label("电脑 "+String(device.prefix(8)),systemImage:"desktopcomputer")
+                            Text("\(archive.games.count) 款游戏 · \(archive.sessions.count) 场次 · \(archive.assets.count) 资源").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
-                LabeledContent("已校验数据包",value:String(index.receipts.count))
             }
-            Section("档案维护") {
+            LabeledContent("已校验数据包",value:String(index.receipts.count))
+        }
+        Section("档案维护") {
+            NavigationLink {
+                AgentBackupPage(onRestored:{index=$0})
+            }label:{Label("档案备份与校验",systemImage:"externaldrive.badge.checkmark")}
+            if allowProjection {
                 NavigationLink {
-                    AgentBackupPage(onRestored:{index=$0})
-                }label:{Label("档案备份与校验",systemImage:"externaldrive.badge.checkmark")}
-                if allowProjection {
-                    NavigationLink {
-                        ProjectionReceiptPage()
-                    }label:{Label("兼容场次回执",systemImage:"checkmark.shield")}
-                }
+                    ProjectionReceiptPage()
+                }label:{Label("兼容场次回执",systemImage:"checkmark.shield")}
             }
+        }
+    }
+
+    private func importPreview(_ item: AgentPrepared) -> some View {
+        NavigationStack {
+            Form {
+                Section("导入预览") {
+                    LabeledContent("来源设备",value:String(item.manifest.device_id.prefix(8)))
+                    LabeledContent("数据类型",value:(item.manifest.kind=="full" ? "全量":"增量")+" · "+item.transport.uppercased())
+                    LabeledContent("游标",value:"\(item.manifest.from_cursor.map{String($0)} ?? "初始") → \(item.manifest.through_cursor)")
+                    LabeledContent("游戏",value:String(item.summary.games))
+                    LabeledContent("游玩场次",value:String(item.summary.sessions))
+                    LabeledContent("媒体索引",value:String(item.summary.media))
+                    LabeledContent("存档版本",value:String(item.summary.saves))
+                    LabeledContent("平台历史",value:String(item.summary.history))
+                    LabeledContent("文件对象",value:String(item.summary.files))
+                }
+                Section("合并结果") {
+                    if item.summary.duplicate {Label("已导入过此包，不重复计时",systemImage:"checkmark.circle")}
+                    LabeledContent("新增索引",value:String(item.summary.added))
+                    LabeledContent("更新来源资料",value:String(item.summary.updated))
+                    LabeledContent("保留较新资料",value:String(item.summary.older))
+                    Text("包未加密且摘要不是签名。确认来源可信后接收。原有手机记录、账号、存档与日记不被覆盖。").font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("确认导入"){Task{await accept(item)}}.disabled(busy).accessibilityIdentifier("agent.confirm")
+            }.navigationTitle("校验与预览").navigationBarTitleDisplayMode(.inline)
+                .toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){Task{await vault.discard(item);prepared=nil}}.disabled(busy)}}
+        }.interactiveDismissDisabled()
+    }
+
+    var body:some View {
+        List {
+            receiveSection
+            folderSection
+            archiveSections
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"PC 游戏档案"))
         .disabled(busy && prepared==nil)
         .task {await reload();if !bookmark.isEmpty {await scan(bookmark)}}
@@ -181,30 +224,7 @@ struct AgentArchivePanel:View {
             }catch{notice=error.localizedDescription}
         }
         .sheet(item:$prepared){item in
-            NavigationStack {
-                Form {
-                    Section("导入预览") {
-                        LabeledContent("来源设备",value:String(item.manifest.device_id.prefix(8)))
-                        LabeledContent("数据类型",value:(item.manifest.kind=="full" ? "全量":"增量")+" · "+item.transport.uppercased())
-                        LabeledContent("游标",value:"\(item.manifest.from_cursor.map{String($0)} ?? "初始") → \(item.manifest.through_cursor)")
-                        LabeledContent("游戏",value:String(item.summary.games))
-                        LabeledContent("游玩场次",value:String(item.summary.sessions))
-                        LabeledContent("媒体索引",value:String(item.summary.media))
-                        LabeledContent("存档版本",value:String(item.summary.saves))
-                        LabeledContent("平台历史",value:String(item.summary.history))
-                        LabeledContent("文件对象",value:String(item.summary.files))
-                    }
-                    Section("合并结果") {
-                        if item.summary.duplicate {Label("已导入过此包，不重复计时",systemImage:"checkmark.circle")}
-                        LabeledContent("新增索引",value:String(item.summary.added))
-                        LabeledContent("更新来源资料",value:String(item.summary.updated))
-                        LabeledContent("保留较新资料",value:String(item.summary.older))
-                        Text("包未加密且摘要不是签名。确认来源可信后接收。原有手机记录、账号、存档与日记不被覆盖。").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Button("确认导入"){Task{await accept(item)}}.disabled(busy).accessibilityIdentifier("agent.confirm")
-                }.navigationTitle("校验与预览").navigationBarTitleDisplayMode(.inline)
-                    .toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){Task{await vault.discard(item);prepared=nil}}.disabled(busy)}}
-            }.interactiveDismissDisabled()
+            importPreview(item)
         }
     }
 }
