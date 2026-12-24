@@ -14,6 +14,8 @@ import Foundation
         var replies: [Bool] = []
         var answer = BookWake.Result.completed
         var wait = false
+        var linger = false
+        var release: CheckedContinuation<Void, Never>?
         var observedCancellation = false
         var budget = Duration.seconds(20)
 
@@ -36,6 +38,7 @@ import Foundation
                         do { try await Task.sleep(for: .seconds(5)) }
                         catch { observedCancellation = true }
                     }
+                    if linger { await withCheckedContinuation { release = $0 } }
                     return answer // A provider can return success even after cancellation.
                 })
         }
@@ -140,12 +143,66 @@ import Foundation
         precondition(BookWake.Receipt.restore(bytes, now: host.time.addingTimeInterval(-60)) == nil)
         precondition(BookWake.Receipt.restore(bytes, now: host.time.addingTimeInterval(8 * 86400)) == nil)
         precondition(BookWake.Receipt.restore(Data("{}".utf8), now: host.time) == nil)
+        let planned = host.requests.last
+        host.gate = .locked
+        precondition(host.send() == nil && host.requests.last == planned)
+        precondition(host.driver.status.last?.failures == 4)
+        host.gate = .ready
+        precondition(host.send() == nil && host.requests.last == planned)
         host.answer = .completed
         host.time = host.requests.last!
         host.send()
         try await until { !host.driver.status.running }
         precondition(host.driver.status.last?.failures == 0)
         print("PASS: bounded backoff, successful reset, clock changes and malformed diagnostic receipt")
+
+        for interval in BookWake.Interval.allCases {
+            let h = Harness()
+            defer { h.clear() }
+            let original = h.driver.status.interval
+            precondition(h.driver.setInterval(interval, seen: original))
+            precondition(h.driver.status.queued == h.time.addingTimeInterval(interval.seconds))
+            precondition(BookWake.Interval.read(h.settings) == interval)
+            if interval != original {
+                precondition(!h.driver.setInterval(.halfHour, seen: original))
+                precondition(h.driver.status.interval == interval)
+            }
+            h.answer = .skipped
+            h.send()
+            try await until { h.replies == [true] }
+            h.time = h.time.addingTimeInterval(interval.seconds - 1)
+            precondition(h.send() == nil && h.runs == 1)
+            h.time = h.time.addingTimeInterval(1)
+            h.send()
+            try await until { h.runs == 2 }
+            h.settings.set(-1, forKey: BookWake.intervalKey)
+            precondition(!h.driver.setInterval(.halfHour, seen: .twoHours))
+            precondition(h.driver.status.interval == .daily)
+        }
+        print("PASS: four minimum intervals, stale windows, malformed policy and skipped-check throttling")
+
+        let blocked = Harness()
+        defer { blocked.clear() }
+        blocked.linger = true
+        let token = blocked.send()!
+        try await until { blocked.release != nil }
+        let restart = BookWakeDriver(defaults: blocked.settings, now: { blocked.time },
+            permission: { .ready }, background: { true }, submit: { _ in }, unschedule: { fatalError() },
+            operation: { fatalError("Restart should have honored the reservation") })
+        precondition(restart.status.last?.result == .interrupted)
+        precondition(restart.deliver { precondition($0) } == nil)
+        blocked.driver.expire(token)
+        precondition(blocked.driver.status.draining && blocked.replies == [false])
+        blocked.time = blocked.time.addingTimeInterval(1801)
+        precondition(blocked.send() == nil && blocked.runs == 1)
+        blocked.linger = false
+        blocked.release?.resume()
+        try await until { !blocked.driver.status.draining }
+        precondition(blocked.driver.status.last?.result == .expired)
+        blocked.send()
+        try await until { blocked.replies == [false, true, true] }
+        precondition(blocked.runs == 2 && blocked.driver.status.last?.result == .completed)
+        print("PASS: interrupted launch, uncooperative cancellation, late completion, locked retry protection")
 
         for reason in 0..<6 {
             let h = Harness()

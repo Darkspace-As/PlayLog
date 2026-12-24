@@ -26,6 +26,25 @@ final class HostLifecycleTests: XCTestCase {
         XCTAssertEqual(queries, 1)
     }
 
+    @MainActor func testWakeIntervalSurvivesRestartAndRejectsStaleEdits() throws {
+        let suite = "shell.wake.interval." + UUID().uuidString
+        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { storage.removePersistentDomain(forName: suite) }
+        let now = Date()
+        var requested: Date?
+        let driver = BookWakeDriver(defaults: storage, now: { now }, permission: { .ready },
+                                    background: { true }, submit: { requested = $0 }, unschedule: {}) { .completed }
+        XCTAssertTrue(driver.setInterval(.sixHours, seen: .halfHour))
+        XCTAssertEqual(requested, now.addingTimeInterval(6 * 3600))
+        XCTAssertFalse(driver.setInterval(.twoHours, seen: .halfHour))
+        XCTAssertEqual(BookWake.Interval.read(storage), .sixHours)
+        let id = try XCTUnwrap(driver.deliver { _ in })
+        let bytes = storage.data(forKey: BookWake.logKey)
+        XCTAssertEqual(BookWake.Receipt.restore(bytes, now: now)?.result, .interrupted)
+        driver.expire(id)
+        XCTAssertEqual(driver.status.last?.failures, 1)
+    }
+
     @MainActor func testExpiryBeforeLaunchCannotFinishTheNextWake() throws {
         let suite = "shell.wake.tests." + UUID().uuidString
         let storage = try XCTUnwrap(UserDefaults(suiteName: suite))

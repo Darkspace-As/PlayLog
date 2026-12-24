@@ -121,6 +121,10 @@ import BookLogUI
         driver.reconcile(invalidate: event.name == BookLogBackgroundRefresh.authorizationDidChange)
     }
 
+    func setInterval(_ interval: BookWake.Interval, seen: BookWake.Interval) -> Bool {
+        driver.setInterval(interval, seen: seen)
+    }
+
     func refresh() {
         guard installed else { return }
         driver.reconcile()
@@ -129,9 +133,20 @@ import BookLogUI
 
 @MainActor struct BookWakeStatusSection: View {
     @ObservedObject var bridge: BookWakeBridge
+    @State private var intervalChanged = false
+
+    private func intervalTitle(_ interval: BookWake.Interval) -> String {
+        switch interval {
+        case .halfHour: return "30 分钟"
+        case .twoHours: return "2 小时"
+        case .sixHours: return "6 小时"
+        case .daily: return "24 小时"
+        }
+    }
 
     private var detail: String {
         let status = bridge.status
+        if status.draining { return "正在结束上次检查" }
         if status.running { return "正在检查" }
         if status.submissionFailed { return "请求未提交" }
         switch status.gate {
@@ -154,6 +169,7 @@ import BookLogUI
         case .failed: return "未完成"
         case .expired: return "运行时间已到"
         case .cancelled: return "已取消"
+        case .interrupted: return "上次运行未正常结束"
         }
     }
 
@@ -162,6 +178,24 @@ import BookLogUI
             LabeledContent("BookLog", value: detail)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("shell.background.books")
+            let seen = bridge.status.interval
+            Picker("最短检查间隔", selection: Binding(
+                get: { bridge.status.interval },
+                set: { intervalChanged = !bridge.setInterval($0, seen: seen) }
+            )) {
+                ForEach(BookWake.Interval.allCases, id: \.self) { interval in
+                    Text(intervalTitle(interval)).tag(interval)
+                }
+            }
+            .accessibilityIdentifier("shell.background.interval")
+            if intervalChanged {
+                Text("设置已变化或未保存，请核对后重试。").foregroundStyle(.secondary)
+            }
+            if bridge.status.gate == .ready, let date = bridge.status.queued {
+                LabeledContent("最早请求时间") {
+                    Text(date, format: .dateTime.month().day().hour().minute())
+                }.accessibilityIdentifier("shell.background.earliest")
+            }
             if let last = bridge.status.last {
                 LabeledContent("上次检查") {
                     VStack(alignment: .trailing, spacing: 3) {
@@ -178,7 +212,7 @@ import BookLogUI
         } header: {
             Text("后台刷新")
         } footer: {
-            Text("在 BookLog 的 WebDAV 设置中单独授权。系统决定运行时间。暂停自动检查也会暂停后台刷新。")
+            Text("在 BookLog 的 WebDAV 设置中单独授权。系统决定实际运行时间，失败后会延长重试间隔。暂停自动检查也会暂停后台刷新。")
         }
     }
 }

@@ -221,6 +221,10 @@ final class NavigationUITests: XCTestCase {
         if !status.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(status.waitForExistence(timeout: 8))
         XCTAssertFalse(app.switches["shell.background.books"].exists)
+        let interval = app.descendants(matching: .any).matching(identifier: "shell.background.interval").firstMatch
+        if !interval.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(interval.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.switches["shell.background.interval"].exists)
         evidence(app, "shell-background-status")
         back(app)
         tap(app, "shell.done")
