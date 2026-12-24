@@ -141,6 +141,7 @@ public enum SimklOAuth {
 
     static func poll(_ device: SimklDevice, now: () -> Date, wait: (Int) async throws -> Void,
                      canPoll: () async -> Bool = { true },
+                     discardLate: (SimklGrant) async -> Void = { _ in },
                      send: (URLRequest) async throws -> (Data, Int)) async throws -> SimklGrant {
         var interval = device.interval
         while now() < device.expires {
@@ -158,7 +159,13 @@ public enum SimklOAuth {
                 if error.error == "slow_down" { interval = min(900, interval + 5); continue }
             }
             try check(reply)
-            return try token(reply.0, clientID: device.clientID, now: now())
+            let grant = try token(reply.0, clientID: device.clientID, now: now())
+            if Task.isCancelled || now() >= device.expires {
+                await discardLate(grant)
+                try Task.checkCancellation()
+                throw SimklFailure.expired
+            }
+            return grant
         }
         throw SimklFailure.expired
     }
@@ -172,7 +179,12 @@ public enum SimklOAuth {
 
     public static func authorize(_ device: SimklDevice, canPoll: () async -> Bool) async throws -> SimklGrant {
         try await poll(device, now: Date.init,
-                       wait: { try await Task.sleep(nanoseconds: UInt64($0) * 1_000_000_000) }, canPoll: canPoll, send: send)
+                       wait: { try await Task.sleep(nanoseconds: UInt64($0) * 1_000_000_000) },
+                       canPoll: canPoll, discardLate: { grant in
+            // Best effort only. A cancelled parent must not cancel cleanup.
+            let cleanup = Task { try? await revoke(grant) }
+            await cleanup.value
+        }, send: send)
     }
 
     public static func refresh(_ grant: SimklGrant) async throws -> SimklGrant {
@@ -196,8 +208,20 @@ public enum SimklOAuth {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 25
         let session = URLSession(configuration: config, delegate: SyncTransport.NoRedirect(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        defer { session.invalidateAndCancel() }
+        try Task.checkCancellation()
+        #if canImport(Darwin)
+        let (stream, response) = try await session.bytes(for: request)
+        guard response.expectedContentLength <= 65_536 else { throw SimklFailure.invalid }
+        var data = Data()
+        for try await byte in stream {
+            guard data.count < 65_536 else { throw SimklFailure.invalid }
+            data.append(byte)
+        }
+        #else
+        // FoundationNetworking has no URLSession.AsyncBytes on Swift 6.1.
         let (data, response) = try await session.data(for: request)
+        #endif
         guard let http = response as? HTTPURLResponse, http.url == url, data.count <= 65_536 else {
             throw SimklFailure.invalid
         }

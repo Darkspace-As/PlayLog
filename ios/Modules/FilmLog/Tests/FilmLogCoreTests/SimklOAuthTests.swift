@@ -77,6 +77,20 @@ final class SimklOAuthTests: XCTestCase {
         } catch SimklFailure.expired {}
     }
 
+    func testLateSuccessfulReplyIsDiscardedAndNeverReturned() async throws {
+        var time = date, discarded = 0
+        let code = try SimklOAuth.device(device, clientID: "fixture", now: date)
+        do {
+            _ = try await SimklOAuth.poll(code, now: { time }, wait: { _ in },
+                discardLate: { _ in discarded += 1 }, send: { _ in
+                    time.addTimeInterval(901)
+                    return (self.tokens, 200)
+                })
+            XCTFail("late grant")
+        } catch SimklFailure.expired {}
+        XCTAssertEqual(discarded, 1)
+    }
+
     func testDeadlineClientFailureAndCancellationStopPolling() async throws {
         var time = date
         let code = try SimklOAuth.device(device, clientID: "fixture", now: date)
