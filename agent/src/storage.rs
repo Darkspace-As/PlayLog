@@ -52,11 +52,31 @@ fn validate_label(s: &str, field: &str, max: usize) -> Result<()> {
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
-        if let Ok(m) = std::fs::symlink_metadata(path) {
-            ensure!(
+        match std::fs::symlink_metadata(path) {
+            Ok(m) => ensure!(
                 m.is_file() && !m.file_type().is_symlink() && m.len() > 0,
                 "database is not a nonempty normal file"
-            );
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Do not let SQLite create a fresh device over a partially
+                // copied archive or attach an orphaned WAL to an empty DB.
+                if path.file_name().is_some_and(|n| n == "agent.db") {
+                    let parent = path.parent().context("invalid archive location")?;
+                    for item in [
+                        "agent.db-wal",
+                        "agent.db-shm",
+                        "agent.db-journal",
+                        "games",
+                        "backups",
+                        "logs/events.log",
+                    ] {
+                        ensure!(std::fs::symlink_metadata(parent.join(item))
+                            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound),
+                            "agent.db missing from an existing archive; restore a complete backup in a separate directory");
+                    }
+                }
+            }
+            Err(e) => return Err(e).context("inspect local database"),
         }
         let mut conn = Connection::open(path).context("open local database")?;
         conn.busy_timeout(Duration::from_secs(4))?;

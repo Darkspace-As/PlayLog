@@ -114,3 +114,23 @@ fn refuses_unknown_schema_without_overwriting() {
     drop(conn);
     assert!(Database::open(&path).is_err());
 }
+
+#[test]
+fn missing_index_or_corrupt_database_never_reinitializes_an_archive() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("agent.db");
+    let orphan = tmp.path().join("agent.db-wal");
+    std::fs::write(&orphan, b"preserve orphan").unwrap();
+    assert!(Database::open(&path).is_err());
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(&orphan).unwrap(), b"preserve orphan");
+    std::fs::remove_file(&orphan).unwrap();
+    std::fs::create_dir(tmp.path().join("games")).unwrap();
+    assert!(Database::open(&path).is_err());
+    assert!(!path.exists());
+    for data in [b"".as_slice(), b"not a database"] {
+        std::fs::write(&path, data).unwrap();
+        assert!(Database::open(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+    }
+}

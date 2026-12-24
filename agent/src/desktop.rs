@@ -213,7 +213,7 @@ mod windows {
             quote_windows(root.to_str().context("non-UTF8 data path")?)
         );
         let name = wide(&format!("PlayLogAgent-{}", db.device_id()));
-        let Some(key) = startup_key(set == Some(true) || set == Some(false))? else {
+        let Some(key) = startup_key(set.is_some())? else {
             return Ok(Startup {
                 enabled: false,
                 matches_current: false,
@@ -227,6 +227,10 @@ mod windows {
                     "different startup command registered; disable first"
                 );
                 let data = wide(&expected);
+                ensure!(
+                    data.len() <= 260,
+                    "登录启动命令过长，请将程序放在更短的本地路径。"
+                );
                 let status = unsafe {
                     RegSetValueExW(
                         key.0,
@@ -548,7 +552,7 @@ mod windows {
                 }
             }
             MENU_SETTINGS => {
-                message(hwnd,"在 PowerShell 运行 playlog-agent --help。\n用 capture-add 配置媒体与存档；sync-config / sync-enable 配置同步范围；archive-policy 配置配额；identities 确认游戏。\n托盘不保存密码、不直接操作手机。");
+                message(hwnd,"在解压目录的 PowerShell 运行 .\\playlog-agent.exe --help。\n用 capture-add 配置媒体与存档；sync-config / sync-enable 配置同步范围；archive-policy 配置配额；identities 确认游戏。\n托盘不保存密码、不直接操作手机。");
                 Ok(())
             }
             MENU_AUTOSTART => (|| {
