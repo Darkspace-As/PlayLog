@@ -50,6 +50,8 @@ public struct BookExchangeStatus: Equatable, Sendable {
     /// nil for a manual transfer, false until the sent packet is seen in the mailbox.
     public let cloudReadBack: Bool?
     public let cloudCopyCount: Int
+    /// Snapshot at the last send. The next turn rechecks local edits and deletions.
+    public let deferredNotes: Int
 }
 
 public struct BookExchangeDraft: Sendable, Identifiable {
@@ -57,6 +59,7 @@ public struct BookExchangeDraft: Sendable, Identifiable {
     public let turn: Int
     public let count: Int
     public let deletions: Int
+    public var deferredNotes: Int { cursor.deferredNotes ?? 0 }
     public let data: Data
     let cursor: ExchangeCursor
     let previous: UUID?
@@ -116,9 +119,10 @@ struct ExchangeCursor: Codable, Sendable {
     var manualEpoch: UUID? = nil
     var packetStamp: String? = nil
     var outbox: CloudOutbox? = nil
+    var deferredNotes: Int? = nil
     var status: BookExchangeStatus {
         .init(turn: turn, waitingForReply: sent, token: token,
-              cloudReadBack: outbox?.readBack, cloudCopyCount: cloudCopies ?? 0)
+              cloudReadBack: outbox?.readBack, cloudCopyCount: cloudCopies ?? 0, deferredNotes: deferredNotes ?? 0)
     }
     struct CloudOutbox: Codable, Sendable {
         let predecessor: String?
