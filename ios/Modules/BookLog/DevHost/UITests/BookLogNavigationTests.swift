@@ -10,6 +10,11 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout:8),"Missing destination: \(name)")
         element.tap()
     }
+    private func enterButton(_ title: String, in app: XCUIApplication) {
+        let button = app.buttons[title]
+        XCTAssertTrue(button.waitForExistence(timeout: 8), "Missing destination button: \(title)")
+        button.tap()
+    }
     private func back(from title:String,in app:XCUIApplication) {
         let bar=app.navigationBars[title];XCTAssertTrue(bar.waitForExistence(timeout:8));bar.buttons.firstMatch.tap()
     }
@@ -29,7 +34,7 @@ final class BookLogNavigationTests:XCTestCase {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.buttons["书架"].waitForExistence(timeout: 10))
         tabs.buttons["书架"].tap()
-        enter("在读轮次", in: app)
+        enterButton("在读轮次", in: app)
         XCTAssertTrue(app.staticTexts["暂无在读轮次"].waitForExistence(timeout: 8))
         XCTAssertFalse(tabs.isHittable)
         back(from: "在读轮次", in: app)
@@ -86,8 +91,8 @@ final class BookLogNavigationTests:XCTestCase {
         let tab = app.tabBars.buttons["书架"]
         XCTAssertTrue(tab.waitForExistence(timeout: 12))
         tab.tap()
-        scrollTo(app.staticTexts["已结束轮次"].firstMatch, in: app)
-        enter("已结束轮次", in: app)
+        scrollTo(app.buttons["已结束轮次"].firstMatch, in: app)
+        enterButton("已结束轮次", in: app)
         enter("Synthetic Reread", in: app)
         XCTAssertTrue(app.navigationBars["第 2 次阅读"].waitForExistence(timeout: 8))
         let undo = app.buttons["撤销本次结束"].firstMatch
@@ -230,7 +235,10 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertFalse(current.isEnabled)
         XCTAssertTrue(current.label.contains("主文件"))
         app.buttons["新建独立档案"].tap()
-        app.buttons["取消"].firstMatch.tap()
+        let dialog = app.alerts["新建空白档案？"]
+        XCTAssertTrue(dialog.waitForExistence(timeout: 8))
+        XCTAssertTrue(dialog.buttons["新建"].exists)
+        dialog.buttons["取消"].tap()
         XCTAssertTrue(current.exists)
         XCTAssertFalse(app.buttons["book.archive.other"].exists)
     }
@@ -256,7 +264,7 @@ final class BookLogNavigationTests:XCTestCase {
     }
 
     func testCreateAndEditLocalWork() {
-        let app=launch();let tab=app.tabBars.buttons["书架"];XCTAssertTrue(tab.waitForExistence(timeout:10));tab.tap();enter("自建书籍与版本",in:app)
+        let app=launch();let tab=app.tabBars.buttons["书架"];XCTAssertTrue(tab.waitForExistence(timeout:10));tab.tap();enterButton("自建书籍与版本",in:app)
         let add=app.buttons["新建书籍"];XCTAssertTrue(add.waitForExistence(timeout:8));add.tap()
         let title=app.textFields["书名"];XCTAssertTrue(title.waitForExistence(timeout:8));title.tap();title.typeText("Synthetic UI work")
         app.buttons["保存"].tap();enter("Synthetic UI work",in:app);enter("编辑作品",in:app)
@@ -277,7 +285,7 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertTrue(tabs.buttons["书架"].waitForExistence(timeout:12));tabs.buttons["书架"].tap()
         enter("全部书籍",in:app);enter("Synthetic Novel",in:app);enter("人物档案",in:app);enter("人物关系图",in:app)
         XCTAssertTrue(app.navigationBars["人物关系图"].waitForExistence(timeout:8));XCTAssertFalse(tabs.isHittable)
-        enter("中心人物",in:app);enter("Synthetic Ally",in:app)
+        enter("中心人物",in:app);enterButton("Synthetic Ally",in:app)
         XCTAssertTrue(app.navigationBars["人物关系图"].waitForExistence(timeout:8))
         XCTAssertTrue(app.staticTexts["Synthetic Lead"].firstMatch.waitForExistence(timeout:8))
     }

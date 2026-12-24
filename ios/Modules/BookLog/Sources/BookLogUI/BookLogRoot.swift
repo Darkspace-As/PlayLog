@@ -2204,7 +2204,7 @@ private struct ArchiveChoicesPage: View {
             Button("确认切换") { change(to: choice.id) }
             Button("取消", role: .cancel) {}
         } message: { choice in Text(archiveName(choice)) }
-        .confirmationDialog("新建空白档案？", isPresented: $newArchive, titleVisibility: .visible) {
+        .alert("新建空白档案？", isPresented: $newArchive) {
             Button("新建") { change(to: nil) }
             Button("取消", role: .cancel) {}
         } message: { Text("保留旧档案及保护状态，新档案不继承连接或摘要授权。") }
