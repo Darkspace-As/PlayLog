@@ -91,6 +91,9 @@ struct MobileSyncPanel:View {
             if sync.needsRecovery {
                 Section("上次接收未完成") {
                     Label("已保存原接收文件。完成核对前暂停自动发送。",systemImage:"exclamationmark.arrow.triangle.2.circlepath").font(.footnote)
+                    if !sync.recoveryStatus.isEmpty {
+                        Label(sync.recoveryStatus,systemImage:"checkmark.circle").font(.subheadline)
+                    }
                     Button("重新核对并继续") {
                         do {
                             guard let item=try sync.recovery() else {return}

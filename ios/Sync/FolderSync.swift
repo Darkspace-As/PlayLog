@@ -308,10 +308,22 @@ struct PendingReception:Codable {
     let paired:Bool
     var transaction:UUID?
     var authorization:UUID?
+    enum Step:Int,Codable {
+        case accounts=1,journal=2,personal=3
+        var label:String {
+            switch self {
+            case .accounts:return "账号已写入，继续核对游戏库和个人资料。"
+            case .journal:return "游戏库已写入，继续核对个人资料。"
+            case .personal:return "个人资料已写入，继续核对接收回执。"
+            }
+        }
+    }
+    var through:Step?
+    func finished(_ step:Step)->Bool {(through?.rawValue ?? 0)>=step.rawValue}
 
     func matches(_ other:Self) throws -> Bool {
         guard transaction==other.transaction,authorization==other.authorization,
-              folderID==other.folderID,paired==other.paired else {return false}
+              folderID==other.folderID,paired==other.paired,through==other.through else {return false}
         return try packet.encode()==other.packet.encode()
     }
     func mayResume(enabled:Bool,folder:String?,authorization:UUID?) -> Bool {
@@ -321,11 +333,18 @@ struct PendingReception:Codable {
 
 struct ReceptionStore {
     var url:URL = URL.applicationSupportDirectory.appendingPathComponent("mobile-reception.v1.json")
+    private struct Progress:Codable {let transaction:UUID;let through:PendingReception.Step}
+    private func marker(_ id:UUID)->URL {url.appendingPathExtension(id.uuidString+".step")}
     func read() throws -> PendingReception? {
         guard let bytes=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit+2048) else {return nil}
-        let item=try JSONDecoder().decode(PendingReception.self,from:bytes)
+        var item=try JSONDecoder().decode(PendingReception.self,from:bytes)
         _=try MobileTransfer.decode(item.packet.encode())
-        if item.paired && item.folderID==nil {throw TransferFailure.invalid}
+        guard item.through==nil,!item.paired || item.folderID != nil else {throw TransferFailure.invalid}
+        if let id=item.transaction,let data=try TransferDisk.readIfPresent(marker(id),limit:512) {
+            let progress=try JSONDecoder().decode(Progress.self,from:data)
+            guard progress.transaction==id else {throw TransferFailure.invalid}
+            item.through=progress.through
+        }
         return item
     }
     func begin(_ item:PendingReception) throws {
@@ -333,6 +352,7 @@ struct ReceptionStore {
             guard try prior.matches(item) else {throw TransferFailure.unfinished}
             return
         }
+        guard item.through==nil else {throw TransferFailure.stalePreview}
         _=try MobileTransfer.decode(item.packet.encode())
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
@@ -341,12 +361,25 @@ struct ReceptionStore {
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try bytes.write(to:url,options:[.atomic,.completeFileProtection])
     }
+    // A small atomic marker avoids rewriting the source packet after every
+    // store. A legacy transaction without an ID uses the original replay path.
+    func advance(_ item:PendingReception,through step:PendingReception.Step) throws -> PendingReception {
+        guard let id=item.transaction else {return item}
+        guard !item.finished(step),let current=try read(),try current.matches(item) else {
+            throw TransferFailure.stalePreview
+        }
+        try JSONEncoder().encode(Progress(transaction:id,through:step))
+            .write(to:marker(id),options:[.atomic,.completeFileProtection])
+        var next=item;next.through=step
+        return next
+    }
     func complete(expected:PendingReception?=nil) throws {
         if let expected {
             guard let current=try read(),try current.matches(expected) else {throw TransferFailure.stalePreview}
         }
         do {try FileManager.default.removeItem(at:url)}
         catch let error as CocoaError where error.code == .fileNoSuchFile {}
+        if let id=expected?.transaction {try? FileManager.default.removeItem(at:marker(id))}
     }
 }
 
@@ -365,6 +398,7 @@ struct ReceptionStore {
     @Published var enabled=UserDefaults.standard.data(forKey:"playlog.folder") != nil
     @Published var changed=0
     private let reception=ReceptionStore()
+    @Published private(set) var recoveryStatus=""
     @Published private(set) var needsRecovery=FileManager.default.fileExists(atPath:ReceptionStore().url.path)
     private var folderID:String? {
         guard let raw=UserDefaults.standard.string(forKey:"playlog.folder.id"),UUID(uuidString:raw) != nil else {return nil}
@@ -374,6 +408,7 @@ struct ReceptionStore {
         do {
             let item=try reception.read()
             needsRecovery=item != nil
+            recoveryStatus=item?.through?.label ?? ""
             return item
         } catch {
             needsRecovery=true
@@ -472,6 +507,7 @@ struct ReceptionStore {
         let incoming:Data
         let baseline:Data?
         let recovery:UUID?
+        let through:PendingReception.Step?
         let interrupted:Bool
         let resumePaired:Bool
         let permission:UUID?
@@ -511,14 +547,27 @@ struct ReceptionStore {
         let book=try AccountLedger(scope:"local").load()
         let now=try MobileTransfer.current()
         guard personal.validBundle(now.personal) else {throw TransferFailure.invalid}
-        let merge=try TransferMerge(peer,current:now,book:book,previous:old,reappeared:restored)
+        var merge=try TransferMerge(peer,current:now,book:book,previous:old,reappeared:restored)
+        if let pending,pending.finished(.accounts) {
+            // An edit or removal made after a committed step wins on resume.
+            // Sessions cannot be linked to an account removed in the meantime.
+            merge.profiles=book.accounts;merge.changedAccounts=0
+            if pending.finished(.journal) {merge.events=[]}
+            else {
+                let missing=Set(peer.accounts.filter{source in
+                    !now.accounts.contains{$0.uid==source.uid && $0.key==source.key}
+                }.map(\.key))
+                merge.events.removeAll{missing.contains([$0.platform,$0.account ?? ""])}
+            }
+            if pending.finished(.personal) {merge.personal=now.personal;merge.changedPersonal=0}
+        }
         guard personal.validBundle(merge.personal) else {throw TransferFailure.invalid}
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
         let review=Review(generation:generation,revision:book.revision,
                           local:TransferFolder.fingerprint(try now.encode()),incoming:digest,
                           baseline:try prior.map{TransferFolder.fingerprint(try encoder.encode($0))},
-                          recovery:pending?.transaction,interrupted:pending != nil,
+                          recovery:pending?.transaction,through:pending?.through,interrupted:pending != nil,
                           resumePaired:pending != nil && useBaseline,permission:authorization(peer.device))
         return Preparation(merge:merge,review:review,prior:prior,next:next,pending:pending)
     }
@@ -550,7 +599,7 @@ struct ReceptionStore {
                       try latest.encode()==peer.encode() else {throw TransferFailure.stalePreview}
             }
         }
-        let operation=prepared.pending ?? PendingReception(packet:peer,folderID:pair ? folderID:nil,paired:pair,
+        var operation=prepared.pending ?? PendingReception(packet:peer,folderID:pair ? folderID:nil,paired:pair,
                                                            transaction:UUID(),authorization:pair ? authorization(peer.device):nil)
         // Never commit even one local store under an expired grant. Switching
         // a pending paired request to a one-off needs a separate preview.
@@ -560,9 +609,22 @@ struct ReceptionStore {
         // A paired import can be explicitly resumed as a one-off after
         // revocation. Only an unchanged authorization can advance its baseline.
         defer {changed+=1}
-        if merge.changedAccounts>0 {_=try AccountLedger(scope:"local").commit(merge.profiles,at:current.revision)}
-        if !merge.events.isEmpty {_=try LocalJournal.save(merge.events)}
-        if merge.changedPersonal>0 {try personal.applyTransfer(merge.personal)}
+        func committed(_ step:PendingReception.Step) throws {
+            operation=try reception.advance(operation,through:step)
+            recoveryStatus=operation.through?.label ?? ""
+        }
+        if merge.changedAccounts>0 {
+            _=try AccountLedger(scope:"local").commit(merge.profiles,at:current.revision)
+            try committed(.accounts)
+        }
+        if !merge.events.isEmpty {
+            _=try LocalJournal.save(merge.events)
+            try committed(.journal)
+        }
+        if merge.changedPersonal>0 {
+            try personal.applyTransfer(merge.personal)
+            try committed(.personal)
+        }
         if pair {
             guard canResumePair(operation),let next=prepared.next else {throw TransferFailure.permission}
             let history=checkpoint(peer.device)
