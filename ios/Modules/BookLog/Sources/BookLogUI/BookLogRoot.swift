@@ -698,7 +698,9 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         return try database()
     }
 
-    func archiveChoices() throws->[ArchiveChoice] {try location.choices()}
+    func archiveInventory() async throws -> BookArchiveInventory {
+        try await recovery.inventory()
+    }
     func prepareRecovery(_ url:URL) async throws->RecoveryPreview {
         guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
         let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}}
@@ -1985,7 +1987,9 @@ private struct BackupShareSheet: UIViewControllerRepresentable {
             } catch {
                 guard !Task.isCancelled else { return }
                 export = nil
-                if (error as? ReedenError) == .sizeLimit {
+                if error is BookCloudStorageIssue {
+                    message = archiveSpaceNotice
+                } else if (error as? ReedenError) == .sizeLimit {
                     message = "加密备份上限为 64 MB。较大档案可单独确认创建未加密备份。"
                 } else if (error as? ReedenError) == .stalePlan {
                     message = "档案已变化，请重新创建备份。"
@@ -2045,8 +2049,8 @@ private struct BackupShareSheet: UIViewControllerRepresentable {
                 return
             }
             try Task.checkCancellation()
-            resetInput()
             try await showPreview(model.prepareUnlockedBackup(data))
+            resetInput()
         }
     }
     private func showPreview(_ item: RecoveryPreview) async throws {
@@ -2057,15 +2061,155 @@ private struct BackupShareSheet: UIViewControllerRepresentable {
         preview = item
     }
 }
-private struct RecoveryConfirmPage:View {
-    let preview:RecoveryPreview;@ObservedObject var model:BookModel;@Environment(\.dismiss) private var dismiss
-    @State private var busy=false,failed=false
-    var body:some View {List{Section("备份预览"){if preview.privacyHeld{Label("档案保护已启用",systemImage:"lock.shield")}else{LabeledContent("来源书籍",value:preview.sourceBooks.map(String.init) ?? "未提供");LabeledContent("自建作品",value:preview.personalWorks.map(String.init) ?? "未提供");LabeledContent("笔记",value:preview.notes.map(String.init) ?? "未提供");LabeledContent("来源时长",value:duration(preview.sourceSeconds));LabeledContent("手工时长",value:duration(preview.manualSeconds))}};Section{Text("启用独立恢复档案，原档案不会被覆盖。") .font(.footnote).foregroundStyle(.secondary);if failed{Text("恢复未完成，原档案已保留。").foregroundStyle(.secondary)}}}.navigationTitle("确认恢复").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(busy)};ToolbarItem(placement:.confirmationAction){Button("启用"){Task{busy=true;defer{busy=false};do{try await model.activateRecovery(preview.id);dismiss()}catch{failed=true}}}.disabled(busy)}}.interactiveDismissDisabled(busy)}
+
+private let archiveSpaceNotice = "可用空间不足或无法确认。请在系统设置中检查设备储存空间后重试，原档案和历史副本已保留。"
+
+private struct RecoveryConfirmPage: View {
+    let preview: RecoveryPreview
+    @ObservedObject var model: BookModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+    @State private var message: String?
+
+    var body: some View {
+        List {
+            Section("备份预览") {
+                if preview.privacyHeld {
+                    Label("档案保护已启用", systemImage: "lock.shield")
+                } else {
+                    LabeledContent("来源书籍", value: preview.sourceBooks.map(String.init) ?? "未提供")
+                    LabeledContent("自建作品", value: preview.personalWorks.map(String.init) ?? "未提供")
+                    LabeledContent("笔记", value: preview.notes.map(String.init) ?? "未提供")
+                    LabeledContent("来源时长", value: duration(preview.sourceSeconds))
+                    LabeledContent("手工时长", value: duration(preview.manualSeconds))
+                }
+            }
+            Section {
+                Text("启用独立恢复档案，原档案不会被覆盖。").font(.footnote).foregroundStyle(.secondary)
+                if busy { ProgressView("正在验证档案…") }
+                if let message { Text(message).foregroundStyle(.secondary) }
+            }
+        }
+        .navigationTitle("确认恢复").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("启用") {
+                    guard !busy else { return }
+                    busy = true
+                    message = nil
+                    Task {
+                        defer { busy = false }
+                        do { try await model.activateRecovery(preview.id); dismiss() }
+                        catch { message = error is BookCloudStorageIssue ? archiveSpaceNotice : "恢复未完成，原档案已保留。" }
+                    }
+                }.disabled(busy)
+            }
+        }
+        .interactiveDismissDisabled(busy)
+    }
 }
-private struct ArchiveChoicesPage:View {
-    @ObservedObject var model:BookModel;@State private var choices:[ArchiveChoice]=[],selected:ArchiveChoice?,failed=false,busy=false,newArchive=false
-    var body:some View {List{ForEach(choices){choice in Button{selected=choice}label:{HStack{VStack(alignment:.leading){Text(choice.isOriginal ? "原始档案":"独立档案");if let date=choice.created{Text(date.formatted()).font(.caption).foregroundStyle(.secondary)}};Spacer();if choice.isActive{Image(systemName:"checkmark.circle.fill").foregroundStyle(Design.accent).accessibilityLabel("当前档案")}}}.disabled(choice.isActive || busy || model.busy)};Button("新建独立档案"){newArchive=true}.disabled(busy || model.busy);if failed{Text("无法切换，原档案已保留。").foregroundStyle(.secondary)}}.navigationTitle("本机档案").bookDetail().task{load()}.confirmationDialog("切换阅读档案？",isPresented:Binding(get:{selected != nil},set:{if !$0{selected=nil}}),titleVisibility:.visible,presenting:selected){choice in Button("确认切换"){Task{busy=true;defer{busy=false};do{try await model.switchArchive(choice.id);load()}catch{failed=true}}}}.confirmationDialog("新建空白档案？",isPresented:$newArchive,titleVisibility:.visible){Button("新建"){Task{busy=true;defer{busy=false};do{try await model.createEmptyArchive();load()}catch{failed=true}}};Button("取消",role:.cancel){}} message:{Text("原档案与连接配置保留，新档案独立。")}}
-    private func load(){do{choices=try model.archiveChoices();failed=false}catch{failed=true}}
+
+private struct ArchiveChoicesPage: View {
+    @ObservedObject var model: BookModel
+    @State private var inventory: BookArchiveInventory?
+    @State private var selected: ArchiveChoice?
+    @State private var failed = false
+    @State private var busy = false
+    @State private var newArchive = false
+
+    var body: some View {
+        List {
+            if let inventory {
+                Section {
+                    ForEach(inventory.choices) { choice in
+                        archiveButton(choice, bytes: inventory.mainFileBytes[choice.id])
+                    }
+                } header: {
+                    Text("本机档案 · \(inventory.choices.count)")
+                } footer: {
+                    Text("大小仅统计数据库主文件，不含写入日志和缓存。切换档案会保留现有副本。")
+                }
+            } else if !failed {
+                ProgressView("正在读取本机档案…")
+            }
+            Section {
+                Button("新建独立档案") { newArchive = true }.disabled(busy || model.busy)
+                if busy { ProgressView("正在核对档案…") }
+                if failed {
+                    Text("操作未完成，原档案已保留。").foregroundStyle(.secondary)
+                    Button("重新读取") { Task { await load() } }.disabled(busy)
+                }
+            }
+        }
+        .navigationTitle("本机档案")
+        .bookDetail()
+        .privacySensitive()
+        .task { await load() }
+        .refreshable { await load() }
+        .confirmationDialog("切换阅读档案？", isPresented: Binding(get: { selected != nil },
+            set: { if !$0 { selected = nil } }), titleVisibility: .visible, presenting: selected) { choice in
+            Button("确认切换") { change(to: choice.id) }
+            Button("取消", role: .cancel) {}
+        } message: { choice in Text(archiveName(choice)) }
+        .confirmationDialog("新建空白档案？", isPresented: $newArchive, titleVisibility: .visible) {
+            Button("新建") { change(to: nil) }
+            Button("取消", role: .cancel) {}
+        } message: { Text("保留旧档案及保护状态，新档案不继承连接或摘要授权。") }
+    }
+
+    private func archiveName(_ choice: ArchiveChoice) -> String {
+        choice.isOriginal ? "原始档案" : "独立档案 · \(choice.id.prefix(8))"
+    }
+
+    private func archiveButton(_ choice: ArchiveChoice, bytes: Int64?) -> some View {
+        Button { selected = choice } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(archiveName(choice)).font(.headline)
+                    if let date = choice.created {
+                        Text(date.formatted()).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let bytes {
+                        Text("主文件 · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text("主文件大小未知").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if choice.isActive {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Design.accent)
+                        .accessibilityLabel("当前档案")
+                }
+            }
+        }
+        .disabled(choice.isActive || busy || model.busy)
+        .accessibilityIdentifier(choice.isActive ? "book.archive.current" : "book.archive.other")
+    }
+
+    private func load() async {
+        do {
+            let snapshot = try await model.archiveInventory()
+            try Task.checkCancellation()
+            inventory = snapshot
+            failed = false
+        } catch { if !Task.isCancelled { failed = true } }
+    }
+
+    private func change(to id: String?) {
+        guard !busy else { return }
+        busy = true
+        failed = false
+        Task {
+            defer { busy = false }
+            do {
+                if let id { try await model.switchArchive(id) }
+                else { try await model.createEmptyArchive() }
+                await load()
+            } catch { failed = true }
+        }
+    }
 }
 private struct IntegrityPage:View {@ObservedObject var model:BookModel;@State private var report:IntegrityReport?;@State private var failed=false;var body:some View{List{Button("运行检查"){Task{do{report=try await model.integrity();failed=false}catch{failed=true}}};if let r=report{LabeledContent("数据库",value:r.healthy ? "检查通过":"存在异常");LabeledContent("孤立记录",value:String(r.orphanCount));LabeledContent("待处理冲突",value:String(r.conflictCount))};if failed{Text("检查失败")}}.navigationTitle("数据完整性").bookDetail()}}
 private enum StatsRange:String,CaseIterable {case day="日",week="周",month="月",year="年",all="全部";func bounds(_ anchor:Date)->(String?,String?){if self == .all{return(nil,nil)};var cal=Calendar(identifier:.gregorian);cal.firstWeekday=2;let component:Calendar.Component=self == .day ? .day:self == .week ? .weekOfYear:self == .month ? .month:.year;guard let interval=cal.dateInterval(of:component,for:anchor),let end=cal.date(byAdding:.day,value:-1,to:interval.end) else{return(nil,nil)};let f=DateFormatter();f.calendar=cal;f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=cal.timeZone;f.dateFormat="yyyy-MM-dd";return(f.string(from:interval.start),f.string(from:end))}}

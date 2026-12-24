@@ -426,7 +426,8 @@ extension ReedenStore {
 
     func commitExchange(_ preview: BookExchangePreview, account: String, location: BookArchiveLocation,
                         choices: [String: BookExchangeChoice], trustNewPair: Bool,
-                        cloud: BookCloudLease?) throws -> BookExchangeResult {
+                        cloud: BookCloudLease?,
+                        capacity: BookCloudStorage.Capacity = { try BookCloudStorage.available($0) }) throws -> BookExchangeResult {
         try cloud?.check()
         try checkExchange(account)
         guard preview.turn > 1 || trustNewPair else { throw BookExchangeError.wrongPair }
@@ -450,6 +451,10 @@ extension ReedenStore {
             }
         }
         if !actions.isEmpty {
+            if cloud == nil {
+                try checkCloudStorage(incoming: BookExchangeFile.encode(preview.changes).count,
+                                      preview: preview, available: capacity)
+            }
             try location.prepareRecoveredDirectory()
             let folder = try BoundedLocalFile.privateFolder(in: location.original.deletingLastPathComponent())
             staging = folder

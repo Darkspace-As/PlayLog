@@ -8,6 +8,12 @@ public struct ArchiveChoice: Identifiable,Sendable,Equatable {
     public let id:String,created:Date?,isActive:Bool
     public var isOriginal:Bool {id=="original"}
 }
+public struct BookArchiveInventory: Sendable {
+    public let choices: [ArchiveChoice]
+    /// A file-size snapshot only. WAL, caches and temporary files are excluded.
+    public let mainFileBytes: [String: Int64]
+}
+
 public enum ArchiveRecoveryError:Error,Equatable {case invalidSelection,missingArchive,busy,integrity}
 
 /// Local archive selection never replaces an open SQLite file. The pointer contains
@@ -90,11 +96,40 @@ public actor ArchiveRecoveryCoordinator {
         if let pending { try? FileManager.default.removeItem(at: pending.folder) }
     }
     private var busy=false
-    public init(location:BookArchiveLocation,account:String){self.location=location;self.account=account}
+    let capacity: BookCloudStorage.Capacity
+    public init(location: BookArchiveLocation, account: String) {
+        self.init(location: location, account: account, capacity: { try BookCloudStorage.available($0) })
+    }
+
+    init(location: BookArchiveLocation, account: String, capacity: @escaping BookCloudStorage.Capacity) {
+        self.location = location
+        self.account = account
+        self.capacity = capacity
+    }
+
+    public func inventory() throws -> BookArchiveInventory {
+        let choices = try location.choices()
+        var sizes: [String: Int64] = [:]
+        for choice in choices {
+            try Task.checkCancellation()
+            guard let url = try? location.databaseURL(id: choice.id),
+                  let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize else { continue }
+            sizes[choice.id] = Int64(size)
+        }
+        guard try location.activeID() == choices.first(where: \.isActive)?.id else {
+            throw ArchiveRecoveryError.invalidSelection
+        }
+        return BookArchiveInventory(choices: choices, mainFileBytes: sizes)
+    }
+
     public func prepare(from input:URL,using current:ReedenStore) async throws->RecoveryPreview {
         guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false};cancelPending()
         let previous = try location.activeID()
         try Task.checkCancellation()
+        // A staged candidate coexists with the vacuumed snapshot and its working files.
+        try BookCloudStorage.preflight(bytes: PortableBackup.selectedSize(input), copies: 4,
+                                       directory: FileManager.default.temporaryDirectory, available: capacity)
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         do {
@@ -124,6 +159,8 @@ public actor ArchiveRecoveryCoordinator {
             throw ArchiveRecoveryError.invalidSelection
         }
         try location.prepareRecoveredDirectory()
+        try BookCloudStorage.preflight(bytes: PortableBackup.selectedSize(pending.url), copies: 1,
+                                       directory: location.recoveredDirectory, available: capacity)
         let staged=try await current.stageRecovery(from:pending.url,directory:location.recoveredDirectory)
         let id=staged.deletingLastPathComponent().lastPathComponent
         do{let candidate=try ReedenStore(path:staged.path),report=try await candidate.integrity(account:account);guard report.healthy else{throw ArchiveRecoveryError.integrity};try location.select(id,expected:pending.previous);cancelPending();return id}

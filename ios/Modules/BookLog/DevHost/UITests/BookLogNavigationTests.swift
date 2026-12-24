@@ -178,6 +178,24 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertFalse(app.buttons["断开本机配对"].exists)
     }
 
+    func testArchiveInventoryIdentifiesActiveArchiveAndCancelsNewArchive() {
+        let app = readingFixture()
+        let tab = app.tabBars.buttons["我的"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("连接与导入", in: app)
+        enter("备份与恢复", in: app)
+        enter("本机档案与切换", in: app)
+        let current = app.buttons["book.archive.current"]
+        XCTAssertTrue(current.waitForExistence(timeout: 8))
+        XCTAssertFalse(current.isEnabled)
+        XCTAssertTrue(current.label.contains("主文件"))
+        app.buttons["新建独立档案"].tap()
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(current.exists)
+        XCTAssertFalse(app.buttons["book.archive.other"].exists)
+    }
+
     func testLocalExportIsExplicitAndCanBeDiscardedWithoutSharing() {
         let app = readingFixture()
         let tab = app.tabBars.buttons["我的"]

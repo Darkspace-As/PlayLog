@@ -31,6 +31,7 @@ private struct ExchangeDocument: FileDocument {
 }
 
 private func exchangeMessage(_ error: Error) -> String {
+    if error is BookCloudStorageIssue { return "创建恢复副本需要可用空间。请在系统设置中检查储存空间后重试，原有副本和轮次已保留。" }
     if (error as? ArchiveRecoveryError) == .busy { return "正在更新档案，请稍后重试。" }
     switch error as? BookExchangeError {
     case .parallelRounds: return "同一编号的轮次存在日期重叠、状态差异或身份冲突。请保留两端档案，先核对重读日期和记录。"
