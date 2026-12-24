@@ -6,11 +6,11 @@ import FilmLogCore
     @ObservedObject var model: LibraryModel
     let connection: SimklConnection
     var body: some View {
-        if let pending = connection.pending {
+        if let count = connection.pending?.batch.received ?? connection.reviewCount {
             NavigationLink {
                 SimklAccountPage(model: model, connection: connection)
             } label: {
-                Label("Simkl 待核对 · \(pending.batch.received) 项", systemImage: "tray.and.arrow.down")
+                Label("Simkl 待核对 · \(count) 项", systemImage: "tray.and.arrow.down")
             }
         }
     }
@@ -21,6 +21,7 @@ import FilmLogCore
     let connection: SimklConnection
     @Environment(\.filmLogAutomaticRefreshAllowed) private var automaticAllowed
     @Environment(\.filmLogInteractiveAuthorizationAllowed) private var interactive
+    @Environment(\.filmLogBackgroundRefreshSupported) private var backgroundSupport
     @Environment(\.scenePhase) private var phase
     @State private var browser = SimklBrowser()
     @State private var webActive = false
@@ -138,6 +139,24 @@ import FilmLogCore
                 }.disabled(model.busy || !model.ready)
             }
         }.disabled(connection.busy || !connection.available)
+        if (backgroundSupport && connection.canEnableBackground) || connection.backgroundEnabled {
+            Section {
+                Toggle("后台检查片库变化", isOn: Binding(
+                    get: { connection.backgroundEnabled }, set: { connection.setBackground($0) }))
+                    .disabled(connection.busy || (!connection.backgroundEnabled && (!connection.available || !backgroundSupport)))
+                    .accessibilityIdentifier("film.simkl.background")
+                if let date = connection.reviewDate, let count = connection.reviewCount {
+                    LabeledContent("上次检测到变化", value: date.formatted(date: .abbreviated, time: .shortened))
+                    if connection.pending == nil {
+                        LabeledContent("待核对", value: "\(count) 项")
+                        Button("清除待核对内容", role: .destructive) { connection.clearReview() }
+                            .disabled(connection.busy)
+                    }
+                }
+            } footer: {
+                Text("由系统安排，需设备已解锁。暂存在本机，确认后才更新片库。关闭时清除本机暂存。")
+            }
+        }
     }
 
     @ViewBuilder private func review(_ preview: SimklPreview) -> some View {
@@ -178,7 +197,7 @@ import FilmLogCore
             Button("确认并更新同步位置") {
                 task = Task { await connection.apply(model, changes: changes, skip: skip) }
             }.disabled(!connection.available || model.busy || !model.ready || (preview.batch.skipped > 0 && !skip))
-            Button("放弃预览", role: .cancel) { connection.discard() }
+            Button("放弃预览", role: .cancel) { connection.clearReview() }
         }.disabled(connection.busy)
     }
 }

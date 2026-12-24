@@ -31,6 +31,12 @@ struct SimklService {
 /// A single locally bound OAuth grant per archive. No grant or cursor goes
 /// into scene state, app defaults, the SQLite store or an exported backup.
 @MainActor @Observable final class SimklConnection {
+    private struct Review: Codable {
+        let id: UUID
+        let date: Date
+        let count: Int
+        var data: Data?
+    }
     private struct Session: Codable {
         let id: UUID
         var grant: SimklGrant
@@ -40,10 +46,19 @@ struct SimklService {
         // Optional fields preserve grants created by the first V2 client.
         var automaticCheckedAt: Date?
         var suspended: Bool?
+        var background: Bool?
+        var review: Review?
+        var permitsBackground: Bool {
+            background == true && suspended != true && cursor?.supportsDelta == true
+        }
     }
 
     private(set) var connected = false
     private(set) var automatic = false
+    private(set) var backgroundEnabled = false
+    private(set) var canEnableBackground = false
+    private(set) var reviewCount: Int?
+    private(set) var reviewDate: Date?
     private(set) var suspended = false
     private(set) var hasCursor = false
     private(set) var needsRestart = false
@@ -55,6 +70,9 @@ struct SimklService {
     private var visibleSession: UUID?
     private var pendingSession: UUID?
     private var pendingCursor: SimklCursor?
+    private var pendingReviewID: UUID?
+    private var visibleReviewID: UUID?
+    private static var backgroundStops = [String: () -> Void]()
     private var lastCheck = Date.distantPast
     private let slot: String
     private static var operations = Set<String>()
@@ -77,10 +95,14 @@ struct SimklService {
     }
     private func persist(_ value: Session, new: Bool = false) throws {
         let data = try JSONEncoder().encode(value)
+        var notify = false
         if !new {
-            guard try session()?.id == value.id else { throw FilmError.conflict }
+            guard let old = try session(), old.id == value.id else { throw FilmError.conflict }
+            notify = old.permitsBackground != value.permitsBackground
         }
         try vault.save(data, new: new)
+        showReview(value)
+        if notify { NotificationCenter.default.post(name: FilmLogBackgroundRefresh.authorizationDidChange, object: nil) }
         connected = true
         visibleSession = value.id
         suspended = value.suspended == true
@@ -97,11 +119,14 @@ struct SimklService {
             suspended = active?.suspended == true
             automatic = active?.automatic == true && !suspended
             hasCursor = active?.cursor != nil
-            if suspended || active?.id != pendingSession || active?.cursor != pendingCursor { discard() }
+            showReview(active)
+            if suspended || active?.id != pendingSession || active?.cursor != pendingCursor ||
+               active?.review?.id != pendingReviewID { discard() }
         } catch {
             discard()
             automatic = false
             suspended = true
+            showReview(nil)
             message = "无法读取本机授权，请解锁后重试。"
         }
     }
@@ -147,6 +172,8 @@ struct SimklService {
             guard var active = try session(), active.id == visibleSession else { load(); return }
             active.suspended = true
             active.automatic = false
+            active.background = false
+            active.review = nil
             try persist(active)
             message = "未取得读取权限，请移除本机连接后重新授权。"
         } catch {
@@ -200,6 +227,11 @@ struct SimklService {
     }
 
     func disconnect(remote: Bool) async {
+        if let stop = Self.backgroundStops[slot] {
+            stop()
+            message = "正在停止后台读取，请稍后重试断开。"
+            return
+        }
         await run {
             guard var active = try session() else { load(); return }
             guard active.id == visibleSession else { throw FilmError.conflict }
@@ -207,6 +239,8 @@ struct SimklService {
             // another window or relaunch cannot silently resume collection.
             active.automatic = false
             active.suspended = true
+            active.background = false
+            active.review = nil
             if remote {
                 try persist(active)
                 discard()
@@ -231,6 +265,8 @@ struct SimklService {
             }
             discard()
             connected = false
+            showReview(nil)
+            NotificationCenter.default.post(name: FilmLogBackgroundRefresh.authorizationDidChange, object: nil)
             visibleSession = nil
             automatic = false
             suspended = false
@@ -255,6 +291,7 @@ struct SimklService {
         pending = nil
         pendingSession = nil
         pendingCursor = nil
+        pendingReviewID = nil
     }
 
     private func renew(_ current: Session) async throws -> Session {
@@ -288,6 +325,10 @@ struct SimklService {
 
     func foreground(_ model: any SimklArchive) async {
         load()
+        if reviewCount != nil {
+            if pending == nil { await restoreReview(model) }
+            return
+        }
         guard available, automatic, hasCursor, !needsRestart, pending == nil, !busy, !model.busy, !Task.isCancelled,
               Date().timeIntervalSince(lastCheck) >= 900 else { return }
         await read(model, restart: false, automatically: true)
@@ -327,11 +368,18 @@ struct SimklService {
                 try Task.checkCancellation()
                 guard available else { throw CancellationError() }
                 switch result {
-                case .unchanged: message = "片库活动没有变化。"
+                case .unchanged:
+                    if active.review != nil {
+                        var updated = active
+                        updated.review = nil
+                        try persist(updated)
+                    }
+                    message = "片库活动没有变化。"
                 case .review(let batch):
                     let value = try await model.previewSimkl(batch)
                     try Task.checkCancellation()
                     guard available, try session()?.id == active.id else { throw FilmError.conflict }
+                    pendingReviewID = active.review?.id
                     pendingSession = active.id
                     pendingCursor = active.cursor
                     pending = value
@@ -344,7 +392,8 @@ struct SimklService {
         guard let pending else { return }
         await run {
             try await authenticated { active in
-                guard active.id == pendingSession, active.cursor == pendingCursor else { throw FilmError.conflict }
+                guard active.id == pendingSession, active.cursor == pendingCursor,
+                      active.review?.id == pendingReviewID else { throw FilmError.conflict }
                 try await service.verify(active.grant, active.account, pending)
                 try Task.checkCancellation()
                 guard available, try session()?.id == active.id else { throw FilmError.conflict }
@@ -352,6 +401,7 @@ struct SimklService {
                 discard()
                 var updated = active
                 updated.cursor = cursor
+                updated.review = nil
                 do {
                     try persist(updated)
                     needsRestart = false
@@ -361,6 +411,140 @@ struct SimklService {
                 }
             }
         }
+    }
+}
+
+extension SimklConnection {
+    var backgroundAuthorized: Bool {
+        (try? session()?.permitsBackground) == true
+    }
+
+    private func showReview(_ value: Session?) {
+        backgroundEnabled = value?.permitsBackground == true
+        canEnableBackground = value?.cursor?.supportsDelta == true && value?.suspended != true
+        let review = backgroundEnabled ? value?.review : nil
+        visibleReviewID = review?.id
+        reviewCount = review?.count
+        reviewDate = review?.date
+    }
+
+    func setBackground(_ enabled: Bool) {
+        if !enabled { Self.backgroundStops[slot]?() }
+        guard !Self.operations.contains(slot) || (!enabled && Self.backgroundStops[slot] != nil) else {
+            message = "另一个窗口正在操作此连接，请稍后重试。"
+            return
+        }
+        do {
+            guard var active = try session(), active.id == visibleSession,
+                  !enabled || (active.suspended != true && active.cursor?.supportsDelta == true) else {
+                throw FilmError.conflict
+            }
+            active.background = enabled
+            if !enabled {
+                active.review = nil
+                if pendingReviewID != nil { discard() }
+            }
+            try persist(active)
+            message = enabled ? "已允许系统安排后台检查。" : "已停止后台检查。"
+        } catch { message = "后台检查设置未保存，请解锁后重试。" }
+    }
+
+    func clearReview() {
+        guard let seen = visibleReviewID else { discard(); return }
+        guard !Self.operations.contains(slot) else { return }
+        do {
+            guard var active = try session(), active.id == visibleSession, active.review?.id == seen else {
+                throw FilmError.conflict
+            }
+            active.review = nil
+            try persist(active)
+            discard()
+            message = "待核对内容已清除，同步位置不变。"
+        } catch { message = "无法清除待核对内容，请重新打开连接。" }
+    }
+
+    private func restoreReview(_ model: any SimklArchive) async {
+        guard available, !busy, !model.busy, !Task.isCancelled else { return }
+        await run {
+            guard let active = try session(), active.id == visibleSession, active.permitsBackground,
+                  let cursor = active.cursor, let review = active.review, review.id == visibleReviewID else {
+                throw FilmError.conflict
+            }
+            do { try await model.checkSimkl(cursor, account: active.account) }
+            catch FilmError.conflict { needsRestart = true; throw FilmError.conflict }
+            guard let data = review.data else {
+                message = "待核对内容较多，请重新读取完整变化。"
+                return
+            }
+            let batch = try SimklBatch.resume(data, cursor: cursor, received: review.count)
+            let value = try await model.previewSimkl(batch)
+            try Task.checkCancellation()
+            guard available, try session()?.review?.id == review.id else { throw FilmError.conflict }
+            pendingSession = active.id
+            pendingCursor = cursor
+            pendingReviewID = review.id
+            pending = value
+        }
+    }
+
+    /// Invoked on a separate, non-visual connection. Never commit works or
+    /// advance the user's cursor without a foreground confirmation.
+    func runBackground(profile: UUID, check: (SimklCursor, Int64) async throws -> Void,
+                       permitted: @escaping @MainActor () -> Bool) async -> FilmLogBackgroundRefresh.Outcome {
+        guard !Task.isCancelled else { return .cancelled }
+        guard permitted() else { return .unavailable }
+        guard Self.operations.insert(slot).inserted else { return .skipped }
+        let wasAvailable = available
+        available = true
+        Self.backgroundStops[slot] = { [weak self] in self?.available = false }
+        defer {
+            available = wasAvailable
+            Self.backgroundStops.removeValue(forKey: slot)
+            Self.operations.remove(slot)
+        }
+        do {
+            guard var active = try session(), active.permitsBackground, active.review == nil,
+                  let cursor = active.cursor,
+                  Date().timeIntervalSince(active.automaticCheckedAt ?? .distantPast) >= 900 else { return .skipped }
+            visibleSession = active.id
+            try await check(cursor, active.account)
+            try Task.checkCancellation()
+            guard available, permitted(), try session()?.id == active.id else { return .cancelled }
+            active.automaticCheckedAt = Date()
+            try persist(active)
+            return try await authenticated { latest in
+                guard latest.id == active.id, latest.permitsBackground, latest.cursor == cursor else {
+                    throw FilmError.conflict
+                }
+                let result = try await service.fetch(latest.grant, latest.account, profile, cursor) {
+                    await MainActor.run { self.available && permitted() && !Task.isCancelled }
+                }
+                try Task.checkCancellation()
+                guard available, permitted() else { return .cancelled }
+                try await check(cursor, latest.account)
+                try Task.checkCancellation()
+                guard available, permitted(), var current = try session(), current.id == latest.id,
+                      current.permitsBackground, current.cursor == cursor, current.review == nil else { return .cancelled }
+                switch result {
+                case .unchanged: return .unchanged
+                case .review(let delta):
+                    current.review = Review(id: UUID(), date: Date(), count: delta.received,
+                                            data: try delta.staged(for: cursor))
+                    // Avoid unbounded password items on the device. When the
+                    // envelope is large, retain only the count and time.
+                    if try JSONEncoder().encode(current).count > 3_900 { current.review?.data = nil }
+                    try Task.checkCancellation()
+                    guard available, permitted() else { return .cancelled }
+                    try persist(current)
+                    return .updated
+                }
+            }
+        } catch is CancellationError { return .cancelled }
+        catch SimklFailure.disconnected { denyFurtherReads(); return .unavailable }
+        catch SimklFailure.scope { denyFurtherReads(); return .unavailable }
+        catch SyncReadError.unauthorized { denyFurtherReads(); return .unavailable }
+        catch FilmError.conflict { return .unavailable }
+        catch { return Task.isCancelled ? .cancelled : .failed }
     }
 }
 #endif
