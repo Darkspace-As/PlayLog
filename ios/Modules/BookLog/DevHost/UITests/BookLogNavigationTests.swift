@@ -155,6 +155,23 @@ final class BookLogNavigationTests:XCTestCase {
         XCTAssertFalse(app.staticTexts["加密云同步"].exists)
     }
 
+    func testSentTurnHasSeparateReceiptCheckAndResendWithoutPreparingAnotherTurn() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--booklog-ui-test", "--booklog-ui-seeded", "--booklog-ui-reading", "--booklog-ui-sent"]
+        app.launch()
+        let tab = app.tabBars.buttons["我的"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        enter("连接与导入", in: app)
+        enter("设备间同步", in: app)
+        XCTAssertTrue(app.buttons["book.exchange.inspect"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["book.exchange.receive"].exists)
+        XCTAssertTrue(app.buttons["补存本轮文件"].exists)
+        XCTAssertFalse(app.buttons["book.exchange.prepare"].exists)
+        XCTAssertFalse(app.buttons["book.exchange.verifySaved"].exists)
+    }
+
     func testInterruptedSaveOnlyAllowsVerifiedReceiptOrExplicitAbandonment() {
         continueAfterFailure = false
         let app = XCUIApplication()

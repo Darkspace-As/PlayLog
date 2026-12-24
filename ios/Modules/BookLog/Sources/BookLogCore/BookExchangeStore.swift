@@ -316,9 +316,42 @@ extension ReedenStore {
                       try BookExchangeFile.fingerprint(draft.data) == marker.packetStamp else { throw BookExchangeError.stale }
             }
             var cursor = draft.cursor
+            cursor.packetStamp = try BookExchangeFile.fingerprint(draft.data)
             cursor.manualEpoch = UUID()
             try saveExchange(cursor, account: account)
             try exchangeEvent("EXCHANGE_SENT", account: account)
+        }
+    }
+
+    /// Never route a receipt check through import or resend. A file may match
+    /// this turn's saved digest even when it contains private rows since deleted.
+    public func checkExchangeReceipt(_ data: Data, expected: UUID,
+                                     account: String) throws -> BookExchangeReceiptMatch {
+        let packet = try BookExchangeFile.unpack(data)
+        let digest = try BookExchangeFile.fingerprint(data)
+        return try withExchange(account) {
+            guard let cursor = try exchangeCursor(account), cursor.token == expected else { throw BookExchangeError.stale }
+            guard packet.pair == cursor.pair else { throw BookExchangeError.wrongPair }
+            guard packet.turn == cursor.turn, packet.token == cursor.token else { throw BookExchangeError.unexpectedTurn }
+            if let stamp = cursor.packetStamp {
+                guard digest == stamp else { throw BookExchangeError.invalidFile }
+            } else if !cursor.sent {
+                throw BookExchangeError.unavailable
+            }
+            if !cursor.sent { return .received(turn: cursor.turn) }
+            let keys = packet.changes.map(\.key)
+            guard packet.replyTo == cursor.replyTo, cursor.sentKeys == keys else { throw BookExchangeError.invalidFile }
+            let current = try localExchangeRows(account, restricting: keys)
+            var altered = false
+            for row in packet.changes {
+                try Task.checkCancellation()
+                // Older manual sends did not retain a packet digest. Validate
+                // every original row fingerprint, never just the public token.
+                let stamp = try row.stamp()
+                guard cursor.stamps[row.key] == stamp else { throw BookExchangeError.invalidFile }
+                if try current[row.key]?.stamp() != stamp { altered = true }
+            }
+            return altered ? .sentBeforeLocalChanges(turn: cursor.turn) : .sent(turn: cursor.turn)
         }
     }
 

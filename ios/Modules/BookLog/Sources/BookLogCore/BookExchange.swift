@@ -55,6 +55,14 @@ public struct BookExchangeStatus: Equatable, Sendable {
     public let deferredRecords: Int
 }
 
+/// Read-only classification of an already registered packet on this device.
+/// It says nothing about delivery to another device or remote availability.
+public enum BookExchangeReceiptMatch: Equatable, Sendable {
+    case sent(turn: Int)
+    case sentBeforeLocalChanges(turn: Int)
+    case received(turn: Int)
+}
+
 public struct BookExchangeDraft: Sendable, Identifiable {
     public let id: UUID
     public let turn: Int

@@ -85,6 +85,11 @@ import BookLogCore
                         zone: TimeZone.current.identifier, seconds: 900, progress: 2050))
                     try await store.closeRound(account: account, runID: next.id, day: day, state: .finished)
                 }
+                if ProcessInfo.processInfo.arguments.contains("--booklog-ui-sent") {
+                    let account = "reeden.local-import"
+                    let draft = try await store.prepareExchangeExport(account: account)
+                    try await store.confirmExchangeExport(draft, account: account)
+                }
                 if ProcessInfo.processInfo.arguments.contains("--booklog-ui-interrupted-save") {
                     let account = "reeden.local-import"
                     let draft = try await store.prepareExchangeExport(account: account)

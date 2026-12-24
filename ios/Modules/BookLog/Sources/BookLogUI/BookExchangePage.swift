@@ -8,6 +8,7 @@ import BookLogCore
     let storageWarning: @MainActor () async throws -> BookCloudStorageIssue?
     let status: @MainActor () async throws -> BookExchangeStatus?
     let draft: @MainActor (Bool) async throws -> BookExchangeDraft
+    let inspect: @MainActor (Data, UUID) async throws -> BookExchangeReceiptMatch
     let pending: @MainActor () async throws -> PendingBookExchange?
     let stage: @MainActor (BookExchangeDraft, Data) async throws -> BookExchangeDraft
     let abandon: @MainActor (UUID) async throws -> Void
@@ -74,6 +75,7 @@ private func exchangeMessage(_ error: Error) -> String {
     @State private var confirmReset = false
     @State private var pending: PendingBookExchange?
     @State private var verifying: PendingBookExchange?
+    @State private var checkingReceipt: UUID?
     @State private var validatedSave: BookExchangeDraft?
     @State private var confirmAbandon = false
     @State private var confirmRecovery = false
@@ -241,6 +243,7 @@ private func exchangeMessage(_ error: Error) -> String {
             case .success(let url): read(url)
             case .failure(let error):
                 verifying = nil
+                checkingReceipt = nil
                 if (error as? CocoaError)?.code != .userCancelled { message = "无法读取所选文件。" }
             }
         }
@@ -259,6 +262,7 @@ private func exchangeMessage(_ error: Error) -> String {
             Label("第 \(pending.turn) 轮保存结果待核对", systemImage: "doc.badge.clock")
                 .accessibilityIdentifier("book.exchange.pending")
             Button("核对已保存的文件") {
+                checkingReceipt = nil
                 verifying = pending
                 importing = true
             }.accessibilityIdentifier("book.exchange.verifySaved")
@@ -314,11 +318,18 @@ private func exchangeMessage(_ error: Error) -> String {
                 Button(status == nil ? "创建首个同步文件" : "生成回传文件") { prepare() }
                     .accessibilityIdentifier("book.exchange.prepare")
             }
+            if let status {
+                Button("核对本轮文件") {
+                    checkingReceipt = status.token
+                    verifying = nil
+                    importing = true
+                }.accessibilityIdentifier("book.exchange.inspect")
+            }
             if status?.waitingForReply == true {
                 Button("补存本轮文件") { prepare(resend: true) }
             }
             if status?.waitingForReply != false {
-                Button("接收同步文件") { verifying = nil; importing = true }
+                Button("接收同步文件") { verifying = nil; checkingReceipt = nil; importing = true }
                     .accessibilityIdentifier("book.exchange.receive")
             }
         } header: {
@@ -375,7 +386,9 @@ private func exchangeMessage(_ error: Error) -> String {
         } header: {
             Text(lockedFile == nil ? "文件保护" : "加密的同步文件")
         } footer: {
-            if lockedFile != nil { Text(verifying == nil ? "解锁后仍需核对内容并确认合并。" : "解锁后核对本机发送进度，不会导入记录。") }
+            if lockedFile != nil && checkingReceipt != nil {
+                Text("只核对本轮收发记录，不会导入或发送文件。")
+            } else if lockedFile != nil { Text(verifying == nil ? "解锁后仍需核对内容并确认合并。" : "解锁后核对本机发送进度，不会导入记录。") }
             else if encrypt { Text("密码无法找回。请与文件分开传递。") }
             else { Text("持有文件的人可以查看其中的阅读历史和笔记。") }
         }
@@ -393,6 +406,7 @@ private func exchangeMessage(_ error: Error) -> String {
         lockedFile = nil
         fileBytes = nil
         verifying = nil
+        checkingReceipt = nil
         validatedSave = nil
         confirmAbandon = false
         confirmExport = false
@@ -447,6 +461,25 @@ private func exchangeMessage(_ error: Error) -> String {
 
     private func review(_ data: Data, original: Data) async throws {
         try Task.checkCancellation()
+        if let checkingReceipt {
+            defer { self.checkingReceipt = nil }
+            do {
+                let match = try await actions.inspect(data, checkingReceipt)
+                try Task.checkCancellation()
+                guard phase == .active else { return }
+                switch match {
+                case .sent(let turn):
+                    message = "这是本机第 \(turn) 轮的发出文件。请等待另一台设备回传。"
+                case .sentBeforeLocalChanges(let turn):
+                    message = "这是本机第 \(turn) 轮旧文件，相关内容已修改或删除。请勿再次传递。"
+                case .received(let turn):
+                    message = "本机已接收第 \(turn) 轮文件，无需重复导入。"
+                }
+            } catch BookExchangeError.unexpectedTurn {
+                message = "这不是本轮文件。若为对端的新回传，请从“接收同步文件”核对。"
+            }
+            return
+        }
         if let verifying {
             defer { self.verifying = nil }
             do {
