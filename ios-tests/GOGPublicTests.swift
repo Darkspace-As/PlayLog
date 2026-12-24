@@ -40,6 +40,23 @@ final class GOGPublicTests:XCTestCase {
             }catch {}
         }
     }
+    func testRefreshRequiresPinnedPlayerAndStopsOnFirstMismatch() async throws {
+        let old=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"sample",automatic:true)
+        XCTAssertTrue(old.hasPublicRefresh)
+        XCTAssertEqual(old.publicStatus(allowed:true),.needsConfirmation)
+        XCTAssertFalse(old.publicRefreshDue(now:Date(),manual:true))
+        let first=try page(1,2,2,[item(1,15,player:"919")])
+        var calls=0
+        do {
+            _=try await GOGPublic.collect(owner:"sample",pinned:"918") {_ in
+                calls+=1
+                return first
+            }
+            XCTFail("unexpected response")
+        } catch LedgerError.identity {}
+        XCTAssertEqual(calls,1)
+    }
+
     func testPublicRefreshAndPortableIdentity() throws {
         let now=Date()
         var account=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"sample")

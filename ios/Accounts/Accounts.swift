@@ -125,6 +125,11 @@ struct GamePublicStore {
                     var pending=next
                     pending.issue="公开资料已读取，游戏库更新待核对。"
                     try persist(pending)
+                    // Re-check the opt-in after saving a retryable preview.
+                    let latest=try store.load()
+                    guard latest.revision==revision,latest.accounts.indices.contains(index),
+                          latest.accounts[index].id==profile.id,latest.accounts[index].publicRefreshEnabled else {throw LedgerError.stale}
+                    try check()
                     do {try store.save(plan.changes)}
                     catch {result.failed+=1;result.checked+=1;continue}
                     result.updated+=plan.updated
@@ -730,6 +735,16 @@ struct Accounts: View {
     @State private var refreshToken=UUID()
     @State private var refreshViewer=GamePublicRunner.Viewer()
     @State private var manualRefresh=false
+    @State private var confirmingPublicRevocation=false
+    private func revokePublicRefresh() {
+        guard base==nil,scene == .active,route==nil else {return}
+        stopRefresh()
+        readProfiles()
+        guard revision != nil else {return}
+        var profiles=browsers
+        for i in profiles.indices where profiles[i].hasPublicOptIn {profiles[i].automatic=false}
+        if persist(profiles) {progress="已关闭所有公开游戏自动更新"}
+    }
     @Environment(\.gameAutomaticRefreshAllowed) private var automaticAllowed
     private var automaticPolling:Bool {
         automaticAllowed && scene == .active && base==nil && route==nil && loadedScope==scope && revision != nil
@@ -1105,6 +1120,19 @@ struct Accounts: View {
                                 Button {Task {await refreshPublic(manual:true)}} label:{
                                     Label("检查已授权账号",systemImage:"arrow.clockwise.circle")
                                 }.accessibilityIdentifier("accounts.public.refresh")
+                            }
+                        }
+                        if browsers.contains(where:\.hasPublicOptIn) {
+                            Button(role:.destructive) {confirmingPublicRevocation=true} label:{
+                                Label("关闭所有公开游戏自动更新",systemImage:"pause.circle")
+                            }
+                            .disabled(revision==nil)
+                            .accessibilityIdentifier("accounts.public.revokeAll")
+                            .confirmationDialog("关闭所有 Steam 和 GOG 公开游戏自动更新？",isPresented:$confirmingPublicRevocation,titleVisibility:.visible) {
+                                Button("关闭自动更新",role:.destructive) {revokePublicRefresh()}
+                                Button("取消",role:.cancel) {}
+                            } message: {
+                                Text("保留账号、游戏和记录。今后可在各账号中重新开启。")
                             }
                         }
                     }
