@@ -25,3 +25,6 @@ FilmLogPreviewRoot 使用原生 TabView 与独立 NavigationStack、原创渐变
 
 ## F0-09
 FilmLogRoot 使用真实 SQLite 数据，独立四栏 NavigationStack，深层请求隐藏底栏；iOS 26 SDK 的原生 TabView 及可选滚动收起，旧系统降级。十套强调色/部分表面配色（非十套布局）、系统/浅/深色、海报墙/列表持久化。作品详情→历史/简介；档案→设置→主题/连接/FAQ/日志。业务页减少长说明。真实玻璃、导航恢复、动态字体待原生验收。保留 FilmLogPreviewRoot。
+
+## F0-10 设计迭代
+参考 Apple HIG https://developer.apple.com/design/human-interface-guidelines/ 、Tab bars https://developer.apple.com/design/human-interface-guidelines/tab-bars 、Liquid Glass https://developer.apple.com/documentation/technologyoverviews/liquid-glass 。原生导航与操作层优先系统材质，内容保持清晰；十配色保留，新增经典海报墙/影院展厅/紧凑海报/清单四布局、主题背景、大辅助字体清单降级、全屏发现、季集→单集→历史、月度海报日历。非真实设备截图，原生类型检查与视觉待验。

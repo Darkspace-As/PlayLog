@@ -8,3 +8,6 @@
 
 ## F0-09
 TMDB 官方接口参考：https://developer.themoviedb.org/reference/search-multi 、https://developer.themoviedb.org/docs/authentication-application 、https://developer.themoviedb.org/docs/image-basics 。请求使用用户 API Read Access Token，HTTPS Bearer，钥匙串保存，无内置密钥。电影/TV ID 分离，过滤人物及成人标志，动漫手动归类，海报路径校验。真实账户联网、配额、商用许可及正式署名/logo仍待核验。未引入外部代码。
+
+## F0-10
+TMDB TV详情 https://developer.themoviedb.org/reference/tv-series-details 、季详情 https://developer.themoviedb.org/reference/tv-season-details 、周热门 https://developer.themoviedb.org/reference/trending-all 。外部ID稳定映射，片长不当观看时长；只把明确手动单集记录计入当前进度。原生视觉参考见 UI_SPEC.md。

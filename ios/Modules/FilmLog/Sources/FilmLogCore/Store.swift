@@ -14,9 +14,10 @@ public actor FilmStore {
             var s: OpaquePointer?
             guard sqlite3_prepare_v2(h, "PRAGMA user_version", -1, &s, nil) == SQLITE_OK else { throw FilmError.storage("version") }
             let rc = sqlite3_step(s); let v = sqlite3_column_int(s, 0); sqlite3_finalize(s)
-            guard rc == SQLITE_ROW, (0...2).contains(v) else { throw FilmError.storage("unsupported schema") }
+            guard rc == SQLITE_ROW, (0...3).contains(v) else { throw FilmError.storage("unsupported schema") }
             if v == 0 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE events (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id)); CREATE TABLE conflicts (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id,payload)); PRAGMA user_version=1; COMMIT;") }
             if v < 2 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE library (profile TEXT NOT NULL, identity TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,identity)); PRAGMA user_version=2; COMMIT;") }
+            if v < 3 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE season_catalog (profile TEXT NOT NULL, work TEXT NOT NULL, number INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,work,number)); PRAGMA user_version=3; COMMIT;") }
         } catch { sqlite3_close(h); throw error }
         db = h
     }
@@ -103,5 +104,49 @@ public actor FilmStore {
         guard sqlite3_open_v2(url.path,&dest,SQLITE_OPEN_READWRITE,nil) == SQLITE_OK, let dest, let b = sqlite3_backup_init(dest,"main",db,"main") else { throw FilmError.storage("backup init") }
         let rc = sqlite3_backup_step(b,-1), end = sqlite3_backup_finish(b)
         guard rc == SQLITE_DONE, end == SQLITE_OK else { throw FilmError.storage("backup") }; success = true
+    }
+}
+
+extension FilmStore {
+    public func seasons(work: UUID, profile: UUID) throws -> [StoredSeason] {
+        var rows: [StoredSeason] = []
+        try statement("SELECT payload FROM season_catalog WHERE profile=? AND work=? ORDER BY number") { s in
+            try bind(s,1,profile.uuidString); try bind(s,2,work.uuidString)
+            while true {
+                let rc = sqlite3_step(s); if rc == SQLITE_DONE { break }; guard rc == SQLITE_ROW else { throw FilmError.storage("season read") }
+                let row = try JSONDecoder().decode(StoredSeason.self,from:payload(s)); guard row.profile == profile, row.work == work else { throw FilmError.invalid }; rows.append(row)
+            }
+        }; return rows
+    }
+    @discardableResult public func cacheSeason(_ remote: RemoteSeason, work: UUID, profile: UUID, seriesID: Int64, at date: Date = Date()) throws -> StoredSeason {
+        try remote.validate(); guard date.timeIntervalSince1970.isFinite else { throw FilmError.invalid }
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            guard let entry = try library(profile:profile).first(where:{ $0.id == work }), entry.item.source == .tmdbTV, entry.item.externalID == String(seriesID) else { throw FilmError.invalid }
+            let all = try seasons(work:work,profile:profile), old = all.first { $0.number == remote.number }
+            if let old { guard old.remoteID == remote.id, old.updatedAt <= date else { throw FilmError.conflict } }
+            let ids = Set(remote.episodes.map(\.id))
+            guard !all.contains(where:{ $0.number != remote.number && ($0.remoteID == remote.id || $0.episodes.contains(where:{ ids.contains($0.remote.id) })) }) else { throw FilmError.conflict }
+            let oldEpisodes = old?.episodes ?? []
+            guard Set(oldEpisodes.map { $0.remote.id }).count == oldEpisodes.count else { throw FilmError.invalid }
+            let previous = Dictionary(uniqueKeysWithValues:oldEpisodes.map { ($0.remote.id,$0) })
+            var episodes = remote.episodes.map { StoredEpisode(id:previous[$0.id]?.id ?? UUID(),remote:$0,active:true) }
+            // Omitted episodes remain addressable for history; not counted as current catalog entries.
+            episodes += (old?.episodes ?? []).filter { !ids.contains($0.remote.id) }.map { StoredEpisode(id:$0.id,remote:$0.remote,active:false) }
+            let row = StoredSeason(id:old?.id ?? UUID(),profile:profile,work:work,remoteID:remote.id,number:remote.number,title:remote.title,updatedAt:date,episodes:episodes)
+            let data = try encoder.encode(row)
+            try statement("INSERT INTO season_catalog VALUES(?,?,?,?) ON CONFLICT(profile,work,number) DO UPDATE SET payload=excluded.payload") { s in
+                try bind(s,1,profile.uuidString); try bind(s,2,work.uuidString)
+                guard sqlite3_bind_int(s,3,Int32(remote.number)) == SQLITE_OK else { throw FilmError.storage("season bind") }
+                try bind(s,4,data); guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("season write") }
+            }
+            try Self.exec(db,"COMMIT;"); return row
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
+    }
+    public func recordEpisodeWatch(work: UUID, episode: UUID, profile: UUID, watchedAt: Date, eventID: UUID = UUID()) throws {
+        guard watchedAt.timeIntervalSince1970.isFinite, watchedAt <= Date(), try seasons(work:work,profile:profile).contains(where:{ $0.activeEpisodes.contains(where:{ $0.id == episode }) }) else { throw FilmError.invalid }
+        let source = Source(.manual,connection:profile,profile:profile)
+        let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:work,episode:episode),watchedAt:watchedAt,observedSeconds:nil)])
+        guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
     }
 }

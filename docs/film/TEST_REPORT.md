@@ -8,3 +8,6 @@ F0-08：swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/Pr
 
 ## F0-09 测试
 Linux x86_64 Swift 6.2.1 SQLite。2026-12-24 08:02 UTC，swift test --jobs 2：13 XCTest，0失败（旧7+新增6）。覆盖片库重开/身份隔离、动漫分类/重看、v1迁移/备份、海报地址、TMDB请求/错误、结果解析。swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/LibraryRoot.swift DevHost/App.swift：退出0，仅语法。8个变更源码/配置的本地与GitHub blob SHA一致。未执行 XcodeGen、原生构建、模拟器、真机、真实TMDB请求或全仓回归；无远端CI授权。
+
+## F0-10
+Linux Swift 6.2.1，2026-12-24 08:10 UTC，swift test --jobs 2：17 XCTest，0失败；新增4项覆盖季集请求/解析、刷新及重开保留重看、冲突/特别篇、当地日历半开区间。swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/*.swift DevHost/App.swift 退出0，仅语法。9个源码及测试blob与本地git hash-object一致。未做Xcode类型检查、原生运行、真实网络、全仓回归或远端CI。

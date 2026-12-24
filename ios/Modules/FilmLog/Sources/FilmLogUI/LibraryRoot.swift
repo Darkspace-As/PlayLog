@@ -4,7 +4,7 @@ import Foundation
 import Security
 import FilmLogCore
 
-private enum FilmCredential {
+enum FilmCredential {
     static let identity: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.darkspace.filmlog.tmdb", kSecAttrAccount as String: "read-token"]
     static func read() throws -> String? {
         var query = identity; query[kSecReturnData as String] = true; query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -29,20 +29,20 @@ private enum FilmCredential {
     }
 }
 
-private enum DiagnosticCode: String {
+enum DiagnosticCode: String {
     case archiveLoaded = "档案读取成功", archiveFailed = "档案读取失败"
     case librarySaved = "片库保存成功", libraryFailed = "片库保存失败"
     case recordSaved = "观影记录保存成功", recordFailed = "观影记录保存失败"
     case refreshFailed = "档案刷新失败", searchSucceeded = "影视搜索成功", searchFailed = "影视搜索失败"
     case searchAuthorization = "影视接口未授权", searchLimited = "影视接口限流"
 }
-private struct DiagnosticEntry: Identifiable {
+struct DiagnosticEntry: Identifiable {
     let id = UUID()
     let date = Date()
     let code: DiagnosticCode
 }
 
-@MainActor private final class LibraryModel: ObservableObject {
+@MainActor final class LibraryModel: ObservableObject {
     @Published private(set) var entries: [LibraryEntry] = []
     @Published private(set) var events: [WatchEvent] = []
     @Published private(set) var ready = false
@@ -56,7 +56,7 @@ private struct DiagnosticEntry: Identifiable {
     private let directory: URL?
     private var store: FilmStore?
     // Reserved local profile; cloud profile identity will require a separate migration contract.
-    private let profile = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+    let profile = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
     init(directory: URL?) { self.directory = directory }
     func load() async {
         guard !busy else { return }; busy = true; defer { busy = false }
@@ -85,6 +85,18 @@ private struct DiagnosticEntry: Identifiable {
         do { try await refresh() } catch { log(.refreshFailed); errorMessage = "已保存，但刷新失败，请重新读取档案。" }
         return true
     }
+    func cachedSeasons(_ entry: LibraryEntry) async throws -> [StoredSeason] {
+        guard let store, entry.profile == profile else { throw FilmError.invalid }; return try await store.seasons(work:entry.id,profile:profile)
+    }
+    func cacheSeason(_ remote: RemoteSeason, entry: LibraryEntry, seriesID: Int64, at date: Date) async throws -> StoredSeason {
+        guard let store, entry.profile == profile else { throw FilmError.invalid }; return try await store.cacheSeason(remote,work:entry.id,profile:profile,seriesID:seriesID,at:date)
+    }
+    func recordEpisode(_ entry: LibraryEntry, episode: UUID, date: Date, eventID: UUID) async -> Bool {
+        guard ready, !busy, let store, entry.profile == profile else { return false }; busy = true; defer { busy = false }
+        do { try await store.recordEpisodeWatch(work:entry.id,episode:episode,profile:profile,watchedAt:date,eventID:eventID) }
+        catch { log(.recordFailed); errorMessage = "单集记录保存失败，请重试。"; return false }
+        log(.recordSaved); do { try await refresh() } catch { log(.refreshFailed); errorMessage = "已保存，请重新读取档案。" }; return true
+    }
     func record(_ entry: LibraryEntry, date: Date, eventID: UUID) async -> Bool {
         guard ready, !busy, let store else { return false }; busy = true; defer { busy = false }
         do { try await store.recordMovieWatch(entryID: entry.id, profile: profile, watchedAt: date, eventID: eventID) }
@@ -95,7 +107,7 @@ private struct DiagnosticEntry: Identifiable {
     }
 }
 
-private extension FilmTheme {
+extension FilmTheme {
     var label: String { switch self { case .midnight: "午夜靛蓝"; case .ocean: "深海青"; case .violet: "暮光紫"; case .jade: "翡翠绿"; case .amber: "琥珀胶片"; case .rose: "玫瑰红"; case .graphite: "石墨灰"; case .sky: "晴空蓝"; case .cinema: "影院金"; case .paper: "暖白纸" } }
     var tint: Color { switch self { case .midnight: Color(red: 0.39,green: 0.43,blue: 0.94); case .ocean: .teal; case .violet: .purple; case .jade: .green; case .amber: .orange; case .rose: .pink; case .graphite: .gray; case .sky: .blue; case .cinema: Color(red: 0.75,green: 0.53,blue: 0.21); case .paper: .brown } }
 }
@@ -106,7 +118,7 @@ private extension FilmAppearance {
 private extension LibraryStatus {
     var name: String { switch self { case .planned: "想看"; case .watching: "在看"; case .completed: "已看"; case .paused: "搁置"; case .dropped: "弃看" } }
 }
-private extension MediaKind {
+extension MediaKind {
     var name: String { switch self { case .movie: "电影"; case .series: "剧集"; case .anime: "动漫" } }
 }
 
@@ -117,6 +129,8 @@ private extension MediaKind {
     @AppStorage("FilmLog.appearance") private var appearance = FilmAppearance.system
     @AppStorage("FilmLog.compactLibrary") private var compact = false
     @AppStorage("FilmLog.minimizeBar") private var minimize = false
+    @AppStorage("FilmLog.posterStyle") private var posterStyle = PosterLayout.gallery
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var status = LibraryStatus.completed
     @State private var showSearch = false
     @State private var showManual = false
@@ -127,7 +141,7 @@ private extension MediaKind {
     public var body: some View {
         nativeTabs.tint(theme.tint).preferredColorScheme(appearance.scheme)
             .task { await model.load() }
-            .sheet(isPresented: $showSearch) { NavigationStack { SearchPage(model: model) }.tint(theme.tint).preferredColorScheme(appearance.scheme) }
+            .fullScreenCover(isPresented: $showSearch) { NavigationStack { SearchPage(model: model) }.tint(theme.tint).preferredColorScheme(appearance.scheme) }
             .sheet(isPresented: $showManual) { NavigationStack { ManualPage(model: model, defaultStatus: status) }.tint(theme.tint).preferredColorScheme(appearance.scheme) }
             .alert("FilmLog", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) { Button("确定", role: .cancel) { model.errorMessage = nil } } message: { Text(model.errorMessage ?? "") }
     }
@@ -151,7 +165,7 @@ private extension MediaKind {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 4) { Text("我的电影人生").font(.title2.bold()); Text("\(model.entries.count) 部收藏 · 私人影视档案").font(.subheadline).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 4) { Text("我的片库").font(.title2.bold()); Text("\(model.entries.count) 部作品").font(.subheadline).foregroundStyle(.secondary) }
                     Spacer()
                     if let requestSwitch { Button(action: requestSwitch) { Image(systemName: "square.grid.2x2") }.accessibilityLabel("切换应用") }
                 }
@@ -165,22 +179,22 @@ private extension MediaKind {
                 if !model.ready { if model.busy { ProgressView() } else { Button("重新读取档案") { Task { await model.load() } } } }
                 else { entryGrid(model.entries.filter { $0.status == status }) }
             }.padding(18)
-        }.background(theme.tint.opacity(0.045)).navigationTitle("FilmLog")
+        }.background(FilmSurface()).navigationTitle("FilmLog")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("搜索影视并加入")
-                Menu { Button("搜索影视") { showSearch = true }; Button("离线手动添加") { showManual = true }; Button(compact ? "海报墙" : "紧凑列表") { compact.toggle() } } label: { Image(systemName: "plus.circle") }.accessibilityLabel("添加与显示方式")
+                Menu { Button("搜索影视") { showSearch = true }; Button("离线手动添加") { showManual = true }; Menu("显示方式") { ForEach(PosterLayout.allCases,id: \.self) { layout in Button { compact = layout == .list; posterStyle = layout } label: { Label(layout.title,systemImage:layout.icon) } } } } label: { Image(systemName: "plus.circle") }.accessibilityLabel("添加与显示方式")
             }
         }
     }
     @ViewBuilder private func entryGrid(_ entries: [LibraryEntry]) -> some View {
         if entries.isEmpty { ContentUnavailableView { Label("暂无作品", systemImage: "film") } description: { Text("搜索影视并加入片库，或离线手动添加。") } actions: { Button("搜索影视") { showSearch = true }.buttonStyle(.borderedProminent) } }
-        else if compact {
+        else if compact || posterStyle == .list || dynamicType.isAccessibilitySize {
             LazyVStack(spacing: 14) { ForEach(entries) { entry in NavigationLink { WorkPage(model: model, item: entry.item) } label: { FilmRow(item: entry.item, status: entry.status) }.buttonStyle(.plain) } }
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 220), spacing: 12)], spacing: 20) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: posterStyle.minimum, maximum: 250), spacing: 12)], spacing: 20) {
                 ForEach(entries) { entry in NavigationLink { WorkPage(model: model, item: entry.item) } label: {
-                    VStack(alignment: .leading, spacing: 6) { FilmPoster(item: entry.item); Text(entry.item.title).font(.subheadline.weight(.semibold)).lineLimit(2); Text(entry.item.year ?? entry.item.kind.name).font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 6) { FilmPoster(item: entry.item); Text(entry.item.title).font(.subheadline.weight(.semibold)).lineLimit(2); Text([entry.item.kind.name, entry.item.year].compactMap{$0}.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain) }
             }
         }
@@ -189,7 +203,7 @@ private extension MediaKind {
         List {
             if model.entries.filter({ $0.status == .watching }).isEmpty { ContentUnavailableView("暂无在看作品", systemImage: "play.circle") }
             ForEach(model.entries.filter { $0.status == .watching }) { entry in NavigationLink { WorkPage(model: model, item: entry.item) } label: { FilmRow(item: entry.item, status: entry.status) } }
-        }.navigationTitle("追踪")
+        }.filmSurface().navigationTitle("追踪")
     }
     private var collectionsPage: some View {
         ScrollView {
@@ -206,7 +220,7 @@ private extension MediaKind {
                     }.buttonStyle(.plain)
                 }
             }.padding(18)
-        }.navigationTitle("片单")
+        }.background(FilmSurface()).navigationTitle("片单")
     }
     private var archivePage: some View {
         List {
@@ -215,16 +229,17 @@ private extension MediaKind {
                 LabeledContent("已记录观影", value: "\(model.events.count) 次")
                 LabeledContent("实际观看时长", value: model.events.isEmpty ? "暂无记录" : "\(model.events.compactMap(\.observedSeconds).count) 条已知时长")
                 NavigationLink("观影历史") { HistoryPage(events: model.events, entries: model.entries) }
+                NavigationLink("观影统计与日历") { ArchiveReportPage(model:model) }
             }
             Section("管理") {
                 NavigationLink("设置") { SettingsPage(model: model, theme: $theme, appearance: $appearance, minimize: $minimize, requestSwitch: requestSwitch) }
                 Button("重新读取档案") { Task { await model.load() } }.disabled(model.busy)
             }
-        }.navigationTitle("档案")
+        }.filmSurface().navigationTitle("档案")
     }
 }
 
-private struct FilmPoster: View {
+struct FilmPoster: View {
     let item: CatalogItem
     var body: some View {
         ZStack {
@@ -267,7 +282,10 @@ private struct FilmRow: View {
     var body: some View {
         List {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Section("开始") { Button("设置 TMDB 访问令牌") { showCredential = true }; Button("离线手动添加") { showManual = true } }
+                if loading { ProgressView("读取热门影视…") }
+                if let message { Section { Text(message).font(.subheadline).foregroundStyle(.secondary); Button("重试") { revision = UUID() } } }
+                if !results.isEmpty { Section("TMDB 本周热门") { DiscoveryShelf(items:results,model:model) } }
+                Section { Button("TMDB 连接设置") { showCredential = true }; Button("离线手动添加") { showManual = true } }
             } else {
                 if loading { ProgressView("搜索中…") }
                 if let message { Section { Text(message).foregroundStyle(.secondary); Button("重试") { revision = UUID() }; Button("TMDB 连接设置") { showCredential = true } } }
@@ -283,7 +301,7 @@ private struct FilmRow: View {
                 }
             }
             Section { Text("资料来源：TMDB。This product uses the TMDB API but is not endorsed or certified by TMDB.").font(.caption).foregroundStyle(.secondary) }
-        }.navigationTitle("影视发现").searchable(text: $query, prompt: "搜索电影、剧集或动漫名称")
+        }.filmSurface().navigationTitle("影视发现").searchable(text: $query, prompt: "搜索电影、剧集或动漫名称")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
             .onChange(of: query) { _, _ in page = 1 }
             .task(id: key) { await search(key) }
@@ -293,13 +311,13 @@ private struct FilmRow: View {
     private func search(_ snapshot: Key) async {
         guard !Task.isCancelled, key == snapshot else { return }
         results = []; message = nil; totalPages = 0; loading = false
-        guard !snapshot.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let empty = snapshot.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         loading = true
         defer { if key == snapshot { loading = false } }
         do {
-            try await Task.sleep(nanoseconds: 350_000_000)
+            if !empty { try await Task.sleep(nanoseconds: 350_000_000) }
             guard let token = try FilmCredential.read() else { throw TMDBError.missingToken }
-            let result = try await TMDBSearch.fetch(query: snapshot.query, page: snapshot.page, token: token)
+            let result = try await (empty ? TMDBSearch.trending(token:token) : TMDBSearch.fetch(query:snapshot.query,page:snapshot.page,token:token))
             guard !Task.isCancelled, key == snapshot else { return }
             results = result.items; totalPages = result.totalPages; model.log(.searchSucceeded)
         } catch {
@@ -332,7 +350,7 @@ private struct FilmRow: View {
     }
 }
 
-@MainActor private struct WorkPage: View {
+@MainActor struct WorkPage: View {
     @ObservedObject var model: LibraryModel
     let item: CatalogItem
     @State private var showRecord = false
@@ -351,11 +369,12 @@ private struct FilmRow: View {
             Section("个人档案") {
                 if let current {
                     if current.item.isFilm { Button("记录一次观影") { showRecord = true }.disabled(model.busy) }
+                    if current.item.source == .tmdbTV { NavigationLink("季集管理与追剧进度") { SeriesPage(model:model,entry:current) } }
                     NavigationLink("观看历史") { HistoryPage(events: model.events.filter { $0.target.work == current.id }, entries: model.entries) }
                 } else { Text("加入片库后可管理个人档案。 ").foregroundStyle(.secondary) }
             }
             Section("影视资料") { NavigationLink("简介与来源") { ScrollView { VStack(alignment: .leading, spacing: 16) { Text(work.overview.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介"); Text(work.source == .manual ? "手动录入" : "资料来源：TMDB").font(.caption).foregroundStyle(.secondary) }.padding(20) }.navigationTitle("影视资料").toolbar(.hidden, for: .tabBar) } }
-        }.navigationTitle("作品详情").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        }.filmSurface().navigationTitle("作品详情").navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
             .sheet(isPresented: $showRecord) { if let current { NavigationStack { RecordPage(model: model, entry: current) } } }
     }
 }
@@ -369,7 +388,7 @@ private struct FilmRow: View {
         Form { DatePicker("观看日期", selection: $date, in: ...Date()); Text("实际播放时长未知；不会使用片长作为观看时长。 ").font(.caption); Button("保存观影记录") { Task { if await model.record(entry, date: date, eventID: eventID) { dismiss() } } }.disabled(model.busy) }.navigationTitle("新增观影记录").onChange(of: date) { _, _ in eventID = UUID() }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
 }
-private struct HistoryPage: View {
+struct HistoryPage: View {
     let events: [WatchEvent]
     let entries: [LibraryEntry]
     var body: some View {
@@ -378,6 +397,7 @@ private struct HistoryPage: View {
             ForEach(events.sorted { ($0.watchedAt ?? .distantPast) > ($1.watchedAt ?? .distantPast) }, id: \.self) { event in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(entries.first { $0.id == event.target.work }?.item.title ?? "未匹配作品").font(.headline)
+                    if event.target.episode != nil { Text("剧集记录").font(.caption).foregroundStyle(.secondary) }
                     if let date = event.watchedAt { Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary) } else { Text("观看日期未知").foregroundStyle(.secondary) }
                     Text(event.observedSeconds.map { "实际记录 \($0) 秒" } ?? "观看时长未知").font(.caption)
                 }
@@ -406,7 +426,7 @@ private struct FilmHelpPage: View {
         List {
             Section("搜索与入库") { Text("在 TMDB 连接页面保存访问令牌后即可搜索影视。选择想看、在看或已看即可自动保存到本地片库。离线时可手动添加。") }
             Section("观影记录") { Text("已看状态不会自动生成观看时间。电影的每次重看可在作品详情内单独记录。实际时长未知时不计入时长。") }
-            Section("同步") { Text("第三方观看历史、季集同步与云同步仍待接入。当前片库保存在本机。") }
+            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。第三方观看历史与云同步仍待接入。当前片库保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }
 }
@@ -425,13 +445,16 @@ private struct FilmHelpPage: View {
     }
 }
 private struct ThemePage: View {
+    @AppStorage("FilmLog.compactLibrary") private var compact = false
+    @AppStorage("FilmLog.posterStyle") private var posterStyle = PosterLayout.gallery
     @Binding var theme: FilmTheme
     @Binding var appearance: FilmAppearance
     var body: some View {
         List {
             Section("明暗模式") { Picker("显示", selection: $appearance) { ForEach(FilmAppearance.allCases, id: \.self) { Text($0.label).tag($0) } }.pickerStyle(.segmented) }
+            Section("片库布局") { ForEach(PosterLayout.allCases,id: \.self) { layout in Button { compact = layout == .list; posterStyle = layout } label: { HStack { Label(layout.title,systemImage:layout.icon).foregroundStyle(.primary); Spacer(); if (compact ? PosterLayout.list : posterStyle) == layout { Image(systemName:"checkmark.circle.fill").foregroundStyle(theme.tint) } } }.buttonStyle(.plain) } }
             Section("10 种主题配色") { ForEach(FilmTheme.allCases, id: \.self) { option in Button { theme = option } label: { HStack(spacing: 14) { RoundedRectangle(cornerRadius: 10).fill(LinearGradient(colors: [option.tint, option.tint.opacity(0.28)], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 48, height: 38); Text(option.label).foregroundStyle(.primary); Spacer(); if option == theme { Image(systemName: "checkmark.circle.fill").foregroundStyle(option.tint) } } }.buttonStyle(.plain).accessibilityAddTraits(option == theme ? [.isSelected] : []) } }
-        }.navigationTitle("主题与色彩").toolbar(.hidden, for: .tabBar)
+        }.filmSurface().navigationTitle("主题与色彩").toolbar(.hidden, for: .tabBar)
     }
 }
 private struct CredentialPage: View {

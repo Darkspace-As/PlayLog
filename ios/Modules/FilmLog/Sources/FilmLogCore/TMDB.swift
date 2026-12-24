@@ -76,11 +76,28 @@ public enum TMDBSearch {
     }
     public static func fetch(query: String, page: Int = 1, language: String = "zh-CN", token: String) async throws -> TMDBPage {
         let request = try request(query: query, page: page, language: language, token: token)
+        let (data,status) = try await fetchData(request)
+        return try decode(data, status: status, expectedPage: page)
+    }
+    static func fetchData(_ request: URLRequest) async throws -> (Data, Int) {
+        guard request.url?.scheme == "https", request.url?.host == "api.themoviedb.org" else { throw TMDBError.invalidQuery }
         let config = URLSessionConfiguration.ephemeral; config.urlCache = nil; config.httpCookieStorage = nil; config.timeoutIntervalForResource = 30
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.url?.scheme == "https", http.url?.host == "api.themoviedb.org" else { throw TMDBError.invalidResponse }
-        return try decode(data, status: http.statusCode, expectedPage: page)
+        return (data, http.statusCode)
+    }
+}
+
+extension TMDBSearch {
+    public static func trendingRequest(token: String) throws -> URLRequest {
+        var request = try self.request(query:"validation",token:token)
+        var parts = URLComponents(); parts.scheme = "https"; parts.host = "api.themoviedb.org"; parts.path = "/3/trending/all/week"
+        parts.queryItems = [.init(name:"language",value:"zh-CN")]; request.url = parts.url
+        return request
+    }
+    public static func trending(token: String) async throws -> TMDBPage {
+        let (data,status) = try await fetchData(trendingRequest(token:token)); return try decode(data,status:status,expectedPage:1)
     }
 }
