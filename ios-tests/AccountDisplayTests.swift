@@ -170,6 +170,23 @@ final class AccountDisplayTests: XCTestCase {
     }
 
 
+    func testAccountPlayRowsDoNotGuessAmbiguousTitleOrOtherAccount() throws {
+        let game=Candidate(title:"Game+",appId:"sku-a",cover:"")
+        var profile=BrowserProfile(site:.epic,alias:"Epic1",id:UUID())
+        try profile.receive([game])
+        let row=Session(id:"legacy",title:"Game+",platform:"Epic",device:"test",start:1,end:3,rev:1,account:"Epic1")
+        var other=row
+        other.id="other";other.account="Epic2"
+        var different=row
+        different.title="Game";different.id="punctuation"
+        let source=[row,other,different]
+        XCTAssertEqual(AccountLibraryQuery.playRows(for:game,profile:profile,source:source).map(\.id),["legacy"])
+        try profile.receive([Candidate(title:"Game+",appId:"sku-b",cover:"")])
+        XCTAssertTrue(AccountLibraryQuery.playRows(for:game,profile:profile,source:source).isEmpty)
+        XCTAssertEqual(AccountLibraryQuery.filtered(profile.library,search:"sku-a",time:.all),[game])
+        XCTAssertFalse(PortableAccount(profile).local().mayAutoMatchCatalogue)
+    }
+
     func testAccountLibraryQueryPreservesPreviewAndFullLibrarySemantics() {
         let games=[
             Candidate(title:"Orbit",appId:"b",cover:"",minutes:60,earned:3,total:10),

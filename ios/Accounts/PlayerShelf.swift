@@ -51,8 +51,8 @@ struct PlatformCaption:View {
 
 extension Candidate {
     func artworkSteamID(_ site:LibrarySite, source:String)->Int? {
-        if site == .steam {return Int(appId)}
-        return GameImages.steamID(source) ?? steamMetadataID
+        if site == .steam {return catalogueID(for:site)}
+        return GameImages.steamID(source) ?? catalogueID(for:site)
     }
     func artwork(_ site:LibrarySite,_ shape:ArtShape = .wide,resolution:ArtworkResolution?=nil)->GameCover {
         GameCover(title:displayTitle,source:cover,steam:artworkSteamID(site,source:cover),shape:shape,resolution:resolution)
@@ -467,11 +467,31 @@ struct AccountDeck:View {
 /// Both the account preview and the complete library use the same identity,
 /// filtering and deterministic ordering; DLC and other products stay separate.
 enum AccountLibraryQuery {
+    static func playRows(for game:Candidate,profile:BrowserProfile,source:[Session])->[Session] {
+        let scoped=source.filter{$0.deleted != true && $0.platform==profile.site.rawValue && $0.account==profile.alias}
+        let title=StoreSearch.catalogueTitleKey(game.title)
+        let needsFallback = !title.isEmpty && scoped.contains {row in
+            row.countsAsPlay && row.appId?.isEmpty != false && StoreSearch.catalogueTitleKey(row.title)==title
+        }
+        var unique=false
+        if needsFallback {
+            var ids=Set(profile.library.filter{StoreSearch.catalogueTitleKey($0.title)==title}.map{ $0.id })
+            for row in scoped where StoreSearch.catalogueTitleKey(row.title)==title {
+                if let id=row.appId,!id.isEmpty {ids.insert(id)}
+            }
+            unique = ids==[game.id]
+        }
+        return scoped.filter {row in
+            guard row.countsAsPlay else {return false}
+            if let id=row.appId,!id.isEmpty {return id==game.id}
+            return unique && StoreSearch.catalogueTitleKey(row.title)==title
+        }.sorted {$0.end==$1.end ? $0.id<$1.id:$0.end>$1.end}
+    }
     static func filtered(_ source:[Candidate],search:String,time:AccountLibraryOverview.TimeFilter)->[Candidate] {
         let term=search.trimmingCharacters(in:.whitespacesAndNewlines)
         return source.filter {
             AccountLibraryOverview.included($0) && time.accepts($0) &&
-            (term.isEmpty || StoreSearch.score($0.title,query:term)>0 || StoreSearch.score($0.displayTitle,query:term)>0)
+            (term.isEmpty || $0.id.caseInsensitiveCompare(term) == .orderedSame || StoreSearch.score($0.title,query:term)>0 || StoreSearch.score($0.displayTitle,query:term)>0)
         }
     }
     static func ordered(_ games:[Candidate],by order:String)->[Candidate] {
@@ -653,10 +673,7 @@ struct PlayerGamePage:View {
         _art=State(initialValue:game.cover)
         let source=local ? (try? LocalJournal.read()):nil
         recordsAvailable=source != nil
-        rows=(source ?? []).filter{
-            $0.countsAsPlay && $0.platform==profile.site.rawValue && $0.account==profile.alias &&
-            ($0.appId?.isEmpty != false ? StoreSearch.normalize($0.title)==StoreSearch.normalize(game.title):$0.appId==game.id)
-        }.sorted{$0.end>$1.end}
+        rows=AccountLibraryQuery.playRows(for:game,profile:profile,source:source ?? [])
     }
     var body:some View {
         ScrollView {
@@ -684,7 +701,7 @@ struct PlayerGamePage:View {
                         }.modifier(PlayLogCard(inset:PlayLogUI.small))
                     }.buttonStyle(.plain)
                 }
-                if let id=profile.site == .steam ? Int(game.appId):game.steamMetadataID,id>0 {
+                if let id=game.catalogueID(for:profile.site) {
                     NavigationLink {
                         SteamDetail(seed:StoreItem(id:id,name:game.displayTitle),entries:rows,catalogPlatform:profile.site.rawValue)
                     } label:{

@@ -8,6 +8,7 @@ struct AccountPanel:View {
     @State private var profile:BrowserProfile
     let base:URL?
     let key:String
+    let ledgerIsCurrent:()->Bool
     let save:(BrowserProfile)->Bool
     @State private var web:Bool
     @State private var nickname:String
@@ -26,8 +27,8 @@ struct AccountPanel:View {
     @State private var profileGeneration = UUID()
     @State private var compareFailed=false
 
-    init(profile:BrowserProfile,base:URL?,key:String,startWeb:Bool,save:@escaping (BrowserProfile)->Bool) {
-        self.base=base;self.key=key;self.save=save
+    init(profile:BrowserProfile,base:URL?,key:String,startWeb:Bool,isCurrent:@escaping ()->Bool,save:@escaping (BrowserProfile)->Bool) {
+        self.base=base;self.key=key;self.ledgerIsCurrent=isCurrent;self.save=save
         _profile=State(initialValue:profile)
         _nickname=State(initialValue:profile.nickname ?? "")
         _region=State(initialValue:profile.declaredRegion ?? "")
@@ -218,9 +219,9 @@ struct AccountPanel:View {
     @State private var cataloguePaused=false
     @Environment(\.scenePhase) private var scene
     @MainActor private func fillEpicArtwork() async {
-        guard base==nil,profile.site == .epic,!web,scene == .active,!matchingArt,!cataloguePaused,
-              profile.lastRead != nil else {return}
+        guard base==nil,profile.site == .epic,!web,scene == .active,!matchingArt,!cataloguePaused else {return}
         let force=artGeneration != consumedArtGeneration
+        guard profile.mayAutoMatchCatalogue || force else {return}
         consumedArtGeneration=artGeneration
         let candidates=profile.catalogueCandidates(force:force)
         guard !candidates.isEmpty else {return}
@@ -233,15 +234,31 @@ struct AccountPanel:View {
             guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read else {return}
             artMessage="自动匹配资料 \(index+1)/\(candidates.count) · 已匹配 \(solved)"
             do {
+                let generation=profileGeneration
                 let (id,image,native,name)=try await candidate.resolveEpicCatalogue()
                 guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read else {return}
-                failures=0
+                guard generation==profileGeneration else {
+                    artMessage="账号或选择已变化，请重新匹配。"
+                    return
+                }
                 var copy=profile
                 try copy.completeCatalogue(candidate,steamID:id,artwork:image,nativeArtwork:native,steamTitle:name)
                 let artwork=copy.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
-                if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
-                guard accept(copy,compare:false) else {return}
+                guard accept(copy,compare:false) else {
+                    GameDiagnostics.shared.record(.accountChanged)
+                    artMessage="账号已变化，游戏库封面未改动。"
+                    return
+                }
                 changed=true
+                if !artwork.isEmpty {
+                    do {_=try LocalJournal.save(artwork)}
+                    catch {
+                        GameDiagnostics.shared.record(.accountImportFailed)
+                        artMessage="资料已保存到账号。请核对已选游戏，重试写入游戏库封面。"
+                        return
+                    }
+                }
+                failures=0
                 if (id != nil && candidate.steamMetadataID==nil) || (name != nil && candidate.steamMetadataTitle==nil) || native != nil {solved+=1}
             }catch{
                 if Task.isCancelled {return}
@@ -313,10 +330,22 @@ struct AccountPanel:View {
     private func missingData(_ title:String,rows:[Candidate])->some View {
         NavigationLink {
             List(rows) {game in
-                HStack(spacing:10) {
-                    game.artwork(profile.site,resolution:.thumbnail).frame(width:74,height:42).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
-                    Text(game.displayTitle).lineLimit(2)
-                }.padding(.vertical,2)
+                NavigationLink {
+                    PlayerGamePage(profile:profile,game:game,local:base==nil) {candidate in
+                        match([candidate.id:candidate.cover])
+                    }
+                } label:{
+                    HStack(spacing:PlayLogUI.small) {
+                        if !textSize.isAccessibilitySize {
+                            game.artwork(profile.site,resolution:.thumbnail).frame(width:74,height:42)
+                                .clipShape(.rect(cornerRadius:PlayLogUI.coverRadius)).accessibilityHidden(true)
+                        }
+                        VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                            Text(game.displayTitle).fixedSize(horizontal:false,vertical:true)
+                            Text(game.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical,2)
+                }
             }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         } label:{LabeledContent(title,value:rows.count.formatted())}
         .disabled(rows.isEmpty)
@@ -376,7 +405,8 @@ struct AccountPanel:View {
                     Text(profile.readStatus).font(.caption.bold()).foregroundStyle(profile.issue==nil ? Color.secondary : .orange)
                     Spacer()
                     Button { retryArt = Date();cataloguePaused=false;artGeneration+=1 } label: {
-                        Label("重试图片",systemImage:"arrow.clockwise").font(.caption)
+                        Label(profile.site == .epic && base==nil ? "匹配公开资料":"重试图片",systemImage:"arrow.clockwise")
+                            .font(.caption).frame(minHeight:PlayLogUI.touchTarget)
                     }.disabled(matchingArt)
                 }
                 if !artMessage.isEmpty {
@@ -496,6 +526,12 @@ struct AccountPanel:View {
     private func commitImport(onlyArt:Bool) {
         guard base==nil,let plan,plan.conflicts==0 else {return}
         do {
+            guard ledgerIsCurrent() else {
+                GameDiagnostics.shared.record(.accountChanged)
+                message="账号已变化，游戏库未写入。请重新进入账号后核对。"
+                self.plan=nil
+                return
+            }
             let current=profile.importPlan(existing:try LocalJournal.read())
             guard current==plan else {
                 self.plan=current
