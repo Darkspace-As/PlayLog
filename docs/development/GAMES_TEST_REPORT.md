@@ -1,3 +1,31 @@
+# Games 第十二批 · 回归与交接
+
+2026-12-24，Windows Games 工作树及隔离 WSL。开发起点和复核到的 `origin/Games` 为 `0df32e3008de18b0f1bc402517303c5872ac593f`。仅使用临时目录、隔离偏好域及合成数据。
+
+| 源码提交 | 本轮范围 |
+| --- | --- |
+| `70ff7f13a38b24b0237c84896a093d676be64c93` | G-038，个人缓存同步与旧草稿保护 |
+| `e750c4a46498e408071d91ecabaa08173cfa06f5` | G-039，窗口连接、同步互斥、队列和目录 |
+| `8eaaf3d497b87b3d16487b143e69b019c9a8d030` | G-040，Steam 成就与个人挑战草稿 |
+| `6ffad1bd118165a86ef56703adca0f0fd9e54070` | G-041，列表维护、游戏库、模型合同 |
+| `bfcef51548efd96d7a6089b63057e686eb7e2e4d` | G-042，备份中心只读个人档案预检 |
+
+## 已执行
+
+完整回归对应 6ffad1b。新增预检接口后在 bfcef51 复跑游戏两组 Swift 脚本及 iOS 解析。
+
+- WSL Swift 6.1.2 运行 `python3 -m tests.integration.game_recovery`，9 组通过。覆盖旧回执恢复和十万项投影、日志与版本组回退、同档案锁、连接变更、队列插入/覆盖/删除/副本、成就边界与草稿、智能列表操作和个人缓存兼容。
+- `python3 -m tests.integration.game_journal`，4 组通过。先在不创建模型时检查版本、重复档案、同名列表、评分和日期，然后直接使用生产模型，替代 SwiftUI 状态包装、网络及依赖 Keychain 的验证入口，脚本只接受 example.invalid 合成请求。验证并发编辑、导出、旧导入、复用版本号、第二请求失败/损坏/回退时原始字节不变、错误 200 和有效 409、本机及远端隔离。
+- `python3 -m unittest tests.python.test_personal_bundle`，7 项 HTTP 等测试通过。Windows 单跑退出时报告临时 SQLite 文件仍被占用，WSL 单跑与整套复跑无该告警。
+- `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过，135 项 Python、31 个 Node 脚本、时区与 JS 语法、真实 Linux 临时进程、回环 HTTP 队列与备份恢复、性能和 Foundation 合同。性能未设发行阈值。
+- `cat ios/StoreSearch.swift ios-search-contract.swift | swift -` 通过。沿用上一批隔离的 sha256sum 适配运行账号账本合同，三账号、迁移及原图等通过，未验证原生 CryptoKit。
+- Windows Playwright + Chrome 运行 `python -c 'import verify_source; verify_source.browser()'` 通过，覆盖六平台合成 DOM、320/390/1120 px 六布局八配色与深浅色、Web Locks、离线重载及 Service Worker 升级保留记录。
+- `find ios ios-tests ios-ui-tests -name '*.swift' | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过，共 56 个文件。另执行 `git diff --check`。
+
+## 尚未验收
+
+本轮未运行 Apple SDK 编译、XCTest、模拟器截图、真机、真实 Steam/Epic/GOG、真实服务器凭据、文件提供器或 Windows Agent 到手机联调。请在同一整合 SHA 复核 [计划](NEXT_WORK_PLAN.md) 的多窗口冲突、前后台切换、侧滑和双机云盘场景。当前结果支持进入整合复验，不能关闭发行阻塞。
+
 # Games 第十一批 · 回归与交接
 
 2026-12-24。Windows 独立工作树，活动分支 `Games`。下列 SHA 均为游戏分支，宿主跟踪见整合分支。合成档案和临时目录测试不读取真实账号或用户数据库。
