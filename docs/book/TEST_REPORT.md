@@ -159,3 +159,26 @@ git diff --check e21e345..HEAD
 - Linux XCTest 137 项通过，0 失败。本轮新增 10 项，覆盖旧连接默认权限、宿主暂停、手动不受影响、预览跨账号或跨连接失效、写入前取消、不同书库、同编号不同 ISBN、服务器 200 和 304 迟到、手工全量读取、回执键脱敏。上方三种取消与并发场景额外各执行 20 次，60 次均只执行一个指定测试且无失败。
 - 合成规模 10,000 本书、100,000 条日记录、50,000 条笔记。最后一次总体 7.777 秒，仅作该环境记录。CLI 的原始 UI 样例首次导入 5 条、重复 5 条。13 个独立 CLI 样例全部通过，其中 5 份成功、8 份按预期拒绝。Demo 汇总 5,400 秒和 2 个原始事件。
 - Swift iOS 17 源码解析和 Git 差异检查通过。Linux 不能执行 iOS SDK 类型检查。DevHost 新增宿主暂停下本地导入入口及诊断导航检查，合计 14 个原生用例未执行。Apple CryptoKit、Keychain、设备锁屏与真实 WebDAV 授权均未实测。HTTPS 回环单独交总控运行，未计入这里的数字。
+
+## V12.5 · 2026-12-24 · 独立授权的后台读取
+
+源码 `b7783ff4996ca69d1b2f3d97ff43ac0e3dfdfcf2`。临时 Linux x86_64、Swift 6.1.2，使用合成数据。在 `ios/Modules/BookLog` 执行。首次检查时 Swift 动态库尚未完成部署，等待后重新解析通过。系统开发包尚未装好时先使用总控已验证的 /usr/local SQLite 头文件和库。等待 /usr/include/sqlite3.h 的独立预检在超时后退出，后续系统开发包与 Python 亦已就绪。下方实际测试将全部 SwiftPM 产物置于模块专用临时目录。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogUI/*.swift Sources/BookLogCore/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift
+swift test --scratch-path /tmp/books5/early -j 3 -Xcc -I/usr/local/include -Xlinker -L/usr/local/lib --filter ReedenTests.testBackground
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/books5/early -j 3 -Xcc -I/usr/local/include -Xlinker -L/usr/local/lib --skip LiveDAVLoopbackTests
+/tmp/books5/early/debug/booklog-reeden-check DevHost/Fixtures/synthetic-ui.red
+/tmp/books5/early/debug/booklog-demo
+python3 -B Tools/verify_reeden_check.py /tmp/books5/early/debug/booklog-reeden-check
+for i in {1..20}; do
+  for name in testBackgroundTimeoutHostAndConsentCancellationProtectImport testBackgroundRollbackAtCommitForImportAnd304 testBackgroundRevokedThenReauthorizedCannotCommitLateResponse; do
+    /tmp/books5/early/debug/BookLogPackageTests.xctest BookLogCoreTests.ReedenTests/$name || exit 1
+  done
+done
+git diff --check 30b958c..HEAD
+```
+
+- Linux XCTest 150 项全部通过，包含新增 13 项后台专项。模拟前台任务争用、独立授权、同范围重复授予、读取期间锁定、重新授权、选择切换、提交前取消、200 与 304 回执、503 不重试、50,001 行预算、旧记录与同修订冲突、私密来源及摘要保护。另对超时与取消、事务回滚、撤权重授三项分别执行 20 次，指定用例 60 次全部通过。未连接用户账号。
+- 常规规模流程含 10,000 本书、100,000 条日记录和 50,000 条笔记，总计 9.632 秒。该数字仅代表本环境，前台沿用原有容量。原始 CLI 合成备份首次写入和重复均 5 条，13 份离线样本按预期成功 5 份、拒绝 8 份。Demo 汇总 5,400 秒、原始事件 2 条。
+- iOS 17 语法解析和 Git 差异检查通过。DevHost 新增后台授权帮助与默认无外部连接场景，合计 15 个原生用例未执行。Apple SDK 类型检查、设备 Keychain、锁屏及系统任务到期、真实网络与账户仍待验。HTTPS 回环另由总控执行，未计入模块数字。

@@ -1,3 +1,20 @@
+## V12.5 · 2026-12-24 · 独立授权的后台读取
+
+分支 `feat/book-prototype`。后台授权与同步核心 `89f2df6a2769526f42345cdff0a88c0d37a70f17`，宿主适配与界面 `b7783ff4996ca69d1b2f3d97ff43ac0e3dfdfcf2`。保留 `BookLogRoot` 构造参数、SQLite V9、便携备份 BOOKLOG1 及原阅读摘要协议。
+
+### 宿主接入
+
+1. 能调度后台任务的宿主，在 BookLog 根注入 `.environment(\.bookLogBackgroundRefreshSupported, true)`。无调度能力时默认隐藏授权选项。自动暂停仍注入 `.environment(\.bookLogAutomaticRefreshAllowed, allowed)`。隐藏窗口继续传入非活动场景状态。
+2. 主线程监听 `BookLogBackgroundRefresh.authorizationDidChange`，无账号、路径或密码载荷。检查宿主开关和模块是否启用后，用独立原始档案路径调用 `authorization(databaseURL:)`。true 表示当前档案和连接已授权，false 表示不应调度，nil 表示暂时不能判断。不得把 nil 视为新授权。
+3. 系统唤醒时复查宿主限制，调用 `await BookLogBackgroundRefresh.perform(databaseURL: url, readingDigestChannel: channel)`。使用与界面同一份阅读摘要通道。系统任务到期、宿主暂停、停用模块时取消外层 Task。未获得授权时不得主动调用外部服务。
+4. 结果 `.updated` 表示有新增、修正或待处理冲突，`.unchanged` 表示无变化。`.skipped` 包含未授权、已有任务及同档案冷却。`.unavailable` 表示设备锁定或暂时无法读取凭据或档案。`.failed` 需核对同步情况。`.cancelled` 包含过期、撤权和主动停止。适配器通知活动窗口刷新，非活动窗口恢复时走既有重新加载逻辑。
+
+### 用户操作
+
+在“我的 → 连接与导入 → WebDAV 备份同步”保存当前授权连接，再单独确认“允许系统后台检查”。系统安排时机，锁屏时不读取，前台和后台共用相同的已授权文件及增量回执。关闭后台选项不撤销连接，撤销整个连接同时移除该项权限。不同档案须分别授权。大备份在前台手动同步。详见[测试报告](TEST_REPORT.md)与[研究记录](RESEARCH.md)。
+
+---
+
 ## V12.4 · 2026-12-24 · 授权前台检查与备份核对
 
 分支 `feat/book-prototype`。核心 `c7ed40c7441e05544e925a09d3c09b0efa4d50b0`，界面 `a951681bbdd7b43258e2fa9dfae86badcf2804a1`。保留原 `BookLogRoot` 构造参数、数据库 V9、BOOKLOG1 和阅读摘要接口。只在 BookLog 自己的根上设置 `.environment(\.bookLogAutomaticRefreshAllowed, allowed)`。默认允许模块自行检查授权。宿主暂停时保留连接并允许手动同步。隐藏窗口继续传入非活动 scenePhase。
