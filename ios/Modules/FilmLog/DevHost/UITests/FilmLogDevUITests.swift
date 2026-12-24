@@ -80,6 +80,12 @@ final class FilmLogDevUITests: XCTestCase {
         capture(app, "pair-review")
         confirm.tap()
         XCTAssertTrue(pair.waitForNonExistence(timeout: 10))
+        tap(app, "film.cloud.transfer")
+        expect(app, page: "传输与恢复")
+        XCTAssertTrue(element(app, "film.cloud.pendingSize").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "film.cloud.recoveryCount").waitForExistence(timeout: 10))
+        capture(app, "cloud-transfer")
+        back(app, from: "传输与恢复", to: "设备配对与同步")
         tap(app, "film.cloud.reset")
         let reset = app.buttons["确认重置"]
         XCTAssertTrue(reset.waitForExistence(timeout: 10))

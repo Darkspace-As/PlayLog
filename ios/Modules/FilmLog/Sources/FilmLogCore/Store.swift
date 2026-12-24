@@ -1366,10 +1366,10 @@ extension FilmStore {
             let history = [state.previous].compactMap { $0 } + (state.earlier ?? [])
             let alternate = history.compactMap { row -> FilmCloudConflict? in
                 guard let current = rows[row.key], current != row, state.conflicts[row.key] == nil else { return nil }
-                return FilmCloudConflict(id: row.key, localID: state.local, local: current, remote: row, previous: true)
+                return FilmCloudConflict(id: row.key, localID: state.local, revision: state.revision, local: current, remote: row, previous: true)
             }
             let conflicts = state.conflicts.values.sorted { $0.key < $1.key }.map {
-                FilmCloudConflict(id: $0.key, localID: state.local, local: rows[$0.key], remote: $0)
+                FilmCloudConflict(id: $0.key, localID: state.local, revision: state.revision, local: rows[$0.key], remote: $0)
             }
             return FilmCloudStatus(local: state.local, peer: state.peer, conflicts: conflicts,
                                    previous: alternate.first, earlier: Array(alternate.dropFirst()), revision: state.revision,
@@ -1377,28 +1377,61 @@ extension FilmStore {
                                    more: state.continuation != nil,
                                    requiresOriginalDirectory: state.pending.map { $0.nonce != state.nonce } ?? false,
                                    titles: titles, sent: state.sent,
-                                   received: state.received, waiting: state.pending != nil)
+                                   received: state.received, waiting: state.pending != nil,
+                                   pendingBytes: state.pending?.bytes.count ?? 0,
+                                   recoveryCount: history.count,
+                                   recoveryBytes: try history.reduce(0) { try $0 + FilmCloudState.data($1).count })
         }
     }
 
-    package func resolveCloud(_ conflict: FilmCloudConflict, acceptRemote: Bool) throws {
+    private func planCloudChoice(_ conflict: FilmCloudConflict, acceptRemote: Bool,
+                                 state: inout FilmCloudState) throws -> (FilmCloudDecision, FilmCloudShelf) {
+        guard state.local == conflict.localID, state.revision == conflict.revision,
+              conflict.id == conflict.remote.key else { throw FilmError.conflict }
+        var shelf = try cloudShelf(targeting: [conflict.remote])
+        guard shelf.rows[conflict.id] == conflict.local else { throw FilmError.conflict }
+        if conflict.previous {
+            guard acceptRemote, state.previous == conflict.remote || state.earlier?.contains(conflict.remote) == true,
+                  state.conflicts[conflict.id] == nil else { throw FilmError.conflict }
+        } else {
+            guard state.conflicts[conflict.id] == conflict.remote else { throw FilmError.conflict }
+        }
+        let identical = conflict.local == conflict.remote
+        var siblings = 0
+        if acceptRemote && !identical {
+            try shelf.apply(conflict.remote)
+            if shelf.changedSiblingMetadata, let season = shelf.dirtySeasons.values.first {
+                siblings = max(0, season.episodes.count - 1)
+            }
+            if shelf.dirtyPersonal {
+                try shelf.personal.validate(works: Set(shelf.works.values.map(\.id)))
+            }
+        }
+        let old = [state.previous].compactMap { $0 } + (state.earlier ?? [])
+        if !identical { try state.remember(acceptRemote ? conflict.local : conflict.remote) }
+        let kept = [state.previous].compactMap { $0 } + (state.earlier ?? [])
+        let selected = acceptRemote ? conflict.remote : conflict.local
+        let retired = old.filter { $0 != selected && !kept.contains($0) }
+        state.checkpoint = nil
+        state.continuation = nil
+        state.conflicts[conflict.id] = nil
+        return (FilmCloudDecision(item: conflict, acceptRemote: acceptRemote,
+                                  retired: retired, siblingCount: siblings), shelf)
+    }
+
+    package func reviewCloud(_ conflict: FilmCloudConflict, acceptRemote: Bool) throws -> FilmCloudDecision {
+        try cloudTransaction(save: false) { state in
+            var preview = state
+            return try planCloudChoice(conflict, acceptRemote: acceptRemote, state: &preview).0
+        }
+    }
+
+    package func resolveCloud(_ decision: FilmCloudDecision) throws {
         try cloudTransaction { state in
-            var shelf = try cloudShelf(targeting: [conflict.remote])
-            guard state.local == conflict.localID, shelf.rows[conflict.id] == conflict.local else { throw FilmError.conflict }
-            if conflict.previous {
-                guard acceptRemote, state.previous == conflict.remote || state.earlier?.contains(conflict.remote) == true,
-                      state.conflicts[conflict.id] == nil else { throw FilmError.conflict }
-            } else {
-                guard state.conflicts[conflict.id] == conflict.remote else { throw FilmError.conflict }
-            }
-            if acceptRemote {
-                try shelf.apply(conflict.remote)
-                try writeCloudShelf(shelf)
-            }
-            state.checkpoint = nil
-            state.continuation = nil
-            try state.remember(acceptRemote ? conflict.local : conflict.remote)
-            state.conflicts[conflict.id] = nil
+            let (current, shelf) = try planCloudChoice(decision.item, acceptRemote: decision.acceptRemote,
+                                                       state: &state)
+            guard current == decision else { throw FilmError.conflict }
+            if current.acceptRemote && shelf.changed { try writeCloudShelf(shelf) }
         }
     }
 

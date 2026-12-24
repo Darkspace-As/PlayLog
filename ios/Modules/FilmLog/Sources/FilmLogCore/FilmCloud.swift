@@ -23,9 +23,19 @@ package enum FilmCloudRow: Codable, Equatable {
 package struct FilmCloudConflict: Equatable, Identifiable {
     package let id: String
     package let localID: UUID
+    package let revision: UUID?
     package let local: FilmCloudRow?
     package let remote: FilmCloudRow
     package var previous = false
+}
+
+/// Only a reviewed decision can be committed. This includes versions that
+/// would fall outside the local recovery window and shared season metadata.
+package struct FilmCloudDecision: Equatable {
+    package let item: FilmCloudConflict
+    package let acceptRemote: Bool
+    package let retired: [FilmCloudRow]
+    package let siblingCount: Int
 }
 
 package struct FilmCloudStatus {
@@ -42,6 +52,9 @@ package struct FilmCloudStatus {
     package let sent: Int
     package let received: Int
     package let waiting: Bool
+    package let pendingBytes: Int
+    package let recoveryCount: Int
+    package let recoveryBytes: Int
 }
 
 struct FilmCloudFrame: Codable {

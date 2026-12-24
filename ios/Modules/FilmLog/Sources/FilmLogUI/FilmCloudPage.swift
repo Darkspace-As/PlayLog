@@ -14,7 +14,9 @@ import FilmLogCore
     @State private var confirmingPair = false
     @State private var confirmingReset = false
     @State private var selected: FilmCloudConflict?
-    @State private var confirmChoice = false
+    @State private var decision: FilmCloudDecision?
+    @State private var reviewing = false
+    @State private var reviewMessage: String?
 
     private var peer: UUID? {
         UUID(uuidString: input.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -85,7 +87,7 @@ import FilmLogCore
             }
             Button("取消", role: .cancel) {}
         } message: { target in
-            Text("本机 \(target.local.uuidString)\n保留本机片库。清除本机同步进度、未确认包和其他版本。远端文件不会被删除。请另行清理宿主云凭据，重新配对双方后使用新的空目录。")
+            Text("本机 \(target.local.uuidString)\n保留本机片库。清除同步进度、\(target.waiting ? 1 : 0) 个未确认包、\(target.conflicts.count) 项冲突和 \(target.recoveryCount) 个保留版本。远端文件不会被删除。请另行清理宿主云凭据，重新配对双方后使用新的空目录。")
         }
         .sheet(item: $selected) { conflict in comparison(conflict) }
     }
@@ -93,8 +95,13 @@ import FilmLogCore
     @ViewBuilder private func paired(_ status: FilmCloudStatus, partner: UUID) -> some View {
         Section("另一台设备") {
             code(partner)
-            LabeledContent("已确认发送", value: "\(status.sent) 批")
-            LabeledContent("已接收", value: "\(status.received) 批")
+            NavigationLink("传输与恢复") {
+                if let current = self.status, current.local == status.local, current.peer == partner {
+                    FilmTransferDetails(status: current)
+                } else {
+                    ContentUnavailableView("配对已变化", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }.accessibilityIdentifier("film.cloud.transfer")
             if status.more {
                 Label("当前批次确认后将继续传输", systemImage: "rectangle.stack")
                     .foregroundStyle(.secondary)
@@ -131,7 +138,8 @@ import FilmLogCore
 
     private func reviewLink(_ item: FilmCloudConflict, titles: [String: String]) -> some View {
         Button {
-            confirmChoice = false
+            decision = nil
+            reviewMessage = nil
             selected = item
         } label: {
             VStack(alignment: .leading, spacing: 6) {
@@ -150,20 +158,27 @@ import FilmLogCore
                 Section(conflict.previous ? "保留的另一版本" : "另一台设备") {
                     Text(conflict.remote.details(status?.titles ?? [:])).textSelection(.enabled)
                 }
-                Section {
-                    if !conflict.previous {
-                        Button("保留本机版本") { resolve(conflict, remote: false) }
-                    }
-                    Button(conflict.previous ? "切换到保留版本" : "采用对方版本", role: .destructive) {
-                        confirmChoice = true
-                    }
-                    .confirmationDialog("更新本机记录并在后续同步中使用？", isPresented: $confirmChoice, titleVisibility: .visible) {
-                        Button("确认切换") { resolve(conflict, remote: true) }
-                        Button("取消", role: .cancel) {}
-                    }
-                } footer: {
-                    Text("所选版本将用于后续同步。若云同步已暂停，请在应用切换器中恢复。")
-                }.disabled(busy)
+                if let decision, decision.item == conflict {
+                    confirmDecision(decision)
+                } else if let reviewMessage {
+                    Section { Label(reviewMessage, systemImage: "arrow.clockwise") }
+                } else {
+                    Section {
+                        if conflict.local == conflict.remote {
+                            Button("核对一致的版本") { review(conflict, remote: false) }
+                        } else {
+                            if !conflict.previous {
+                                Button("保留本机版本") { review(conflict, remote: false) }
+                            }
+                            Button(conflict.previous ? "切换到保留版本" : "采用对方版本") {
+                                review(conflict, remote: true)
+                            }
+                        }
+                        if reviewing { ProgressView("正在核对恢复空间") }
+                    } footer: {
+                        Text("选择后可核对本次变化，再确认写入。")
+                    }.disabled(busy || reviewing)
+                }
             }
             .navigationTitle(conflict.remote.label)
             .navigationBarTitleDisplayMode(.inline)
@@ -175,11 +190,60 @@ import FilmLogCore
         Text(value.uuidString).font(.body.monospaced()).textSelection(.enabled)
     }
 
-    private func resolve(_ item: FilmCloudConflict, remote: Bool) {
+    @ViewBuilder private func confirmDecision(_ choice: FilmCloudDecision) -> some View {
+        Section {
+            Label(choice.acceptRemote ? (choice.item.previous ? "切换到保留版本" : "采用对方版本") : "保留本机版本",
+                  systemImage: "checkmark.circle")
+            if choice.siblingCount > 0 {
+                Text("季名同时影响本季另外 \(choice.siblingCount) 集。")
+            }
+            if choice.item.local == choice.item.remote {
+                Text("两端内容已一致，确认后只移除冲突标记。")
+            } else if choice.retired.isEmpty {
+                Text("未采用的版本将保留在本机。").foregroundStyle(.secondary)
+            } else {
+                Label("以下 \(choice.retired.count) 个旧版本将移出恢复列表", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                ForEach(choice.retired.indices, id: \.self) { n in
+                    let row = choice.retired[n]
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.label).font(.headline)
+                        Text(row.details(status?.titles ?? [:])).textSelection(.enabled)
+                    }
+                }
+            }
+            Button("确认并用于后续同步", role: .destructive) { resolve(choice) }
+                .accessibilityIdentifier("film.cloud.resolve")
+            Button("重新选择", role: .cancel) { decision = nil }
+        } header: { Text("确认选择") } footer: {
+            Text("若云同步已暂停，请在应用切换器中恢复。")
+        }.disabled(busy)
+    }
+
+    private func review(_ item: FilmCloudConflict, remote: Bool) {
+        guard !reviewing else { return }
+        reviewing = true
+        Task {
+            defer { reviewing = false }
+            do {
+                let store = try await FilmLogCloud.store(databaseURL)
+                let proposal = try await store.reviewCloud(item, acceptRemote: remote)
+                guard selected == item else { return }
+                decision = proposal
+            } catch {
+                guard selected == item else { return }
+                reviewMessage = "未写入。请返回刷新配对状态后重新核对。"
+                update()
+            }
+        }
+    }
+
+    private func resolve(_ choice: FilmCloudDecision) {
         selected = nil
+        decision = nil
         update { store in
-            try await store.resolveCloud(item, acceptRemote: remote)
-            if remote { NotificationCenter.default.post(name: FilmLogCloud.changed, object: databaseURL) }
+            try await store.resolveCloud(choice)
+            if choice.acceptRemote { NotificationCenter.default.post(name: FilmLogCloud.changed, object: databaseURL) }
             NotificationCenter.default.post(name: FilmLogCloud.statusChanged, object: databaseURL)
         }
     }
@@ -205,6 +269,39 @@ import FilmLogCore
                 message = "无法核对配对状态。请确认设备已解锁并重新读取。"
             }
         }
+    }
+}
+
+private struct FilmTransferDetails: View {
+    let status: FilmCloudStatus
+
+    var body: some View {
+        List {
+            Section("交换进度") {
+                LabeledContent("已确认发送", value: "\(status.sent) 批")
+                LabeledContent("已接收", value: "\(status.received) 批")
+                LabeledContent("待确认包", value: status.waiting ? "\(status.pendingBytes) 字节" : "暂无")
+                    .accessibilityIdentifier("film.cloud.pendingSize")
+                if status.requiresOriginalDirectory {
+                    Label("需要原目录的已发布文件或有效回执。", systemImage: "folder.badge.questionmark")
+                } else if status.observed {
+                    Label("已核对远端文件，等待另一台设备确认。", systemImage: "clock")
+                }
+            }
+            Section {
+                LabeledContent("待核对冲突", value: "\(status.conflicts.count) 项")
+                LabeledContent("保留版本", value: "\(status.recoveryCount) / 10")
+                    .accessibilityIdentifier("film.cloud.recoveryCount")
+                ProgressView(value: Double(status.recoveryBytes), total: 8_000_000)
+                    .accessibilityLabel("本机恢复空间")
+                LabeledContent("已用恢复空间", value: ByteCountFormatter.string(fromByteCount: Int64(status.recoveryBytes),
+                                                                               countStyle: .file))
+            } header: { Text("本机恢复空间") } footer: {
+                Text("最多保留 8 MB。每项仅保留一个未采用版本。与当前版本相同或仍有冲突的项目暂不可切回。解除配对会清除所有保留版本。")
+            }
+        }
+        .navigationTitle("传输与恢复")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -234,7 +331,7 @@ private extension FilmCloudRow {
                     value.rating.map { "\($0) 分" }, value.tags.joined(separator: " · "), value.review]
                 .compactMap { $0 }.joined(separator: "\n")
         case let .watch(_, work, episode, date, seconds, diary):
-            return [titleFor(work), episode.map { "剧集 ID \($0)" }, date?.formatted() ?? "观看日期未知",
+            return [titleFor(work), episode.map { "剧集 ID \($0)" }, date?.formatted(date: .abbreviated, time: .standard) ?? "观看日期未知",
                     seconds.map { "\($0) 秒" }, diary].compactMap { $0 }.joined(separator: "\n")
         case let .collection(_, name, works): return ([name] + works.map(titleFor)).joined(separator: "\n")
         }
