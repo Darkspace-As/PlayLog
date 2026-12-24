@@ -217,6 +217,26 @@ impl Database {
         crate::steam_store::catalog(&self.conn)
     }
 
+    /// Ingest and bind one desktop selection atomically. Existing identities,
+    /// profile choices, user edits and disabled rules remain authoritative.
+    pub fn bind_desktop(
+        &mut self,
+        scan: &crate::discovery::catalog::Discovery,
+        now: i64,
+        existing: Option<&str>,
+    ) -> Result<GameKey> {
+        ensure!(scan.candidates.len() == 1, "select exactly one executable");
+        let c = &scan.candidates[0];
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        crate::identity::ingest(&tx, scan, now)?;
+        let id:String=tx.query_row("SELECT id FROM candidates WHERE provider=?1 AND product_id=?2 AND scope=?3 AND root_key=?4 AND exe_key=?5",params![c.provider,c.product_id,c.scope,c.root,c.exe],|r|r.get(0))?;
+        let result = crate::identity::confirm(&tx, &id, existing, None, false)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
     pub fn import_candidates(
         &mut self,
         scan: &crate::discovery::catalog::Discovery,

@@ -63,6 +63,9 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   sync-list | sync-enable --target UUID | sync-disable --target UUID
   sync-now --target UUID | sync-now-all | sync-verify-ready --file READY_JSON
   webdav-credential --target UUID --username NAME | webdav-forget --target UUID
+  desktop-steam --root PATH --local-paths yes [--account all|ID] (private desktop paths)
+  desktop-bind --platform NAME --product ID --root DIR --exe PATH --title NAME [--account ID] [--game-id UUID]
+  desktop-watch --kind screenshot|recording|save|steam --root DIR [--game-id UUID] [--account ID]
   tray | autostart-status | autostart-enable | autostart-disable
   enable UUID | disable UUID
   run [--poll-ms 500..10000] [--capture-poll-ms 2000..60000] | stop
@@ -440,6 +443,17 @@ fn main_impl() -> Result<()> {
             .unwrap_or(15000);
         return run(&dir, poll, capture_poll);
     }
+    if command == "desktop-steam" {
+        check_flags(&args, &["--root", "--local-paths", "--account"])?;
+        ensure!(
+            flag(&args, "--local-paths").as_deref() == Some("yes"),
+            "local path consent required"
+        );
+        let path = PathBuf::from(flag(&args, "--root").context("root required")?);
+        let root = steam::resolve_root(Some(&path))?;
+        let inv = steam::scan(&root, account_selection(&args)?, false)?;
+        return print_json(&steam::desktop_installations(&inv));
+    }
     // A read-only Steam scan does not create or migrate an Agent database.
     if command == "steam-scan" || command == "steam-import" {
         check_flags(&args, &["--root", "--account", "--media"])?;
@@ -559,6 +573,8 @@ fn main_impl() -> Result<()> {
     // Open/create only for supported local commands.
     ensure!(
         [
+            "desktop-bind",
+            "desktop-watch",
             "register",
             "list",
             "scan",
@@ -614,6 +630,49 @@ fn main_impl() -> Result<()> {
     fs::create_dir_all(&dir)?;
     let mut db = Database::open(&dir.join("agent.db"))?;
     match command.as_str() {
+        "desktop-bind" => {
+            check_flags(
+                &args,
+                &[
+                    "--platform",
+                    "--product",
+                    "--root",
+                    "--exe",
+                    "--title",
+                    "--account",
+                    "--game-id",
+                ],
+            )?;
+            let get = |key| flag(&args, key).context("missing desktop binding field");
+            let scan = catalog::desktop_target(
+                &get("--platform")?,
+                &get("--product")?,
+                &get("--title")?,
+                Path::new(&get("--root")?),
+                Path::new(&get("--exe")?),
+                &flag(&args, "--account").unwrap_or_default(),
+            )?;
+            let bound = db.bind_desktop(&scan, unix_now()?, flag(&args, "--game-id").as_deref())?;
+            print_json(&bound)
+        }
+        "desktop-watch" => {
+            check_flags(&args, &["--kind", "--root", "--game-id", "--account"])?;
+            let root = PathBuf::from(flag(&args, "--root").context("root required")?);
+            let kind = flag(&args, "--kind").context("kind required")?;
+            let account = flag(&args, "--account")
+                .map(|s| s.parse::<u32>())
+                .transpose()?;
+            let source = capture::watch_directory(
+                &db,
+                &dir,
+                &root,
+                &kind,
+                flag(&args, "--game-id").as_deref(),
+                account,
+            )?;
+            event(&dir, "capture_source");
+            print_json(&source)
+        }
         "register" => {
             check_flags(
                 &args,

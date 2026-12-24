@@ -1497,6 +1497,48 @@ pub fn restore_copy(
     Ok(report)
 }
 
+/// The running collector reloads sources on each pass. This operation can
+/// only attach an entire new scope, never replace an existing selection.
+/// Serialize overlap validation and insertion together with other writers.
+pub fn watch_directory(
+    db: &Database,
+    managed: &Path,
+    root: &Path,
+    kind: &str,
+    game: Option<&str>,
+    account: Option<u32>,
+) -> Result<Source> {
+    let tx = rusqlite::Transaction::new_unchecked(
+        db.connection(),
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    let source = if kind == "steam" {
+        ensure!(game.is_none(), "unexpected game for Steam account");
+        add_steam_source(
+            db,
+            managed,
+            root,
+            account.context("Steam account required")?,
+        )?
+    } else {
+        ensure!(account.is_none(), "unexpected account for directory");
+        add_source(
+            db,
+            managed,
+            SourceSpec {
+                kind,
+                game,
+                profile: None,
+                installation: None,
+                root,
+                selected: vec![],
+            },
+        )?
+    };
+    tx.commit()?;
+    Ok(source)
+}
+
 pub fn add_steam_source(
     db: &Database,
     managed: &Path,
