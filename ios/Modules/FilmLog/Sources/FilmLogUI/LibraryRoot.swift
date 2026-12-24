@@ -220,6 +220,9 @@ extension MediaKind {
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var systemScheme
     @SceneStorage("FilmLog.status") private var status = LibraryStatus.completed
+    @AppStorage("FilmLog.order") private var order = LibraryOrder.updated
+    @State private var libraryQuery = ""
+    @State private var mediaFilter: MediaKind?
     @SceneStorage("FilmLog.tab") private var tab = 0
     @State private var showSearch = false
     @State private var showManual = false
@@ -269,11 +272,38 @@ extension MediaKind {
                 }
                 if status == .paused || status == .dropped { Text(status.name).font(.headline) }
                 if !model.ready { if model.busy { ProgressView() } else { Button("重新读取档案") { Task { await model.load() } } } }
-                else { entryGrid(model.entries.filter { $0.status == status }) }
+                else {
+                    let entries = order.shelf(model.entries, profile: model.profile, archive: model.personal,
+                                              status: status, kind: mediaFilter, query: libraryQuery)
+                    if entries.isEmpty && (!libraryQuery.isEmpty || mediaFilter != nil) {
+                        ContentUnavailableView {
+                            Label("未找到匹配作品", systemImage: "line.3.horizontal.decrease.circle")
+                        } description: { Text("试试其他片名或类型。") } actions: {
+                            Button("重置筛选") { libraryQuery = ""; mediaFilter = nil }
+                        }
+                    } else { entryGrid(entries) }
+                }
             }.padding(18)
         }.background(FilmSurface()).navigationTitle("FilmLog")
+        .searchable(text: $libraryQuery, prompt: "搜索当前片库")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Picker("类型", selection: $mediaFilter) {
+                        Text("全部类型").tag(nil as MediaKind?)
+                        ForEach([MediaKind.movie, .series, .anime], id: \.self) { kind in
+                            Text(kind.name).tag(Optional(kind))
+                        }
+                    }
+                    Picker("排序", selection: $order) {
+                        Text("最近更新").tag(LibraryOrder.updated)
+                        Text("最近加入").tag(LibraryOrder.added)
+                        Text("我的评分").tag(LibraryOrder.rating)
+                        Text("标题").tag(LibraryOrder.title)
+                    }
+                } label: {
+                    Image(systemName: mediaFilter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                }.accessibilityLabel("片库筛选与排序")
                 Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("搜索影视并加入")
                 Menu { Button("搜索影视") { showSearch = true }; Button("离线手动添加") { showManual = true }; Menu("显示方式") { ForEach(PosterLayout.allCases,id: \.self) { layout in Button { compact = layout == .list; posterStyle = layout } label: { Label(layout.title,systemImage:layout.icon) } } } } label: { Image(systemName: "plus.circle") }.accessibilityLabel("添加与显示方式")
             }
