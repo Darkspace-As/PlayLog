@@ -261,6 +261,32 @@ enum BackupTests {
             precondition((try? BackupLock.open(swapped, password: secret, for: domain)) == nil)
         }
         print("PASS: standalone FilmLog encryption, tamper rejection, read-only inspection and explicit replacement")
+        let rotated = "Synthetic rotated password"
+        for (module, target, name) in [(ModuleID.games, BackupLock.Purpose.bundle, "PlayLog-games.playloglock"),
+                                        (.books, .bookBackup, "BookLog.bookloglock"),
+                                        (.film, .filmBackup, "FilmLog-backup.filmloglock")] {
+            let member = try BackupLock.sealMember(module, in: restored, password: rotated, digest: hash)
+            precondition(member.filename == name && BackupLock.backupPurpose(member.bytes) == target)
+            precondition((try? BackupLock.open(member.bytes, password: secret, for: target)) == nil)
+            let body = try BackupLock.open(member.bytes, password: rotated, for: target)
+            switch module {
+            case .games:
+                let extracted = try BackupSet.inspect(body, checks: checks)
+                precondition(extracted.items.map(\.id) == [.games] && extracted.items[0].bytes == game)
+            case .books:
+                let verified = try BackupSet.reviewBook(body, checks: checks)
+                precondition(verified.identical(in: selected) == [.books] && body == book)
+            case .film:
+                let reopened = try await protector.unlockBackup(member.bytes, password: rotated)
+                precondition(body == film && reopened == film)
+            default: fatalError("unsupported module")
+            }
+        }
+        precondition((try? BackupLock.sealMember(.music, in: restored, password: rotated, digest: hash)) == nil)
+        precondition((try? BackupLock.sealMember(.film, in: saved, password: rotated, digest: hash)) == nil)
+        precondition((try? BackupLock.sealMember(.books, in: restored, password: "short", digest: hash)) == nil)
+        precondition(restored.items.map(\.bytes) == [game, book, film])
+        print("PASS: re-encrypted single members, password rotation, native formats and original selection isolation")
         let rawRelay = try GameRelay(header: .init(session: UUID(), turn: 1, recipient: nil, parent: nil),
                                      changes: packet).encode()
         let adapter = HostFileProtection.gameFiles

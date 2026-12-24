@@ -1,5 +1,6 @@
 import CryptoKit
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ExportFile: FileDocument {
@@ -104,8 +105,21 @@ struct BackupCenter: View {
             if !selection.items.isEmpty {
                 Section {
                     ForEach(selection.items) { item in
-                        Button {
-                            plaintext = .member(item)
+                        Menu {
+                            Button {
+                                prompt = .init(action: .member(selection, item.id))
+                            } label: {
+                                Label("加密导出这一份", systemImage: "lock.doc")
+                            }.accessibilityIdentifier("shell.backup.protect." + item.id.rawValue)
+                            Button {
+                                plaintext = .member(item)
+                            } label: {
+                                Label("导出明文副本", systemImage: "doc")
+                            }
+                            Button("移除", role: .destructive) {
+                                selection.remove(item.id)
+                                feedback = nil
+                            }
                         } label: {
                             if let module = modules.first(where: { $0.id == item.id }) {
                                 Label {
@@ -117,6 +131,7 @@ struct BackupCenter: View {
                                 } icon: { Image(systemName: module.icon) }
                             }
                         }
+                        .accessibilityIdentifier("shell.backup.member." + item.id.rawValue)
                         .accessibilityAction(named: "移除") {
                             selection.remove(item.id)
                             feedback = nil
@@ -141,7 +156,7 @@ struct BackupCenter: View {
                 } header: {
                     Text("已选 \(selection.items.count) 份 · \(ByteCountFormatter.string(fromByteCount: Int64(selection.byteCount), countStyle: .file))")
                 } footer: {
-                    Text("加密只保护新组合包。拆出文件后，请在对应应用中预览恢复。PC 档案与周目仍需独立备份。")
+                    Text("点选单项可另设密码导出。书籍和影视可在对应应用解锁，游戏单项仍由备份中心拆分。原件保持不变。")
                 }
             }
             if includesUnlockedData {
@@ -174,8 +189,20 @@ struct BackupCenter: View {
         .onChange(of: selection.items.count) { _, count in
             if count == 0 { includesUnlockedData = false }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            reset()
+            prompt = nil
+            protectedResult = nil
+            plaintext = nil
+            review = nil
+            export = nil
+            exporting = false
+            filename = ""
+        }
         .onChange(of: phase) { _, next in
             guard next == .background else { return }
+            operation?.cancel()
+            operation = nil
             prompt = nil
             protectedResult = nil
             plaintext = nil
@@ -247,7 +274,7 @@ struct BackupCenter: View {
         defer { protectedResult = nil }
         guard phase != .background, let result = protectedResult else { return }
         switch result {
-        case .encrypted(let file): offer(file, as: "PlayLog.playloglock")
+        case .encrypted(let file, let name): offer(file, as: name)
         case .preview(let page): review = page
         }
     }
@@ -455,15 +482,15 @@ private struct BackupReviewPage: View {
 /// Passwords are transient view state, never scene storage, preferences or part of a document.
 private struct BackupPasswordPage: View {
     struct Request: Identifiable {
-        enum Action { case protect(BackupSet), unlock(Data, BackupSet) }
+        enum Action { case protect(BackupSet), member(BackupSet, ModuleID), unlock(Data, BackupSet) }
         let id = UUID()
         let action: Action
         var saving: Bool {
-            if case .protect = action { return true }
-            return false
+            if case .unlock = action { return false }
+            return true
         }
     }
-    enum Output { case encrypted(Data), preview(BackupPreview) }
+    enum Output { case encrypted(Data, String), preview(BackupPreview) }
     let request: Request
     let finish: (Output?) -> Void
     @State private var password = ""
@@ -471,6 +498,17 @@ private struct BackupPasswordPage: View {
     @State private var message: String?
     @State private var running: Task<Void, Never>?
     @Environment(\.scenePhase) private var phase
+    private var title: String {
+        if case .member(_, let id) = request.action {
+            switch id {
+            case .books: return "加密书籍备份"
+            case .film: return "加密影视备份"
+            case .games: return "加密游戏备份"
+            case .music: break
+            }
+        }
+        return request.saving ? "加密备份" : "解锁备份"
+    }
     private var matches: Bool { !request.saving || password == repeated }
 
     var body: some View {
@@ -504,7 +542,7 @@ private struct BackupPasswordPage: View {
                 if running != nil { ProgressView(request.saving ? "正在加密" : "正在验证") }
             }
             .disabled(running != nil)
-            .navigationTitle(request.saving ? "加密备份" : "解锁备份")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -541,7 +579,10 @@ private struct BackupPasswordPage: View {
                 switch action {
                 case .protect(let files):
                     let raw = try files.encode(digest: BackupCenter.digest)
-                    return .encrypted(try BackupLock.seal(raw, password: secret))
+                    return .encrypted(try BackupLock.seal(raw, password: secret), "PlayLog.playloglock")
+                case .member(let files, let id):
+                    let output = try BackupLock.sealMember(id, in: files, password: secret, digest: BackupCenter.digest)
+                    return .encrypted(output.bytes, output.filename)
                 case .unlock(let file, let snapshot):
                     guard let purpose = BackupLock.backupPurpose(file) else { throw BackupSet.Invalid.format }
                     let raw = try BackupLock.open(file, password: secret, for: purpose)

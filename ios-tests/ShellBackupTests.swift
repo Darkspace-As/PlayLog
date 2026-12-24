@@ -55,6 +55,13 @@ final class ShellBackupTests: XCTestCase {
         XCTAssertEqual(roundTrip.items.map(\.id), [.games])
         XCTAssertEqual(try MobileTransfer.decode(roundTrip.items[0].bytes).accounts, game.accounts)
 
+        let single = try BackupLock.sealMember(.games, in: picked, password: "New synthetic password", digest: checks.digest)
+        XCTAssertEqual(single.filename, "PlayLog-games.playloglock")
+        XCTAssertThrowsError(try BackupLock.open(single.bytes, password: "Synthetic test phrase"))
+        let reopened = try BackupLock.open(single.bytes, password: "New synthetic password")
+        XCTAssertEqual(try BackupSet.inspect(reopened, checks: checks).items.map(\.bytes), [data])
+        XCTAssertThrowsError(try BackupLock.sealMember(.books, in: picked, password: "New synthetic password", digest: checks.digest))
+
         var extra = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         var personal = try XCTUnwrap(extra["personal"] as? [String: Any])
         personal["unrecognizedField"] = "synthetic"

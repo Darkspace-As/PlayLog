@@ -50,6 +50,27 @@ enum BackupLock {
         [Purpose.bundle, .bookBackup, .filmBackup].first { $0.recognizes(file) }
     }
 
+    /// Only select an already verified member. A Games export stays in the
+    /// original one-member bundle, never the device exchange envelope.
+    static func sealMember(_ id: ModuleID, in selection: BackupSet, password: String,
+                           digest: (Data) -> Data) throws -> (bytes: Data, filename: String) {
+        try Task.checkCancellation()
+        guard let member = selection.items.first(where: { $0.id == id }) else { throw Failure.invalid }
+        switch id {
+        case .books:
+            return (try seal(member.bytes, password: password, for: .bookBackup), "BookLog.bookloglock")
+        case .film:
+            return (try seal(member.bytes, password: password, for: .filmBackup), "FilmLog-backup.filmloglock")
+        case .games:
+            var single = selection
+            for other in selection.items where other.id != id { single.remove(other.id) }
+            let package = try single.encode(digest: digest)
+            return (try seal(package, password: password), "PlayLog-games.playloglock")
+        case .music:
+            throw Failure.invalid
+        }
+    }
+
     static func validPassword(_ value: String) -> Bool {
         let normalized = value.precomposedStringWithCanonicalMapping
         return normalized.utf8.count <= 1024 && normalized.count >= 12 &&
