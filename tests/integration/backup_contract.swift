@@ -57,11 +57,35 @@ enum BackupTests {
 
     static func run(dir: URL, portable: URL, filmData: Data, bookData: Data) throws {
         try checkDigest(in: dir)
-        let game = Data(#"{"format":"playlog-mobile","version":1,"device":"00000000-0000-4000-8000-000000000111","accounts":[],"rows":[],"personal":{"format":"playlog-personal","version":1,"profiles":[],"shelves":[]}}"#.utf8)
-        // Actual MobileTransfer decoding and export compatibility are exercised by iOS XCTest.
-        let checks = BackupSet.Checks(digest: hash) { bytes in
-            guard bytes == game else { throw BackupSet.Invalid.game }
+        let item = Candidate(title: "Synthetic", appId: "12", cover: "", minutes: 30)
+        let account = PortableAccount(uid: String(repeating: "a", count: 64), site: .steam,
+                                      alias: "Fixture", nickname: nil, remoteName: nil,
+                                      externalID: nil, publicPlayerID: nil, portrait: nil, games: [item],
+                                      selected: [item.id], lastRead: Date(timeIntervalSince1970: 100), lastImport: nil)
+        let row = Session(id: "entry", title: item.title, platform: "Steam", device: "Synthetic",
+                          start: 100, end: 160, rev: 1, appId: item.id)
+        let profile = PersonalProfile(identity: PersonalIdentity(row))
+        let shelf = SmartShelf(name: "Fixture", platform: "Steam", progress: "", collection: "", search: "")
+        let packet = MobileTransfer(device: UUID(), accounts: [account], rows: [row],
+                                    personal: PersonalBundle(profiles: [profile], shelves: [shelf]))
+        let game = try packet.encode()
+        let checks = BackupSet.Checks(digest: hash, verifyTransfer: BackupCenter.verifyTransfer)
+        try checks.verifyTransfer(game)
+        var duplicateAccount = packet, duplicateRow = packet, duplicateShelf = packet
+        duplicateAccount.accounts.append(account)
+        duplicateRow.rows.append(row)
+        duplicateShelf.personal.shelves.append(shelf)
+        for invalid in [duplicateAccount, duplicateRow, duplicateShelf] {
+            let data = try invalid.encode()
+            precondition((try? checks.verifyTransfer(data)) == nil)
         }
+        var object = try JSONSerialization.jsonObject(with: game) as! [String: Any]
+        var accounts = object["accounts"] as! [[String: Any]]
+        accounts[0]["localOnly"] = "Synthetic"
+        object["accounts"] = accounts
+        let foreignField = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        precondition((try? checks.verifyTransfer(foreignField)) == nil)
+        print("PASS: production transfer codec, accounts, sessions, duplicate shelves and unexpected private fields")
         let film = Data("FilmLog/1\n".utf8) + hash(filmData) + filmData
         let book = try Data(contentsOf: portable)
         var badCRC = book
@@ -77,6 +101,23 @@ enum BackupTests {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
         precondition((try? BackupSet.readFile(link, maximum: film.count)) == nil)
         precondition((try? BackupSet.readFile(file, maximum: film.count - 1)) == nil)
+        precondition((try? BackupSet.readFile(dir, maximum: BackupSet.limit)) == nil)
+        let changing = dir.appendingPathComponent("changing")
+        try film.write(to: changing)
+        let replaced = try StableBackupFile(changing, maximum: film.count)
+        try film.write(to: changing, options: .atomic)
+        precondition((try? replaced.read()) == nil)
+        let shortened = try StableBackupFile(changing, maximum: film.count)
+        try Data(film.prefix(12)).write(to: changing)
+        precondition((try? shortened.read()) == nil)
+        let extended = try StableBackupFile(changing, maximum: film.count)
+        try film.write(to: changing)
+        precondition((try? extended.read()) == nil)
+        let multipleChunks = Data(repeating: 0xA5, count: 2_097_153)
+        try multipleChunks.write(to: changing)
+        let multi = try BackupSet.readFile(changing, maximum: multipleChunks.count)
+        precondition(multi == multipleChunks)
+        print("PASS: stable file identity, replacement, shrink, growth, non-file and multi-chunk reads")
         var selected = BackupSet()
         precondition((try? selected.encode(digest: hash)) == nil)
         try selected.append(game, checks: checks)
@@ -97,6 +138,9 @@ enum BackupTests {
         let combined = try saved.adding([package], split: true, checks: checks, read: BackupSet.readFile)
         precondition(combined.items.map(\.bytes) == [game, book, film])
         precondition((try? selected.adding([package], split: true, checks: checks, read: BackupSet.readFile)) == nil)
+        let transferred = try MobileTransfer.decode(combined.items[0].bytes)
+        precondition(transferred.accounts == [account] && transferred.rows == [row])
+        precondition(transferred.personal.profiles == [profile] && transferred.personal.shelves == [shelf])
         let suffix = encoded + Data([0])
         var corrupted = encoded
         corrupted[corrupted.count - 1] ^= 1
@@ -110,6 +154,42 @@ enum BackupTests {
         for bad in [Data(), game, suffix, corrupted, relabeled, rewrapped, Data(encoded.dropLast()), Data(encoded.prefix(14))] {
             precondition((try? BackupSet.inspect(bad, checks: checks)) == nil)
         }
+        let report = try BackupSet.review(corrupted, checks: checks)
+        precondition(report.rows.map(\.id) == [.games, .books, .film])
+        precondition(report.validIDs == [.games, .books])
+        precondition(report.rows.last?.failure == .checksum)
+        let extracted = try report.adding([.books], to: saved)
+        precondition(extracted.items.map(\.bytes) == [game, book])
+        for invalid: Set<ModuleID> in [[], [.games], [.film], [.music], [.film, .books]] {
+            precondition((try? report.adding(invalid, to: saved)) == nil)
+        }
+        precondition(saved.items.map(\.bytes) == [game])
+        let rejectedBook = try BackupSet.review(rewrapped, checks: checks)
+        precondition(rejectedBook.rows.first?.failure == .book && rejectedBook.validIDs.isEmpty)
+        // Invalid layouts must never offer partial extraction, even with other valid data.
+        func envelope(_ members: [[String: Any]], payload: Data) throws -> Data {
+            let manifest = try JSONSerialization.data(withJSONObject: members)
+            return Data("PlayLogSet/1\n".utf8) +
+                Data([UInt8(manifest.count >> 8), UInt8(truncatingIfNeeded: manifest.count)]) + manifest + payload
+        }
+        let receipt: [String: Any] = ["module": "games", "count": game.count, "sha256": hash(game).base64EncodedString()]
+        let mixed = try envelope([receipt] + forged, payload: game + badCRC)
+        let reviewed = try BackupSet.review(mixed, checks: checks)
+        precondition(reviewed.validIDs == [.games] && reviewed.rows.last?.failure == .book)
+        precondition((try? BackupSet.inspect(mixed, checks: checks)) == nil)
+        let duplicate = try envelope([receipt, receipt], payload: game + game)
+        for bad in [duplicate, relabeled, suffix, Data(encoded.dropLast()), Data(encoded.prefix(14))] {
+            precondition((try? BackupSet.review(bad, checks: checks)) == nil)
+        }
+        let alterations: [[String: Any]] = [
+            ["count": Int.max], ["count": 0], ["count": -1], ["module": "music"],
+            ["module": "books"], ["sha256": "AA=="], ["unknown": true]
+        ]
+        for delta in alterations {
+            let bytes = try envelope([receipt.merging(delta) { _, new in new }], payload: game)
+            precondition((try? BackupSet.review(bytes, checks: checks)) == nil)
+        }
+        print("PASS: explicit partial extraction, forbidden damaged members, duplicates, invalid manifest and full-set rejection")
         print("PASS: real module exports, CRC, foreign schema, transactional selection, symlinks, limits, split, relabel and corruption")
     }
 }

@@ -25,6 +25,11 @@ struct BackupCenter: View {
     @State private var filename = ""
     @State private var exporting = false
     @State private var selection = BackupSet()
+    @State private var review: BackupSet.Review?
+    private enum ImportResult {
+        case selection(BackupSet)
+        case review(BackupSet.Review)
+    }
     @State private var feedback: String?
     @State private var operation: Task<Void, Never>?
     private var busy: Bool { operation != nil }
@@ -47,8 +52,15 @@ struct BackupCenter: View {
                 }.disabled(selection.items.count == 3).accessibilityIdentifier("shell.backup.add")
                 Button { choose(true) } label: {
                     Label("检查并拆分组合备份", systemImage: "archivebox")
-                }.disabled(selection.items.count == 3).accessibilityIdentifier("shell.backup.split")
+                }.accessibilityIdentifier("shell.backup.split")
                 if busy { ProgressView("正在处理文件") }
+                if !selection.items.isEmpty {
+                    ProgressView(value: Double(selection.byteCount), total: Double(BackupSet.limit)) {
+                        Text("已选容量").font(.subheadline)
+                    } currentValueLabel: {
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(selection.byteCount), countStyle: .file))
+                    }
+                }
                 if let feedback { Text(feedback).foregroundStyle(.secondary) }
             } footer: {
                 Text("支持游戏原始互传 JSON、书籍便携备份、影视新版备份，每种一份，合计最多 64 MB。文件含私人记录且未加密。仅选择你信任的导出文件。")
@@ -68,6 +80,10 @@ struct BackupCenter: View {
                                     }
                                 } icon: { Image(systemName: module.icon) }
                             }
+                        }
+                        .accessibilityAction(named: "移除") {
+                            selection.remove(item.id)
+                            feedback = nil
                         }
                         .swipeActions {
                             Button("移除", role: .destructive) {
@@ -99,6 +115,24 @@ struct BackupCenter: View {
         .disabled(busy)
         .onDisappear { operation?.cancel(); operation = nil }
         .navigationTitle("备份与恢复").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if busy {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("取消") {
+                        operation?.cancel()
+                        operation = nil
+                        feedback = "本次处理已取消。"
+                    }
+                }
+            }
+        }
+        .sheet(item: $review) { report in
+            BackupReviewPage(report: report, current: selection, modules: modules) { updated in
+                selection = updated
+                review = nil
+                feedback = "已添加选中的文件。尚未写入任何应用。"
+            }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: !unpacking) { result in
             guard let urls = try? result.get() else {
                 feedback = "未能打开所选文件。已有选择保持不变。"
@@ -126,20 +160,27 @@ struct BackupCenter: View {
         let snapshot = selection
         operation = Task { @MainActor in
             defer { if !Task.isCancelled { operation = nil } }
-            let job = Task.detached(priority: .userInitiated) {
-                try snapshot.adding(urls, split: split, checks: Self.checks) { url, maximum in
-                    let scope = url.startAccessingSecurityScopedResource()
-                    defer { if scope { url.stopAccessingSecurityScopedResource() } }
-                    return try BackupSet.readFile(url, maximum: maximum)
+            let job = Task.detached(priority: .userInitiated) { () throws -> ImportResult in
+                if split {
+                    guard urls.count == 1, let url = urls.first else { throw BackupSet.Invalid.format }
+                    let data = try StableBackupFile.coordinated(url, maximum: BackupSet.limit + 8192)
+                    return .review(try BackupSet.review(data, checks: Self.checks))
                 }
+                return .selection(try snapshot.adding(urls, split: false, checks: Self.checks,
+                                                      read: StableBackupFile.coordinated))
             }
             do {
                 let updated = try await withTaskCancellationHandler {
                     try await job.value
                 } onCancel: { job.cancel() }
                 try Task.checkCancellation()
-                selection = updated
-                feedback = split ? "组合备份已拆分。尚未写入任何应用。" : "文件已添加。恢复时请在对应应用中确认。"
+                switch updated {
+                case .selection(let files):
+                    selection = files
+                    feedback = "文件已添加。恢复时请在对应应用中确认。"
+                case .review(let report):
+                    review = report
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 let reason: String
@@ -151,6 +192,7 @@ struct BackupCenter: View {
                 case .film: reason = "影视快照不兼容或已损坏。"
                 case .game: reason = "请选择游戏应用直接导出的跨设备文件。"
                 case .format: reason = "不支持此文件格式或文件数量。"
+                case .changed: reason = "读取期间文件已变化，请等同步完成后重新选择。"
                 case nil: reason = "文件读取失败，请检查文件与可用空间。"
                 }
                 feedback = snapshot.items.isEmpty ? reason : reason + "已有选择保持不变。"
@@ -165,9 +207,12 @@ struct BackupCenter: View {
         operation = Task { @MainActor in
             defer { if !Task.isCancelled { operation = nil } }
             do {
-                let bytes = try await Task.detached(priority: .userInitiated) {
+                let job = Task.detached(priority: .userInitiated) {
                     try snapshot.encode(digest: Self.digest)
-                }.value
+                }
+                let bytes = try await withTaskCancellationHandler {
+                    try await job.value
+                } onCancel: { job.cancel() }
                 try Task.checkCancellation()
                 offer(bytes, as: "PlayLog.playlogset")
             } catch { if !Task.isCancelled { feedback = "未能生成组合备份。" } }
@@ -178,5 +223,91 @@ struct BackupCenter: View {
         filename = name
         export = ExportFile(data)
         exporting = true
+    }
+}
+
+/// Checking a set is read-only. Extraction always requires a separate user decision.
+private struct BackupReviewPage: View {
+    let report: BackupSet.Review
+    let current: BackupSet
+    let modules: [ModuleDescriptor]
+    let accept: (BackupSet) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen = Set<ModuleID>()
+    @State private var failed = false
+
+    private var occupied: Set<ModuleID> { Set(current.items.map(\.id)) }
+    private var eligible: Set<ModuleID> { report.validIDs.subtracting(occupied) }
+    private var size: Int {
+        report.rows.reduce(0) { total, row in total + (chosen.contains(row.id) ? row.count : 0) }
+    }
+
+    private func status(_ item: BackupSet.Review.Row) -> String {
+        if item.failure == .checksum { return "校验和不符" }
+        if item.failure != nil { return "内容损坏或格式不兼容" }
+        if occupied.contains(item.id) { return "已有同类文件" }
+        return "校验通过"
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(report.rows) { item in
+                        let available = eligible.contains(item.id)
+                        let selected = chosen.contains(item.id)
+                        let module = modules.first { $0.id == item.id }
+                        Button {
+                            if selected { chosen.remove(item.id) } else { chosen.insert(item.id) }
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: module?.icon ?? "doc").font(.title2)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(module?.name ?? item.id.rawValue).font(.headline)
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(item.count), countStyle: .file))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text(status(item)).font(.subheadline)
+                                }
+                                Spacer()
+                                if item.failure != nil {
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                } else if available {
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                }
+                            }.padding(.vertical, 4).contentShape(Rectangle())
+                        }
+                        .disabled(!available)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("shell.review." + item.id.rawValue)
+                    }
+                } header: {
+                    Text("通过校验 \(report.validIDs.count) / \(report.rows.count)")
+                } footer: {
+                    Text("仅添加选中的文件，不会覆盖现有选择。校验和不能证明文件来源。")
+                }
+                if !eligible.isEmpty {
+                    Section {
+                        Button(chosen == eligible ? "取消全选" : "全选可用文件") {
+                            chosen = chosen == eligible ? [] : eligible
+                        }
+                        LabeledContent("本次添加", value: ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                        if size > BackupSet.limit - current.byteCount {
+                            Text("超过 64 MB 上限，请减少选择。").foregroundStyle(.red)
+                        }
+                    }
+                }
+                if failed { Text("选择未保存，请重新检查文件。").foregroundStyle(.red) }
+            }
+            .navigationTitle("核对组合备份").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("添加") {
+                        do { accept(try report.adding(chosen, to: current)) }
+                        catch { failed = true }
+                    }.disabled(chosen.isEmpty || size > BackupSet.limit - current.byteCount)
+                }
+            }
+        }
     }
 }

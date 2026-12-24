@@ -17,7 +17,7 @@ struct BackupSet {
         }
     }
 
-    enum Invalid: Error { case size, format, duplicate, checksum, book, film, game }
+    enum Invalid: Error, Equatable { case size, format, duplicate, checksum, book, film, game, changed }
     struct Checks {
         let digest: (Data) -> Data
         let verifyTransfer: (Data) throws -> Void
@@ -91,6 +91,7 @@ struct BackupSet {
         for url in urls {
             try Task.checkCancellation()
             let data = try read(url, Self.limit - result.byteCount + (split ? 8192 : 0))
+            try Task.checkCancellation()
             if split {
                 let unpacked = try Self.inspect(data, checks: checks)
                 guard unpacked.byteCount <= Self.limit - byteCount else { throw Invalid.size }
@@ -105,55 +106,114 @@ struct BackupSet {
     }
 
     static func readFile(_ url: URL, maximum: Int) throws -> Data {
-        let attrs = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard attrs.isRegularFile == true, attrs.isSymbolicLink != true, let size = attrs.fileSize,
-              size > 0, size <= maximum else { throw Invalid.size }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var bytes = Data()
-        bytes.reserveCapacity(size)
-        while bytes.count < size {
-            try Task.checkCancellation()
-            guard let chunk = try handle.read(upToCount: min(size - bytes.count, 1_048_576)),
-                  !chunk.isEmpty else { throw Invalid.size }
-            bytes.append(chunk)
-        }
-        guard try handle.read(upToCount: 1)?.isEmpty != false else { throw Invalid.size }
-        return bytes
+        try StableBackupFile(url, maximum: maximum).read()
     }
 
     func encode(digest: (Data) -> Data) throws -> Data {
         guard !items.isEmpty else { throw Invalid.format }
-        let receipts = items.map { Receipt(module: $0.id.rawValue, count: $0.bytes.count, sha256: digest($0.bytes)) }
+        let receipts = try items.map { item in
+            try Task.checkCancellation()
+            let hash = digest(item.bytes)
+            guard hash.count == 32 else { throw Invalid.checksum }
+            return Receipt(module: item.id.rawValue, count: item.bytes.count, sha256: hash)
+        }
         let header = try JSONEncoder().encode(receipts)
         guard header.count <= 4096 else { throw Invalid.size }
         var data = Self.magic
         data.append(UInt8(header.count >> 8))
         data.append(UInt8(truncatingIfNeeded: header.count))
         data.append(header)
-        for item in items { data.append(item.bytes) }
+        data.reserveCapacity(data.count + byteCount)
+        for item in items {
+            try Task.checkCancellation()
+            data.append(item.bytes)
+        }
         return data
     }
 
-    static func inspect(_ input: Data, checks: Checks) throws -> Self {
+    struct Review: Identifiable {
+        struct Row: Identifiable {
+            let id: ModuleID
+            let count: Int
+            let failure: Invalid?
+        }
+
+        let id = UUID()
+        let rows: [Row]
+        fileprivate let verified: BackupSet
+        var validIDs: Set<ModuleID> { Set(verified.items.map(\.id)) }
+
+        /// Explicit subset selection only. No unchecked bytes survive inspection.
+        func adding(_ chosen: Set<ModuleID>, to previous: BackupSet) throws -> BackupSet {
+            guard !chosen.isEmpty, chosen.isSubset(of: validIDs) else { throw Invalid.format }
+            guard chosen.isDisjoint(with: previous.items.map(\.id)) else { throw Invalid.duplicate }
+            var updated = previous
+            for item in verified.items where chosen.contains(item.id) {
+                guard item.bytes.count <= BackupSet.limit - updated.byteCount else { throw Invalid.size }
+                updated.items.append(item)
+            }
+            return updated
+        }
+    }
+
+    /// The entire manifest and all boundaries must be trustworthy before presenting any rows.
+    /// A member with a damaged checksum or incompatible content is never offered for export.
+    static func review(_ input: Data, checks: Checks) throws -> Review {
         guard input.count <= limit + 8192, input.starts(with: magic) else { throw Invalid.format }
+        try Task.checkCancellation()
         var bytes = input.dropFirst(magic.count)
         guard bytes.count >= 2 else { throw Invalid.format }
         let length = Int(bytes.removeFirst()) * 256 + Int(bytes.removeFirst())
         guard (1...4096).contains(length), length <= bytes.count else { throw Invalid.size }
-        let receipts = try JSONDecoder().decode([Receipt].self, from: Data(bytes.prefix(length)))
-        guard (1...3).contains(receipts.count) else { throw Invalid.format }
+        let header = Data(bytes.prefix(length))
+        guard let raw = try? JSONSerialization.jsonObject(with: header) as? [[String: Any]],
+              (1...3).contains(raw.count),
+              raw.allSatisfy({ Set($0.keys) == ["module", "count", "sha256"] }),
+              let receipts = try? JSONDecoder().decode([Receipt].self, from: header),
+              raw.count == receipts.count else { throw Invalid.format }
         bytes = bytes.dropFirst(length)
-        var value = Self()
-        for receipt in receipts {
-            guard receipt.count > 0, receipt.count <= bytes.count else { throw Invalid.size }
-            let data = Data(bytes.prefix(receipt.count))
-            guard receipt.sha256 == checks.digest(data) else { throw Invalid.checksum }
-            try value.append(data, checks: checks)
-            guard value.items.last?.id.rawValue == receipt.module else { throw Invalid.format }
-            bytes = bytes.dropFirst(receipt.count)
+        var seen = Set<ModuleID>()
+        var remaining = bytes.count
+        guard remaining <= limit else { throw Invalid.size }
+        let members = try receipts.map { receipt -> (ModuleID, Receipt) in
+            guard let module = ModuleID(rawValue: receipt.module),
+                  ModuleDescriptor.installed.contains(where: { $0.id == module }),
+                  receipt.sha256.count == 32 else { throw Invalid.format }
+            guard seen.insert(module).inserted else { throw Invalid.duplicate }
+            guard receipt.count > 0, receipt.count <= remaining else { throw Invalid.size }
+            remaining -= receipt.count
+            return (module, receipt)
         }
-        guard bytes.isEmpty else { throw Invalid.format }
-        return value
+        guard remaining == 0 else { throw Invalid.format }
+
+        var verified = Self()
+        var rows = [Review.Row]()
+        for (module, receipt) in members {
+            try Task.checkCancellation()
+            let data = Data(bytes.prefix(receipt.count))
+            bytes = bytes.dropFirst(receipt.count)
+            var failure: Invalid?
+            if receipt.sha256 != checks.digest(data) {
+                failure = .checksum
+            } else {
+                var candidate = Self()
+                do { try candidate.append(data, checks: checks) }
+                catch let invalid as Invalid { failure = invalid }
+                if let item = candidate.items.first {
+                    guard item.id == module else { throw Invalid.format }
+                    verified.items.append(item)
+                }
+            }
+            rows.append(Review.Row(id: module, count: receipt.count, failure: failure))
+        }
+        try Task.checkCancellation()
+        return Review(rows: rows, verified: verified)
+    }
+
+    /// Existing callers keep all-or-nothing semantics.
+    static func inspect(_ input: Data, checks: Checks) throws -> Self {
+        let report = try review(input, checks: checks)
+        if let error = report.rows.compactMap(\.failure).first { throw error }
+        return report.verified
     }
 }
