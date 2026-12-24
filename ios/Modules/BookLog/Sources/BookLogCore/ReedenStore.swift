@@ -61,6 +61,10 @@ public actor ReedenStore {
         if v<8 {
             guard sqlite3_exec(h,"BEGIN IMMEDIATE;" + SourcePrivacySchema.ddl + "PRAGMA user_version=8; COMMIT;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
         }
+        if v < 9 {
+            let sql = "BEGIN IMMEDIATE;" + ReadingPositionSchema.ddl + "PRAGMA user_version=9; COMMIT;"
+            guard sqlite3_exec(h, sql, nil, nil, nil) == SQLITE_OK else { throw ReedenError.database }
+        }
     }
     deinit {sqlite3_close(db)}
     func statement<T>(_ sql:String,_ args:[String?],_ f:(OpaquePointer)throws->T)throws->T {
@@ -227,7 +231,7 @@ extension ReedenStore {
 }
 
 extension ReedenStore {
-    /// Validate a user-selected V4/V5/V6/V7/V8 SQLite snapshot without opening it as a writable store,
+    /// Validate a user-selected V4–V9 SQLite snapshot without opening it as a writable store,
     /// and copy it into a new isolated directory. Never swaps or overwrites the active archive.
     public func stageRecovery(from input:URL,directory:URL)throws->URL {
         let properties=try input.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey]);guard properties.isRegularFile==true,properties.isSymbolicLink != true,let size=properties.fileSize,size>0,size<=512*1024*1024 else{throw ReedenError.invalidArchive}
@@ -238,23 +242,14 @@ extension ReedenStore {
             var source:OpaquePointer?;guard sqlite3_open_v2(staged.path,&source,SQLITE_OPEN_READONLY|SQLITE_OPEN_FULLMUTEX,nil)==SQLITE_OK,let source else{if let source{sqlite3_close(source)};throw ReedenError.invalidArchive};defer{sqlite3_close(source)}
             guard sqlite3_exec(source,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;",nil,nil,nil)==SQLITE_OK else{throw ReedenError.invalidArchive}
             func read(_ handle:OpaquePointer,_ sql:String)throws->[[String?]]{var s:OpaquePointer?;guard sqlite3_prepare_v2(handle,sql,-1,&s,nil)==SQLITE_OK,let s else{throw ReedenError.invalidArchive};defer{sqlite3_finalize(s)};var result:[[String?]]=[];while true{switch sqlite3_step(s){case SQLITE_DONE:return result;case SQLITE_ROW:result.append((0..<sqlite3_column_count(s)).map{str(s,$0)});default:throw ReedenError.invalidArchive}}}
-            let schema="SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"
-            guard try read(source,"PRAGMA application_id")==[["0"]] else { throw ReedenError.invalidArchive }
-            let version=try read(source,"PRAGMA user_version"),expected=try read(db,schema)
-            guard version==[["4"]] || version==[["5"]] || version==[["6"]] || version==[["7"]] || version==[["8"]] else{throw ReedenError.unsupportedVersion}
-            let expectedVersion=expected.filter{row in
-                let table=row[2] ?? ""
-                if version != [["8"]] && table.hasSuffix("_v8") {return false}
-                if version==[["4"]] {return !table.hasSuffix("_v5") && !table.hasSuffix("_v6") && !table.hasSuffix("_v7")}
-                if version==[["5"]] {return !table.hasSuffix("_v6") && !table.hasSuffix("_v7")}
-                if version==[["6"]] {return !table.hasSuffix("_v7")}
-                return true
-            }
-            guard try read(source,schema)==expectedVersion,try read(source,"PRAGMA quick_check")==[["ok"]],try read(source,"PRAGMA foreign_key_check").isEmpty else{throw ReedenError.unsupportedVersion}
+            let version: Int
+            do { version = try DatabaseBoundary.validate(source, as: .reeden) }
+            catch { throw ReedenError.unsupportedVersion }
+            guard version >= 4, try read(source,"PRAGMA quick_check")==[["ok"]],try read(source,"PRAGMA foreign_key_check").isEmpty else{throw ReedenError.unsupportedVersion}
             guard try read(source,"SELECT COUNT(*) FROM source_rows WHERE NOT json_valid(payload)")==[["0"]],try read(source,"SELECT COUNT(*) FROM source_rows r WHERE book_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_rows b WHERE b.account=r.account AND b.kind='book' AND b.id=r.book_id)")==[["0"]] else{throw ReedenError.invalidMetadata}
             // V4 only accepts public, nondeleted rows. Reject an externally altered snapshot.
             guard try read(source,"SELECT COUNT(*) FROM source_rows WHERE (kind='book' AND (COALESCE(json_extract(payload,'$.is_private'),0)<>0 OR COALESCE(json_extract(payload,'$.is_deleted'),0)<>0)) OR (kind='book_tag' AND COALESCE(json_extract(payload,'$.private'),0)<>0)")==[["0"]],try read(source,"SELECT COUNT(*) FROM sync_receipts")==[["0"]] else{throw ReedenError.unsupportedPrivacyState}
-            if version==[["5"]] || version==[["6"]] || version==[["7"]] || version==[["8"]] {
+            if version >= 5 {
                 // Enforce one-to-one source identities; do not let a modified snapshot relink personal histories.
                 guard try read(source,"SELECT COUNT(*) FROM source_rows b WHERE b.kind='book' AND (NOT EXISTS(SELECT 1 FROM works_v5 w WHERE w.account=b.account AND w.id='source:'||b.id AND w.source_book_id=b.id) OR NOT EXISTS(SELECT 1 FROM editions_v5 e WHERE e.account=b.account AND e.id='source:'||b.id AND e.work_id='source:'||b.id AND e.source_book_id=b.id))")==[["0"]],try read(source,"SELECT COUNT(*) FROM works_v5 w WHERE w.source_book_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_rows b WHERE b.account=w.account AND b.kind='book' AND b.id=w.source_book_id)")==[["0"]],try read(source,"SELECT COUNT(*) FROM editions_v5 e WHERE e.source_book_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_rows b WHERE b.account=e.account AND b.kind='book' AND b.id=e.source_book_id)")==[["0"]] else{throw ReedenError.invalidMetadata}
                 guard try read(source,"SELECT COUNT(*) FROM manual_entries_v5 e JOIN runs_v5 r ON r.account=e.account AND r.id=e.run_id WHERE e.day<r.started OR (r.ended IS NOT NULL AND e.day>r.ended)")==[["0"]] else{throw ReedenError.invalidMetadata}
@@ -263,7 +258,7 @@ extension ReedenStore {
                 let dates=try read(source,"SELECT DISTINCT day,zone FROM manual_entries_v5")
                 guard dates.allSatisfy({row in guard let day=row[0],let zone=row[1] else{return false};return ReedenBackup.dateValid(day,day:true) && TimeZone(identifier:zone) != nil}) else{throw ReedenError.invalidMetadata}
             }
-            if version==[["6"]] || version==[["7"]] || version==[["8"]] {
+            if version >= 6 {
                 guard try read(source,"SELECT COUNT(*) FROM conflict_decisions_v6 WHERE NOT json_valid(current_payload) OR NOT json_valid(received_payload)")==[["0"]] else{throw ReedenError.invalidMetadata}
             }
             return staged

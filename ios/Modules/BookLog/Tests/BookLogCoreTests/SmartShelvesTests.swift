@@ -49,7 +49,7 @@ final class SmartShelvesTests:XCTestCase {
         let shelf=try await s.saveSmartShelf(account:"a",name:"Rule",query:"Alpha",filter:.all,sort:.title)
         let snap=try await s.exportSnapshot(directory:dir),staged=try await s.stageRecovery(from:snap,directory:dir),restored=try ReedenStore(path:staged.path)
         let result=try await restored.smartShelves(account:"a");XCTAssertEqual(result,[shelf])
-        var db:OpaquePointer?;XCTAssertEqual(sqlite3_open(snap.path,&db),SQLITE_OK);guard let db else{return};let rc=sqlite3_exec(db,"DROP TABLE source_holds_v8; DROP TABLE smart_shelves_v7; PRAGMA user_version=6;",nil,nil,nil);sqlite3_close(db);XCTAssertEqual(rc,SQLITE_OK)
+        var db:OpaquePointer?;XCTAssertEqual(sqlite3_open(snap.path,&db),SQLITE_OK);guard let db else{return};let rc=sqlite3_exec(db,"DROP TABLE favorites_v9; DROP TABLE positions_v9; DROP TABLE source_holds_v8; DROP TABLE smart_shelves_v7; PRAGMA user_version=6;",nil,nil,nil);sqlite3_close(db);XCTAssertEqual(rc,SQLITE_OK)
         let legacy=try await s.stageRecovery(from:snap,directory:dir),migrated=try ReedenStore(path:legacy.path),summary=try await migrated.summary(account:"a"),rules=try await migrated.smartShelves(account:"a");XCTAssertEqual(summary.seconds,5400);XCTAssertTrue(rules.isEmpty)
     }
     func testAggregateReportHasNoIdentityOrBookNames() async throws {
