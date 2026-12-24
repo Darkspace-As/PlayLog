@@ -1,4 +1,21 @@
 # FilmLog 开发日志
+
+## 2026-12-24 · 恢复开发
+
+| 提交 | 变更 |
+|---|---|
+| 484421d6bab0686c339d6ea7d0e120cee8a682c6 | 根入口、主题、场景恢复、内存缓存和固定文件来源 |
+| 219b6751e42c5384897c200694f93b750a56944f | 只读核验、备份封装及空库事务恢复 |
+| aee5aef2dd63c995afbd99fce777d8827e86414c | 修复历史编译错误、Trakt 来源识别和重叠提示、服务器快照预览与身份检查 |
+| 4b2fe2373ff35678e137bcf4fb290ad391803e79 | v0–5 迁移前核对归属，拒绝异库，升级改为单事务 |
+| a94c194edb0c1dd654ec451534e2c7a735bd5d94 | 离线逐集、收藏、日记、时长、播出日历 |
+| 7ca1f416f6d88edec841e8d02f44f5bb85bab9af | 高分电影及剧集榜、人物资料 |
+| 9a10f3f67dc22a9f37574ac739d8940c475914aa | 本地片库搜索、类型和排序 |
+
+测试与原生缺口见 [测试报告](TEST_REPORT.md)。没有申请远端 CI、签名或发行。
+
+## 历史记录（以下为各阶段当时状态）
+
 - 2026-12-24 F0：用户批准 23 项功能；核查总控与协作规范，原型在隔离目录实现 SQLite、事件模型、Jellyfin/Trakt 合成解析，5 项 XCTest 通过。
 - 2026-12-24 F0-06/07：用户明确授权把阶段源码写进 Git，提供十张应用参考图。新增 UI_SPEC.md、Catalog.swift、CatalogTests.swift，更新六份模块文档。Linux swift test --jobs 2 共 7 项通过。整合基线 3529fbe899ba8052b5ba6f64b752bb1b5ea92e94，不是已公布合同；MODULE_CONTRACT.md、HANDOFF.md 尚未找到。读取该基线 9 个 workflow，原型分支不匹配 push 分支条件，也无 create 触发。仅计划写入独立 feat/film-prototype，正式 feat/film 保留给合同。没有修改共享文件、原始截图、真实记录、CI 或发布配置。
 
