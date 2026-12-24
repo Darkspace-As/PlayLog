@@ -61,6 +61,33 @@ final class AgentArchiveTests:XCTestCase {
         }
         XCTAssertTrue(again.isEmpty)
     }
+    func testUnbackedCursorBlocksIncrementalPreviewWithoutChangingIndex() async throws {
+        let temp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:temp)}
+        let (full,ready)=try fixture("full",root:temp)
+        let (delta,_)=try fixture("delta",root:temp)
+        let root=temp.appendingPathComponent("vault")
+        let vault=AgentVault(root:root)
+        let first=try await vault.prepareFile(full)
+        _=try await vault.commit(first)
+        let index=root.appendingPathComponent("index.json")
+        let original=try Data(contentsOf:index)
+        var changed=try XCTUnwrap(try JSONSerialization.jsonObject(with:original) as? [String:Any])
+        changed["cursors"]=[ready.device_id+":"+ready.scope_sha256:ready.through_cursor+1]
+        let bad=try JSONSerialization.data(withJSONObject:changed)
+        try bad.write(to:index)
+        do {
+            let rejected=try await vault.prepareFile(delta)
+            await vault.discard(rejected)
+            XCTFail("Incremental preview accepted a cursor not backed by a receipt")
+        } catch AgentImportError.invalid(_) {}
+        XCTAssertEqual(try Data(contentsOf:index),bad)
+        try original.write(to:index)
+        let repaired=try await vault.prepareFile(delta)
+        await vault.discard(repaired)
+    }
+
     func testMalformedZIPAndStalePreviewDoNotPublish() async throws {
         let temp=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
         try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)

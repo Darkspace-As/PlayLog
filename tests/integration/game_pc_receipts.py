@@ -76,6 +76,23 @@ try AgentReceipt.checkReplay(archive(full.through_cursor,full.scope_sha256),mani
 reject {try AgentReceipt.checkReplay(archive(8,full.scope_sha256),manifest:manifest)}
 reject {try AgentReceipt.checkReplay(archive(7,badHash),manifest:manifest)}
 print("PASS: same package ID with different scope or cursor is rejected before replay")
+
+func snapshot(_ cursors:[String:Int],damaged:Bool=false,orphan:Bool=false) throws -> Data {
+    let receipts:[String:[String:Any]]=[
+        first.packageKey:["scope":full.scope_sha256,"cursor":full.through_cursor,"json_sha256":badHash],
+        next.packageKey:["scope":delta.scope_sha256,"cursor":delta.through_cursor,"sha256":damaged ? "bad":delta.sha256]]
+    let devices:[String:[String:Int]]=orphan ? [:]:[full.device_id:[:]]
+    return try JSONSerialization.data(withJSONObject:["version":1,"devices":devices,"receipts":receipts,"cursors":cursors])
+}
+let cursors=[first.cursorKey:delta.through_cursor]
+try AgentReceipt.validateHistory(snapshot(cursors))
+reject {try AgentReceipt.validateHistory(snapshot([:]))}
+reject {try AgentReceipt.validateHistory(snapshot([first.cursorKey:delta.through_cursor+1]))}
+reject {try AgentReceipt.validateHistory(snapshot([first.cursorKey:full.through_cursor]))}
+reject {try AgentReceipt.validateHistory(snapshot([first.cursorKey:delta.through_cursor,full.device_id+":"+badHash:7]))}
+reject {try AgentReceipt.validateHistory(snapshot(cursors,damaged:true))}
+reject {try AgentReceipt.validateHistory(snapshot(cursors,orphan:true))}
+print("PASS: cursor maxima, forged gaps, missing markers, orphaned devices and corrupt cross-transport receipts")
 """,
     ]
     subprocess.run(["swift", "-"], input="\n".join(parts), text=True,
