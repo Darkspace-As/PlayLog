@@ -1,3 +1,39 @@
+# Games 第二十一批 · 写入结果核对和撤权失败恢复
+
+2026-12-24，起点 `b0978821e3317ac76b645f4e8d398f129bdaebbe`。隔离工作树，WSL Swift 6.1.2 和 Python 3.12.3。档案、账号与网络输入均为合成样本或回环服务。
+
+| 提交 | 范围 |
+| --- | --- |
+| `4d16a57fac0902d5249983a72176f4f20addd4d1` | G-076、G-077 接收进度预留与明确核对 |
+| `eaee9674aa96073eb96f687040a43a96c99ef871` | G-078 云端账号账本的后台准备与有序发布 |
+| `a38358b4bb929607be8fffb6d14680a6ac0d2de8` | G-079 按账号关闭与撤权失败保护 |
+
+## 已执行
+
+以下九个专项共 90 组通过。
+
+| 命令 | 组数 |
+| --- | ---: |
+| `python3 -m tests.integration.game_cloud` | 19 |
+| `python3 -m tests.integration.game_public_updates` | 18 |
+| `python3 -m tests.integration.game_relay` | 8 |
+| `python3 -m tests.integration.game_folder_runner` | 11 |
+| `python3 -m tests.integration.game_recovery` | 12 |
+| `python3 -m tests.integration.game_accounts` | 4 |
+| `python3 -m tests.integration.game_peer_sync` | 7 |
+| `python3 -m tests.integration.game_journal` | 6 |
+| `python3 -m tests.integration.game_pc_receipts` | 5 |
+
+- 临时目录中阻断进度文件创建，确认未调用业务写入。注入 `CocoaError.fileWriteOutOfSpace` 后旧步骤仍可读取，恢复空间后写入下一步。模拟游戏库完成后来源变化、个人资料写后核对失败、旧预览和新预览切换，未恢复已删除的记录。
+- 账号账本使用临时目录和原有编码，测试 5,000 款游戏、拒绝授权、同长度损坏、文件消失和过时发布。合成双端往返新增账号，目标端未继承来源的自动许可。保留万条记录、双端各 12 MB 备注合并超限和旧配对检查。
+- 账号关闭覆盖单账号目标变化、写入失败、独立偏好域重新打开、其他账号不受阻、其他窗口完成关闭及异常标记。只保存本机 UUID 或全局标志，成功后清理。
+- `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过。136 项 Python、31 个 Node 测试脚本、夏令时、JS 语法、临时进程、回环 HTTP、重试与恢复、性能样本和 Swift Foundation 契约。未启用真实浏览器。
+- `find ios ios-tests ios-ui-tests -name "*.swift" | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过。提取两项新增 XCTest 及相关 Swift 业务，配合 Linux 服务替身执行 `swiftc -j 1 -typecheck` 通过。`git diff --check origin/Games..HEAD` 通过。
+
+## 未验收
+
+原生构建、XCTest、设备截图、文件保护、真实空间耗尽与断电、系统偏好写入时机、真实账号与云服务、后台到期、峰值内存和帧率均未验收。云端测试仍用摘要及游戏库替身，回执用临时文件。未进行远端 CI、签名或发行。
+
 # Games 第二十批 · 有序收件、大库写入与公开服务等待
 
 2026-12-24，起点 `af036426b98672b9b62b542789e126b8d4dfcc54`。在隔离工作树和 WSL Swift 6.1.2 下使用合成输入、临时目录和回环服务。
