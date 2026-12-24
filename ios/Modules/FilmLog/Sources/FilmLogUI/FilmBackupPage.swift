@@ -19,6 +19,7 @@ private struct FilmBackupDocument: FileDocument {
     @ObservedObject var model: LibraryModel
     @State private var document: FilmBackupDocument?
     @State private var exporting = false
+    @State private var inspecting = false
     @State private var message: String?
     var body: some View {
         List {
@@ -27,8 +28,18 @@ private struct FilmBackupDocument: FileDocument {
                     .disabled(model.busy || !model.ready || exporting)
                 Text("备份包含私人影视档案、片库、观看历史及评价。请保存到可信位置。访问令牌不包含在数据库中。").font(.caption).foregroundStyle(.secondary)
             }
+            Section("恢复准备") { Button("检查备份文件") { inspecting = true }.disabled(model.busy || exporting); Text("仅检查，不替换现有档案。").font(.caption).foregroundStyle(.secondary) }
             if let message { Section("结果") { Text(message) } }
         }.filmSurface().navigationTitle("数据库备份").toolbar(.hidden,for:.tabBar)
+            .fileImporter(isPresented:$inspecting,allowedContentTypes:[.data]) { result in
+                do {
+                    let url = try result.get()
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let report = try FilmBackupInspector.inspect(url:url)
+                    message = "结构检查通过：V\(report.schemaVersion)，\(report.libraryRows) 部片库记录，\(report.eventRows) 条观看事件。未恢复数据。"
+                } catch { message = "备份无效或版本不受支持，原数据库未改变。" }
+            }
             .fileExporter(isPresented:$exporting,document:document,contentType:.data,defaultFilename:"FilmLog-backup.sqlite") { result in
                 document = nil
                 switch result {
