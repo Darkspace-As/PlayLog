@@ -18,6 +18,20 @@ def save(page, url):
                               and response.request.method == "POST") as posted:
         page.locator("#editor button.primary").click()
     assert posted.value.ok, posted.value.status
+    # A previous "synced" label can still be visible while this POST and
+    # the subsequent profile and shelf reads are being processed.
+    page.wait_for_function("() => !busy")
+    expect(page.locator("#sync")).to_have_text("已同步")
+
+
+def reload_synced(page, url):
+    # /events can populate the record list well before the whole refresh
+    # finishes. Do not edit or close this page while its GETs are pending.
+    with page.expect_response(lambda response: response.url == url + "/personal/shelves"
+                              and response.request.method == "GET") as shelves:
+        page.reload()
+    assert shelves.value.ok, shelves.value.status
+    page.wait_for_function("() => !busy")
     expect(page.locator("#sync")).to_have_text("已同步")
 
 
@@ -53,7 +67,7 @@ def run():
             first.locator("#add").click()
             first.locator('#editor [name="title"]').fill("Synthetic Game")
             save(first, url)
-            second.reload()
+            reload_synced(second, url)
             record = second.locator(".sessionRow").filter(has_text="Synthetic Game")
             expect(record).to_have_count(1)
             assert second.evaluate("document.documentElement.scrollWidth") <= 375
@@ -61,7 +75,7 @@ def run():
             record.click()
             second.locator('#editor textarea[name="note"]').fill("Synthetic note")
             save(second, url)
-            first.reload()
+            reload_synced(first, url)
             updated = first.locator(".sessionRow").filter(has_text="Synthetic Game")
             expect(updated).to_have_count(1)
             expect(updated).to_contain_text("Synthetic note")
