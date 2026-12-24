@@ -58,13 +58,28 @@ public enum ReedenBackup {
         return SourceRow(table:table,id:id,revision:revision,payload:String(decoding:payload,as:UTF8.self),bookID:book,day:day,hour:hour,seconds:sec,words:words.flatMap{$0>=0 ? $0:nil},title:title,author:string(r,"author"),progress:progress.flatMap{(0...10000).contains($0) ? $0:nil},finish:finish)
     }
     public static func read(_ data:Data) throws -> ReedenPreview {
-        let outer=try BackupZIP(data);guard let manifest=try outer.read("manifest.json"), let m=try JSONSerialization.jsonObject(with:manifest) as? [String:Any],m["format"] as? String=="reeden_full_backup",integer(m,"version")==1 else {throw ReedenError.unsupportedVersion}
+        try read(data, background: false)
+    }
+    static func read(_ data: Data, background: Bool) throws -> ReedenPreview {
+        let outer = try BackupZIP(data)
+        if background {
+            guard (outer.entries["manifest.json"]?.size ?? 0) <= 64 * 1024,
+                  (outer.entries["metadata.zip"]?.size ?? 0) <= 16 * 1024 * 1024 else { throw ReedenError.sizeLimit }
+        }
+        guard let manifest=try outer.read("manifest.json"), let m=try JSONSerialization.jsonObject(with:manifest) as? [String:Any],m["format"] as? String=="reeden_full_backup",integer(m,"version")==1 else {throw ReedenError.unsupportedVersion}
         guard let metadata=try outer.read("metadata.zip") else {throw ReedenError.missingTable};let inner=try BackupZIP(metadata)
         var rows:[SourceRow]=[];var total=0
         for table in fields.keys.sorted() {
+            try Task.checkCancellation()
+            if background, let entry = inner.entries[table + ".json"] {
+                guard entry.size <= 8 * 1024 * 1024, entry.size + total <= 16 * 1024 * 1024 else {
+                    throw ReedenError.sizeLimit
+                }
+            }
             guard let bytes=try inner.read(table+".json") else {if table=="book" || table=="read_record" {throw ReedenError.missingTable};continue}
             total+=bytes.count;guard total<=128*1024*1024 else {throw ReedenError.sizeLimit}
             guard let values=try JSONSerialization.jsonObject(with:bytes) as? [[String:Any]],values.count<=100_000,rows.count+values.count<=250_000 else {throw ReedenError.invalidMetadata}
+            if background && rows.count + values.count > 50_000 { throw ReedenError.sizeLimit }
             var seen=Set<String>(), logical=Set<String>()
             for (index,r) in values.enumerated() {
                 if index % 128 == 0 { try Task.checkCancellation() }

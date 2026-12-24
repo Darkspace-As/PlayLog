@@ -19,10 +19,11 @@ public actor ReedenStore {
     private let db:OpaquePointer
     private let importSession = UUID()
     private let transient=unsafeBitCast(-1,to:sqlite3_destructor_type.self)
-    public init(path: String) throws {
-        let h = try DatabaseBoundary.open(path, as: .reeden)
+    public init(path: String, existingOnly: Bool = false) throws {
+        let h = try DatabaseBoundary.open(path, as: .reeden, existingOnly: existingOnly)
         do {
             let version = try DatabaseBoundary.validate(h, as: .reeden)
+            if existingOnly && version != 9 { throw ReedenError.database }
             guard sqlite3_exec(h,"PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",nil,nil,nil)==SQLITE_OK else {throw ReedenError.database}
             try Self.migrate(h, from: version)
         } catch {
@@ -188,6 +189,7 @@ public actor ReedenStore {
 
     func applyChecked(_ preview: ReedenPreview, account: String, receipt: SyncReceipt?,
                       expected: ImportCheckpoint?, expectedCounts: ReedenImportResult? = nil,
+                      background: Bool = false, commitCheck: (@Sendable () throws -> Void)? = nil,
                       progress: (@Sendable (BackupSyncProgress) -> Void)? = nil) throws -> ReedenImportResult {
         guard !account.isEmpty,account.utf8.count<=512,!account.contains("\0") else{throw ReedenError.invalidMetadata}
         try Task.checkCancellation()
@@ -217,12 +219,16 @@ public actor ReedenStore {
             if let receipt, result.conflicts==0,!receipt.etag.isEmpty {
                 try exec("INSERT INTO sync_receipts VALUES(?,?,?) ON CONFLICT(account,resource) DO UPDATE SET etag=excluded.etag",[account,receipt.resource,receipt.etag])
             } else if let receipt {try exec("DELETE FROM sync_receipts WHERE account=? AND resource=?",[account,receipt.resource])}
-            try exec("INSERT INTO diagnostics(account,code,inserted,updated,conflicts) VALUES(?,?,?,?,?)",[account,receipt == nil ? "IMPORT_OK":"SYNC_OK",String(result.inserted),String(result.updated),String(result.conflicts)])
-            try exec("DELETE FROM diagnostics WHERE account=? AND id NOT IN (SELECT id FROM diagnostics WHERE account=? ORDER BY id DESC LIMIT 100)",[account,account]);try Task.checkCancellation();try exec("COMMIT");return result
+            try exec("INSERT INTO diagnostics(account,code,inserted,updated,conflicts) VALUES(?,?,?,?,?)",[account,receipt == nil ? "IMPORT_OK":background ? "SYNC_BACKGROUND_OK":"SYNC_OK",String(result.inserted),String(result.updated),String(result.conflicts)])
+            try exec("DELETE FROM diagnostics WHERE account=? AND id NOT IN (SELECT id FROM diagnostics WHERE account=? ORDER BY id DESC LIMIT 100)",[account,account])
+            try commitCheck?()
+            try Task.checkCancellation()
+            try exec("COMMIT")
+            return result
         } catch {try? exec("ROLLBACK");throw error}
     }
-    private static let diagnosticFailures: Set<String> = ["IMPORT_READ_FAILED","IMPORT_PARSE_FAILED","IMPORT_WRITE_FAILED","IMPORT_ARCHIVE_INVALID","IMPORT_ARCHIVE_UNSUPPORTED","IMPORT_LIMIT","IMPORT_SCHEMA_UNSUPPORTED","IMPORT_IDENTITY_CONFLICT","IMPORT_PRIVACY_UNSUPPORTED","SYNC_FAILED","SYNC_STALE_PLAN","SYNC_LIBRARY_MISMATCH","SYNC_OFFLINE","SYNC_INTERRUPTED","SYNC_NOT_MODIFIED","SYNC_AUTH_REQUIRED","SYNC_RESOURCE_MISSING","SYNC_RATE_LIMIT","SYNC_SERVER_ERROR","SYNC_REDIRECT_DENIED","SYNC_DOWNLOAD_LIMIT","SYNC_FORMAT_INVALID","SYNC_PRIVACY_UNSUPPORTED","SYNC_SOURCE_HELD","SYNC_DIRECTORY_FAILED","SYNC_CONFIG_INVALID","SYNC_CANCELLED","BACKUP_FAILED"]
-    private static let diagnosticCodes = diagnosticFailures.union(["IMPORT_OK", "SYNC_OK", "CONFLICT_RESOLVED"])
+    private static let diagnosticFailures: Set<String> = ["SYNC_BACKGROUND_NOT_MODIFIED","SYNC_BACKGROUND_LIMIT","IMPORT_READ_FAILED","IMPORT_PARSE_FAILED","IMPORT_WRITE_FAILED","IMPORT_ARCHIVE_INVALID","IMPORT_ARCHIVE_UNSUPPORTED","IMPORT_LIMIT","IMPORT_SCHEMA_UNSUPPORTED","IMPORT_IDENTITY_CONFLICT","IMPORT_PRIVACY_UNSUPPORTED","SYNC_FAILED","SYNC_STALE_PLAN","SYNC_LIBRARY_MISMATCH","SYNC_OFFLINE","SYNC_INTERRUPTED","SYNC_NOT_MODIFIED","SYNC_AUTH_REQUIRED","SYNC_RESOURCE_MISSING","SYNC_RATE_LIMIT","SYNC_SERVER_ERROR","SYNC_REDIRECT_DENIED","SYNC_DOWNLOAD_LIMIT","SYNC_FORMAT_INVALID","SYNC_PRIVACY_UNSUPPORTED","SYNC_SOURCE_HELD","SYNC_DIRECTORY_FAILED","SYNC_CONFIG_INVALID","SYNC_CANCELLED","BACKUP_FAILED"]
+    private static let diagnosticCodes = diagnosticFailures.union(["IMPORT_OK", "SYNC_OK", "SYNC_BACKGROUND_OK", "CONFLICT_RESOLVED"])
     public func recordFailure(account:String,code:String)throws {
         guard Self.diagnosticFailures.contains(code) else{return}
         if code == "IMPORT_PRIVACY_UNSUPPORTED" || code == "SYNC_PRIVACY_UNSUPPORTED" {try holdSource(account:account)}
