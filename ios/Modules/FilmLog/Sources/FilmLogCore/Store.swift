@@ -272,3 +272,53 @@ extension FilmStore {
         return rows
     }
 }
+
+extension FilmStore {
+    /// Re-check every table under a writer lock. A concurrent insert, stale
+    /// preview or failed row must leave every existing profile untouched.
+    public func restoreIntoEmptyArchive(_ plan: FilmRestorePlan, profile: UUID) throws {
+        guard plan.profile == profile else { throw FilmError.invalid }
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            for table in ["library", "events", "conflicts", "season_catalog", "personal_archive", "source_snapshots"] {
+                try statement("SELECT 1 FROM \(table) LIMIT 1") { stmt in
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.conflict }
+                }
+            }
+            func insert<T: Encodable>(_ sql: String, _ keys: [String], _ row: T) throws {
+                try statement(sql) { stmt in
+                    for (index, key) in keys.enumerated() { try bind(stmt, Int32(index + 1), key) }
+                    try bind(stmt, Int32(keys.count + 1), encoder.encode(row))
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw FilmError.storage("restore") }
+                }
+            }
+            func source(_ value: Source) throws -> String {
+                String(decoding: try encoder.encode(value), as: UTF8.self)
+            }
+            for work in plan.works {
+                try insert("INSERT INTO library VALUES(?,?,?)", [profile.uuidString, work.item.id], work)
+            }
+            for season in plan.seasons {
+                try insert("INSERT INTO season_catalog VALUES(?,?,?,?)",
+                           [profile.uuidString, season.work.uuidString, String(season.number)], season)
+            }
+            for event in plan.events {
+                try insert("INSERT INTO events VALUES(?,?,?)", [source(event.source), event.externalID], event)
+            }
+            for event in plan.conflicts {
+                try insert("INSERT INTO conflicts VALUES(?,?,?)", [source(event.source), event.externalID], event)
+            }
+            for snapshot in plan.snapshots {
+                try insert("INSERT INTO source_snapshots VALUES(?,?,?)",
+                           [source(snapshot.source), snapshot.externalItemID], snapshot)
+            }
+            if let archive = plan.personal {
+                try insert("INSERT INTO personal_archive VALUES(?,?)", [profile.uuidString], archive)
+            }
+            try Self.exec(db, "COMMIT")
+        } catch {
+            try? Self.exec(db, "ROLLBACK")
+            throw error
+        }
+    }
+}

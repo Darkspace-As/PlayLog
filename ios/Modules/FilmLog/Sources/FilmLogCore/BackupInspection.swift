@@ -27,6 +27,8 @@ public enum FilmBackupInspector {
         }
         guard sqlite3_exec(db,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;",nil,nil,nil) == SQLITE_OK,
               let version = Int(try scalar("PRAGMA user_version")), (4...5).contains(version),
+              try scalar("SELECT count(*) FROM sqlite_master WHERE type IN ('view','trigger') OR (type='table' AND rootpage<=0)") == "0",
+              try scalar("SELECT count(*) FROM sqlite_master WHERE type='table'") == (version == 5 ? "6" : "5"),
               try scalar("PRAGMA integrity_check(1)") == "ok",
               try scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('events','conflicts','library','season_catalog','personal_archive')") == "5",
               let works = Int(try scalar("SELECT count(*) FROM library")),

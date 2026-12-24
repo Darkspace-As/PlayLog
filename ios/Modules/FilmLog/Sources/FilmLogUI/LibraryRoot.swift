@@ -30,6 +30,7 @@ enum FilmCredential {
 }
 
 enum DiagnosticCode: String {
+    case restoreSaved = "影视档案已恢复", restoreFailed = "恢复已拒绝或未完成"
     case cacheCleared = "海报缓存已清空"
     case backupSaved = "备份已导出", backupFailed = "备份未完成"
     case importSaved = "历史导入完成", importFailed = "历史导入失败"
@@ -76,6 +77,20 @@ struct DiagnosticEntry: Identifiable {
         catch { log(.importFailed); throw error }
         do { try await refresh() } catch { errorMessage = "已导入，请重新读取档案。" }
         return result
+    }
+    func restore(_ plan: FilmRestorePlan) async throws {
+        guard ready, !busy, let store else { throw FilmError.invalid }
+        busy = true
+        defer { busy = false }
+        do { try await store.restoreIntoEmptyArchive(plan, profile: profile) }
+        catch { log(.restoreFailed); throw error }
+        log(.restoreSaved)
+        do { try await refresh() }
+        catch {
+            ready = false
+            log(.refreshFailed)
+            errorMessage = "档案已恢复，请重新读取。"
+        }
     }
     func makeBackup() async throws -> URL {
         guard ready, !busy, let store else { throw FilmError.invalid }
@@ -401,7 +416,15 @@ private struct FilmRow: View {
         Form {
             Section("作品") { TextField("作品名称", text: $title); Picker("类型", selection: $kind) { ForEach([MediaKind.movie, .series, .anime], id: \.self) { Text($0.name).tag($0) } }; Picker("状态", selection: $status) { ForEach(LibraryStatus.allCases, id: \.self) { Text($0.name).tag($0) } } }
             Section { Text("手动作品不会自动与同名影视合并；没有观看日期时只保存状态。 ").font(.caption) }
-            Button("保存到片库") { Task { if let item = try? (draft ?? CatalogItem.manual(title: title, kind: kind)) { draft = item; if await model.save(item, status: status) { dismiss() } } else { model.errorMessage = "请输入有效的作品名称。" } } }.disabled(!model.ready || model.busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("保存到片库") {
+                Task {
+                    do {
+                        let item = try draft ?? CatalogItem.manual(title: title, kind: kind)
+                        draft = item
+                        if await model.save(item, status: status) { dismiss() }
+                    } catch { model.errorMessage = "请输入有效的作品名称。" }
+                }
+            }.disabled(!model.ready || model.busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }.navigationTitle("离线添加").onAppear { status = defaultStatus }.onChange(of: title) { _, _ in draft = nil }.onChange(of: kind) { _, _ in draft = nil }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
