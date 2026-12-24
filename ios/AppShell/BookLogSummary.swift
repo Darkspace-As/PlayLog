@@ -11,14 +11,7 @@ enum BookLogSummary {
                          now: Date = Date(), zone: TimeZone = .current) -> String {
         // A missing or corrupt preference must not silently re-enable the shortcut.
         // Unlike UI recovery, returning a private aggregate requires an intact v1 selection.
-        guard let preferences, preferences.count <= 4096,
-              let state = try? JSONDecoder().decode(ShellPreferences.self, from: preferences),
-              state == ShellPreferences.restore(preferences), state.enabled(.books),
-              let fields = try? JSONSerialization.jsonObject(with: preferences) as? [String: Any],
-              Set(fields.keys).isSubset(of: ["order", "disabled", "last", "launch"]),
-              (fields["disabled"] as? [String])?.count == state.disabled.count,
-              // All v1 keys and values are plain module IDs. Extra separators indicate duplicate keys.
-              preferences.filter({ $0 == 0x3a }).count == fields.count else { return "请先在应用切换器中启用 BookLog。" }
+        guard let state = ShellPreferences.validated(preferences), state.enabled(.books) else { return "请先在应用切换器中启用 BookLog。" }
         switch channel.status(now: now, zone: zone) {
         case .available(let summary): return summary.shortcutText
         case .disabled: return "请先在 BookLog 的阅读偏好中授权今日阅读摘要。"

@@ -1,0 +1,174 @@
+import Foundation
+
+@main @MainActor struct CheckBookWake {
+    @MainActor final class Harness {
+        let suite = "playlog.test." + UUID().uuidString
+        lazy var settings = UserDefaults(suiteName: suite)!
+        var time = Date(timeIntervalSince1970: 1_800_000_000)
+        var gate = BookWake.Gate.ready
+        var background = true
+        var refused = false
+        var requests: [Date] = []
+        var cancelled = 0
+        var runs = 0
+        var replies: [Bool] = []
+        var answer = BookWake.Result.completed
+        var wait = false
+        var observedCancellation = false
+        var budget = Duration.seconds(20)
+
+        lazy var driver = makeDriver()
+
+        private func makeDriver() -> BookWakeDriver {
+            BookWakeDriver(
+                defaults: settings, now: { [unowned self] in time },
+                permission: { [unowned self] in gate },
+                background: { [unowned self] in background },
+                submit: { [unowned self] date in
+                    if refused { throw CocoaError(.fileWriteNoPermission) }
+                    requests.append(date)
+                },
+                unschedule: { [unowned self] in cancelled += 1 },
+                budget: budget,
+                operation: { [unowned self] in
+                    runs += 1
+                    if wait {
+                        do { try await Task.sleep(for: .seconds(5)) }
+                        catch { observedCancellation = true }
+                    }
+                    return answer // A provider can return success even after cancellation.
+                })
+        }
+
+        @discardableResult func send() -> UUID? {
+            driver.deliver { [unowned self] in replies.append($0) }
+        }
+        func clear() { settings.removePersistentDomain(forName: suite) }
+    }
+
+    static func until(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        fatalError("Expected the driver to make progress")
+    }
+
+    static func main() async throws {
+        var combinations = 0
+        for bits in 0..<128 {
+            func set(_ bit: Int) -> Bool { (bits & (1 << bit)) != 0 }
+            var preferences = ShellPreferences()
+            preferences.setEnabled(set(2), for: .books)
+            var checks = AutomaticChecks()
+            if set(3) { checks = AutomaticChecks(stored: checks.updating(.pause(nil), seen: checks)) }
+            if set(4) { checks = AutomaticChecks(stored: checks.updating(.pause(.books), seen: checks)) }
+            let shared = try JSONEncoder().encode(preferences)
+            var consultations = 0
+            let gate = BookWake.permission(registered: set(0), systemAllows: set(1), preferences: shared,
+                                           checks: checks, protectedData: set(5)) {
+                consultations += 1
+                return set(6)
+            }
+            let mayConsult = set(0) && set(1) && set(2) && !set(3) && !set(4) && set(5)
+            precondition(consultations == (mayConsult ? 1 : 0))
+            precondition((gate == .ready) == (mayConsult && set(6)))
+            combinations += 1
+        }
+        let normal = try JSONEncoder().encode(ShellPreferences())
+        let bad = String(decoding: normal, as: UTF8.self).replacingOccurrences(of: "{", with: "{\"last\":\"books\",")
+        for bytes: Data? in [nil, Data(), Data(bad.utf8), Data(repeating: 0, count: 4097)] {
+            let gate = BookWake.permission(registered: true, systemAllows: true, preferences: bytes,
+                                           checks: .init(), protectedData: true) { fatalError() }
+            precondition(gate == .invalid)
+        }
+        precondition(BookWake.permission(registered: true, systemAllows: true, preferences: normal,
+                                         checks: .init(), protectedData: true) { nil } == .locked)
+        precondition(BookWake.permission(registered: true, systemAllows: true, preferences: normal,
+                                         checks: .init(stored: "bad"), protectedData: true) { fatalError() } == .invalid)
+        print("PASS: \(combinations) background permission combinations, protected data and corrupt preferences")
+        let host = Harness()
+        defer { host.clear() }
+        host.gate = .locked
+        host.driver.reconcile()
+        precondition(host.requests.isEmpty && host.cancelled == 0)
+        precondition(host.send() == nil && host.replies == [false] && host.requests.count == 1)
+        host.gate = .paused
+        host.driver.reconcile()
+        precondition(host.driver.status.queued == nil && host.cancelled == 1)
+        for gate in [BookWake.Gate.invalid, .unauthorized, .disabled, .restricted, .unsupported, .paused] {
+            host.gate = gate
+            precondition(host.send() == nil && host.driver.status.queued == nil)
+        }
+        host.gate = .ready
+        host.refused = true
+        host.driver.reconcile()
+        precondition(host.driver.status.submissionFailed)
+        host.refused = false
+        host.driver.reconcile()
+        host.driver.reconcile()
+        precondition(!host.driver.status.submissionFailed && host.requests.count == 2)
+        host.background = false
+        precondition(host.send() == nil && host.runs == 0)
+        host.background = true
+        host.replies = []
+        let first = host.send()!
+        precondition(host.send() == nil && host.replies == [false])
+        try await until { host.replies.count == 2 }
+        host.driver.expire(first)
+        precondition(host.runs == 1 && host.replies == [false, true])
+        print("PASS: locked deferral, disabled modules, OS refusal, foreground handoff and duplicate wakes")
+
+        host.answer = .failed
+        for delay in [30, 60, 120, 240, 240] {
+            host.time = host.requests.last!
+            host.send()
+            try await until { !host.driver.status.running }
+            precondition(host.requests.last == host.time.addingTimeInterval(Double(60 * delay)))
+            precondition(host.replies.last == false)
+        }
+        let bytes = host.settings.data(forKey: BookWake.logKey)
+        precondition(BookWake.Receipt.restore(bytes, now: host.time)?.failures == 4)
+        precondition(BookWake.Receipt.restore(bytes, now: host.time.addingTimeInterval(-60)) == nil)
+        precondition(BookWake.Receipt.restore(bytes, now: host.time.addingTimeInterval(8 * 86400)) == nil)
+        precondition(BookWake.Receipt.restore(Data("{}".utf8), now: host.time) == nil)
+        host.answer = .completed
+        host.time = host.requests.last!
+        host.send()
+        try await until { !host.driver.status.running }
+        precondition(host.driver.status.last?.failures == 0)
+        print("PASS: bounded backoff, successful reset, clock changes and malformed diagnostic receipt")
+
+        for reason in 0..<6 {
+            let h = Harness()
+            defer { h.clear() }
+            h.wait = true
+            if reason == 5 { h.budget = .milliseconds(100) }
+            let token = h.send()!
+            try await until { h.runs == 1 }
+            switch reason {
+            case 0: h.gate = .paused; h.driver.reconcile()
+            case 1: h.background = false; h.driver.reconcile()
+            case 2: h.driver.expire(token)
+            case 3: h.driver.reconcile(invalidate: true)
+            case 4: h.gate = .locked; h.driver.reconcile()
+            default: break
+            }
+            try await until { h.observedCancellation }
+            h.driver.expire(token)
+            precondition(h.replies == [false] && !h.driver.status.running)
+            if reason == 2 || reason == 5 { precondition(h.driver.status.last?.result == .expired) }
+            h.wait = false
+            h.background = true
+            h.gate = .ready
+            h.send()
+            h.driver.expire(token)
+            try await until { h.replies.count == 2 }
+            precondition(h.replies == [false, true])
+            h.gate = .unauthorized
+            h.driver.reconcile()
+            precondition(h.settings.data(forKey: BookWake.logKey) == nil)
+        }
+        print("PASS: cancellation on pause, foreground, expiry, changed grant, lock and time budget; one completion")
+    }
+}

@@ -9,6 +9,8 @@ swiftc ios/AppShell/ModuleRegistry.swift tests/integration/shell_contract.swift 
 "$temp/shell"
 swiftc ios/AppShell/{ModuleRegistry,AutomaticChecks}.swift tests/integration/automatic_checks.swift -o "$temp/automatic"
 "$temp/automatic"
+swiftc ios/AppShell/{ModuleRegistry,AutomaticChecks,BookWake}.swift tests/integration/book_wake.swift -o "$temp/book-wake"
+"$temp/book-wake"
 # Stage the actual host sources beside the two package products. Never alter a checkout.
 joint="$temp/tests/integration/Modules"
 mkdir -p "$joint/Sources/ModuleCheck"

@@ -48,6 +48,19 @@ struct ShellPreferences: Codable, Equatable {
         }
     }
 
+    /// Privileged requests cannot use the tolerant repair path used by the UI.
+    static func validated(_ preferences: Data?) -> Self? {
+        guard let preferences, preferences.count <= 4096,
+              let state = try? JSONDecoder().decode(ShellPreferences.self, from: preferences),
+              state == ShellPreferences.restore(preferences),
+              let fields = try? JSONSerialization.jsonObject(with: preferences) as? [String: Any],
+              Set(fields.keys).isSubset(of: ["order", "disabled", "last", "launch"]),
+              (fields["disabled"] as? [String])?.count == state.disabled.count,
+              // All v1 keys and values are plain module IDs. Extra separators indicate duplicate keys.
+              preferences.filter({ $0 == 0x3a }).count == fields.count else { return nil }
+        return state
+    }
+
     static func restore(_ bytes: Data) -> Self {
         guard var value = try? JSONDecoder().decode(Self.self, from: bytes) else { return Self() }
         value.normalize()
