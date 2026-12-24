@@ -26,6 +26,10 @@ final class ShellBackupTests: XCTestCase {
         let altered = try JSONSerialization.data(withJSONObject: extra, options: [.sortedKeys, .withoutEscapingSlashes])
         XCTAssertThrowsError(try BackupCenter.verifyTransfer(altered))
         var invalid = game
+        let shelf = SmartShelf(name: "Sample", platform: "", progress: "", collection: "", search: "")
+        invalid.personal.shelves = [shelf, shelf]
+        XCTAssertThrowsError(try BackupCenter.verifyTransfer(invalid.encode()))
+        invalid = game
         invalid.personal.version = 99
         XCTAssertThrowsError(try BackupCenter.verifyTransfer(invalid.encode()))
     }

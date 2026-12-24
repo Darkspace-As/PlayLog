@@ -31,7 +31,7 @@ struct BackupCenter: View {
 
     nonisolated static func verifyTransfer(_ bytes: Data) throws {
         let packet = try MobileTransfer.decode(bytes)
-        guard packet.personal.format == "playlog-personal", packet.personal.version == 1,
+        guard PlayerJournalModel.validTransferBundle(packet.personal),
               try packet.encode() == bytes else { throw BackupSet.Invalid.game }
     }
 
