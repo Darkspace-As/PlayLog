@@ -57,6 +57,20 @@ final class GOGPublicTests:XCTestCase {
         XCTAssertEqual(calls,1)
     }
 
+    func testCooldownUsesProviderTimeAcrossPublicAccounts() throws {
+        let suite="gog-tests-"+UUID().uuidString
+        let settings=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {settings.removePersistentDomain(forName:suite)}
+        let now=Date(timeIntervalSince1970:1000)
+        XCTAssertNil(GOGPublic.recordDelay(status:403,retryAfter:"120",defaults:settings,now:now))
+        let wait=try XCTUnwrap(GOGPublic.recordDelay(status:429,retryAfter:"120",defaults:settings,now:now))
+        XCTAssertEqual(wait.until,now.addingTimeInterval(120))
+        XCTAssertEqual(GOGPublic.recordDelay(status:503,retryAfter:"10",defaults:settings,now:now)?.until,wait.until)
+        XCTAssertNil(GOGPublic.cooldown(defaults:settings,now:wait.until))
+        let date=GOGPublic.recordDelay(status:503,retryAfter:"Tue, 01 Jan 2030 00:00:00 GMT",defaults:settings,now:now)
+        XCTAssertEqual(date?.until,Date(timeIntervalSince1970:1893456000))
+    }
+
     func testPublicRefreshAndPortableIdentity() throws {
         let now=Date()
         var account=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"sample")

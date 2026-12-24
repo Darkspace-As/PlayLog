@@ -119,6 +119,10 @@ struct AccountPanel:View {
             guard original==owner || (original==nil && (profile.library.isEmpty || publicAssociation==owner)) else {throw LedgerError.identity}
             if profile.site == .gog {result=try await profile.publicGOGPreview(owner:owner)}
             else {result=try await profile.publicSteamPreview(owner:owner)}
+        } catch let delay as GOGPublic.Delay {
+            guard isCurrent() else {return}
+            message=delay.localizedDescription
+            return
         } catch {
             guard isCurrent() else {return}
             GameDiagnostics.shared.record(.accountReadFailed)

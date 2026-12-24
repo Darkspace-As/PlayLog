@@ -125,6 +125,48 @@ enum GOGPublic {
         return (rows,player)
     }
 
+    // The public endpoint may limit an entire device, not a single alias.
+    // Persist one date only. Never persist the URL, headers or player details.
+    struct Delay:LocalizedError {
+        let until:Date
+        var errorDescription:String? {
+            "GOG 公开服务暂时不可用，可在 "+until.formatted(date:.abbreviated,time:.standard)+" 后重试。"
+        }
+    }
+    private static let delayKey="playlog.games.gog.public.available.v1"
+    private static let delayLock=NSLock()
+    static func cooldown(defaults:UserDefaults,now:Date=Date()) -> Delay? {
+        delayLock.lock();defer {delayLock.unlock()}
+        guard let date=defaults.object(forKey:delayKey) as? Date,date>now else {return nil}
+        return Delay(until:date)
+    }
+    private static func nextDate(_ value:String?,now:Date) -> Date? {
+        guard let value,value.utf8.count<=128 else {return nil}
+        let text=value.trimmingCharacters(in:.whitespacesAndNewlines)
+        if !text.isEmpty,text.utf8.allSatisfy({$0>=48 && $0<=57}),let seconds=UInt64(text) {
+            return now.addingTimeInterval(min(Double(seconds),Date.distantFuture.timeIntervalSince(now)))
+        }
+        let formatter=DateFormatter()
+        formatter.locale=Locale(identifier:"en_US_POSIX")
+        formatter.timeZone=TimeZone(secondsFromGMT:0)
+        formatter.isLenient=false
+        for format in ["EEE, dd MMM yyyy HH:mm:ss 'GMT'","EEEE, dd-MMM-yy HH:mm:ss 'GMT'","EEE MMM d HH:mm:ss yyyy"] {
+            formatter.dateFormat=format
+            if let date=formatter.date(from:text) {return date}
+        }
+        return nil
+    }
+    static func recordDelay(status:Int,retryAfter:String?,defaults:UserDefaults,now:Date=Date()) -> Delay? {
+        guard status==429 || status==503 else {return nil}
+        let suggested=nextDate(retryAfter,now:now) ?? now.addingTimeInterval(300)
+        let next=max(now.addingTimeInterval(10),suggested)
+        delayLock.lock();defer {delayLock.unlock()}
+        let previous=defaults.object(forKey:delayKey) as? Date ?? .distantPast
+        let until=max(previous,next)
+        defaults.set(until,forKey:delayKey)
+        return Delay(until:until)
+    }
+
     private final class NoRedirect:NSObject,URLSessionTaskDelegate {
         func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,
                         newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void) {completionHandler(nil)}
@@ -140,12 +182,16 @@ enum GOGPublic {
         let started=Date()
         return try await collect(owner:owner,pinned:pinned) {url in
             try Task.checkCancellation()
+            if let delay=cooldown(defaults:.standard) {throw delay}
             guard Date().timeIntervalSince(started)<90 else {throw LedgerError.stale}
             var request=URLRequest(url:url,timeoutInterval:15)
             request.setValue("application/hal+json, application/json",forHTTPHeaderField:"Accept")
             let (bytes,response)=try await session.bytes(for:request)
             guard let http=response as? HTTPURLResponse,http.url==url else {throw LedgerError.invalid}
+            try Task.checkCancellation()
             if [401,403,404].contains(http.statusCode) {throw ProfileReadIssue.privateProfile}
+            if let delay=recordDelay(status:http.statusCode,retryAfter:http.value(forHTTPHeaderField:"Retry-After"),
+                                     defaults:.standard) {throw delay}
             guard http.statusCode==200,http.expectedContentLength<=4*1024*1024 else {throw LedgerError.invalid}
             var data=Data()
             for try await byte in bytes {
