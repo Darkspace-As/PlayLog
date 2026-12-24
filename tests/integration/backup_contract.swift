@@ -46,6 +46,22 @@ enum BackupTests {
         for blocked in [nil, disabled, Data("invalid".utf8)] {
             precondition(read(blocked) != sample.shortcutText)
         }
+        var configured = ShellPreferences(last: "film")
+        configured.setStartup(.books)
+        let pinned = try JSONEncoder().encode(configured)
+        precondition(read(pinned) == sample.shortcutText)
+        let invalidStates = [
+            #"{"order":["books","books"],"disabled":[],"last":"books"}"#,
+            #"{"order":["games","books","film"],"disabled":["film","film"],"last":"games"}"#,
+            #"{"order":["games","books","film"],"disabled":[],"last":"music"}"#,
+            #"{"order":["games","books","film"],"disabled":[],"last":"books","launch":"old"}"#,
+            #"{"order":["games","books","film"],"disabled":[],"last":"books","disabled":["books"]}"#,
+            #"{"order":["games","books","film"],"disabled":[],"last":"books","version":2}"#
+        ]
+        for invalid in invalidStates {
+            precondition(read(Data(invalid.utf8)) != sample.shortcutText)
+        }
+        print("PASS: shortcut refuses malformed settings and ambiguous module choices")
         precondition(read(allow, after: ReadingDigest.maximumAge) != sample.shortcutText)
         precondition(read(allow, in: TimeZone(secondsFromGMT: 3600)) != sample.shortcutText)
         let afterReading = try Data(contentsOf: channel.fileURL)
@@ -173,6 +189,11 @@ enum BackupTests {
                 Data([UInt8(manifest.count >> 8), UInt8(truncatingIfNeeded: manifest.count)]) + manifest + payload
         }
         let receipt: [String: Any] = ["module": "games", "count": game.count, "sha256": hash(game).base64EncodedString()]
+        let header = try JSONSerialization.data(withJSONObject: [receipt])
+        let repeated = Data("[{\"module\":\"games\",".utf8) + header.dropFirst(2)
+        let ambiguous = Data("PlayLogSet/1\n".utf8) +
+            Data([UInt8(repeated.count >> 8), UInt8(truncatingIfNeeded: repeated.count)]) + repeated + game
+        precondition((try? BackupSet.review(ambiguous, checks: checks)) == nil)
         let mixed = try envelope([receipt] + forged, payload: game + badCRC)
         let reviewed = try BackupSet.review(mixed, checks: checks)
         precondition(reviewed.validIDs == [.games] && reviewed.rows.last?.failure == .book)

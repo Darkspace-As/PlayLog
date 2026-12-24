@@ -38,9 +38,22 @@ struct BackupSet {
     private static func withStaging(_ body: (URL) throws -> Void) throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        #if os(iOS)
+        attributes[.protectionKey] = FileProtectionType.complete
+        #endif
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: attributes)
         defer { try? fm.removeItem(at: dir) }
         try body(dir)
+    }
+
+    private static func stage(_ data: Data, at url: URL) throws {
+        var options: Data.WritingOptions = .withoutOverwriting
+        #if os(iOS)
+        options.insert(.completeFileProtection)
+        #endif
+        try data.write(to: url, options: options)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     mutating func append(_ data: Data, checks: Checks) throws {
@@ -51,7 +64,7 @@ struct BackupSet {
         if data.starts(with: Data("BOOKLOG1\n".utf8)) {
             try Self.withStaging { dir in
                 let url = dir.appendingPathComponent("BookLog.booklogbackup")
-                try data.write(to: url, options: .withoutOverwriting)
+                try Self.stage(data, at: url)
                 do {
                     let raw = try PortableBackup.unpack(url, directory: dir)
                     try Task.checkCancellation()
@@ -67,7 +80,7 @@ struct BackupSet {
             guard Data(body.prefix(32)) == checks.digest(snapshot) else { throw Invalid.checksum }
             try Self.withStaging { dir in
                 let url = dir.appendingPathComponent("FilmLog.sqlite")
-                try snapshot.write(to: url, options: .withoutOverwriting)
+                try Self.stage(snapshot, at: url)
                 do { _ = try FilmBackupInspector.inspect(url: url) }
                 catch { throw Invalid.film }
             }
@@ -169,6 +182,9 @@ struct BackupSet {
         guard let raw = try? JSONSerialization.jsonObject(with: header) as? [[String: Any]],
               (1...3).contains(raw.count),
               raw.allSatisfy({ Set($0.keys) == ["module", "count", "sha256"] }),
+              // V1 contains only module IDs, integers and base64. No legal value contains a colon.
+              // Reject duplicate keys before Foundation decoders can silently pick different values.
+              header.filter({ $0 == 0x3a }).count == 3 * raw.count,
               let receipts = try? JSONDecoder().decode([Receipt].self, from: header),
               raw.count == receipts.count else { throw Invalid.format }
         bytes = bytes.dropFirst(length)
