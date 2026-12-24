@@ -480,7 +480,9 @@ extension ReedenStore {
                                         deferredNotes: origin?.deferredNotes, deferredRecords: origin?.deferredRecords)
             return BookExchangePreview(turn: packet.turn, inserted: insertionKeys.count, updated: updated, deleted: deleted,
                 unchanged: unchanged, differences: differences, changes: packet.changes,
-                localRecordCount: index.keys.count, insertionKeys: insertionKeys,
+                localRecordCount: index.keys.count,
+                localReceiptRoom: try ExchangeBatch.receiptRoom(token: packet.token, local: index.keys),
+                insertionKeys: insertionKeys,
                 pendingLocalDeletion: base.keys.contains { !index.keys.contains($0) },
                 roundAliases: matches.mapValues(\.localID), cursor: cursor, checkpoint: checkpoint)
         }
@@ -560,13 +562,20 @@ extension ReedenStore {
         // rows. Include those rows and any explicit "keep both" note copies so
         // the accepted turn cannot make the next reply impossible to project.
         var projected = preview.localRecordCount
+        var remaining = preview.localReceiptRoom
         for action in actions {
-            if action.fields == nil { projected -= 1 }
-            else if preview.insertionKeys.contains(action.key) || choices[action.key] == .keepBothNotes {
+            if action.fields == nil {
+                projected -= 1
+                remaining += try ExchangeBatch.stampCost(action.key)
+            } else if preview.insertionKeys.contains(action.key) || choices[action.key] == .keepBothNotes {
+                // A second note has another canonical UUID of the same width.
                 projected += 1
+                remaining -= try ExchangeBatch.stampCost(action.key)
             }
         }
-        guard (0...BookExchangeFile.maximumRows).contains(projected) else { throw BookExchangeError.tooLarge }
+        guard (0...BookExchangeFile.maximumRows).contains(projected), remaining >= 0,
+              try BookExchangeFile.encode(preview.cursor).count <= BookExchangeFile.maximumBytes
+        else { throw BookExchangeError.tooLarge }
         var staging: URL?
         var published: URL?
         var committed = false
