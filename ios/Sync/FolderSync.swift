@@ -29,6 +29,7 @@ enum TransferDisk {
         defer {try? file.close()}
         var result=Data()
         while let bytes=try file.read(upToCount:min(size-result.count+1,256*1024)),!bytes.isEmpty {
+            try Task.checkCancellation()
             guard bytes.count<=size-result.count else {throw TransferFailure.changedFile}
             result.append(bytes)
         }
@@ -77,40 +78,72 @@ struct OutgoingReceipt {
     }
 
     func confirm(_ digest: Data) throws {
+        if let bytes=try TransferDisk.readIfPresent(url,limit:1024) {
+            let marker=try JSONDecoder().decode(Marker.self,from:bytes)
+            guard marker.device==device,marker.previous==digest || marker.intended==digest else {
+                throw TransferFailure.changedFile
+            }
+            if marker.previous==digest && marker.intended==digest {return}
+        }
         try stage(previous: digest, intended: digest)
+    }
+}
+
+/// File coordination callbacks may run outside the original Swift task.
+/// Recheck the shared cancellation state before every new external operation.
+final class TransferOperation:@unchecked Sendable {
+    private let lock=NSLock()
+    private var stopped=false
+    func cancel() {
+        lock.lock();defer {lock.unlock()}
+        stopped=true
+    }
+    func check() throws {
+        try Task.checkCancellation()
+        lock.lock();defer {lock.unlock()}
+        if stopped {throw CancellationError()}
     }
 }
 
 enum TransferFolder {
     static func fingerprint(_ data:Data)->Data {Data(SHA256.hash(data:data))}
-    static func read(_ file:URL) throws -> Data {
+    static func read(_ file:URL,limit:Int=MobileTransfer.limit,operation:TransferOperation?=nil) throws -> Data {
+        try operation?.check()
         let values=try file.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey,.ubiquitousItemDownloadingStatusKey,.ubiquitousItemHasUnresolvedConflictsKey])
         if values.ubiquitousItemHasUnresolvedConflicts==true {throw TransferFailure.conflict}
         if values.ubiquitousItemDownloadingStatus == .notDownloaded {
             try FileManager.default.startDownloadingUbiquitousItem(at:file);throw TransferFailure.offline
         }
         guard values.isRegularFile==true,values.isSymbolicLink != true else {throw TransferFailure.invalid}
-        guard let size=values.fileSize,size<=MobileTransfer.limit else {throw TransferFailure.large}
+        guard let size=values.fileSize,size<=limit else {throw TransferFailure.large}
         var problem:NSError?
         var result:Result<Data,Error> = .failure(TransferFailure.offline)
         NSFileCoordinator().coordinate(readingItemAt:file,options:[],error:&problem) {url in
-            result=Result {try TransferDisk.read(url,limit:MobileTransfer.limit)}
+            result=Result {
+                try operation?.check()
+                return try TransferDisk.read(url,limit:limit)
+            }
         }
         if let problem {throw problem}
+        try operation?.check()
         let data=try result.get()
-        guard data.count<=MobileTransfer.limit else {throw TransferFailure.large}
+        guard data.count<=limit else {throw TransferFailure.large}
         return data
     }
 
-    static func exchange(_ bookmark:Data,packet:MobileTransfer,previous:Data?,receipt:OutgoingReceipt) throws -> ([MobileTransfer],Int,Data) {
+    static func exchange(_ bookmark:Data,packet:MobileTransfer,previous:Data?,receipt:OutgoingReceipt,
+                         operation:TransferOperation=TransferOperation()) throws -> ([MobileTransfer],Int,Data) {
+        try operation.check()
         var stale=false
         let root=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
         guard !stale,root.startAccessingSecurityScopedResource() else {throw TransferFailure.permission}
         defer {root.stopAccessingSecurityScopedResource()}
-        return try exchange(in:root,packet:packet,previous:previous,receipt:receipt)
+        return try exchange(in:root,packet:packet,previous:previous,receipt:receipt,operation:operation)
     }
 
-    static func exchange(in root:URL,packet:MobileTransfer,previous:Data?=nil,receipt:OutgoingReceipt?=nil) throws -> ([MobileTransfer],Int,Data) {
+    static func exchange(in root:URL,packet:MobileTransfer,previous:Data?=nil,receipt:OutgoingReceipt?=nil,
+                         operation:TransferOperation=TransferOperation()) throws -> ([MobileTransfer],Int,Data) {
+        try operation.check()
         let fm=FileManager.default
         let own=root.appendingPathComponent(packet.fileName)
         let files=try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
@@ -120,8 +153,10 @@ enum TransferFolder {
         _=try MobileTransfer.decode(encoded)
         var problem:NSError?
         var result:Result<Void,Error> = .failure(TransferFailure.offline)
+        try operation.check()
         NSFileCoordinator().coordinate(writingItemAt:own,options:.forReplacing,error:&problem){url in
             result=Result {
+                try operation.check()
                 var actual: Data?
                 if fm.fileExists(atPath:url.path) {
                     let values=try url.resourceValues(forKeys:[.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey,.ubiquitousItemHasUnresolvedConflictsKey,.ubiquitousItemDownloadingStatusKey])
@@ -138,6 +173,7 @@ enum TransferFolder {
                             // An identical file can be adopted on first use. Never
                             // overwrite a damaged or foreign pending receipt.
                             guard try receipt.permits(digest,legacy:previous ?? digest) else {throw TransferFailure.changedFile}
+                            try operation.check()
                             try receipt.confirm(digest)
                         }
                         return
@@ -147,8 +183,10 @@ enum TransferFolder {
                 }
                 if let receipt {
                     guard try receipt.permits(actual,legacy:previous) else {throw TransferFailure.changedFile}
+                    try operation.check()
                     try receipt.stage(previous:actual,intended:digest)
                 } else if actual != nil && actual != previous { throw TransferFailure.changedFile }
+                try operation.check()
                 try encoded.write(to:url,options:.atomic)
                 guard try TransferDisk.read(url,limit:MobileTransfer.limit)==encoded else {throw TransferFailure.conflict}
                 try receipt?.confirm(digest)
@@ -156,20 +194,24 @@ enum TransferFolder {
         }
         if let problem {throw problem}
         try result.get()
+        try operation.check()
         var peers=[MobileTransfer](),skipped=0,bytes=0
         let ordered=files.sorted{$0.lastPathComponent<$1.lastPathComponent}
         for file in ordered where file.lastPathComponent.hasPrefix("PlayLog-") && file.pathExtension=="json" && file.lastPathComponent != packet.fileName {
+            try operation.check()
             guard UUID(uuidString:String(file.deletingPathExtension().lastPathComponent.dropFirst(8))) != nil else {continue}
             do {
                 guard peers.count<12,bytes<48_000_000 else {throw TransferFailure.large}
-                let data=try read(file)
+                let data=try read(file,limit:min(MobileTransfer.limit,48_000_000-bytes),operation:operation)
                 guard data.count<=48_000_000-bytes else {throw TransferFailure.large}
                 bytes+=data.count
                 let peer=try MobileTransfer.decode(data)
                 guard peer.fileName==file.lastPathComponent,peer.device != packet.device else {throw TransferFailure.invalid}
                 peers.append(peer)
-            } catch {skipped+=1}
+            } catch is CancellationError {throw CancellationError()}
+            catch {skipped+=1}
         }
+        try operation.check()
         return (peers,skipped,digest)
     }
 }
@@ -315,12 +357,19 @@ struct ReceptionStore {
     @Published var peers:[MobileTransfer]=[]
     @Published var status=""
     @Published var working=false
+    @Published private(set) var progress=""
+    @Published private(set) var reports=[UUID:String]()
+    private var operation:TransferOperation?
+    private var cleanupAfterStop:URL?
     @Published var last:Date?
     @Published var enabled=UserDefaults.standard.data(forKey:"playlog.folder") != nil
     @Published var changed=0
     private let reception=ReceptionStore()
     @Published private(set) var needsRecovery=FileManager.default.fileExists(atPath:ReceptionStore().url.path)
-    private var folderID:String? {UserDefaults.standard.string(forKey:"playlog.folder.id")}
+    private var folderID:String? {
+        guard let raw=UserDefaults.standard.string(forKey:"playlog.folder.id"),UUID(uuidString:raw) != nil else {return nil}
+        return raw
+    }
     func recovery() throws -> PendingReception? {
         do {
             let item=try reception.read()
@@ -350,8 +399,8 @@ struct ReceptionStore {
         conflicts=Array((reports+conflicts).filter{unique.insert($0).inserted}.prefix(50))
         UserDefaults.standard.set(conflicts,forKey:"mobile.conflicts.v1")
     }
-    private var generation=UUID()
-    private var prefix:String {"mobile.paired."+(UserDefaults.standard.string(forKey:"playlog.folder.id") ?? "")+"."}
+    private(set) var generation=UUID()
+    private var prefix:String {"mobile.paired."+(folderID ?? "")+"."}
     func paired(_ id:UUID)->Bool {UserDefaults.standard.bool(forKey:prefix+id.uuidString)}
     private func baseline(_ id:UUID)->URL {URL.applicationSupportDirectory.appendingPathComponent(prefix+id.uuidString+".json")}
     private func authorization(_ id:UUID)->UUID? {
@@ -364,8 +413,19 @@ struct ReceptionStore {
     private func requiresCheckpoint(_ id:UUID)->Bool {
         UserDefaults.standard.bool(forKey:prefix+"history."+id.uuidString)
     }
-    func unpair(_ id:UUID){
+    func cancelRun() {
+        guard working else {return}
+        operation?.cancel()
         generation=UUID()
+        progress="正在停止…"
+        status="已停止本轮后续处理。已完成的写入会保留。"
+    }
+    func unpair(_ id:UUID){
+        guard folderID != nil else {return}
+        cancelRun()
+        generation=UUID()
+        reports[id]="已停止自动接收"
+        status="已停止接收设备 "+String(id.uuidString.prefix(8))+"，本机记录保留。"
         UserDefaults.standard.set(UUID().uuidString,forKey:prefix+"revoked."+id.uuidString)
         UserDefaults.standard.removeObject(forKey:prefix+id.uuidString)
         UserDefaults.standard.removeObject(forKey:prefix+"history."+id.uuidString)
@@ -378,9 +438,10 @@ struct ReceptionStore {
         return URL.applicationSupportDirectory.appendingPathComponent("playlog-outgoing-"+id.uuidString+".json")
     }
     func stop(){
-        guard !working else {return}
+        cancelRun()
         nextAutomatic=nil
-        if let outgoingURL {try? FileManager.default.removeItem(at:outgoingURL)}
+        if working {cleanupAfterStop=outgoingURL}
+        else if let outgoingURL {try? FileManager.default.removeItem(at:outgoingURL)}
         generation=UUID()
         UserDefaults.standard.removeObject(forKey:prefix+"outgoing")
         let keys=UserDefaults.standard.dictionaryRepresentation().keys.filter{$0.hasPrefix(prefix)}
@@ -392,7 +453,7 @@ struct ReceptionStore {
         }
         UserDefaults.standard.removeObject(forKey:"playlog.folder")
         UserDefaults.standard.removeObject(forKey:"playlog.folder.id")
-        enabled=false;peers=[];clearHistory();last=nil;status="已停止，原目录中的文件仍保留。"
+        enabled=false;peers=[];reports=[:];clearHistory();last=nil;status="已停止，原目录中的文件仍保留。"
     }
     func choose(_ url:URL) throws {
         guard !working else {throw TransferFailure.busy}
@@ -412,6 +473,8 @@ struct ReceptionStore {
         let baseline:Data?
         let recovery:UUID?
         let interrupted:Bool
+        let resumePaired:Bool
+        let permission:UUID?
     }
     private struct Preparation {
         let merge:TransferMerge
@@ -426,7 +489,7 @@ struct ReceptionStore {
         let pending=try recovery()
         if let pending {
             guard try pending.packet.encode()==peer.encode() else {throw TransferFailure.unfinished}
-            if useBaseline && !canResumePair(pending) {throw TransferFailure.permission}
+            guard useBaseline==canResumePair(pending) else {throw TransferFailure.permission}
         }
         guard personal.validBundle(peer.personal) else {throw TransferFailure.invalid}
         let digest=TransferFolder.fingerprint(try peer.encode())
@@ -455,7 +518,8 @@ struct ReceptionStore {
         let review=Review(generation:generation,revision:book.revision,
                           local:TransferFolder.fingerprint(try now.encode()),incoming:digest,
                           baseline:try prior.map{TransferFolder.fingerprint(try encoder.encode($0))},
-                          recovery:pending?.transaction,interrupted:pending != nil)
+                          recovery:pending?.transaction,interrupted:pending != nil,
+                          resumePaired:pending != nil && useBaseline,permission:authorization(peer.device))
         return Preparation(merge:merge,review:review,prior:prior,next:next,pending:pending)
     }
     func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Review) {
@@ -488,6 +552,9 @@ struct ReceptionStore {
         }
         let operation=prepared.pending ?? PendingReception(packet:peer,folderID:pair ? folderID:nil,paired:pair,
                                                            transaction:UUID(),authorization:pair ? authorization(peer.device):nil)
+        // Never commit even one local store under an expired grant. Switching
+        // a pending paired request to a one-off needs a separate preview.
+        if pair && !canResumePair(operation) {throw TransferFailure.permission}
         try reception.begin(operation)
         needsRecovery=true
         // A paired import can be explicitly resumed as a one-off after
@@ -505,7 +572,9 @@ struct ReceptionStore {
             UserDefaults.standard.set(true,forKey:prefix+peer.device.uuidString)
             try history.stage(previous:nil,next:next)
         }
-        remember(merge.conflicts.map{peer.label+" · "+$0})
+        if !merge.conflicts.isEmpty {
+            remember([peer.label+" · 已保留本机内容，冲突 "+String(merge.conflicts.count)+" 项"])
+        }
         try reception.complete(expected:operation)
         needsRecovery=false
         return merge.summary
@@ -516,10 +585,15 @@ struct ReceptionStore {
         guard !Task.isCancelled else {return}
         if automatic,let nextAutomatic,clock.now<nextAutomatic {return}
         guard !working,enabled,personal.canMergeLocal,let bookmark=UserDefaults.standard.data(forKey:"playlog.folder") else {return}
-        working=true
+        let operation=TransferOperation()
+        self.operation=operation
+        working=true;progress="正在核对本机档案"
         defer {
-            nextAutomatic=clock.now.advanced(by:.seconds(60))
-            working=false
+            nextAutomatic=enabled ? clock.now.advanced(by:.seconds(60)):nil
+            if let cleanupAfterStop {try? FileManager.default.removeItem(at:cleanupAfterStop)}
+            cleanupAfterStop=nil
+            self.operation=nil
+            working=false;progress=""
         }
         let token=generation
         do {
@@ -533,26 +607,38 @@ struct ReceptionStore {
             let previous=UserDefaults.standard.data(forKey:prefix+"outgoing")
             guard let outgoingURL else {throw TransferFailure.permission}
             let receipt=OutgoingReceipt(url:outgoingURL,device:packet.device)
-            let (inbox,bad,digest)=try await Task.detached(priority:.utility) {
-                try TransferFolder.exchange(bookmark,packet:packet,previous:previous,receipt:receipt)
-            }.value
+            progress="正在核对目录文件"
+            let worker=Task.detached(priority:.utility) {
+                try TransferFolder.exchange(bookmark,packet:packet,previous:previous,receipt:receipt,operation:operation)
+            }
+            let (inbox,bad,digest)=try await withTaskCancellationHandler(operation:{
+                try await worker.value
+            },onCancel:{operation.cancel();worker.cancel()})
+            try operation.check()
             guard token==generation,enabled else {return}
-            UserDefaults.standard.set(digest,forKey:prefix+"outgoing")
-            guard personal.canMergeLocal,!Task.isCancelled else {return}
-            peers=inbox
+            if digest != previous {UserDefaults.standard.set(digest,forKey:prefix+"outgoing")}
+            guard personal.canMergeLocal else {throw TransferFailure.busy}
+            peers=inbox;reports=[:]
             var failures=bad,unchanged=0
-            for peer in peers where paired(peer.device) {
+            let accepted=peers.filter{paired($0.device)}
+            for (index,peer) in accepted.enumerated() {
+                progress="正在核对设备 \(index+1)/\(accepted.count)"
+                await Task.yield()
+                try operation.check()
+                guard token==generation,enabled,paired(peer.device) else {return}
                 do {
-                    if try alreadyAccepted(peer) {unchanged+=1;continue}
-                    _=try receive(peer,personal:personal,pair:true)
-                }
+                    if try alreadyAccepted(peer) {unchanged+=1;reports[peer.device]="与上次一致";continue}
+                    reports[peer.device]=try receive(peer,personal:personal,pair:true)
+                } catch is CancellationError {throw CancellationError()}
                 catch {
-                    failures+=1;remember([peer.label+" · 未完成合并，请核对恢复"])
+                    let issue=(error as? TransferFailure)?.errorDescription ?? "未完成合并，请核对本机回执"
+                    reports[peer.device]=issue
+                    failures+=1;remember([peer.label+" · "+issue])
                     if needsRecovery {break}
                 }
             }
             last=Date()
-            status="本机文件已写入 · 其他设备 \(peers.count) 台"
+            status="本机文件已核对 · 其他设备 \(peers.count) 台"
             if unchanged>0 {status+=" · 未变化 "+String(unchanged)+" 台"}
             if failures>0 {status+=" · \(failures) 个文件待下载或合并"}
             if needsRecovery {status+=" · 请先核对恢复"}

@@ -66,6 +66,18 @@ final class TransferTests:XCTestCase {
         XCTAssertNil(try store.read())
     }
 
+    func testCancelledExchangeCannotPublishANewFile() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let operation=TransferOperation()
+        operation.cancel()
+        XCTAssertThrowsError(try TransferFolder.exchange(in:root,packet:packet(),operation:operation)) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath:root.path).isEmpty)
+    }
+
     func testIdenticalOutgoingFileDoesNotResetAnUnreadableReceipt() throws {
         let fm=FileManager.default
         let root=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
