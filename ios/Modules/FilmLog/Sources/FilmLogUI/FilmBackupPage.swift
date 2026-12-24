@@ -37,6 +37,14 @@ private struct FilmBackupDocument: FileDocument {
     @State private var plan: FilmRestorePlan?
     @State private var merge: FilmMergePreview?
     @State private var confirm = false
+    @State private var pairedEmpty = false
+    @State private var selected = Set<UUID>()
+    @State private var approval: Approval?
+
+    private struct Approval {
+        let plan: FilmRestorePlan
+        let merge: FilmMergePreview?
+    }
     @State private var message: String?
 
     private var busy: Bool { model.busy || staging || exporting || inspecting }
@@ -46,6 +54,8 @@ private struct FilmBackupDocument: FileDocument {
                 passwordForm(protection, exporting: true)
             } else if lockedFile == nil {
                 Section {
+                    NavigationLink("备份范围与容量") { FilmBackupInventoryPage(model: model) }
+                        .accessibilityIdentifier("film.backup.inventory")
                     if protection != nil {
                         Button {
                             clear()
@@ -75,14 +85,29 @@ private struct FilmBackupDocument: FileDocument {
                     LabeledContent("备份片库", value: "\(plan.inspection.libraryRows) 部")
                     LabeledContent("备份历史", value: "\(plan.inspection.eventRows) 条")
                     if let merge {
-                        NavigationLink("查看合并明细") { MergeDetails(preview: merge, entries: model.entries) }
-                        if merge.hasChanges {
-                            Button("合并到本机") { confirm = true }
+                        if !merge.overlaps.isEmpty {
+                            NavigationLink {
+                                FilmRewatchReview(preview: merge, entries: model.entries, selected: $selected)
+                            } label: {
+                                LabeledContent("核对疑似重复观影", value: "已选 \(selected.count) / \(merge.overlaps.count)")
+                            }.accessibilityIdentifier("film.backup.reviewRewatches")
+                        }
+                        NavigationLink("查看合并明细") {
+                            if let effective = try? merge.includingRewatches(selected) {
+                                MergeDetails(preview: effective, entries: model.entries)
+                            } else { Text("选择已失效，请重新检查备份。") }
+                        }
+                        if merge.hasChanges || !selected.isEmpty {
+                            Button("合并到本机") { requestApproval(plan, preview: merge) }
                                 .disabled(busy || !model.ready)
                                 .accessibilityIdentifier("film.backup.confirmMerge")
-                        } else { Text("没有可安全添加的内容。").foregroundStyle(.secondary) }
+                        } else if merge.overlaps.isEmpty {
+                            Text("没有可安全添加的内容。").foregroundStyle(.secondary)
+                        }
+                    } else if pairedEmpty {
+                        Label("空档案仍已配对。请在设置中解除本机配对，再重新检查备份。", systemImage: "lock")
                     } else {
-                        Button("恢复到空档案") { confirm = true }.disabled(busy || !model.ready)
+                        Button("恢复到空档案") { requestApproval(plan, preview: nil) }.disabled(busy || !model.ready)
                     }
                     Button("取消选择", role: .cancel) { clear() }.disabled(busy)
                 }
@@ -131,17 +156,15 @@ private struct FilmBackupDocument: FileDocument {
                 operation?.cancel()
                 discardInput()
             }
-            .confirmationDialog(merge == nil ? "将备份恢复到空档案？" : "确认只添加预览中的内容？",
-                                isPresented: $confirm, titleVisibility: .visible) {
-                Button(merge == nil ? "确认恢复" : "确认合并") {
-                    guard let plan else { return }
-                    let preview = merge
-                    Task { await apply(plan, preview: preview) }
+            .confirmationDialog(approval?.merge == nil ? "将备份恢复到空档案？" : "确认只添加预览中的内容？",
+                                isPresented: $confirm, titleVisibility: .visible, presenting: approval) { decision in
+                Button(decision.merge == nil ? "确认恢复" : "确认合并") {
+                    Task { await apply(decision.plan, preview: decision.merge) }
                 }
-                Button("取消", role: .cancel) {}
-            } message: {
-                if let merge {
-                    Text("新增 \(merge.works.count) 部作品、\(merge.events.count) 条历史，另存 \(merge.conflicts.count) 条冲突。保留本机版本。未合并的项目仍在来源文件中。")
+                Button("取消", role: .cancel) { approval = nil }
+            } message: { decision in
+                if let merge = decision.merge {
+                    Text("新增 \(merge.works.count) 部作品、\(merge.events.count) 条历史，含已核对的 \(merge.confirmedRewatches) 次重看。另存 \(merge.conflicts.count) 条冲突。未合并的内容保留在来源文件。")
                 } else {
                     Text("确认这是你本人的备份。恢复会清除此档案的本机 Trakt 续读位置，保留备份中的观看历史。")
                 }
@@ -196,8 +219,20 @@ private struct FilmBackupDocument: FileDocument {
         pendingPlain = nil
     }
 
+    private func requestApproval(_ candidate: FilmRestorePlan, preview: FilmMergePreview?) {
+        do {
+            let effective = try preview?.includingRewatches(selected)
+            approval = Approval(plan: candidate, merge: effective)
+            confirm = true
+        } catch { message = "选择已失效，请重新检查备份。" }
+    }
+
     private func clear() {
         discardInput()
+        selected = []
+        pairedEmpty = false
+        approval = nil
+        confirm = false
         plan = nil
         merge = nil
         message = nil
@@ -257,7 +292,9 @@ private struct FilmBackupDocument: FileDocument {
             let preview: FilmMergePreview?
             if try await model.hasArchiveData() { preview = try await model.previewMerge(candidate) }
             else { preview = nil }
+            let blocked = preview == nil ? try await model.pairedForCloud() : false
             try Task.checkCancellation()
+            pairedEmpty = blocked
             merge = preview
             plan = candidate
             if locked { message = "解锁与档案检查通过。" }
@@ -282,6 +319,8 @@ private struct FilmBackupDocument: FileDocument {
                 try await model.restore(plan)
                 message = "档案已恢复。"
             }
+        } catch FilmArchiveCapacity.exceeded {
+            message = "结果会超过 64 MB 备份上限，未写入任何记录。请保留来源文件。"
         } catch FilmError.conflict {
             message = "档案已变化或空档案仍在配对中。未导入，请核对档案与配对状态后重新选择。"
         } catch { message = "导入失败，原数据保留。请重新检查备份。" }
@@ -311,6 +350,88 @@ private struct FilmBackupDocument: FileDocument {
             model.log(.backupFailed)
             message = "无法创建备份。请检查剩余空间及 64 MB 档案上限。"
         }
+    }
+}
+
+@MainActor private struct FilmBackupInventoryPage: View {
+    @ObservedObject var model: LibraryModel
+    @Environment(\.filmLogBackupProtection) private var protection
+    @State private var inventory: FilmBackupInventory?
+    @State private var failed = false
+
+    var body: some View {
+        List {
+            if let inventory {
+                Section("快照容量") {
+                    LabeledContent("影视数据库", value: ByteCountFormatter.string(fromByteCount: inventory.bytes, countStyle: .file))
+                        .accessibilityIdentifier("film.backup.capacity")
+                    ProgressView(value: min(1, Double(inventory.bytes) / Double(FilmBackupFile.databaseLimit)))
+                        .accessibilityLabel("已使用的备份容量")
+                    LabeledContent("数据库上限", value: "64 MB")
+                    if inventory.exportable {
+                        let extra = FilmBackupFile.magic.count + 32 + (protection == nil ? 0 : FilmBackupFile.overhead)
+                        LabeledContent(protection == nil ? "预计文件大小" : "预计加密大小",
+                                       value: "\(inventory.bytes + Int64(extra)) 字节")
+                    } else {
+                        Label("已超出备份上限", systemImage: "exclamationmark.triangle")
+                    }
+                }
+                Section {
+                    LabeledContent("作品", value: "\(inventory.works) 部")
+                    LabeledContent("季度资料", value: "\(inventory.seasons) 季")
+                    LabeledContent("观影记录", value: "\(inventory.events) 条")
+                    LabeledContent("历史冲突", value: "\(inventory.conflicts) 条")
+                    LabeledContent("服务器播放状态", value: "\(inventory.snapshots) 条")
+                    LabeledContent("私人档案与片单", value: inventory.personal ? "已保存" : "暂无")
+                } header: { Text("包含内容") } footer: {
+                    Text("不含访问令牌、配对信息、云端待核对版本和自动采集的待确认内容。")
+                }
+                Button("刷新") { Task { await refresh() } }
+            } else if failed {
+                Button("重新检查档案") { Task { await refresh() } }
+            } else {
+                ProgressView("正在检查容量")
+            }
+        }
+        .navigationTitle("备份范围与容量")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await refresh() }
+    }
+
+    private func refresh() async {
+        failed = false
+        do { inventory = try await model.backupInventory() }
+        catch { inventory = nil; failed = true }
+    }
+}
+
+@MainActor private struct FilmRewatchReview: View {
+    let preview: FilmMergePreview
+    let entries: [LibraryEntry]
+    @Binding var selected: Set<UUID>
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("另计为重看", value: "\(selected.count) 条")
+                if !selected.isEmpty { Button("清空选择") { selected = [] } }
+            } footer: {
+                Text("不同来源在两分钟内记录了相同作品或剧集。仅在确认为两次观看时勾选。未选项留在原备份。")
+            }
+            ForEach(preview.overlaps) { pair in
+                Section {
+                    Text("备份记录").font(.caption).foregroundStyle(.secondary)
+                    FilmEventDetail(entries: entries, event: pair.candidate)
+                    Text("本机相近记录示例").font(.caption).foregroundStyle(.secondary)
+                    FilmEventDetail(entries: entries, event: pair.example)
+                    Toggle("确认为另一次观看", isOn: Binding(get: { selected.contains(pair.id) }, set: { value in
+                        if value { selected.insert(pair.id) } else { selected.remove(pair.id) }
+                    }))
+                }
+            }
+        }
+        .navigationTitle("核对疑似重复观影")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -447,7 +568,7 @@ private struct FilmEventDetail: View {
             }
             Text(event.source.provider.rawValue + " · " + String(event.source.connection.uuidString.prefix(8)))
                 .font(.caption).foregroundStyle(.secondary)
-            Text(event.watchedAt?.formatted() ?? "日期未知").foregroundStyle(.secondary)
+            Text(event.watchedAt?.formatted(date: .abbreviated, time: .standard) ?? "日期未知").foregroundStyle(.secondary)
             Text(event.observedSeconds.map { "\($0) 秒" } ?? "观看时长未知").font(.caption)
             if let diary = event.diary { Text(diary).textSelection(.enabled) }
         }

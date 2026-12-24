@@ -134,6 +134,23 @@ public actor FilmStore {
         let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:entry.id),watchedAt:watchedAt,observedSeconds:observedSeconds,diary:diary)])
         guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
     }
+    /// Summarize exactly the main database being copied, without creating a
+    /// temporary file, decoding private notes or touching the pairing ledger.
+    package func backupInventory() throws -> FilmBackupInventory {
+        try Self.exec(db, "BEGIN")
+        defer { try? Self.exec(db, "ROLLBACK") }
+        let works = try scalar("SELECT count(*) FROM main.library")
+        let pages = try scalar("PRAGMA main.page_count")
+        let size = try scalar("PRAGMA main.page_size")
+        guard pages > 0, size > 0, pages <= Int64.max / size else { throw FilmError.invalid }
+        return try FilmBackupInventory(bytes: pages * size, works: works,
+                                       seasons: scalar("SELECT count(*) FROM main.season_catalog"),
+                                       events: scalar("SELECT count(*) FROM main.events"),
+                                       conflicts: scalar("SELECT count(*) FROM main.conflicts"),
+                                       snapshots: scalar("SELECT count(*) FROM main.source_snapshots"),
+                                       personal: scalar("SELECT EXISTS(SELECT 1 FROM main.personal_archive)") != 0)
+    }
+
     public func backup(to url: URL) throws {
         try copyBackup(to: url)
     }
@@ -496,6 +513,11 @@ extension FilmStore {
     /// Re-check every table under a writer lock. A concurrent insert, stale
     /// preview or failed row must leave every existing profile untouched.
     public func restoreIntoEmptyArchive(_ plan: FilmRestorePlan, profile: UUID) throws {
+        try restoreIntoEmptyArchive(plan, profile: profile, limit: FilmBackupInspector.maximumBytes)
+    }
+
+    func restoreIntoEmptyArchive(_ plan: FilmRestorePlan, profile: UUID, limit: Int) throws {
+        try Task.checkCancellation()
         guard plan.profile == profile else { throw FilmError.invalid }
         let attached = FileManager.default.fileExists(atPath: cloudURL.path)
         if attached { try attachCloud(create: false) }
@@ -511,6 +533,8 @@ extension FilmStore {
             try insertValidatedRows(profile: profile, works: plan.works, seasons: plan.seasons,
                                     events: plan.events, conflicts: plan.conflicts,
                                     snapshots: plan.snapshots, personal: plan.personal, merging: false)
+            try checkRestorableSize(limit: limit)
+            try Task.checkCancellation()
             // An empty scan or explicitly skipped page can have a bookmark
             // even when all six archive tables are empty. Invalidate it under
             // this same writer lock before making the restored rows visible.
@@ -532,6 +556,7 @@ extension FilmStore {
                                      events: [WatchEvent], conflicts: [WatchEvent], snapshots: [StateSnapshot],
                                      personal: PersonalArchive?, merging: Bool) throws {
         func insert<T: Encodable>(_ sql: String, _ keys: [String], _ row: T) throws {
+            try Task.checkCancellation()
             try statement(sql) { stmt in
                 for (index, key) in keys.enumerated() { try bind(stmt, Int32(index + 1), key) }
                 try bind(stmt, Int32(keys.count + 1), encoder.encode(row))
@@ -612,7 +637,20 @@ extension FilmStore {
         }
     }
 
+    private func checkRestorableSize(limit: Int) throws {
+        let pages = try scalar("PRAGMA main.page_count")
+        let size = try scalar("PRAGMA main.page_size")
+        guard FilmBackupInspector.fits(pageCount: pages, pageSize: size, limit: limit) else {
+            throw FilmArchiveCapacity.exceeded
+        }
+    }
+
     public func commitMerge(_ preview: FilmMergePreview, profile: UUID) throws {
+        try commitMerge(preview, profile: profile, limit: FilmBackupInspector.maximumBytes)
+    }
+
+    func commitMerge(_ preview: FilmMergePreview, profile: UUID, limit: Int) throws {
+        try Task.checkCancellation()
         guard preview.profile == profile, preview.hasChanges else { throw FilmError.invalid }
         try Self.exec(db, "BEGIN IMMEDIATE")
         do {
@@ -620,6 +658,8 @@ extension FilmStore {
             try insertValidatedRows(profile: profile, works: preview.works, seasons: preview.seasons,
                                     events: preview.events, conflicts: preview.conflicts,
                                     snapshots: preview.snapshots, personal: preview.personal, merging: true)
+            try checkRestorableSize(limit: limit)
+            try Task.checkCancellation()
             try Self.exec(db, "COMMIT")
         } catch {
             try? Self.exec(db, "ROLLBACK")
@@ -1293,6 +1333,11 @@ extension FilmStore {
         return size.uint64Value > 0
     }
 
+    package func pairedForCloud() throws -> Bool {
+        guard try hasCloudFile() else { return false }
+        return try cloudTransaction(save: false) { $0.peer != nil }
+    }
+
     package func cloudConflictCount() throws -> Int {
         guard try hasCloudFile() else { return 0 }
         return try cloudTransaction(save: false) { state in
@@ -1318,6 +1363,7 @@ extension FilmStore {
             return FilmCloudStatus(local: state.local, peer: state.peer, conflicts: conflicts,
                                    previous: alternate.first, earlier: Array(alternate.dropFirst()), revision: state.revision,
                                    observed: state.pending?.observed == true,
+                                   more: state.continuation != nil,
                                    requiresOriginalDirectory: state.pending.map { $0.nonce != state.nonce } ?? false,
                                    titles: titles, sent: state.sent,
                                    received: state.received, waiting: state.pending != nil)

@@ -123,3 +123,66 @@ extension RestoreTests {
         }
     }
 }
+
+extension RestoreTests {
+    func testBackupInventoryUsesMainArchiveOnlyAndReflectsPairingBlock() async throws {
+        let dir = try directory(), profile = UUID()
+        let url = dir.appendingPathComponent("main.sqlite")
+        let local = try FilmStore(url: url)
+        let empty = try await local.backupInventory()
+        XCTAssertEqual(empty.events, 0)
+        XCTAssertEqual(empty.works, 0)
+        XCTAssertFalse(empty.personal)
+        let initial = try await local.pairedForCloud()
+        XCTAssertFalse(initial)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["main.sqlite"])
+        let code = try await local.prepareCloud()
+        try await local.pairCloud(peer: UUID())
+        let blocked = try await local.pairedForCloud()
+        XCTAssertTrue(blocked)
+        let paired = try await local.backupInventory()
+        XCTAssertEqual(paired.bytes, empty.bytes)
+        try await local.unpairCloud(localID: XCTUnwrap(UUID(uuidString: code)))
+        let unlocked = try await local.pairedForCloud()
+        XCTAssertFalse(unlocked)
+        let movie = try await local.save(item: .manual(title: "Inventory", kind: .movie), status: .planned, profile: profile)
+        let source = Source(.file, connection: UUID(), profile: profile)
+        let history = try [1, 2].map {
+            try WatchEvent(source: source, externalID: "same", target: Target(work: movie.id),
+                           watchedAt: nil, observedSeconds: $0)
+        }
+        _ = try await local.ingest(history)
+        var personal = PersonalArchive()
+        personal.notes[movie.id] = PersonalNote(review: "Private")
+        try await local.savePersonalArchive(personal, profile: profile, expectedRevision: personal.revision)
+        let facts = try await local.backupInventory()
+        XCTAssertEqual(facts.events, 1)
+        XCTAssertEqual(facts.conflicts, 1)
+        XCTAssertTrue(facts.personal)
+        let destination = dir.appendingPathComponent("snapshot.sqlite")
+        try await local.exportBackup(to: destination)
+        XCTAssertEqual(Int64(try Data(contentsOf: destination).count), facts.bytes)
+    }
+
+    func testDuplicateLogicalKeysWithDifferentSourceSpellingsAreRejectedBeforePreview() async throws {
+        let dir = try directory(), profile = UUID()
+        let store = try FilmStore(url: dir.appendingPathComponent("main.sqlite"))
+        let item = try CatalogItem(source: .tmdbMovie, externalID: "12", title: "Fixture", kind: .movie)
+        let entry = try await store.save(item: item, status: .completed, profile: profile)
+        let source = Source(.file, connection: UUID(), profile: profile)
+        let history = try [100, 200].map {
+            try WatchEvent(source: source, externalID: "event", target: Target(work: entry.id),
+                           watchedAt: nil, observedSeconds: $0)
+        }
+        _ = try await store.ingest(history)
+        let server = Source(.emby, connection: UUID(), profile: profile)
+        let data = Data(#"{"Items":[{"Id":"abc","Type":"Movie","ProviderIds":{"Tmdb":"12"},"UserData":{"PlayCount":2}}]}"#.utf8)
+        _ = try await store.saveServerSnapshots(data, source: server, capturedAt: Date(timeIntervalSince1970: 12))
+        for (table, key) in [("events", "external_id"), ("conflicts", "external_id"), ("source_snapshots", "item")] {
+            let copy = dir.appendingPathComponent(UUID().uuidString)
+            try await store.backup(to: copy)
+            try execute("INSERT INTO \(table) SELECT ' ' || source,\(key),payload FROM \(table)", at: copy)
+            XCTAssertThrowsError(try FilmRestorePlan(bytes: Data(contentsOf: copy), profile: profile))
+        }
+    }
+}
