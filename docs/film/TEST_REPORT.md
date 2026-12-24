@@ -1,4 +1,19 @@
 # 测试报告
+
+## 2026-12-24 · 9a10f3f67dc22a9f37574ac739d8940c475914aa
+
+Windows 主机，临时 WSL Linux x86_64，Swift 6.1.2、系统 SQLite。以下命令在 ios/Modules/FilmLog 下运行。
+
+    swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/*.swift DevHost/App.swift
+    swift test --scratch-path /tmp/filmagent-final -j 4
+    git diff --check
+
+原生分支语法解析成功，核心 XCTest 共 45 项、0 失败，差异检查通过。首轮编译暴露 ServerSnapshotReader 的 Type 保留字冲突，已修正。新覆盖包括异库拒绝及字节不变、所有历史版本重开、损坏备份、模拟写入失败回滚、空库恢复与拒绝覆盖、来源身份、快照确认后映射变化、疑似重复、离线剧集与外部 ID 隔离、日记收藏备份、未知时长及溢出、播出日期、榜单身份及搜索。全部使用合成数据。
+
+待验收项目包括 SwiftUI 类型检查、CryptoKit 包装与文件选择器、真机授权、通知、Keychain、搜索网络、后台、四布局十配色、深浅色与动态字体、iOS 26 原生导航、跨模块切换和正式分发。Linux XCTest 未执行 SwiftUI 分支。没有发起远端 CI。
+
+## 历史记录（以下为各阶段当时状态）
+
 环境：Linux x86_64、Swift 6.2.1、系统 SQLite；没有 Xcode。
 命令：cd ios/Modules/FilmLog && swift test --jobs 2
 结果：2026-12-24 07:43 UTC，7 项 XCTest，0 失败。CoreTests 5 项：字段验证、Jellyfin 快照缺失值、Trakt 64 位历史与未知时长、跨来源人工确认、SQLite 去重/冲突/档案隔离/一致性备份及拒绝覆盖。CatalogTests 2 项：特别篇/重复/跨季不计入当前季，下一集、非法编号和空季。

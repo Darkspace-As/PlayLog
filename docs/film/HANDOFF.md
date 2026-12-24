@@ -1,4 +1,16 @@
 # FilmLog 交接
+
+## 2026-12-24 · 合同 v1 接入交接
+
+继续已有分支 feat/film-prototype，从 b036e5393a258260d8096aa94a69ab5df996ad2d 继承。以 integration/multi-app 的 663a19e09f001c22f4b0e5a4c9026f57d798c628 为合同基线。模块源码 9a10f3f67dc22a9f37574ac739d8940c475914aa 已通过 45 个 Linux 核心 XCTest 与 iOS 目标语法解析，可由总控做源码集成。Xcode 类型检查、设备、实际凭据和发行验收待完成。历史记录中的“合同缺失”和“待建 feat/film”已更新。
+
+- 宿主只依赖本地包 FilmLog 的 FilmLogUI，调用 FilmLogRoot(presentSwitcher:)。入口在片库和档案→设置。保留旧目录注入接口。DevHost/App.swift 是独立调试入口，仅参与 FilmLogDev 开发宿主。
+- 正式根默认打开 Application Support/FilmLog/film.sqlite。偏好及场景键均以 FilmLog. 开头。TMDB 凭据位于 app.darkspace.filmlog.tmdb Keychain 服务。其他平台令牌仅保留在当前连接页面。海报缓存仅保存在模块内存中，可清空。
+- 独立恢复入口为档案→设置→数据库备份。新文件 FilmLog/1 带 SHA-256 校验，未加密。兼容旧 v4/v5 SQLite 快照。只允许在空数据库恢复当前档案并须确认。不能直接换库、覆盖已有档案或自动合并多档案。保留原始备份，校验和不能证明文件来源。
+- 导入授权边界、未完成项和下一步详见 [看板](TASK_BOARD.md) 和 [测试报告](TEST_REPORT.md)。未改主工程、公共工作流或独立 Agent。由总控审查并管理整合及推送。
+
+## 历史记录（以下为各阶段当时状态）
+
 本分支是用户授权的 F0 原型存档，不是总控合同或可发布应用。基线 3529fbe899ba8052b5ba6f64b752bb1b5ea92e94；正式合同尚未获取。正式 feat/film 应由已公布合同 SHA 创建，审核原型的模块文件后选择性移植，不重置其他分支。独立工作目录；本轮 Linux 网络无法直接 clone GitHub，GitHub API 用于远端存档，本地原型目录独立。正式开发前重新核对远端分支、PR、标签、Release、Actions、工作树和合同。
 
 仅拥有 ios/Modules/FilmLog 与 docs/film；目录为总规划中的目标位置，不代表已完成公共工程注册。旧全局源码布局测试可能因递归扫描 ios/ 下新 Swift 文件而失败，需由总控协调调整范围，禁止本分支改公共测试/工程。

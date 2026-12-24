@@ -1,4 +1,14 @@
 # 研究记录
+
+## v1 接入依据
+
+- [SQLite Online Backup](https://www.sqlite.org/backup.html) 用于一致性导出。恢复从限长副本解码，只把通过校验的业务数据写回本地表。任何触发器、未知表、身份不匹配或事务中途失败均拒绝恢复。
+- [Trakt 身份与权限](https://trakt.docs.apiary.io/reference/users/settings/get-settings)、[请求头](https://developer.trakt.tv/docs/required-headers) 与 [API 主机](https://developer.trakt.tv/docs/api-url)。读取身份后仅用稳定来源键关联历史，字段缺失则拒绝导入。旧手填 UUID 不自动迁移，可能重复的同一作品事件须人工复核。服务器来源键基于平台与 HTTPS 用户端点，账号 ID 由用户指定，尚未实测身份与令牌归属。更换服务器域名会生成新来源。
+- [TMDB 电影榜](https://developer.themoviedb.org/reference/movie-top-rated-list)、[剧集榜](https://developer.themoviedb.org/reference/tv-series-top-rated-list)、[人物](https://developer.themoviedb.org/reference/person-details)。只从具体榜单端点推导缺省媒体类别，人物响应须与请求 ID 一致。未取得真实服务凭据，不能确认可用性或商用权限。
+- [UIKit 缩略图](https://developer.apple.com/documentation/uikit/uiimage/preparethumbnail(of:completionhandler:)) 用于模块内海报内存缓存。未引入第三方包、资产或代码。使用 Apple 系统 API、系统 SQLite 和 Swift 标准库。
+
+## 历史记录（以下为各阶段当时状态）
+
 - Jellyfin UserItemDataDto: https://typescript-sdk.jellyfin.org/interfaces/generated-client.UserItemDataDto.html 。Played、PlayCount、LastPlayedDate、PlaybackPositionTicks 是状态快照字段。ticks 转换为播放位置秒，不是观测时长，不由累计次数编造历史。
 - Trakt sync history: https://trakt.docs.apiary.io/reference/sync 。稳定 64 位历史 ID、观看日期、电影/剧集身份。保留不同重看 ID，时长未知。OAuth、分页未实现。
 - Trakt 元数据缓存：https://developer.trakt.tv/docs/caching-and-fresh-data 。
