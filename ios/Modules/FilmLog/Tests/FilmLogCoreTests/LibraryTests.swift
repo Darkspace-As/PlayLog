@@ -69,3 +69,22 @@ final class LibraryTests: XCTestCase {
         XCTAssertThrowsError(try TMDBSearch.decode(data,status:200,expectedPage:2))
     }
 }
+
+extension LibraryTests {
+    func testRankingUsesEndpointIdentityAndRejectsMismatchedRows() throws {
+        let request = try TMDBSearch.rankingRequest(.tv, page: 2, token: "fixture")
+        XCTAssertEqual(request.url?.path, "/3/tv/top_rated")
+        XCTAssertFalse(request.url!.absoluteString.contains("fixture"))
+        let data = Data(#"{"page":2,"total_pages":7,"results":[{"id":7,"name":"TV"},{"id":9,"title":"Movie","media_type":"movie"},{"id":10,"name":"Adult","adult":true}]}"#.utf8)
+        let rows = try TMDBSearch.decode(data,status:200,expectedPage:2,ranking:.tv)
+        XCTAssertEqual(rows.items.map(\.id), ["tmdbTV:7"])
+        XCTAssertThrowsError(try TMDBSearch.rankingRequest(.movie,page:501,token:"fixture"))
+    }
+
+    func testPersonResponseMustMatchCredit() throws {
+        let data = Data(#"{"id":17,"name":"Synthetic","biography":null}"#.utf8)
+        XCTAssertNil(try FilmPerson.decode(data, expectedID: 17).biography)
+        XCTAssertThrowsError(try FilmPerson.decode(data, expectedID: 18))
+        XCTAssertThrowsError(try FilmPerson.decode(Data(#"{"id":17,"name":"A","adult":true}"#.utf8), expectedID: 17))
+    }
+}

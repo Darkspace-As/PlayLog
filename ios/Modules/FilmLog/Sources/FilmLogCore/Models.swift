@@ -26,7 +26,10 @@ public struct WatchEvent: Codable, Hashable {
     public let target: Target
     public let watchedAt: Date?
     public let observedSeconds: Int? // no runtime/position inference
-    public init(source: Source, externalID: String, target: Target, watchedAt: Date?, observedSeconds: Int?) throws {
+    public let diary: String?
+    public init(source: Source, externalID: String, target: Target, watchedAt: Date?, observedSeconds: Int?, diary: String? = nil) throws {
+        guard diary.map({ source.provider == .manual && $0.utf8.count <= 32_768 }) ?? true else { throw FilmError.invalid }
+        self.diary = diary
         guard !externalID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, externalID.utf8.count <= 1024, !externalID.contains("\0"), observedSeconds.map({ $0 >= 0 }) ?? true, watchedAt.map({ $0.timeIntervalSince1970.isFinite }) ?? true else { throw FilmError.invalid }
         self.source = source; self.externalID = externalID; self.target = target; self.watchedAt = watchedAt; self.observedSeconds = observedSeconds
     }

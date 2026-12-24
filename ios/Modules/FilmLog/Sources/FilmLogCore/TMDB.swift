@@ -41,7 +41,7 @@ public enum TMDBSearch {
         let overview: String?
         let poster_path: String?
     }
-    public static func decode(_ data: Data, status: Int, expectedPage: Int) throws -> TMDBPage {
+    public static func decode(_ data: Data, status: Int, expectedPage: Int, ranking: Ranking? = nil) throws -> TMDBPage {
         switch status {
         case 200: break
         case 401, 403: throw TMDBError.unauthorized
@@ -57,7 +57,8 @@ public enum TMDBSearch {
             let source: CatalogSource
             let title: String?, original: String?, date: String?
             let kind: MediaKind
-            switch row.media_type {
+            if let ranking, let type = row.media_type, type != ranking.rawValue { return nil }
+            switch row.media_type ?? ranking?.rawValue {
             case "movie": source = .tmdbMovie; title = row.title; original = row.original_title; date = row.release_date; kind = .movie
             case "tv": source = .tmdbTV; title = row.name; original = row.original_name; date = row.first_air_date; kind = .series
             default: return nil // people and unknown media are not library works
@@ -99,5 +100,26 @@ extension TMDBSearch {
     }
     public static func trending(token: String) async throws -> TMDBPage {
         let (data,status) = try await fetchData(trendingRequest(token:token)); return try decode(data,status:status,expectedPage:1)
+    }
+}
+
+
+extension TMDBSearch {
+    public enum Ranking: String { case movie, tv }
+
+    public static func rankingRequest(_ ranking: Ranking, page: Int, token: String) throws -> URLRequest {
+        var request = try self.request(query: "validation", page: page, token: token)
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "api.themoviedb.org"
+        url.path = "/3/\(ranking.rawValue)/top_rated"
+        url.queryItems = [.init(name: "language", value: "zh-CN"), .init(name: "page", value: String(page))]
+        request.url = url.url
+        return request
+    }
+
+    public static func topRated(_ ranking: Ranking, page: Int, token: String) async throws -> TMDBPage {
+        let (bytes, status) = try await fetchData(rankingRequest(ranking, page: page, token: token))
+        return try decode(bytes, status: status, expectedPage: page, ranking: ranking)
     }
 }

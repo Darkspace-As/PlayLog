@@ -13,3 +13,19 @@ final class SmartFilterTests: XCTestCase {
         XCTAssertEqual(SmartFilmFilter().results(entries:[a,b,c],archive:archive,profile:p),[a,b])
     }
 }
+
+extension SmartFilterTests {
+    func testLibraryFiltersOriginalTitlesAndKeepsUnratedLast() throws {
+        let p = UUID(), now = Date()
+        func make(_ id: String, _ profile: UUID) throws -> LibraryEntry {
+            LibraryEntry(id: UUID(), profile: profile, item: try CatalogItem(source: .tmdbTV, externalID: id,
+                         title: "Fixture", originalTitle: "Original", kind: .anime), status: .watching, addedAt: now, updatedAt: now)
+        }
+        let a = try make("1", p), b = try make("2", p), c = try make("3", UUID())
+        var archive = PersonalArchive()
+        archive.notes[b.id] = PersonalNote(rating: 9)
+        let result = LibraryOrder.rating.shelf([a,b,c], profile: p, archive: archive, status: .watching, kind: .anime, query: "  original ")
+        XCTAssertEqual(result, [b,a])
+        XCTAssertTrue(LibraryOrder.title.shelf([a], profile: p, archive: archive, status: .watching, kind: .movie, query: "").isEmpty)
+    }
+}

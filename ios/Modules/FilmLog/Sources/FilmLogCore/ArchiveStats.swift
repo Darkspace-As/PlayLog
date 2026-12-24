@@ -12,6 +12,8 @@ public struct ArchiveStats {
     public let movieEvents: Int
     public let episodeEvents: Int
     public let knownDurationEvents: Int
+    public let observedSeconds: Int?
+    public let repeatedTargets: Int
     public let undatedEvents: Int
     public init(events source: [WatchEvent], profile: UUID, period: ArchivePeriod, anchor: Date, calendar: Calendar = .current) {
         let scoped = source.filter { $0.source.profile == profile }
@@ -26,6 +28,14 @@ public struct ArchiveStats {
         movieEvents = events.filter { $0.target.episode == nil }.count
         episodeEvents = events.filter { $0.target.episode != nil }.count
         knownDurationEvents = events.filter { $0.observedSeconds != nil }.count
+        repeatedTargets = events.count - Set(events.map(\.target)).count
+        var sum = 0, overflow = false
+        for seconds in events.compactMap(\.observedSeconds) {
+            let add = sum.addingReportingOverflow(seconds)
+            if add.overflow { overflow = true; break }
+            sum = add.partialValue
+        }
+        observedSeconds = knownDurationEvents > 0 && !overflow ? sum : nil
         undatedEvents = scoped.filter { $0.watchedAt == nil }.count
     }
 }
