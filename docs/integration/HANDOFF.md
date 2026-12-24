@@ -1,24 +1,24 @@
 # PlayLog 多应用开发交接
 
-2026-12-24 · **可进入原生联调，未达到最终发行验收。** 本分支包含三个独立根界面与唯一宿主。实际切换、Liquid Glass、设备升级和真实授权仍须经过原生验收。
+2026-12-24 · 第四轮 · **可进入原生联调，未达到最终发行验收。** 本分支包含三个独立根界面与唯一宿主。实际切换、Liquid Glass、设备升级和真实授权仍须经过原生验收。
 
 ## 提交与范围
 
 | 分支 | 本轮已集成的模块提交 | 交接 |
 |---|---|---|
-| Games | 848f332c1624b6a951a32a8da7f89c564c91fafe | [游戏测试](../development/GAMES_TEST_REPORT.md) · [任务](../development/TASK_BOARD.md) |
-| feat/book-prototype | e21e3455d9485a928748fbece444c89710017c16 | [BookLog](../book/HANDOFF.md) · [就绪检查](../book/FINAL_READINESS.md) |
-| feat/film-prototype | a0ecea6e4b711d7886e4139606e835a111b04811 | [FilmLog](../film/HANDOFF.md) · [测试](../film/TEST_REPORT.md) |
-| integration/multi-app | 5a1b3c9532070e8afc955ffa4b8c501470ada13c | 最后一次模块合并，测试基线见[矩阵](TEST_MATRIX.md)。用 git rev-parse HEAD 获取当前文档版本 |
+| Games | a049b4396e8153bf874f1f83dac56c1de46bd068 | [游戏测试](../development/GAMES_TEST_REPORT.md) · [任务](../development/TASK_BOARD.md) |
+| feat/book-prototype | 30b958c25ebee275815434fc9f0348fb3ae85182 | [BookLog](../book/HANDOFF.md) · [就绪检查](../book/FINAL_READINESS.md) |
+| feat/film-prototype | bcb925e60a00a76a53d5c6b2764c19b2c60be625 | [FilmLog](../film/HANDOFF.md) · [测试](../film/TEST_REPORT.md) |
+| integration/multi-app | 8847f3beeed64aa6931b2e23752b610b1f58df93 | 最终被测代码，后续仅改文档，见[矩阵](TEST_MATRIX.md)。用 git rev-parse HEAD 获取当前文档版本 |
 | main | d0a4bc0def087dffe858d5c376ac1def0126105a | 未更新 |
 
-## 第三轮变化
+## 第四轮变化
 
-- 游戏修复 Web 首屏并发请求被拒绝的问题，补齐目录接收中断、剩余容量、PC 回放和账号身份检查，增加可检索的帮助分类、原生多级路由和辅助操作。保留历史数据与协议。
-- Reeden 检查工具按实际分类和年份比对，不再要求备份存在自定义书架。书籍接入按来源分开的日历、重读、结束纠错、年报明细和冲突查询。恢复预览绑定档案版本，两个窗口提交时只允许一个切换成功。分享副本按使用期管理。
-- 影视新增追更日历、Trakt 会话内分页核验、冲突版本切换与回滚保护。跨会话增量、OAuth 与服务端撤权未完成。
-- 宿主允许指定新窗口启动应用，保留已有窗口选择。组合包可逐项查看、提取通过校验的成员。损坏偏好不再用于读取授权摘要。原生工程、文件保护与交互仍待真实环境实测。
-- [Linux 联合回归](../../tests/integration/check_portable.sh) 与 [双会话回归](../../tests/integration/smoke.py) 已在本轮运行。三套原生方案共 144 个方法只完成清点。
+- 宿主在“切换应用 → 自动检查”管理暂停。按窗口传入许可，应用仍需自行核验授权。选择全局暂停不清除单项选择，恢复确认遇到新版本会失效。窗口失活时增加不透明保护，真机隐私效果未验。
+- 游戏本机的 Steam 和 GOG 公开资料刷新按账号调度，订单自动匹配、网页就绪自动读取也接受宿主暂停。保留主动操作与文件同步。PC 归档从全部回执核对游标，不调整 A8 协议。
+- 书籍沿用 [原上传交接](../book/CODEX_HANDOFF.md)。WebDAV 新增独立的持续前台授权和强制重读，识别迟到的 200 或 304，预览与写入检查同一版本。手工导入前可核对冲突与来源。
+- 影视新增 Trakt 选择性跨会话续读与 Jellyfin 个人身份复核。已写历史与续读位置分开提交。位置写入失败后重新核对，重复读取按事件去重。清除本机状态不能代替服务端撤权。
+- [Linux 联合回归](../../tests/integration/check_portable.sh) 与 [双会话回归](../../tests/integration/smoke.py) 在本轮运行。三套原生方案共 153 个方法只完成清点。[第三轮交接](https://github.com/Darkspace-As/PlayLog/blob/7c4c55ee02e6a0da6eeeff0bdd795a1c1faa1b66/docs/integration/HANDOFF.md) 保留原始记录。
 
 ## 运行与恢复
 

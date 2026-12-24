@@ -85,3 +85,26 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | 首屏资源失败诊断及并行双会话回归 | ab40641be0ecc0c53c5cf4465d9805a2611dbaf1 |
 | Games · 6e8cf2126322b6299b1ea751eb53a2274f5cbc75 | d65b237aed6f38f9539d41e47f208a90ad3c1a40 |
 | Games · 848f332c1624b6a951a32a8da7f89c564c91fafe | 5a1b3c9532070e8afc955ffa4b8c501470ada13c |
+
+## 第四轮合并与宿主开发
+
+起点 7c4c55ee02e6a0da6eeeff0bdd795a1c1faa1b66。合并前逐次获取远端，核对分支祖先、差异、归属、空白与合并树，再比较暂存区树。保留三条开发线的独立提交。326ef71b7d747425ce86963e9732cd6d2a7f60f7 包含最后一批模块文档。8847f3beeed64aa6931b2e23752b610b1f58df93 作为整合复测版本。main、独立 Agent、工作流与发行配置不变。
+
+| 输入分支和提交或宿主工作 | 整合提交 |
+|---|---|
+| 自动检查状态、暂停与恢复确认 | ae4d2f4c6a40a5e601f6b5c13e4e6b61dc3a8317 |
+| 失活窗口隐私遮挡及原生测试 | 45657222d7762ee3457eb3cd9534b240b766f2c0 |
+| Games · 15279c68e6b50b596207c032f3699eb26203ba2c | beaba20b33da6121d16cd7132daef51c28d58464 |
+| feat/film-prototype · ac6acd6293c8649df19b47a68512f5fc44b7b6d5 | 2cfb6b8cc7f12a1bce55bb4aeea0c8bb79598280 |
+| 游戏与影视自动检查接线 | d9b2b57968589a196a95aee5d5ee935fa87effbd |
+| Games · 97f072250c5bb39041f8c8d8e044e56f71c5e8e9 | 26e93adf3356595095ea6d033543094184e3f9b8 |
+| 同标识并发读取、回放和恢复验证 | 3cdd474f9ba6eae14be65c9c0a5cf3c4325bb295 |
+| Games · b5b31b3f69aed6597cc689d9ef6afc42ac97ccfd | 4266c849119215e8f2cbdbf7fd8365573dad001a |
+| feat/film-prototype · 520b46985abb4f8979a1b6f2b6be02656eed69c8 | 49134cb4d66c96905a17c3f20675e32bcb0f7ab1 |
+| feat/book-prototype · a951681bbdd7b43258e2fa9dfae86badcf2804a1 | c5b0df2694fc4bd0883986d4c7df051b31b2dc38 |
+| 书籍接线与三个独立入口检查 | 1bb0d8d5671826174ed2af71a30a1e0af44853eb |
+| feat/book-prototype · 30b958c25ebee275815434fc9f0348fb3ae85182 | 88d2fd686a16e18cc5674c5b5f8ee2bc468a8062 |
+| feat/film-prototype · bcb925e60a00a76a53d5c6b2764c19b2c60be625 | e1ed4ceb620edcf7297a3a5384a6a745bd4a938a |
+| Games · a049b4396e8153bf874f1f83dac56c1de46bd068 | 326ef71b7d747425ce86963e9732cd6d2a7f60f7 |
+| 等待重载后的档案请求真正结束 | 97ccfc835be02767e87ba5ce234627d83d8e97b7 |
+| 偏好写入失败、重新打开与失活重挂载的保护 | 8847f3beeed64aa6931b2e23752b610b1f58df93 |
