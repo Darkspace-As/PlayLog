@@ -37,13 +37,18 @@ public enum PlexHistoryReader {
 public enum SimklReader {
     public static func request(token: String, clientID: String) throws -> URLRequest {
         guard [token,clientID].allSatisfy({ !$0.isEmpty && $0.utf8.count <= 8192 && !$0.unicodeScalars.contains(where:{ CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }) }) else { throw FilmError.invalid }
-        var request = URLRequest(url:URL(string:"https://api.simkl.com/sync/all-items")!,timeoutInterval:20)
-        request.setValue("Bearer " + token,forHTTPHeaderField:"Authorization")
-        request.setValue(clientID,forHTTPHeaderField:"simkl-api-key")
-        request.setValue("application/json",forHTTPHeaderField:"Accept")
-        return request
+        return try SimklSync.request(endpoint: .items, token: token, clientID: clientID)
+    }
+    public struct Title: Decodable {
+        public struct IDs: Decodable { let simkl: Int64?; let tmdb: String? }
+        let ids: IDs?
+        let title: String?
+        let year: Int?
     }
     public struct Item: Decodable {
+        let movie: Title?
+        let show: Title?
+        let anime_type: String?
         public let status: String?
         public let watched_episodes_count: Int?
         public let last_watched_at: String?
@@ -59,6 +64,9 @@ public enum SimklReader {
         return try JSONDecoder().decode(Library.self,from:data)
     }
     public static func fetch(token: String, clientID: String) async throws -> Library {
-        try decode(await SyncTransport.read(request(token:token,clientID:clientID)))
+        let activity = try SimklSync.request(endpoint: .activity, token: token, clientID: clientID)
+        _ = try await SyncTransport.read(activity)
+        try Task.checkCancellation()
+        return try decode(await SyncTransport.read(request(token:token,clientID:clientID)))
     }
 }

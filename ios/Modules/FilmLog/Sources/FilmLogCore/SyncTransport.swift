@@ -5,7 +5,7 @@ import FoundationNetworking
 
 public enum SyncReadError: Error { case invalidRequest, unauthorized, rateLimited, response(Int), invalidResponse }
 public enum SyncTransport {
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     }
     public static func read(_ request: URLRequest) async throws -> Data {
@@ -15,7 +15,7 @@ public enum SyncTransport {
     static func response(_ request: URLRequest) async throws -> (data: Data, http: HTTPURLResponse) {
         guard request.httpMethod == "GET", let url = request.url, url.scheme == "https", url.user == nil, url.password == nil else { throw SyncReadError.invalidRequest }
         let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil; config.httpCookieStorage = nil; config.timeoutIntervalForResource = 30
+        config.urlCache = nil; config.httpCookieStorage = nil; config.urlCredentialStorage = nil; config.timeoutIntervalForResource = 30
         let session = URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
         defer { session.finishTasksAndInvalidate() }
         let (data,response) = try await session.data(for:request)

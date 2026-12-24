@@ -723,3 +723,80 @@ extension FilmStore {
         }
     }
 }
+
+
+extension FilmStore {
+    private func simklArchiveID() throws -> UInt64 {
+        let attrs = try FileManager.default.attributesOfItem(atPath: archiveURL.path)
+        guard let id = attrs[.systemFileNumber] as? NSNumber else { throw FilmError.invalid }
+        return id.uint64Value
+    }
+
+    /// A keychain session may outlive an archive. A missing local witness
+    /// requires a fresh, deliberate scan rather than skipping older works.
+    public func checkSimklCursor(_ cursor: SimklCursor, account: Int64, profile: UUID) throws {
+        guard cursor.account == account, cursor.profile == profile,
+              try cursor.archive == simklArchiveID() else { throw FilmError.conflict }
+        if let anchor = cursor.anchor {
+            guard try library(profile: profile).contains(where: { $0.id == anchor }) else { throw FilmError.conflict }
+        } else if try hasArchiveData() { throw FilmError.conflict }
+    }
+
+    public func previewSimkl(_ batch: SimklBatch, profile: UUID) throws -> SimklPreview {
+        try Self.exec(db, "BEGIN")
+        do {
+            if let prior = batch.prior { try checkSimklCursor(prior, account: batch.account, profile: profile) }
+            let version = try storeVersion()
+            let current = try library(profile: profile)
+            var byID = [String:LibraryEntry]()
+            for entry in current {
+                guard byID.updateValue(entry, forKey: entry.item.id) == nil else { throw FilmError.invalid }
+            }
+            let now = Date()
+            var additions = [LibraryEntry](), changes = [LibraryEntry]()
+            for row in batch.items {
+                let item = try row.title.validated()
+                if let existing = byID[item.id] {
+                    if existing.status != row.status {
+                        changes.append(LibraryEntry(id: existing.id, profile: profile, item: existing.item, status: row.status,
+                                                    addedAt: existing.addedAt, updatedAt: now))
+                    }
+                } else {
+                    additions.append(LibraryEntry(id: UUID(), profile: profile, item: item, status: row.status,
+                                                  addedAt: now, updatedAt: now))
+                }
+            }
+            try Self.exec(db, "COMMIT")
+            return SimklPreview(batch: batch, additions: additions, changes: changes,
+                                existing: batch.items.count - additions.count, version: version, profile: profile)
+        } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+
+    public func commitSimkl(_ preview: SimklPreview, profile: UUID, account: Int64,
+                            selectedChanges: Set<UUID>, allowSkipping: Bool) throws -> SimklCursor {
+        guard profile == preview.profile, account == preview.batch.account,
+              preview.batch.skipped == 0 || allowSkipping,
+              selectedChanges.isSubset(of: Set(preview.changes.map(\.id))) else { throw FilmError.invalid }
+        try Self.exec(db, "BEGIN IMMEDIATE")
+        do {
+            try Task.checkCancellation()
+            guard try storeVersion() == preview.version else { throw FilmError.conflict }
+            try insertValidatedRows(profile: profile, works: preview.additions, seasons: [], events: [],
+                                    conflicts: [], snapshots: [], personal: nil, merging: true)
+            for row in preview.changes where selectedChanges.contains(row.id) {
+                try statement("UPDATE library SET payload=? WHERE profile=? AND identity=?") { stmt in
+                    try bind(stmt, 1, encoder.encode(row))
+                    try bind(stmt, 2, profile.uuidString)
+                    try bind(stmt, 3, row.item.id)
+                    guard sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(db) == 1 else { throw FilmError.conflict }
+                }
+            }
+            let anchor = try library(profile: profile).last?.id
+            let archive = try simklArchiveID()
+            try Task.checkCancellation()
+            try Self.exec(db, "COMMIT")
+            return SimklCursor(profile: profile, account: account, activity: preview.batch.position,
+                               archive: archive, anchor: anchor)
+        } catch { try? Self.exec(db, "ROLLBACK"); throw error }
+    }
+}
