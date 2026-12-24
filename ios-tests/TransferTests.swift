@@ -24,6 +24,33 @@ final class TransferTests:XCTestCase {
         XCTAssertThrowsError(try TransferMerge(good,current:good,book:ledger,previous:nil))
     }
 
+    func testPairedCheckpointDoesNotResurrectAnOmittedRecord() throws {
+        let row=Session(id:"old",title:"Retained",platform:"Steam",device:"A",start:4,end:6,rev:3)
+        var sibling=row;sibling.id="new"
+        let first=packet([row]),missing=packet(),later=packet([row,sibling])
+        let hash=TransferFolder.fingerprint
+        let previous=try PeerCheckpoint(digest:hash(first.encode()))
+        let gap=try previous.advancing(from:first,to:missing,digest:hash(missing.encode()),hash:hash).0
+        XCTAssertThrowsError(try gap.advancing(from:missing,to:first,digest:hash(first.encode()),hash:hash))
+        let (_,restored)=try gap.advancing(from:missing,to:later,digest:hash(later.encode()),hash:hash)
+        let book=AccountLedger.Book(version:1,revision:0,accounts:[])
+        let merge=try TransferMerge(later,current:packet(),book:book,previous:missing,reappeared:restored)
+        XCTAssertEqual(merge.events.map(\.id),["new"])
+        XCTAssertEqual(merge.conflicts.count,1)
+    }
+
+    func testRevokedPendingCannotSilentlyReauthorize() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=ReceptionStore(url:root.appendingPathComponent("pending.json"))
+        let item=PendingReception(packet:packet(),folderID:"folder",paired:true,transaction:UUID())
+        try store.begin(item)
+        var another=item;another.transaction=UUID()
+        XCTAssertThrowsError(try store.complete(expected:another))
+        XCTAssertFalse(item.mayResume(enabled:true,folder:"folder",authorization:UUID()))
+        XCTAssertTrue(try XCTUnwrap(store.read()).matches(item))
+    }
+
     func testStaleRecoveryDialogCannotDiscardLaterReception() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}

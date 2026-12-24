@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 enum TransferFailure:LocalizedError {
-    case invalid,large,conflict,permission,busy,offline,changedFile,stalePreview,unfinished
+    case invalid,large,conflict,permission,busy,offline,changedFile,changedPeer,stalePreview,unfinished
     var errorDescription:String? {
         switch self {
         case .invalid: return "文件格式或内容不正确，未合并。"
@@ -13,6 +13,7 @@ enum TransferFailure:LocalizedError {
         case .offline: return "文件尚未下载或服务不可用，请联网后重试。"
         case .changedFile: return "目录中的本机文件与上次写入不一致，已暂停替换。请保留原文件，先单独导出，再选择空文件夹同步。"
         case .unfinished: return "上次接收尚未完成，请在跨设备同步中核对恢复。"
+        case .changedPeer: return "来源设备回到了旧快照，或新回执已丢失。请保留原件，核对来源设备和目录版本。"
         case .stalePreview: return "预览后数据或文件夹已变动，请重新预览。"
         }
     }
@@ -127,6 +128,16 @@ struct MobileTransfer:Codable,Identifiable {
     }
 }
 
+enum TransferKey {
+    static func row(_ id:String)->String {"row|"+id}
+    static func account(_ uid:String)->String {"account|"+uid}
+    static func alias(_ p:PortableAccount)->String {"alias|"+p.site.rawValue+"|"+p.alias}
+    static func profile(_ id:PersonalIdentity)->String {
+        "profile|"+String(id.platform.utf8.count)+"|"+id.platform+"|"+id.kind+"|"+id.value
+    }
+    static func shelf(_ id:String)->String {"shelf|"+id}
+}
+
 struct TransferMerge {
     var profiles:[BrowserProfile]
     var events=[Session]()
@@ -138,7 +149,7 @@ struct TransferMerge {
 
     // Keep independently edited local records. Only an explicitly paired peer
     // can update existing values, and only if they still match its prior export.
-    init(_ incoming:MobileTransfer,current:MobileTransfer,book:AccountLedger.Book,previous:MobileTransfer?) throws {
+    init(_ incoming:MobileTransfer,current:MobileTransfer,book:AccountLedger.Book,previous:MobileTransfer?,reappeared:Set<String>=[]) throws {
         guard previous==nil || previous?.device==incoming.device else {throw TransferFailure.invalid}
         // Pending receptions and older local snapshots can be decoded separately
         // from a fresh file import. Refuse ambiguous keys before building indexes.
@@ -154,6 +165,14 @@ struct TransferMerge {
         var byKey=Dictionary(uniqueKeysWithValues:profiles.enumerated().map{([$0.element.site.rawValue,$0.element.alias],$0.offset)})
         for account in incoming.accounts {
             let old=previous?.accounts.first{$0.uid==account.uid}
+            if let old {
+                let stale=(old.lastRead.flatMap {prior in account.lastRead.map{$0<prior}} ?? false)
+                if old.key != account.key || stale {
+                    blocked.insert(account.key);conflicts.append("账号身份或时间回退 · "+account.alias);continue
+                }
+            } else if previous?.accounts.contains(where:{$0.key==account.key})==true {
+                blocked.insert(account.key);conflicts.append("账号标识已变更 · "+account.alias);continue
+            }
             if let index=byKey[account.key] {
                 let local=PortableAccount(profiles[index])
                 if local.uid != account.uid || (local.externalID != nil && local.externalID != account.externalID) ||
@@ -163,7 +182,8 @@ struct TransferMerge {
                 if local==account || old==account {continue}
                 if local==old {profiles[index]=account.local(profiles[index]);changedAccounts+=1}
                 else {conflicts.append("账号 · "+account.alias)}
-            } else if old == nil && !current.accounts.contains(where:{$0.uid==account.uid}) {
+            } else if old == nil && !current.accounts.contains(where:{$0.uid==account.uid}) &&
+                !reappeared.contains(TransferKey.account(account.uid)) && !reappeared.contains(TransferKey.alias(account)) {
                 byKey[account.key]=profiles.count
                 profiles.append(account.local());changedAccounts+=1
             } else {blocked.insert(account.key);conflicts.append("已移除或重名 · "+account.alias)}
@@ -192,7 +212,7 @@ struct TransferMerge {
                 }
                 row.rev=local.rev
             } else {
-                guard old==nil else {conflicts.append("已在本机移除 · "+row.title);continue}
+                guard old==nil,!reappeared.contains(TransferKey.row(row.id)) else {conflicts.append("已在本机移除 · "+row.title);continue}
                 if let key=row.libraryProductKey,!knownLibrary.insert(key).inserted {
                     conflicts.append("已有同账号商品 · "+row.title);continue
                 }
@@ -213,7 +233,7 @@ struct TransferMerge {
                 guard old==local,preservesHistory,preservesLast else {conflicts.append("个人档案 · "+p.identity.value);continue}
                 personal.profiles[index]=p
             } else {
-                guard old==nil else {conflicts.append("已移除的个人档案");continue}
+                guard old==nil,!reappeared.contains(TransferKey.profile(p.identity)) else {conflicts.append("已移除的个人档案");continue}
                 if p.revision.isEmpty {p.revision=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()}
                 personal.profiles.append(p)
             }
@@ -228,7 +248,7 @@ struct TransferMerge {
             if let i=personal.shelves.firstIndex(where:{$0.id==item.id}) {
                 guard personal.shelves[i]==old else {conflicts.append("列表 · "+item.name);continue}
                 personal.shelves[i]=item
-            } else if old==nil {personal.shelves.append(item)}
+            } else if old==nil && !reappeared.contains(TransferKey.shelf(item.id)) {personal.shelves.append(item)}
             else {conflicts.append("已移除列表 · "+item.name);continue}
             changedPersonal+=1
         }

@@ -174,12 +174,107 @@ enum TransferFolder {
     }
 }
 
+/// Private, device-local replay metadata. Never retain omitted profiles, names,
+/// notes, artwork or sessions here. A missing row is not consent to re-import it.
+struct PeerCheckpoint:Codable {
+    static let limit=24_000_000
+    static let window=32
+    let recent:[Data]
+    let omitted:[String:Int]
+
+    init(digest:Data) throws {
+        guard digest.count==32 else {throw TransferFailure.invalid}
+        recent=[digest];omitted=[:]
+    }
+
+    private init(recent:[Data],omitted:[String:Int]) {
+        self.recent=recent;self.omitted=omitted
+    }
+    var valid:Bool {
+        (1...Self.window).contains(recent.count) && recent.allSatisfy{$0.count==32} &&
+        Set(recent).count==recent.count && omitted.count<=150_000 &&
+        omitted.allSatisfy{$0.key.utf8.count==44 && Data(base64Encoded:$0.key)?.count==32 && $0.value>=0}
+    }
+    func advancing(from previous:MobileTransfer,to incoming:MobileTransfer,digest:Data,
+                   hash:(Data)->Data) throws -> (Self,Set<String>) {
+        guard previous.device==incoming.device,digest.count==32 else {throw TransferFailure.invalid}
+        if digest==recent.first {return (self,[])}
+        guard !recent.contains(digest) else {throw TransferFailure.changedPeer}
+        var missing=omitted
+        var restored=Set<String>()
+        func key(_ name:String)->String {hash(Data((incoming.device.uuidString+"|"+name).utf8)).base64EncodedString()}
+        func compare<T>(_ old:[T],_ next:[T],id:(T)->String,revision:(T)->Int={_ in 0}) {
+            let ids=Set(next.map(id))
+            for item in old where !ids.contains(id(item)) {
+                missing[key(id(item))]=revision(item)
+            }
+            if !omitted.isEmpty {
+                let oldIDs=Set(old.map(id))
+                for item in next where !oldIDs.contains(id(item)) {
+                    let name=id(item),hashed=key(name)
+                    if missing.removeValue(forKey:hashed) != nil {restored.insert(name)}
+                }
+            }
+        }
+        compare(previous.rows,incoming.rows,id:{TransferKey.row($0.id)},revision:{$0.rev})
+        compare(previous.accounts,incoming.accounts,id:{TransferKey.account($0.uid)})
+        compare(previous.accounts,incoming.accounts,id:{TransferKey.alias($0)})
+        compare(previous.personal.profiles,incoming.personal.profiles,id:{TransferKey.profile($0.identity)})
+        compare(previous.personal.shelves,incoming.personal.shelves,id:{TransferKey.shelf($0.id)})
+        guard missing.count<=150_000 else {throw TransferFailure.large}
+        return (Self(recent:Array(([digest]+recent).prefix(Self.window)),omitted:missing),restored)
+    }
+}
+
+/// Stage both sides of a baseline transition. If power fails during either
+/// atomic replacement, the actual legacy packet determines which side applies.
+struct PeerCheckpointStore {
+    let url:URL
+    let device:UUID
+    private struct Marker:Codable {
+        let version:Int
+        let device:UUID
+        let states:[PeerCheckpoint]
+    }
+    func read(digest:Data,required:Bool) throws -> PeerCheckpoint {
+        guard let data=try TransferDisk.readIfPresent(url,limit:PeerCheckpoint.limit) else {
+            guard !required else {throw TransferFailure.changedPeer}
+            return try PeerCheckpoint(digest:digest)
+        }
+        let marker=try JSONDecoder().decode(Marker.self,from:data)
+        guard marker.version==1,marker.device==device,(1...2).contains(marker.states.count),
+              marker.states.allSatisfy(\.valid),
+              Set(marker.states.compactMap{$0.recent.first}).count==marker.states.count,
+              let found=marker.states.first(where:{$0.recent.first==digest}) else {throw TransferFailure.changedPeer}
+        return found
+    }
+    func stage(previous:PeerCheckpoint?,next:PeerCheckpoint) throws {
+        let states=previous.flatMap{$0.recent.first==next.recent.first ? nil:[$0,next]} ?? [next]
+        guard states.allSatisfy(\.valid) else {throw TransferFailure.invalid}
+        let bytes=try JSONEncoder().encode(Marker(version:1,device:device,states:states))
+        guard bytes.count<=PeerCheckpoint.limit else {throw TransferFailure.large}
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try bytes.write(to:url,options:[.atomic,.completeFileProtection])
+    }
+}
+
 /// Before changing multiple stores, retain the exact accepted source. A replay
 /// is a fresh merge against current data, never a replacement of the archive.
 struct PendingReception:Codable {
     let packet:MobileTransfer
     let folderID:String?
     let paired:Bool
+    var transaction:UUID?
+    var authorization:UUID?
+
+    func matches(_ other:Self) throws -> Bool {
+        guard transaction==other.transaction,authorization==other.authorization,
+              folderID==other.folderID,paired==other.paired else {return false}
+        return try packet.encode()==other.packet.encode()
+    }
+    func mayResume(enabled:Bool,folder:String?,authorization:UUID?) -> Bool {
+        paired && enabled && folder != nil && folder==folderID && self.authorization==authorization
+    }
 }
 
 struct ReceptionStore {
@@ -193,7 +288,7 @@ struct ReceptionStore {
     }
     func begin(_ item:PendingReception) throws {
         if let prior=try read() {
-            guard try prior.packet.encode()==item.packet.encode() else {throw TransferFailure.unfinished}
+            guard try prior.matches(item) else {throw TransferFailure.unfinished}
             return
         }
         _=try MobileTransfer.decode(item.packet.encode())
@@ -206,8 +301,7 @@ struct ReceptionStore {
     }
     func complete(expected:PendingReception?=nil) throws {
         if let expected {
-            guard let current=try read(),current.folderID==expected.folderID,current.paired==expected.paired,
-                  try current.packet.encode()==expected.packet.encode() else {throw TransferFailure.stalePreview}
+            guard let current=try read(),try current.matches(expected) else {throw TransferFailure.stalePreview}
         }
         do {try FileManager.default.removeItem(at:url)}
         catch let error as CocoaError where error.code == .fileNoSuchFile {}
@@ -238,7 +332,7 @@ struct ReceptionStore {
         }
     }
     func canResumePair(_ item:PendingReception)->Bool {
-        item.paired && enabled && folderID != nil && folderID==item.folderID
+        item.mayResume(enabled:enabled,folder:folderID,authorization:authorization(item.packet.device))
     }
     func finishRecovery(_ reviewed:PendingReception) throws {
         guard !working else {throw TransferFailure.busy}
@@ -260,9 +354,22 @@ struct ReceptionStore {
     private var prefix:String {"mobile.paired."+(UserDefaults.standard.string(forKey:"playlog.folder.id") ?? "")+"."}
     func paired(_ id:UUID)->Bool {UserDefaults.standard.bool(forKey:prefix+id.uuidString)}
     private func baseline(_ id:UUID)->URL {URL.applicationSupportDirectory.appendingPathComponent(prefix+id.uuidString+".json")}
+    private func authorization(_ id:UUID)->UUID? {
+        UserDefaults.standard.string(forKey:prefix+"revoked."+id.uuidString).flatMap(UUID.init(uuidString:))
+    }
+    private func checkpoint(_ id:UUID)->PeerCheckpointStore {
+        let file=URL.applicationSupportDirectory.appendingPathComponent(prefix+id.uuidString+".history.json")
+        return PeerCheckpointStore(url:file,device:id)
+    }
+    private func requiresCheckpoint(_ id:UUID)->Bool {
+        UserDefaults.standard.bool(forKey:prefix+"history."+id.uuidString)
+    }
     func unpair(_ id:UUID){
-        guard !working else {return}
+        generation=UUID()
+        UserDefaults.standard.set(UUID().uuidString,forKey:prefix+"revoked."+id.uuidString)
         UserDefaults.standard.removeObject(forKey:prefix+id.uuidString)
+        UserDefaults.standard.removeObject(forKey:prefix+"history."+id.uuidString)
+        try? FileManager.default.removeItem(at:checkpoint(id).url)
         try? FileManager.default.removeItem(at:baseline(id))
         objectWillChange.send()
     }
@@ -276,8 +383,12 @@ struct ReceptionStore {
         if let outgoingURL {try? FileManager.default.removeItem(at:outgoingURL)}
         generation=UUID()
         UserDefaults.standard.removeObject(forKey:prefix+"outgoing")
+        let keys=UserDefaults.standard.dictionaryRepresentation().keys.filter{$0.hasPrefix(prefix)}
+        for key in keys {
+            if let id=UUID(uuidString:String(key.dropFirst(prefix.count))) {unpair(id)}
+        }
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
-            if let id=UUID(uuidString:String(key.suffix(36))) {unpair(id)}
+            UserDefaults.standard.removeObject(forKey:key)
         }
         UserDefaults.standard.removeObject(forKey:"playlog.folder")
         UserDefaults.standard.removeObject(forKey:"playlog.folder.id")
@@ -299,62 +410,103 @@ struct ReceptionStore {
         let local:Data
         let incoming:Data
         let baseline:Data?
+        let recovery:UUID?
+        let interrupted:Bool
     }
-    func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Review) {
-        guard personal.canMergeLocal,personal.reloadCache() else { throw TransferFailure.busy }
-        guard !useBaseline || peer.device != MobileTransfer.deviceID else { throw TransferFailure.invalid }
-        if let pending=try recovery() {
+    private struct Preparation {
+        let merge:TransferMerge
+        let review:Review
+        let prior:PeerCheckpoint?
+        let next:PeerCheckpoint?
+        let pending:PendingReception?
+    }
+    private func prepare(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> Preparation {
+        guard personal.canMergeLocal,personal.reloadCache() else {throw TransferFailure.busy}
+        guard !useBaseline || peer.device != MobileTransfer.deviceID else {throw TransferFailure.invalid}
+        let pending=try recovery()
+        if let pending {
             guard try pending.packet.encode()==peer.encode() else {throw TransferFailure.unfinished}
+            if useBaseline && !canResumePair(pending) {throw TransferFailure.permission}
         }
         guard personal.validBundle(peer.personal) else {throw TransferFailure.invalid}
+        let digest=TransferFolder.fingerprint(try peer.encode())
+        var old:MobileTransfer?
+        var prior:PeerCheckpoint?,next:PeerCheckpoint?
+        var restored=Set<String>()
+        if useBaseline {
+            if paired(peer.device) {
+                let data=try TransferDisk.read(baseline(peer.device),limit:MobileTransfer.limit)
+                let known=try MobileTransfer.decode(data)
+                guard known.device==peer.device,personal.validBundle(known.personal) else {throw TransferFailure.invalid}
+                old=known
+                let start=try checkpoint(peer.device).read(digest:TransferFolder.fingerprint(data),
+                                                            required:requiresCheckpoint(peer.device))
+                let result=try start.advancing(from:known,to:peer,digest:digest,hash:TransferFolder.fingerprint)
+                prior=start;next=result.0;restored=result.1
+            } else {next=try PeerCheckpoint(digest:digest)}
+        }
         let book=try AccountLedger(scope:"local").load()
         let now=try MobileTransfer.current()
         guard personal.validBundle(now.personal) else {throw TransferFailure.invalid}
-        var old:MobileTransfer?
-        if useBaseline && paired(peer.device) {
-            let known=try MobileTransfer.decode(TransferDisk.read(baseline(peer.device),limit:MobileTransfer.limit))
-            guard personal.validBundle(known.personal) else {throw TransferFailure.invalid}
-            old=known
-        }
-        let merge=try TransferMerge(peer,current:now,book:book,previous:old)
+        let merge=try TransferMerge(peer,current:now,book:book,previous:old,reappeared:restored)
         guard personal.validBundle(merge.personal) else {throw TransferFailure.invalid}
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
         let review=Review(generation:generation,revision:book.revision,
-                          local:TransferFolder.fingerprint(try now.encode()),
-                          incoming:TransferFolder.fingerprint(try peer.encode()),
-                          baseline:try old.map {TransferFolder.fingerprint(try $0.encode())})
-        return (merge,review)
+                          local:TransferFolder.fingerprint(try now.encode()),incoming:digest,
+                          baseline:try prior.map{TransferFolder.fingerprint(try encoder.encode($0))},
+                          recovery:pending?.transaction,interrupted:pending != nil)
+        return Preparation(merge:merge,review:review,prior:prior,next:next,pending:pending)
+    }
+    func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Review) {
+        let item=try prepare(peer,personal:personal,useBaseline:useBaseline)
+        return (item.merge,item.review)
+    }
+    private func alreadyAccepted(_ peer:MobileTransfer) throws -> Bool {
+        let previous=try TransferDisk.read(baseline(peer.device),limit:MobileTransfer.limit)
+        guard try previous==peer.encode() else {return false}
+        _=try checkpoint(peer.device).read(digest:TransferFolder.fingerprint(previous),
+                                            required:requiresCheckpoint(peer.device))
+        return true
     }
 
     func receive(_ peer:MobileTransfer,personal:PlayerJournalModel,pair:Bool,review:Review?=nil) throws -> String {
         guard review==nil || !working else {throw TransferFailure.busy}
-        let (merge,current)=try plan(peer,personal:personal,useBaseline:pair)
+        let prepared=try prepare(peer,personal:personal,useBaseline:pair)
+        let merge=prepared.merge,current=prepared.review
         if let review {
             guard review==current else {throw TransferFailure.stalePreview}
         } else {
-            guard pair && paired(peer.device) else {throw TransferFailure.stalePreview}
+            guard pair && paired(peer.device),prepared.pending==nil else {throw TransferFailure.stalePreview}
         }
         if pair {
             guard enabled,folderID != nil else {throw TransferFailure.permission}
-            if !needsRecovery {
+            if prepared.pending==nil {
                 guard let latest=peers.first(where:{$0.device==peer.device}),
                       try latest.encode()==peer.encode() else {throw TransferFailure.stalePreview}
             }
         }
-        try reception.begin(PendingReception(packet:peer,folderID:pair ? folderID:nil,paired:pair))
+        let operation=prepared.pending ?? PendingReception(packet:peer,folderID:pair ? folderID:nil,paired:pair,
+                                                           transaction:UUID(),authorization:pair ? authorization(peer.device):nil)
+        try reception.begin(operation)
         needsRecovery=true
-        // Refresh the UI even when an earlier store was written and a later
-        // write fails. On restart re-preview the retained packet to finish.
+        // A paired import can be explicitly resumed as a one-off after
+        // revocation. Only an unchanged authorization can advance its baseline.
         defer {changed+=1}
         if merge.changedAccounts>0 {_=try AccountLedger(scope:"local").commit(merge.profiles,at:current.revision)}
         if !merge.events.isEmpty {_=try LocalJournal.save(merge.events)}
         if merge.changedPersonal>0 {try personal.applyTransfer(merge.personal)}
         if pair {
-            guard enabled,folderID != nil else {throw TransferFailure.permission}
+            guard canResumePair(operation),let next=prepared.next else {throw TransferFailure.permission}
+            let history=checkpoint(peer.device)
+            try history.stage(previous:prepared.prior,next:next)
             try peer.encode().write(to:baseline(peer.device),options:[.atomic,.completeFileProtection])
+            UserDefaults.standard.set(true,forKey:prefix+"history."+peer.device.uuidString)
             UserDefaults.standard.set(true,forKey:prefix+peer.device.uuidString)
+            try history.stage(previous:nil,next:next)
         }
         remember(merge.conflicts.map{peer.label+" · "+$0})
-        try reception.complete()
+        try reception.complete(expected:operation)
         needsRecovery=false
         return merge.summary
     }
@@ -388,9 +540,12 @@ struct ReceptionStore {
             UserDefaults.standard.set(digest,forKey:prefix+"outgoing")
             guard personal.canMergeLocal,!Task.isCancelled else {return}
             peers=inbox
-            var failures=bad
+            var failures=bad,unchanged=0
             for peer in peers where paired(peer.device) {
-                do {_=try receive(peer,personal:personal,pair:true)}
+                do {
+                    if try alreadyAccepted(peer) {unchanged+=1;continue}
+                    _=try receive(peer,personal:personal,pair:true)
+                }
                 catch {
                     failures+=1;remember([peer.label+" · 未完成合并，请核对恢复"])
                     if needsRecovery {break}
@@ -398,6 +553,7 @@ struct ReceptionStore {
             }
             last=Date()
             status="本机文件已写入 · 其他设备 \(peers.count) 台"
+            if unchanged>0 {status+=" · 未变化 "+String(unchanged)+" 台"}
             if failures>0 {status+=" · \(failures) 个文件待下载或合并"}
             if needsRecovery {status+=" · 请先核对恢复"}
             if !conflicts.isEmpty {status+=" · 待查看提示 \(conflicts.count) 项"}
