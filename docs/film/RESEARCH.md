@@ -5,3 +5,6 @@
 - Plex、Emby、Simkl、Bangumi、TMDB 仍需真实接口授权、套餐、限流、条款与署名验证；没有真实账号连接。
 - 生产数据库候选：https://github.com/groue/GRDB.swift 。依赖与许可证待审计。当前原型采用系统 SQLite 与原创 Swift，不引入外部源码。
 - 用户提供十张参考截图，提取的原创产品与 UI 决策见 UI_SPEC.md，原图和私有记录不入库。
+
+## F0-09
+TMDB 官方接口参考：https://developer.themoviedb.org/reference/search-multi 、https://developer.themoviedb.org/docs/authentication-application 、https://developer.themoviedb.org/docs/image-basics 。请求使用用户 API Read Access Token，HTTPS Bearer，钥匙串保存，无内置密钥。电影/TV ID 分离，过滤人物及成人标志，动漫手动归类，海报路径校验。真实账户联网、配额、商用许可及正式署名/logo仍待核验。未引入外部代码。

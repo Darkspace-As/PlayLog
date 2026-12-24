@@ -1,0 +1,24 @@
+name: FilmLogDev
+packages:
+  FilmLog:
+    path: ..
+targets:
+  FilmLogDev:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [App.swift]
+    dependencies:
+      - package: FilmLog
+        product: FilmLogUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.darkspace.filmlog.dev
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        SWIFT_VERSION: "5.0"
+schemes:
+  FilmLogDev:
+    build:
+      targets:
+        FilmLogDev: all

@@ -5,3 +5,6 @@
 本地原型测试通过；未做远端 CI、完整旧项目回归、原生构建、模拟器、真机、UI、真实账户、云同步、恢复替换、性能或跨模块集成。远端存档后应重新读取文件核对，再在适用环境重跑。不得称原型为正式应用。
 
 F0-08：swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/PreviewRoot.swift（退出 0；仅语法解析，非原生类型检查或构建）；swift test --jobs 2（2026-12-24 07:46 UTC，7 XCTest，0 失败；Linux 下 iOS SwiftUI 实现不参与类型检查或运行）。
+
+## F0-09 测试
+Linux x86_64 Swift 6.2.1 SQLite。2026-12-24 08:02 UTC，swift test --jobs 2：13 XCTest，0失败（旧7+新增6）。覆盖片库重开/身份隔离、动漫分类/重看、v1迁移/备份、海报地址、TMDB请求/错误、结果解析。swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/FilmLogUI/LibraryRoot.swift DevHost/App.swift：退出0，仅语法。8个变更源码/配置的本地与GitHub blob SHA一致。未执行 XcodeGen、原生构建、模拟器、真机、真实TMDB请求或全仓回归；无远端CI授权。

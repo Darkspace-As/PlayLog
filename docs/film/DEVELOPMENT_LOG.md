@@ -3,3 +3,5 @@
 - 2026-12-24 F0-06/07：用户明确授权把阶段源码写进 Git，提供十张应用参考图。新增 UI_SPEC.md、Catalog.swift、CatalogTests.swift，更新六份模块文档。Linux swift test --jobs 2 共 7 项通过。整合基线 3529fbe899ba8052b5ba6f64b752bb1b5ea92e94，不是已公布合同；MODULE_CONTRACT.md、HANDOFF.md 尚未找到。读取该基线 9 个 workflow，原型分支不匹配 push 分支条件，也无 create 触发。仅计划写入独立 feat/film-prototype，正式 feat/film 保留给合同。没有修改共享文件、原始截图、真实记录、CI 或发布配置。
 
 - F0-08：独立 FilmLogUI 库新增 FilmLogPreviewRoot，四个原生导航入口、海报/列表切换、状态选择、合成搜索、片单、档案概要、设置和会话内添加；无 @main、无真实网络或数据持久化。iOS 目标语法解析通过，Linux 核心 7 项测试通过。无 Xcode 原生构建。
+
+- 2026-12-24 F0-09：独立目录续接 c5902ed，合同仍缺失。新增 SQLite v2 片库迁移、身份去重、电影历史、TMDB 搜索及分页、FilmLogRoot、Keychain、十配色、独立 DevHost 和分级设置/FAQ/会话日志。Linux 13项通过，iOS源码语法通过。未运行原生构建或真实联网。仅变更影视目录及文档。

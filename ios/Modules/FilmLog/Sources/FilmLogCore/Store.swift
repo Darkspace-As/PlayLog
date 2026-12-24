@@ -14,8 +14,9 @@ public actor FilmStore {
             var s: OpaquePointer?
             guard sqlite3_prepare_v2(h, "PRAGMA user_version", -1, &s, nil) == SQLITE_OK else { throw FilmError.storage("version") }
             let rc = sqlite3_step(s); let v = sqlite3_column_int(s, 0); sqlite3_finalize(s)
-            guard rc == SQLITE_ROW, v == 0 || v == 1 else { throw FilmError.storage("unsupported schema") }
+            guard rc == SQLITE_ROW, (0...2).contains(v) else { throw FilmError.storage("unsupported schema") }
             if v == 0 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE events (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id)); CREATE TABLE conflicts (source TEXT NOT NULL, external_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(source,external_id,payload)); PRAGMA user_version=1; COMMIT;") }
+            if v < 2 { try Self.exec(h, "BEGIN IMMEDIATE; CREATE TABLE library (profile TEXT NOT NULL, identity TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(profile,identity)); PRAGMA user_version=2; COMMIT;") }
         } catch { sqlite3_close(h); throw error }
         db = h
     }
@@ -56,6 +57,43 @@ public actor FilmStore {
         try statement("SELECT payload FROM events") { s in
             while true { let rc = sqlite3_step(s); if rc == SQLITE_DONE { break }; guard rc == SQLITE_ROW else { throw FilmError.storage("read") }; let e = try JSONDecoder().decode(WatchEvent.self,from:payload(s)); if e.source.profile == profile { rows.append(e) } }
         }; return rows
+    }
+    public func library(profile: UUID) throws -> [LibraryEntry] {
+        var rows: [LibraryEntry] = []
+        try statement("SELECT payload FROM library WHERE profile=?") { s in
+            try bind(s,1,profile.uuidString)
+            while true {
+                let rc = sqlite3_step(s); if rc == SQLITE_DONE { break }; guard rc == SQLITE_ROW else { throw FilmError.storage("read library") }
+                let row = try JSONDecoder().decode(LibraryEntry.self,from:payload(s)); guard row.profile == profile else { throw FilmError.invalid }; rows.append(row)
+            }
+        }
+        return rows.sorted { ($0.updatedAt, $0.id.uuidString) > ($1.updatedAt, $1.id.uuidString) }
+    }
+    @discardableResult public func save(item: CatalogItem, status: LibraryStatus, profile: UUID, at date: Date = Date()) throws -> LibraryEntry {
+        let item = try item.validated(); guard date.timeIntervalSince1970.isFinite else { throw FilmError.invalid }
+        try Self.exec(db,"BEGIN IMMEDIATE;")
+        do {
+            var previous: LibraryEntry?
+            try statement("SELECT payload FROM library WHERE profile=? AND identity=?") { s in
+                try bind(s,1,profile.uuidString); try bind(s,2,item.id)
+                let rc = sqlite3_step(s); if rc == SQLITE_ROW { previous = try JSONDecoder().decode(LibraryEntry.self,from:payload(s)) } else if rc != SQLITE_DONE { throw FilmError.storage("read library item") }
+            }
+            if let previous { guard previous.profile == profile, previous.item.id == item.id else { throw FilmError.invalid } }
+            // Preserve explicit anime classification when an existing result is added again from search.
+            let classified = previous?.item.kind == .anime && item.kind != .anime ? try item.classified(as: .anime) : item
+            let entry = LibraryEntry(id: previous?.id ?? UUID(),profile:profile,item:classified,status:status,addedAt:previous?.addedAt ?? date,updatedAt:date)
+            let data = try encoder.encode(entry)
+            try statement("INSERT INTO library VALUES(?,?,?) ON CONFLICT(profile,identity) DO UPDATE SET payload=excluded.payload") { s in
+                try bind(s,1,profile.uuidString); try bind(s,2,item.id); try bind(s,3,data); guard sqlite3_step(s) == SQLITE_DONE else { throw FilmError.storage("save library") }
+            }
+            try Self.exec(db,"COMMIT;"); return entry
+        } catch { try? Self.exec(db,"ROLLBACK;"); throw error }
+    }
+    public func recordMovieWatch(entryID: UUID, profile: UUID, watchedAt: Date, eventID: UUID = UUID()) throws {
+        guard watchedAt.timeIntervalSince1970.isFinite, watchedAt <= Date(), let entry = try library(profile:profile).first(where: { $0.id == entryID }), entry.item.isFilm else { throw FilmError.invalid }
+        let source = Source(.manual,connection:profile,profile:profile)
+        let result = try ingest([WatchEvent(source:source,externalID:eventID.uuidString,target:Target(work:entry.id),watchedAt:watchedAt,observedSeconds:nil)])
+        guard result == [.inserted] || result == [.repeated] else { throw FilmError.conflict }
     }
     public func backup(to url: URL) throws {
         // Destination must be new; reserve atomically. Never overwrite a prior backup.
