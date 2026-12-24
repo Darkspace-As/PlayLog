@@ -1,8 +1,26 @@
-# Windows x64 便携候选交接 · 桌面 0.3
+# Windows x64 便携候选交接 · 桌面 0.4
 
 [下载与入门](../README.md) · [随包说明](START.txt) · [使用与恢复](USAGE.md) · [草稿 PR #17](https://github.com/Darkspace-As/PlayLog/pull/17)
 
-## 资料体验版 0.3 · 2026-12-25
+## 0.4 档案中心 · 2026-12-25
+
+基线为草稿 #17 的 37485b2。Games 没有新增 agent 路径冲突。0.4 沿用 v5 数据库与 v1 交换。对主分支、签名、其他应用构建和正式发行没有操作。打包使用 agent/scripts/package.ps1 和 agent/windows/build.ps1，含 Rust 引擎、指南与许可声明。窗口「设置」标明构建，状态页显示随包规则 2026.12-r1。发布凭据以 [PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 的提交、运行和 SHA-256 为准。
+
+| 范围 | 已实现与本轮验证 | 限制 |
+| --- | --- | --- |
+| P0 | 范围引导、脱敏数量报告、来源状态、未知时长、未登记项和作品诊断 | 不含逐字段永久变更审计 |
+| P1 | 由 Steam 历史、明确编号的截图和特定专属存档建立无安装作品。重复扫描、重装、程序失效测试。游戏未启动不生成场次 | 非 Steam 短号或身份冲突需人工复核。没有自动跨平台合并、拆分与撤销 |
+| P2 | 授权目录、单文件追加、7 组样本版本、占用保护、恢复到新目录。2,514 个共享素材的游标续读、缩略图损坏重建和原盘离线。Windows 11 本机对合成 MP4 成功抽帧 | 不是通用存档清单。无清理回收站、注册表保护、通用 XGS、规则独立热更新和跨盘云恢复。索引枚举仍需读取目录项，批量处理文件元数据，不能任意时点取消 |
+| P3 | Steam 累计、当前设备观察和个人补录分别显示，选择历史来源。Steam 按账号和商品读取本地缓存，列表分页 | 只展示客户端提供的明细。无远端个人成就、成就定义和常规存档时长解析。进度只含两种旧适配 |
+| P4 | Steam 真实缓存中的普通与哈希子目录、EXE 图标、商店竖图与横图。当前用户 Store 包枚举、应用入口、系统图标、手动确认及 Xbox 关联 | 注册包本身不计时。WGS 仅按明确选择的标准布局验证文件组，未实测真实游戏容器、云同步和 Xbox 个人历史。Epic、GOG、Amazon 为本机清单或目录，缺少云端数据。EA、Ubisoft、Battle.net、itch.io、WeGame 及 HoYoPlay 尚无专用适配 |
+| P5 | 发现页虚拟化、筛选、搜索、侧栏和批量登记。Smoke.cs 覆盖 0、1、2、150 条，96、120、144、192 DPI 位图渲染 | 其他页面仍有固定布局，暂未整体替换主题、Mica、屏幕阅读器和混合 DPI 真机验证 |
+| P6 | Windows 11 26100 本机只读验证安装、真实图标、成就缓存及存档预览。旧库仅用 SQLite 备份 API 的隔离副本测试，程序未对该库运行归档复制和联网补全 | 不将真实资料放入 CI。平台客户端真实游玩、真实设备 iPhone、Windows 10 与 24/72 小时验收待执行 |
+
+本机测试请先用隔离的合成账号运行 python -X utf8 agent/windows/tests/verify.py PlayLog.exe。测试从 EXE 加载嵌入的运行文件，进行实际子进程启动、全量和增量导出、iOS 同源 JS 重放与界面测量。长时方法见下方 recording.py。桌面恢复到空目录，先验证对象、作品、别名、来源和时长，再启用记录与同步。未完成真实设备验证前保留旧版本与独立完整备份。
+
+包枚举使用 [Windows 当前用户接口](https://learn.microsoft.com/en-us/uwp/api/windows.management.deployment.packagemanager.findpackagesforuser) 与 [应用入口](https://learn.microsoft.com/en-us/uwp/api/windows.applicationmodel.package.getapplistentries)。系统不提供访问时只报告限制。没有额外依赖第三方存档清单或游戏服务密钥。
+
+## 历史 · 资料体验版 0.3 · 2026-12-25
 
 接续 1d4b2e7，WPF 侧的 Store.cs 只访问固定 HTTPS 端点。按 [Steam 商品](https://store.steampowered.com/app/2358720/) 的确切编号取简中资料，缺中文名时查询 [Wikidata Steam ID](https://www.wikidata.org/wiki/Property:P1733)，同名结果与正式平台身份分开。公开商店接口、CDN 图名和本机缓存均可能变化。只把本机应用读到的真实字段显示在界面。Steam Web API 的个人成就接口需要密钥，本版仅使用本机可读的成就缓存，无需输入密码、Cookie 或 API 密钥。
 
