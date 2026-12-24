@@ -143,13 +143,15 @@ import FilmLogCore
             if !connection.suspended && connection.hasCursor && !connection.needsRestart {
                 Toggle("回到影视时检查变化", isOn: Binding(
                     get: { connection.automatic }, set: { connection.setAutomatic($0) }))
+                    .disabled(!connection.automatic && (connection.busy || !connection.available))
+                    .accessibilityIdentifier("film.simkl.foreground")
             }
             if !connection.suspended && connection.pending == nil {
                 Button(connection.needsRestart ? "从头读取并预览" : "读取并预览") {
                     task = Task { await connection.read(model, restart: connection.needsRestart) }
-                }.disabled(model.busy || !model.ready)
+                }.disabled(model.busy || !model.ready || connection.busy || !connection.available)
             }
-        }.disabled(connection.busy || !connection.available)
+        }.disabled(connection.busy && !connection.checkingAutomatically)
         if (backgroundSupport && connection.canEnableBackground) || connection.backgroundEnabled {
             Section {
                 Toggle("后台检查片库变化", isOn: Binding(
