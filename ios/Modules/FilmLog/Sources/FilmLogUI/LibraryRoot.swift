@@ -55,6 +55,16 @@ struct DiagnosticEntry: Identifiable {
     }
     private let directory: URL?
     private var store: FilmStore?
+    @Published private(set) var personal = PersonalArchive()
+    func savePersonal(_ draft: PersonalArchive) async -> Bool {
+        guard ready, !busy, let store else { return false }
+        busy = true; defer { busy = false }
+        do {
+            try await store.savePersonalArchive(draft,profile:profile,expectedRevision:draft.revision)
+            personal = try await store.personalArchive(profile:profile)
+            return true
+        } catch { errorMessage = "保存失败或档案已更新，请重新打开编辑页面。"; return false }
+    }
     // Reserved local profile; cloud profile identity will require a separate migration contract.
     let profile = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
     init(directory: URL?) { self.directory = directory }
@@ -74,6 +84,7 @@ struct DiagnosticEntry: Identifiable {
     private func refresh() async throws {
         guard let store else { throw FilmError.invalid }
         let newEntries = try await store.library(profile: profile), newEvents = try await store.events(profile: profile)
+        personal = try await store.personalArchive(profile:profile)
         entries = newEntries; events = newEvents
     }
     func entry(for item: CatalogItem) -> LibraryEntry? { entries.first { $0.item.id == item.id } }
@@ -220,7 +231,7 @@ extension MediaKind {
                     }.buttonStyle(.plain)
                 }
             }.padding(18)
-        }.background(FilmSurface()).navigationTitle("片单")
+        }.background(FilmSurface()).navigationTitle("片单").toolbar { ToolbarItem(placement:.topBarTrailing) { NavigationLink { PersonalCollectionsPage(model:model) } label: { Label("自定义片单",systemImage:"folder") } } }
     }
     private var archivePage: some View {
         List {
@@ -368,6 +379,7 @@ private struct FilmRow: View {
             }
             Section("个人档案") {
                 if let current {
+                    NavigationLink("评分、影评与标签") { PersonalNotePage(model:model,entry:current) }
                     if current.item.isFilm { Button("记录一次观影") { showRecord = true }.disabled(model.busy) }
                     if current.item.source == .tmdbTV { NavigationLink("季集管理与追剧进度") { SeriesPage(model:model,entry:current) } }
                     NavigationLink("观看历史") { HistoryPage(events: model.events.filter { $0.target.work == current.id }, entries: model.entries) }
