@@ -88,6 +88,8 @@ public struct BookExchangePreview: Sendable, Identifiable {
     public let differences: [BookExchangeDifference]
     public var conflicts: [BookExchangeDifference] { differences.filter(\.needsChoice) }
     let changes: [ExchangeRecord]
+    let localRecordCount: Int
+    let insertionKeys: Set<String>
     let pendingLocalDeletion: Bool
     let roundAliases: [String: String]
     let cursor: ExchangeCursor

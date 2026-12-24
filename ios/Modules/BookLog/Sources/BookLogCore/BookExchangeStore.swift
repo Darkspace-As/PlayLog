@@ -387,7 +387,8 @@ extension ReedenStore {
                 roundIDs[edition + "/" + number] = peer
             }
             var differences: [BookExchangeDifference] = []
-            var inserted = 0, updated = 0, deleted = 0, unchanged = 0
+            var insertionKeys = Set<String>()
+            var updated = 0, deleted = 0, unchanged = 0
             for record in packet.changes {
                 try Task.checkCancellation()
                 let key = record.key, current = local[key]
@@ -409,7 +410,7 @@ extension ReedenStore {
                 let alignment = record.kind == .round ? matches[record.id] : nil
                 let needsChoice = try alignment != nil || record.fields == nil || current?.stamp() != previous
                 if record.fields == nil { deleted += 1 }
-                else if current == nil && alignment == nil { inserted += 1 }
+                else if current == nil && alignment == nil { insertionKeys.insert(key) }
                 else { updated += 1 }
                 var parent = record.parent ?? current?.parent
                 var title = ""
@@ -436,8 +437,9 @@ extension ReedenStore {
             let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: false,
                                         stamps: next, cloudCopies: origin?.cloudCopies, packetStamp: try BookExchangeFile.fingerprint(data),
                                         deferredNotes: origin?.deferredNotes)
-            return BookExchangePreview(turn: packet.turn, inserted: inserted, updated: updated, deleted: deleted,
+            return BookExchangePreview(turn: packet.turn, inserted: insertionKeys.count, updated: updated, deleted: deleted,
                 unchanged: unchanged, differences: differences, changes: packet.changes,
+                localRecordCount: local.count - notes.count + noteKeys.count, insertionKeys: insertionKeys,
                 pendingLocalDeletion: base.keys.contains { local[$0] == nil && !noteKeys.contains($0) },
                 roundAliases: matches.mapValues(\.localID), cursor: cursor, checkpoint: checkpoint)
         }
@@ -513,6 +515,17 @@ extension ReedenStore {
               try importCheckpoint(account: account) == preview.checkpoint else { throw BookExchangeError.stale }
         let differences = Dictionary(uniqueKeysWithValues: preview.differences.map { ($0.id, $0) })
         let actions = preview.changes.filter { differences[$0.key] != nil && choices[$0.key] != .keepLocal }
+        // A peer can have a small baseline while this archive has many unsent
+        // rows. Include those rows and any explicit "keep both" note copies so
+        // the accepted turn cannot make the next reply impossible to project.
+        var projected = preview.localRecordCount
+        for action in actions {
+            if action.fields == nil { projected -= 1 }
+            else if preview.insertionKeys.contains(action.key) || choices[action.key] == .keepBothNotes {
+                projected += 1
+            }
+        }
+        guard (0...BookExchangeFile.maximumRows).contains(projected) else { throw BookExchangeError.tooLarge }
         var staging: URL?
         var published: URL?
         var committed = false
