@@ -91,3 +91,41 @@ extension BookLogNavigationTests {
         XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout:10))
     }
 }
+
+extension BookLogNavigationTests {
+    func testSwitchRequestAtHomeAndSettingsPreservesTab() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--booklog-ui-test", "--booklog-ui-switch"]
+        app.launch()
+        for tab in ["阅读", "我的"] {
+            let button = app.tabBars.buttons[tab]
+            XCTAssertTrue(button.waitForExistence(timeout: 10))
+            button.tap()
+            let selector = app.buttons["shell.switch.books"]
+            XCTAssertTrue(selector.waitForExistence(timeout: 8))
+            selector.tap()
+            let dismiss = app.buttons["关闭测试切换器"]
+            XCTAssertTrue(dismiss.waitForExistence(timeout: 8))
+            dismiss.tap()
+            XCTAssertTrue(app.navigationBars[tab].waitForExistence(timeout: 8))
+            XCTAssertTrue(button.isSelected)
+        }
+    }
+
+    func testMonthlyReviewAndEmptyFavoritesUseNativeBack() {
+        let app = launch()
+        let tabs = app.tabBars.firstMatch
+        XCTAssertTrue(tabs.buttons["档案"].waitForExistence(timeout: 10))
+        tabs.buttons["档案"].tap()
+        enter("月度回顾", in: app)
+        XCTAssertTrue(app.buttons["上个月"].waitForExistence(timeout: 8))
+        app.buttons["上个月"].tap()
+        XCTAssertTrue(app.buttons["下个月"].isEnabled)
+        back(from: "月度回顾", in: app)
+        tabs.buttons["书架"].tap()
+        enter("我的收藏", in: app)
+        XCTAssertTrue(app.staticTexts["暂无收藏"].waitForExistence(timeout: 8))
+        back(from: "我的收藏", in: app)
+        XCTAssertTrue(tabs.buttons["书架"].isHittable)
+    }
+}
