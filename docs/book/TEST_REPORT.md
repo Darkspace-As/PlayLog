@@ -338,3 +338,26 @@ git diff --check a9b8363..HEAD
 - 首次专项使用 265 条各 128 KiB 的合成笔记，等待时修改一条、删除一条。三次传输原文分别为 16,670,450、16,670,622、1,181,541 字节，接收端最终 264 条，首轮补存一致。仅三次实际接受新内容产生副本。另有 JSON 转义膨胀、云端删除冻结及本机 50,000 行边界测试。全套回归同用例耗时 22.364 秒，三包分别为 16,670,449、16,670,620、1,181,542 字节。每次按新生成的随机标识排序，分组后标题字节数可能略有不同。各时间为 Debug 单次观测。
 - 保存中断专项 4 项通过。外层测试字节为合成替身，用来验证原外层和明文均需一致。真实加密及 HTTPS 回环由宿主测试。Reeden 64 项通过，覆盖后台 401、前台 403、错误及正确 304、撤权重授和临时 503。
 - 新增第 19 项 DevHost 原生界面测试，仅完成语法检查。Apple SDK、系统分享、真实锁屏后台、蜂窝切换、低内存和真实授权仍待验收。
+
+## V12.11 · 2026-12-24 · 大书库分轮、双机核对与冲突筛选
+
+覆盖 `2575724cae616557f7a6cfd818c1f6f99f8d9ef5`。Swift 6.1.2 Linux x86_64，SwiftPM Debug，工作目录 `ios/Modules/BookLog`。仅操作临时合成数据。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogCore/*.swift Sources/BookLogUI/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift Tests/BookLogUITests/*.swift
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r11books -j 3 --filter BookExchangeTests --filter BookCloudTests/testLargePairing --filter BookCloudTests/testPending --filter BookCloudTests/testEscapedNotes
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r11books -j 3 --filter BookCloudTests/testStructuralBatch
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r11books -j 3 --filter BookCloudTests/testManualReceipt --filter BookCloudTests/testOlderManual --filter BookCloudTests/testVerifyingAnOutgoing --filter BookCloudTests/testMailbox --filter BookCloudTests/testInterrupted
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r11books -j 3 --filter BookExchangeTests/testReviewFilters --filter BookExchangeTests/testBatchLimits
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r11books -j 3 --filter BookExchangeTests/testTwoValidLibraries --filter BookExchangeTests/testBatchLimits
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r11books -j 3 --skip LiveDAVLoopbackTests
+python3 -B Tools/verify_reeden_check.py /tmp/r11books/debug/booklog-reeden-check
+python3 -B Tools/verify_privacy_resources.py /tmp/r11books/debug
+git diff --check 092a769..HEAD
+```
+
+- 最终离线 XCTest 共 224 项，0 失败，耗时 139.438 秒。13 项 CLI、两份 SwiftPM 隐私资源、iOS 语法与差异检查通过。10,000 本书、100,000 条日记录和 50,000 条笔记合成规模导入、查询、完整性及重导耗时 7.064 秒。
+- 双端 4,200 本自建作品、4,200 个版本、两轮阅读及手工时长、位置、收藏和笔记。三次传递原文为 16,777,027、16,776,263、1,669,361 字节。首轮保存被打断后重开数据库并复验，第二轮修改待发版本并验证重发字节未变，最终两端收敛，重读时长为 120 秒。单独运行 30.002 秒，完整回归内 46.515 秒。长笔记 265 条双端用例共 48.815 秒。时间仅为本环境单次观测，完整回归中包含多次往返、复验和副本创建。
+- 15,500 个长标识和 4,500 项新增的纯预算用例本轮选择 684 项，延后 3,816 项，编码后回执 16,406,759 字节。两份合成数据库中，甲端 3,000 本作品，乙端 157 个版本和 15,700 条长标识记录，各自能生成合法文件。合并将耗尽未来回执空间，确认拒绝后乙端时长仍为 15,700 秒，无新配对或恢复副本。
+- 文件方向核对拒绝换序和篡改，已删除笔记仅提示过期，不复现旧内容。手工文件不标记云端读回。筛选、分页和隐藏决定不会改变整轮确认总数，已与实际写入结果对照。
+- 本模块不执行宿主统一负责的 HTTPS 回环。未运行 Apple SDK 类型检查、20 项 DevHost 原生界面用例、真实后台限时、文件供应商或设备压力测试。

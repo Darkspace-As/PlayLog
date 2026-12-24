@@ -1,3 +1,11 @@
+## V12.11 · 2026-12-24 · 大书库分轮、双机核对与冲突筛选
+
+以 `2575724cae616557f7a6cfd818c1f6f99f8d9ef5` 为业务基线。`ExchangeBatch.swift` 由 SwiftPM 自动收录，保留原配对、加密和回执格式。切勿将“核对本轮文件”用作自动导入或云端送达凭据。参考[交接](HANDOFF.md)、[测试](TEST_REPORT.md)和[计划](PLAN.md)。
+
+DevHost 可用 `--booklog-ui-test --booklog-ui-seeded --booklog-ui-reading --booklog-ui-sent` 启动仅含合成数据的已发送状态。检查 `book.exchange.inspect`、`book.exchange.deferredRecords`、`book.exchange.filter` 和 `book.exchange.unresolved`。真机上重点观察跨轮次手动回传、后台到期取消、暂存恢复及筛选后切换页面的选择保留。
+
+---
+
 ## V12.10 · 2026-12-24 · 长笔记分轮、保存中断恢复与 Reeden 拒绝访问保护
 
 从 `d51d6bc8e17bcd449df32890b58265cf3f90e840` 接续，见[本轮合同](HANDOFF.md)、[测试证据](TEST_REPORT.md)。新增 `PendingBookExchange.swift` 随 SwiftPM 自动收录。待登记时不推进游标，不可把本机输出文件当作另一端来信导入。用户确认前不要通知对端接收。在 DevHost 使用 `--booklog-ui-test --booklog-ui-seeded --booklog-ui-reading --booklog-ui-interrupted-save` 仅创建合成的保存中断状态。新增 `book.exchange.deferred`、`book.exchange.pending`、`book.exchange.verifySaved`、`book.exchange.abandon`、`book.sync.accessDenied` 界面标识。
