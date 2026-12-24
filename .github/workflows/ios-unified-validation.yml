@@ -132,9 +132,12 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix: ${{ fromJSON(needs.shared-source.outputs.matrix) }}
-    # AX timed out repeatedly on the Intel pool. Use a fresh Apple silicon
-    # simulator for each lane. Both architectures still compile in preflight.
-    runs-on: macos-26
+    # Split the queue across standard Macs. Prefer Apple silicon for the
+    # long journeys and lanes with previous AX timeouts. A job that failed to
+    # acquire an ARM runner can be rerun on Intel on this same commit.
+    runs-on: >-
+      ${{ github.run_attempt == 1 && contains(fromJSON('["delivery-journey","navigation-roots","navigation-resilience","visual-roots","BookLogDev","FilmLogDev"]'), matrix.suite)
+          && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 115
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
