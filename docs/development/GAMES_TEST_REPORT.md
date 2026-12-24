@@ -1,3 +1,28 @@
+# Games 第十三批 · 回归与交接
+
+2026-12-24，Windows Games 工作树及隔离 WSL Swift 6.1.2。起点 `origin/Games` 为 `d64020c3de879c614eb6143e22843b4b870a277e`。使用合成数据、仓库示例和临时目录。唯一实时平台检查为未登录的公开 Steam 商店。
+
+| 源码提交 | 本轮范围 |
+| --- | --- |
+| `6aa73c5cf65aa5bc5ce014dc27700e17530b2cdd` | G-043 目录与接收回执 |
+| `aad946b904cf78b07c319c5f5c26a6a0355e1de7` | G-044 PC 标记和回放 |
+| `38e0e20495dd20096d17b6597df10d42b1008c86` | G-045 平台身份与资料 |
+| `ab228c88c8f4f0753e006b9a4660e2259ff2b4be` | G-046 帮助导航和辅助操作 |
+| `2ae3f6015b0d67bdf913568efc5983c8d87ca652` | G-047 重复键与备用 ZIP |
+
+## 实际执行
+
+- `python3 -m tests.integration.game_recovery` 通过 12 组，含五类帮助搜索、底栏排序边界、层级策略、目录分块和损坏回执。
+- `python3 -m tests.integration.game_accounts` 通过 4 组，含身份和自动更新权限、异常账本和选择、同名游戏与过期接收确认。使用显式合成身份，禁止访问真实档案和凭据。
+- `python3 -m tests.integration.game_pc_receipts` 通过 4 组，读取仓库两份 A8 标记，覆盖替代 ZIP 位置、重复及冲突、游标断档、索引与 ZIP 回放。未调用实际文件提供器。
+- `python3 -m tests.integration.game_journal` 通过 4 组，含只读预检、两窗口写入与服务器冲突。上述脚本提取 Swift 声明，替代界面或外部依赖。
+- `python3 verify_source.py --integration --recorder --performance --swift-contract` 通过，135 项 Python、31 个 Node 脚本、时区与语法、Linux 临时进程、回环 HTTP 队列和恢复、性能采样及 Foundation 合同。无发行性能阈值。
+- Windows Chrome 和 Playwright 执行 `python -c 'import verify_source;verify_source.browser()'`，通过六平台合成 DOM、320/390/1120 px 六布局八配色明暗与玻璃开关、Web Locks、离线重载与升级保留。
+- `cat ios/StoreSearch.swift ios-search-contract.swift | swift -` 离线搜索合同通过。`cat ios/StoreSearch.swift ios-search-live.swift | swift -` 返回 STEAM_PAGES_OK 25 25 与 STEAM_QUERY_OK 25。另用临时 sha256sum 适配运行 ios-ledger-contract.swift，迁移、多账号、旧版本写入与原图保护通过，未验证 CryptoKit。
+- `find ios ios-tests ios-ui-tests -name "*.swift" | xargs swiftc -frontend -parse -target arm64-apple-ios17.0` 通过 56 文件。`git diff --check origin/Games..HEAD` 通过。
+
+综合回归随 G-045 至 G-046 执行，G-047 最后复跑账号、PC 和全部 Swift 解析。没有 Xcode、模拟器、设备和授权账号。未执行原生编译、XCTest、侧滑、截图、VoiceOver、Keychain、真实云盘或多设备验收。历史失败 51371472035 保持待验，见 [下一步](NEXT_WORK_PLAN.md)。
+
 # Games 第十二批 · 回归与交接
 
 2026-12-24，Windows Games 工作树及隔离 WSL。开发起点和复核到的 `origin/Games` 为 `0df32e3008de18b0f1bc402517303c5872ac593f`。仅使用临时目录、隔离偏好域及合成数据。
