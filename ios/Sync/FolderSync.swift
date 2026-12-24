@@ -736,6 +736,11 @@ struct ReceptionStore {
 @MainActor final class FolderSync:ObservableObject {
     // Bookmarks, outgoing receipts and interrupted transfers are device-wide.
     static let shared=FolderSync()
+    static let pairingRevoked=Notification.Name("PlayLog.GameRelayPairingRevoked")
+    private func invalidateCloudPairing(_ prior:GameRelay.Link?) {
+        guard let prior,prior.turn>=2,prior.partner != nil else {return}
+        NotificationCenter.default.post(name:Self.pairingRevoked,object:nil)
+    }
     private var nextAutomatic:ContinuousClock.Instant?
     @Published var peers:[MobileTransfer]=[]
     @Published var status=""
@@ -811,6 +816,7 @@ struct ReceptionStore {
                 } else {closed.retired.append(header.session)}
                 try relayStore.commit(closed,replacing:state,owner:owner)
                 generation=UUID()
+                invalidateCloudPairing(state.link)
             }
         }
         try reception.complete(expected:reviewed)
@@ -973,6 +979,7 @@ struct ReceptionStore {
         }
         try relayStore.commit(next,replacing:state,owner:owner)
         generation=UUID()
+        if grant==nil {invalidateCloudPairing(state.link)}
         objectWillChange.send()
         return data
     }
@@ -981,6 +988,7 @@ struct ReceptionStore {
         let owner=MobileTransfer.deviceID,state=try relayStore.read(owner:owner)
         try relayStore.commit(state.closing(),replacing:state,owner:owner)
         generation=UUID()
+        invalidateCloudPairing(state.link)
         objectWillChange.send()
     }
     struct Review:Equatable {
@@ -1189,6 +1197,7 @@ struct ReceptionStore {
             }
             try relayStore.commit(next,replacing:old,owner:MobileTransfer.deviceID)
             generation=UUID()
+            if grant==nil {invalidateCloudPairing(old.link)}
         }
         if !merge.conflicts.isEmpty {
             remember([peer.label+" · 已保留本机内容，冲突 "+String(merge.conflicts.count)+" 项"])
@@ -1275,9 +1284,70 @@ struct ReceptionStore {
 
 
 /// A paired, single-message mailbox. The host owns endpoint authorization,
-/// authenticated encryption, conditional PUT and scheduling. These methods
-/// never perform transport, and no await separates a local check and commit.
+/// authenticated encryption, conditional PUT and scheduling. All mutations
+/// stay on the main actor. A worker may only return a checked, read-only plan.
 @MainActor enum GameRelayCloud {
+    static let pairingRevoked:Notification.Name=FolderSync.pairingRevoked
+    struct RetryableChange:Error,Sendable {}
+
+    // The application owns these paths and replaces each file atomically.
+    // Track both identity and metadata so same-size replacements invalidate
+    // a worker result. Never treat an unreadable path as an absent file.
+    private struct FileVersion:Equatable {
+        let number:UInt64
+        let length:UInt64
+        let modified:Date
+        init?(_ url:URL) throws {
+            let attrs:[FileAttributeKey:Any]
+            do {attrs=try FileManager.default.attributesOfItem(atPath:url.path)}
+            catch let e as NSError where e.domain==NSCocoaErrorDomain &&
+                (e.code==NSFileReadNoSuchFileError || e.code==NSFileNoSuchFileError) {return nil}
+            guard attrs[.type] as? FileAttributeType == .typeRegular,
+                  let number=attrs[.systemFileNumber] as? NSNumber,
+                  let length=attrs[.size] as? NSNumber,
+                  let modified=attrs[.modificationDate] as? Date else {throw TransferFailure.invalid}
+            self.number=number.uint64Value;self.length=length.uint64Value;self.modified=modified
+        }
+    }
+    private struct Source:Equatable {
+        let owner:String?
+        let generation:UUID
+        let working:Bool
+        let files:[FileVersion?]
+        let personal:[Data?]
+        @MainActor init(library:Bool) throws {
+            owner=UserDefaults.standard.string(forKey:"mobile.device.v1")
+            generation=FolderSync.shared.generation
+            working=FolderSync.shared.working
+            let url=GameRelay.Store().url
+            var paths=[url,url.appendingPathExtension("known")]
+            if library {
+                paths += [ReceptionStore().url,AccountLedger(scope:"local").file,LocalJournal.url]
+                personal=try ["playlog.personal.v2.local","playlog.personal.local"].map { key in
+                    guard let raw=UserDefaults.standard.object(forKey:key) else {return nil}
+                    guard let bytes=raw as? Data else {throw TransferFailure.invalid}
+                    return bytes
+                }
+            } else {personal=[]}
+            files=try paths.map{try FileVersion($0)}
+        }
+    }
+
+    /// No mutation or transport permission crosses the suspension point.
+    /// Only a successful read with changed inputs can request another pass.
+    private static func read<T:Sendable>(library:Bool,_ work:@escaping @Sendable () throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let before=try Source(library:library)
+        let job=Task.detached(priority:.utility) {
+            try Task.checkCancellation()
+            return try work()
+        }
+        let result=try await withTaskCancellationHandler(operation:{try await job.value},onCancel:{job.cancel()})
+        try Task.checkCancellation()
+        guard try before==Source(library:library) else {throw RetryableChange()}
+        return result
+    }
+
     private struct Snapshot {
         let link:GameRelay.Link
         let current:MobileTransfer
@@ -1326,7 +1396,7 @@ struct ReceptionStore {
 
     /// Read an established local ledger without creating a device ID or
     /// migrating a legacy account file during a background eligibility check.
-    private static func paired() throws -> GameRelay.Link? {
+    private nonisolated static func paired() throws -> GameRelay.Link? {
         try Task.checkCancellation()
         guard let raw=UserDefaults.standard.string(forKey:"mobile.device.v1"),
               let owner=UUID(uuidString:raw),
@@ -1334,12 +1404,14 @@ struct ReceptionStore {
               link.turn>=2,link.partner != nil else {return nil}
         return link
     }
-    private static func snapshot(_ link:GameRelay.Link) throws -> Snapshot {
+    private nonisolated static func snapshot(_ link:GameRelay.Link) throws -> Snapshot {
         guard try ReceptionStore().read()==nil else {throw TransferFailure.unfinished}
         let book=try AccountLedger(scope:"local").read()
         let current=MobileTransfer(device:link.owner,accounts:book.accounts.map(PortableAccount.init),
                                    rows:try LocalJournal.read(),personal:try PlayerJournalModel.checkedLocalBundle())
+        try Task.checkCancellation()
         _=try MobileTransfer.decode(current.encode())
+        try Task.checkCancellation()
         guard PlayerJournalModel.validTransferBundle(current.personal) else {throw TransferFailure.invalid}
         try link.index.verifyCoverage(current,legacy:link.children==nil)
         let present=try GameRelay.CloudReceipt.members(current)
@@ -1348,19 +1420,26 @@ struct ReceptionStore {
     }
 
     static func binding() async throws -> Data {
-        guard let link=try paired() else {throw TransferFailure.permission}
-        _=try snapshot(link)
-        return try link.binding()
+        try await read(library:true) {
+            guard let link=try paired() else {throw TransferFailure.permission}
+            _=try snapshot(link)
+            return try link.binding()
+        }
     }
     static func validate(binding:Data) async throws -> Bool {
         // This identity gate is also used for a read-only encrypted rescue
         // download. An interrupted local journal must not prevent that path.
-        guard let link=try paired() else {return false}
-        return try link.accepts(binding)
+        try await read(library:false) {
+            guard let link=try paired() else {return false}
+            return try link.accepts(binding)
+        }
     }
     static func validateOutgoing(binding:Data,data:Data) async throws -> Bool {
-        guard data.count<=MobileTransfer.limit,let link=try paired(),link.cloud?.matches(binding)==true else {return false}
-        return try snapshot(link).verifies(data)
+        guard data.count<=MobileTransfer.limit else {return false}
+        return try await read(library:true) {
+            guard let link=try paired(),link.cloud?.matches(binding)==true else {return false}
+            return try snapshot(link).verifies(data)
+        }
     }
 
     static func step(binding:Data,incoming:Data?,authorize:@escaping @Sendable () throws -> Void) async throws -> Data? {

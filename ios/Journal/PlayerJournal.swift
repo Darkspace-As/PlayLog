@@ -114,7 +114,8 @@ struct PersonalCache: Codable, Equatable {
     let shelves: SmartShelfSnapshot
 }
 
-// All app reads and conditional writes run synchronously on the main actor.
+// Conditional writes run synchronously on the main actor. A read-only cloud
+// worker also reads the cache and rechecks both defaults on return.
 // Compare both collections because a profile-only edit need not advance shelves.
 struct PersonalCacheStore {
     let defaults:UserDefaults
@@ -216,7 +217,7 @@ struct CachedAchievement: Decodable, Identifiable {
     private var store:PersonalCacheStore { PersonalCacheStore(defaults:defaults,scope:scope) }
     private var snapshot:PersonalCache { PersonalCache(profiles:profiles,shelves:shelves) }
 
-    static func checkedLocalBundle() throws -> PersonalBundle {
+    nonisolated static func checkedLocalBundle() throws -> PersonalBundle {
         let value=try PersonalCacheStore(defaults:.standard,scope:"local").read()
         return PersonalBundle(profiles:value.profiles,shelves:value.shelves.items)
     }

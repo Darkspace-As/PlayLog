@@ -74,7 +74,135 @@ final class Stop:@unchecked Sendable {
     }
 }
 
+@MainActor func checkLegacy(_ a:Side,account:BrowserProfile,ledger:AccountLedger,first:Data) async throws {
+    let preserved=try a.state(),originalPersonal=a.personal
+    let relayStore=GameRelay.Store()
+    check(preserved.link?.manualChildren?.count==4)
+    check(try !FolderSync.shared.relayStatus()!.legacyPairing)
+    check(!String(decoding:first,as:UTF8.self).contains("manualChildren"))
+    var invalid=preserved
+    invalid.link?.manualChildren=[Data([0])]
+    await rejects {try relayStore.commit(invalid,replacing:preserved,owner:a.id)}
+    var legacy=preserved
+    legacy.link?.manualChildren=nil
+    try relayStore.commit(legacy,replacing:preserved,owner:a.id)
+    check(try FolderSync.shared.relayStatus()!.legacyPairing)
+    check(try !GameRelay.bytes(legacy).contains(Data("manualChildren".utf8)))
+    _=try await GameRelayCloud.binding()
+    a.personal.profiles[0].revision="another local version";a.boot()
+    _=try await GameRelayCloud.binding()
+    a.personal.profiles[0].challenges=[];a.boot()
+    await rejects {_=try await GameRelayCloud.binding()}
+    await rejects {_=try await a.step(nil)}
+    a.personal=originalPersonal;a.boot()
+    var removed=account
+    removed.games=[];removed.selectedIDs=[]
+    _=try ledger.commit([removed],at:ledger.read().revision)
+    await rejects {_=try await GameRelayCloud.binding()}
+    await rejects {_=try await a.step(nil)}
+    try relayStore.commit(preserved,replacing:legacy,owner:a.id)
+    await rejects {_=try await GameRelayCloud.binding()}
+    _=try ledger.commit([account],at:ledger.read().revision)
+    a.personal.profiles[0].pastCompletions=[];a.boot()
+    await rejects {_=try await GameRelayCloud.binding()}
+    await rejects {_=try await a.step(nil)}
+    a.personal=originalPersonal
+    a.personal.profiles[0].note="non-destructive change";a.boot()
+    _=try await GameRelayCloud.binding()
+    a.personal=originalPersonal
+    check(try a.state().link?.turn==2)
+    print("PASS: legacy parent proof, manual child digests, invalid markers and lost product, completion or challenge blocked")
+
+}
+
+@MainActor func checkCombinedSize(_ b:Side,initial:Session,fifth:Data) async throws {
+    let before=b.rows
+    var localLarge=initial
+    localLarge.id="local-large"
+    localLarge.note=String(repeating:"a",count:12_000_000)
+    var remoteLarge=localLarge
+    remoteLarge.id="remote-large"
+    b.rows.append(localLarge)
+    var large=try GameRelay.decode(fifth)
+    large.changes.rows=[remoteLarge]
+    let priorWrites=LocalJournal.writes
+    do {
+        _=try await b.step(large.encode())
+        fatalError("merged record would exceed the v1 snapshot limit")
+    } catch TransferFailure.large {}
+    check(try b.state().link?.turn==4 && LocalJournal.writes==priorWrites)
+    check(try ReceptionStore().read()==nil)
+    b.rows=before
+    print("PASS: two valid 12 MB additions exceed 24 MB together, rejected before journal or receipt writes")
+}
+
+final class Revocations:@unchecked Sendable {
+    private let lock=NSLock()
+    private var count=0
+    func observe(_ note:Notification) {
+        precondition(note.object==nil)
+        lock.lock();defer {lock.unlock()}
+        count+=1
+    }
+    var total:Int {
+        lock.lock();defer {lock.unlock()}
+        return count
+    }
+}
+
+final class ReadGate:@unchecked Sendable {
+    let entered=DispatchSemaphore(value:0)
+    let proceed=DispatchSemaphore(value:0)
+    func block() {
+        entered.signal()
+        // If the library is read inline on the main actor, the test fails
+        // here instead of deadlocking the entire test process.
+        precondition(proceed.wait(timeout:.now()+10) == .success)
+    }
+    @MainActor func suspendUntilReading() async throws {
+        for _ in 0..<2000 {
+            if entered.wait(timeout:.now()) == .success {return}
+            try await Task.sleep(nanoseconds:5_000_000)
+        }
+        fatalError("worker never reached the journal")
+    }
+}
+
+@MainActor func checkPendingRead(_ device:Side,data:Data) async throws {
+    let before=try device.state()
+    for mode in 0..<3 {
+        let gate=ReadGate()
+        LocalJournal.onRead=gate.block
+        let task=Task {try await GameRelayCloud.validateOutgoing(binding:device.key,data:data)}
+        try await gate.suspendUntilReading()
+        switch mode {
+        case 0:
+            let ledger=AccountLedger(scope:"local")
+            let current=try ledger.read()
+            _=try ledger.commit(current.accounts,at:current.revision)
+        case 1:
+            Fixture.defaults.set(Data([1]),forKey:"playlog.personal.v2.local")
+        default:task.cancel()
+        }
+        gate.proceed.signal()
+        do {
+            _=try await task.value
+            fatalError("stale or cancelled upload validation")
+        } catch is GameRelayCloud.RetryableChange {check(mode != 2)}
+          catch is CancellationError {check(mode==2)}
+        LocalJournal.onRead=nil
+        Fixture.defaults.removeObject(forKey:"playlog.personal.v2.local")
+    }
+    check(try GameRelay.bytes(device.state())==GameRelay.bytes(before))
+    print("PASS: main actor stays responsive; two concurrent edits invalidate the read and cancellation never mutates the outbox")
+}
+
 @MainActor func exercise() async throws {
+    let revocations=Revocations()
+    let observer=NotificationCenter.default.addObserver(forName:GameRelayCloud.pairingRevoked,object:nil,queue:nil) {
+        revocations.observe($0)
+    }
+    defer {NotificationCenter.default.removeObserver(observer)}
     let root=Fixture.root
     try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
     defer {
@@ -115,50 +243,14 @@ final class Stop:@unchecked Sendable {
     check(try await !GameRelayCloud.validate(binding:changedNonce))
     print("PASS: read-only cold start, reciprocal manual pairing required, no implicit manual publication")
 
-    let preserved=try a.state(),originalPersonal=a.personal
-    let relayStore=GameRelay.Store()
-    check(preserved.link?.manualChildren?.count==4)
-    check(try !FolderSync.shared.relayStatus()!.legacyPairing)
-    check(!String(decoding:first,as:UTF8.self).contains("manualChildren"))
-    var invalid=preserved
-    invalid.link?.manualChildren=[Data([0])]
-    await rejects {try relayStore.commit(invalid,replacing:preserved,owner:a.id)}
-    var legacy=preserved
-    legacy.link?.manualChildren=nil
-    try relayStore.commit(legacy,replacing:preserved,owner:a.id)
-    check(try FolderSync.shared.relayStatus()!.legacyPairing)
-    check(try !GameRelay.bytes(legacy).contains(Data("manualChildren".utf8)))
-    _=try await GameRelayCloud.binding()
-    a.personal.profiles[0].revision="another local version";a.boot()
-    _=try await GameRelayCloud.binding()
-    a.personal.profiles[0].challenges=[];a.boot()
-    await rejects {_=try await GameRelayCloud.binding()}
-    await rejects {_=try await a.step(nil)}
-    a.personal=originalPersonal;a.boot()
-    var removed=account
-    removed.games=[];removed.selectedIDs=[]
-    _=try ledger.commit([removed],at:ledger.read().revision)
-    await rejects {_=try await GameRelayCloud.binding()}
-    await rejects {_=try await a.step(nil)}
-    try relayStore.commit(preserved,replacing:legacy,owner:a.id)
-    await rejects {_=try await GameRelayCloud.binding()}
-    _=try ledger.commit([account],at:ledger.read().revision)
-    a.personal.profiles[0].pastCompletions=[];a.boot()
-    await rejects {_=try await GameRelayCloud.binding()}
-    await rejects {_=try await a.step(nil)}
-    a.personal=originalPersonal
-    a.personal.profiles[0].note="non-destructive change";a.boot()
-    _=try await GameRelayCloud.binding()
-    a.personal=originalPersonal
-    check(try a.state().link?.turn==2)
-    print("PASS: legacy parent proof, manual child digests, invalid markers and lost product, completion or challenge blocked")
-
+    try await checkLegacy(a,account:account,ledger:ledger,first:first)
     a.rows[0].note="A updated";a.rows[0].rev+=1
     await rejects {_=try await a.step(nil,check:{throw CancellationError()})}
     check(try a.state().link?.turn==2)
     let third=try await a.step(nil)!
     check(try GameRelay.decode(third).header.turn==3)
     check(try await GameRelayCloud.validateOutgoing(binding:a.key,data:third))
+    try await checkPendingRead(a,data:third)
     let rawLedger=try Data(contentsOf:GameRelay.Store().url)
     check(!String(decoding:rawLedger,as:UTF8.self).contains(a.key.base64EncodedString()))
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:manual))
@@ -238,23 +330,7 @@ final class Stop:@unchecked Sendable {
     await rejects {_=try await b.step(fifth)}
     check(try b.state().link?.turn==4)
     b.rows=before
-    var localLarge=initial
-    localLarge.id="local-large"
-    localLarge.note=String(repeating:"a",count:12_000_000)
-    var remoteLarge=localLarge
-    remoteLarge.id="remote-large"
-    b.rows.append(localLarge)
-    var large=try GameRelay.decode(fifth)
-    large.changes.rows=[remoteLarge]
-    let priorWrites=LocalJournal.writes
-    do {
-        _=try await b.step(large.encode())
-        fatalError("merged record would exceed the v1 snapshot limit")
-    } catch TransferFailure.large {}
-    check(try b.state().link?.turn==4 && LocalJournal.writes==priorWrites)
-    check(try ReceptionStore().read()==nil)
-    b.rows=before
-    print("PASS: two valid 12 MB additions exceed 24 MB together, rejected before journal or receipt writes")
+    try await checkCombinedSize(b,initial:initial,fifth:fifth)
     let prior=b.personal
     b.personal.profiles[0].challenges=[]
     await rejects {_=try await b.step(fifth)}
@@ -307,6 +383,7 @@ final class Stop:@unchecked Sendable {
     check(proposal.events.count==2)
     _=try FolderSync.shared.receive(restored.changes,personal:PlayerJournalModel(),pair:false,review:review)
     a.save()
+    check(revocations.total==1)
     await rejects {_=try FolderSync.shared.relayRecoveryPlan(PlayerJournalModel())}
     check(a.rows.count==3 && a.rows[0].note=="B edit")
     check(try await !GameRelayCloud.validate(binding:a.key))
@@ -316,6 +393,7 @@ final class Stop:@unchecked Sendable {
     let seventh=try await a.step(sixth)!
     let expected=try FolderSync.shared.relayStatus()!
     try FolderSync.shared.closeRelay(expected)
+    check(revocations.total==2)
     check(try await !GameRelayCloud.validate(binding:a.key))
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:seventh))
     await rejects {_=try await a.step(sixth)}
