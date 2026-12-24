@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   shared-source:
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation') && (github.event_name != 'push' || github.ref != 'refs/heads/main' || inputs.build_candidate == true || contains(github.event.head_commit.message, '[ios-candidate]'))
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation' || (github.ref == 'refs/heads/integration/multi-app' && github.event_name == 'workflow_dispatch')) && (github.event_name != 'push' || github.ref != 'refs/heads/main' || inputs.build_candidate == true || contains(github.event.head_commit.message, '[ios-candidate]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     outputs:
@@ -45,27 +45,22 @@ jobs:
         run: |
           set -euo pipefail
           matrix=$(python tests/integration/ios_validation_plan.py --matrix)
+          matrix=$(python -c 'import json,sys; m=json.loads(sys.argv[1]); m["suite"].extend(["BookLogDev","FilmLogDev"]); print(json.dumps(m))' "$matrix")
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
-  iphone:
-    # Fresh runner and simulator per lane: one stalled AX or launch session
-    # cannot poison every later navigation/visual test. No lane is optional.
-    needs: shared-source
-    name: iPhone (${{ matrix.suite }})
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix: ${{ fromJSON(needs.shared-source.outputs.matrix) }}
+  compile:
+    # Expose every native compiler failure before starting simulator lanes.
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation' || (github.ref == 'refs/heads/integration/multi-app' && github.event_name == 'workflow_dispatch')) && (github.event_name != 'push' || github.ref != 'refs/heads/main' || inputs.build_candidate == true || contains(github.event.head_commit.message, '[ios-candidate]'))
     runs-on: macos-26-intel
-    timeout-minutes: 65
+    timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-      PLAYLOG_SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Record toolchain
+      - &toolchain
+        name: Record toolchain
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -76,7 +71,8 @@ jobs:
           uname -m
           xcodebuild -version
           swift --version
-      - name: Install pinned XcodeGen without Homebrew
+      - &xcodegen
+        name: Install pinned XcodeGen without Homebrew
         timeout-minutes: 4
         run: |
           set -euo pipefail
@@ -94,6 +90,53 @@ jobs:
           test -n "$executable" && test -x "$executable"
           "$executable" --version
           dirname "$executable" >> "$GITHUB_PATH"
+      - name: Generate test fixture
+        run: node android/transfer.test.js "$RUNNER_TEMP/original-android.json" ios-tests/android-recorded-packet.json
+      - name: Compile all three simulator projects
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/compiler"
+          failed=0
+          for scheme in PlayLog BookLogDev FilmLogDev; do
+            case "$scheme" in
+              PlayLog) src=ios ;;
+              BookLogDev) src=ios/Modules/BookLog/DevHost ;;
+              FilmLogDev) src=ios/Modules/FilmLog/DevHost ;;
+            esac
+            (cd "$src" && xcodegen generate && xcodebuild -project "$scheme.xcodeproj" \
+              -scheme "$scheme" -configuration Debug -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$RUNNER_TEMP/preflight-$scheme" -parallel-testing-enabled NO \
+              CODE_SIGNING_ALLOWED=NO build-for-testing) 2>&1 | tee "$RUNNER_TEMP/compiler/$scheme.log" || failed=1
+          done
+          exit "$failed"
+      - name: Keep all compiler logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-compile-${{ github.sha }}
+          path: ${{ runner.temp }}/compiler
+          if-no-files-found: warn
+
+  iphone:
+    # Fresh runner and simulator per lane: one stalled AX or launch session
+    # cannot poison every later navigation/visual test. No lane is optional.
+    needs: [shared-source, compile]
+    name: iPhone (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.shared-source.outputs.matrix) }}
+    runs-on: macos-26-intel
+    timeout-minutes: 65
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      PLAYLOG_SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - *toolchain
+      - *xcodegen
       - name: Swift Foundation contracts
         if: matrix.suite == 'unit'
         run: |
@@ -119,8 +162,14 @@ jobs:
         working-directory: ios
         run: |
           set -euo pipefail
+          case "$PLAYLOG_SUITE" in
+            BookLogDev) cd Modules/BookLog/DevHost; scheme=BookLogDev ;;
+            FilmLogDev) cd Modules/FilmLog/DevHost; scheme=FilmLogDev ;;
+            *) scheme=PlayLog ;;
+          esac
+          echo "PLAYLOG_SCHEME=$scheme" >> "$GITHUB_ENV"
           xcodegen generate
-          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+          xcodebuild -project "$scheme.xcodeproj" -scheme "$scheme" -configuration Debug \
             -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
             -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee "$RUNNER_TEMP/P4Compile.log"
@@ -137,18 +186,30 @@ jobs:
         working-directory: ios
         run: |
           set -euo pipefail
-          selection=$(python3 ../tests/integration/ios_validation_plan.py --suite "$PLAYLOG_SUITE")
+          if [[ "$PLAYLOG_SCHEME" == PlayLog ]]; then
+            selection=$(python3 ../tests/integration/ios_validation_plan.py --suite "$PLAYLOG_SUITE")
+          else
+            cd "Modules/${PLAYLOG_SCHEME%Dev}/DevHost"
+            selection="${PLAYLOG_SCHEME}UITests"
+          fi
           test -n "$selection"
           tests=()
           while IFS= read -r target; do
             tests+=("-only-testing:$target")
           done <<< "$selection"
-          xcodebuild -project PlayLog.xcodeproj -scheme PlayLog -configuration Debug \
+          xcodebuild -project "$PLAYLOG_SCHEME.xcodeproj" -scheme "$PLAYLOG_SCHEME" -configuration Debug \
             -destination "platform=iOS Simulator,id=$PLAYLOG_SIM_DEVICE" \
             -derivedDataPath "$RUNNER_TEMP/p4" -parallel-testing-enabled NO \
             "${tests[@]}" -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 720 \
             -resultBundlePath "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
+      - name: Export native screenshot attachments
+        if: always() && matrix.suite != 'unit'
+        run: |
+          bundle="$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.xcresult"
+          if [[ -d "$bundle" ]]; then
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$RUNNER_TEMP/attachments"
+          fi
       - name: Preserve lane report
         if: always()
         uses: actions/upload-artifact@v4
@@ -157,6 +218,7 @@ jobs:
           path: |
             ${{ runner.temp }}/P4-${{ matrix.suite }}.log
             ${{ runner.temp }}/P4-${{ matrix.suite }}.xcresult
+            ${{ runner.temp }}/attachments
           if-no-files-found: ignore
 
       - name: Collect PlayLog simulator crash reports
@@ -184,12 +246,16 @@ jobs:
           test -s "$RUNNER_TEMP/P4Compile.log"
           test -s "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
           test -d "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.xcresult"
-          python3 tests/integration/ios_validation_plan.py --verify-log "$PLAYLOG_SUITE" --log "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
+          if [[ "$PLAYLOG_SCHEME" == PlayLog ]]; then
+            python3 tests/integration/ios_validation_plan.py --verify-log "$PLAYLOG_SUITE" --log "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
+          else
+            python3 tests/integration/native_evidence.py --scheme "$PLAYLOG_SCHEME" --log "$RUNNER_TEMP/P4-$PLAYLOG_SUITE.log"
+          fi
 
   device:
     # Only an explicit request AND every same-SHA lane can permit device work.
-    if: success() && (inputs.build_candidate == true || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[ios-candidate]'))) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation')
-    needs: [shared-source, iphone]
+    if: success() && (inputs.build_candidate == true || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[ios-candidate]'))) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-unified-experience' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation' || (github.ref == 'refs/heads/integration/multi-app' && github.event_name == 'workflow_dispatch'))
+    needs: [shared-source, compile, iphone]
     uses: ./.github/workflows/ios-unified-device-candidate.yml
     with:
       simulator_validated: true
