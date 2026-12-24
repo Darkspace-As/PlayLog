@@ -41,8 +41,41 @@ public struct TraktImportPreview {
     public let events: [WatchEvent]
     public let unmatched: Int
     public let received: Int
+
+    /// Existing clients used caller-entered connection IDs. Flag possible
+    /// duplicate imports after account binding, but never fold genuine rewatches.
+    public func needsReview(against existing: [WatchEvent]) -> [WatchEvent] {
+        let byTarget = Dictionary(grouping: existing, by: \.target)
+        return events.filter { event in
+            (byTarget[event.target] ?? []).contains { previous in
+                guard previous.source.profile == event.source.profile,
+                      previous.source != event.source else { return false }
+                return (previous.source.provider == .trakt && previous.externalID == event.externalID)
+                    || match(previous, event) == .review
+            }
+        }
+    }
 }
 public enum TraktHistorySync {
+    private struct Settings: Decodable {
+        struct Account: Decodable {
+            struct Identity: Decodable { let uuid: String }
+            let ids: Identity
+        }
+        let user: Account
+    }
+    public static func userIdentity(_ data: Data) throws -> String {
+        let key = try JSONDecoder().decode(Settings.self, from: data).user.ids.uuid
+        guard (1...256).contains(key.utf8.count), key.utf8.allSatisfy({
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        }) else { throw FilmError.invalid }
+        return key
+    }
+    public static func identity(token: String, clientID: String) async throws -> String {
+        var request = try TraktReadRequest.history(page: 1, token: token, clientID: clientID)
+        request.url = URL(string: "https://api.trakt.tv/users/settings")
+        return try userIdentity(await SyncTransport.read(request))
+    }
     public static func preview(_ data: Data, source: Source, movies: [Int64:Target], episodes: [Int64:Target]) throws -> TraktImportPreview {
         guard source.provider == .trakt, data.count <= 8_000_000 else { throw FilmError.invalid }
         let rows = try JSONDecoder().decode([TraktHistoryRow].self,from:data)

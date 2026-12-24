@@ -196,7 +196,7 @@ extension FilmStore {
 }
 
 extension FilmStore {
-    public func previewTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> TraktImportPreview {
+    private func providerTargets(profile: UUID) throws -> (movies: [Int64:Target], episodes: [Int64:Target]) {
         var movies: [Int64:Target] = [:], episodes: [Int64:Target] = [:], ambiguous = Set<Int64>()
         for entry in try library(profile:profile) {
             if entry.item.source == .tmdbMovie, let id = Int64(entry.item.externalID) { movies[id] = Target(work:entry.id) }
@@ -209,31 +209,44 @@ extension FilmStore {
             }
         }
         for id in ambiguous { episodes.removeValue(forKey:id) }
+        return (movies, episodes)
+    }
+    public func previewTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> TraktImportPreview {
+        let (movies, episodes) = try providerTargets(profile: profile)
         return try TraktHistorySync.preview(data,source:Source(.trakt,connection:connection,profile:profile),movies:movies,episodes:episodes)
     }
-    public func importTraktHistory(_ data: Data, profile: UUID, connection: UUID) throws -> [ImportResult] {
+    public func importTraktHistory(_ data: Data, profile: UUID, connection: UUID, expected: [WatchEvent]? = nil) throws -> [ImportResult] {
         let preview = try previewTraktHistory(data,profile:profile,connection:connection)
+        if let expected, expected != preview.events { throw FilmError.conflict }
         return try ingest(preview.events)
     }
 }
 
 extension FilmStore {
-    public func saveServerSnapshots(_ data: Data, source: Source, capturedAt: Date) throws -> ServerSnapshotReader.Preview {
-        var movies: [Int64:Target] = [:], episodes: [Int64:Target] = [:], ambiguous = Set<Int64>()
-        for entry in try library(profile:source.profile) {
-            if entry.item.source == .tmdbMovie, let id = Int64(entry.item.externalID) { movies[id] = Target(work:entry.id) }
-            for season in try seasons(work:entry.id,profile:source.profile) {
-                for episode in season.episodes {
-                    let id = episode.remote.id, target = Target(work:entry.id,episode:episode.id)
-                    if let previous = episodes[id], previous != target { ambiguous.insert(id) }
-                    episodes[id] = target
-                }
+    public func previewServerSnapshots(_ data: Data, source: Source, capturedAt: Date) throws -> ServerSnapshotReader.Preview {
+        let (movies, episodes) = try providerTargets(profile: source.profile)
+        return try ServerSnapshotReader.decode(data, source: source, movies: movies, episodes: episodes, capturedAt: capturedAt)
+    }
+
+    public func serverSnapshots(profile: UUID) throws -> [StateSnapshot] {
+        var result: [StateSnapshot] = []
+        try statement("SELECT payload FROM source_snapshots") { stmt in
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_DONE { break }
+                guard rc == SQLITE_ROW else { throw FilmError.storage("snapshot read") }
+                let row = try JSONDecoder().decode(StateSnapshot.self, from: payload(stmt))
+                if row.source.profile == profile { result.append(row) }
             }
         }
-        for id in ambiguous { episodes.removeValue(forKey:id) }
-        let preview = try ServerSnapshotReader.decode(data,source:source,movies:movies,episodes:episodes,capturedAt:capturedAt)
+        return result.sorted { $0.capturedAt > $1.capturedAt }
+    }
+
+    public func saveServerSnapshots(_ data: Data, source: Source, capturedAt: Date, expected: [StateSnapshot]? = nil) throws -> ServerSnapshotReader.Preview {
         try Self.exec(db,"BEGIN IMMEDIATE;")
         do {
+            let preview = try previewServerSnapshots(data, source: source, capturedAt: capturedAt)
+            if let expected, expected != preview.snapshots { throw FilmError.conflict }
             let key = String(decoding:try encoder.encode(source),as:UTF8.self)
             for snapshot in preview.snapshots {
                 var previous: StateSnapshot?

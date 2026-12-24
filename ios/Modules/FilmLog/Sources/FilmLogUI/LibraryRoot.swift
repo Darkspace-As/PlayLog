@@ -60,20 +60,29 @@ struct DiagnosticEntry: Identifiable {
     }
     private let directory: URL?
     private var store: FilmStore?
-    func saveSnapshots(_ data: Data, source: Source, capturedAt: Date) async throws -> ServerSnapshotReader.Preview {
+    @Published private(set) var snapshots: [StateSnapshot] = []
+    func previewSnapshots(_ data: Data, source: Source, capturedAt: Date) async throws -> ServerSnapshotReader.Preview {
+        guard ready, let store, source.profile == profile else { throw FilmError.invalid }
+        return try await store.previewServerSnapshots(data, source: source, capturedAt: capturedAt)
+    }
+    func saveSnapshots(_ data: Data, source: Source, capturedAt: Date, expected: [StateSnapshot]) async throws -> ServerSnapshotReader.Preview {
         guard ready, !busy, let store, source.profile == profile else { throw FilmError.invalid }
         busy = true; defer { busy = false }
-        return try await store.saveServerSnapshots(data,source:source,capturedAt:capturedAt)
+        let result = try await store.saveServerSnapshots(data,source:source,capturedAt:capturedAt,expected:expected)
+        log(.snapshotsSaved)
+        do { snapshots = try await store.serverSnapshots(profile: profile) }
+        catch { log(.refreshFailed); errorMessage = "状态已保存，请重新读取档案。" }
+        return result
     }
     func previewTrakt(_ data: Data, connection: UUID) async throws -> TraktImportPreview {
         guard ready, let store else { throw FilmError.invalid }
         return try await store.previewTraktHistory(data,profile:profile,connection:connection)
     }
-    func importTrakt(_ data: Data, connection: UUID) async throws -> [ImportResult] {
+    func importTrakt(_ data: Data, connection: UUID, expected: [WatchEvent]) async throws -> [ImportResult] {
         guard ready, !busy, let store else { throw FilmError.invalid }
         busy = true; defer { busy = false }
         let result: [ImportResult]
-        do { result = try await store.importTraktHistory(data,profile:profile,connection:connection); log(.importSaved) }
+        do { result = try await store.importTraktHistory(data,profile:profile,connection:connection,expected:expected); log(.importSaved) }
         catch { log(.importFailed); throw error }
         do { try await refresh() } catch { errorMessage = "已导入，请重新读取档案。" }
         return result
@@ -138,6 +147,7 @@ struct DiagnosticEntry: Identifiable {
         guard let store else { throw FilmError.invalid }
         let newEntries = try await store.library(profile: profile), newEvents = try await store.events(profile: profile)
         personal = try await store.personalArchive(profile:profile)
+        snapshots = try await store.serverSnapshots(profile: profile)
         entries = newEntries; events = newEvents
     }
     func entry(for item: CatalogItem) -> LibraryEntry? { entries.first { $0.item.id == item.id } }
@@ -237,7 +247,7 @@ extension MediaKind {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 4) { Text("我的片库").font(.title2.bold()); Text("\(model.entries.count) 部作品").font(.subheadline).foregroundStyle(.secondary) }
                     Spacer()
-                    if let requestSwitch { Button(action: requestSwitch) { Image(systemName: "square.grid.2x2").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("切换应用") }
+                    if let requestSwitch { Button(action: requestSwitch) { Image(systemName: "square.grid.2x2").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("切换应用").accessibilityIdentifier("shell.switch.film") }
                 }
                 HStack(spacing: 10) {
                     ForEach([LibraryStatus.completed, .watching, .planned], id: \.self) { item in
@@ -449,6 +459,10 @@ private struct FilmRow: View {
             Section("个人档案") {
                 if let current {
                     NavigationLink("评分、影评与标签") { PersonalNotePage(model:model,entry:current) }
+                    let states = model.snapshots.filter { $0.target.work == current.id }
+                    if !states.isEmpty {
+                        NavigationLink("服务器播放进度") { PlaybackSnapshotsPage(states: states) }
+                    }
                     NavigationLink("观看提醒") { FilmReminderPage(entry:current) }
                     if current.item.isFilm { Button("记录一次观影") { showRecord = true }.disabled(model.busy) }
                     if current.item.source == .tmdbTV { NavigationLink("季集管理与追剧进度") { SeriesPage(model:model,entry:current) } }

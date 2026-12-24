@@ -35,6 +35,8 @@ public enum TraktReadRequest {
         request.setValue("Bearer " + token,forHTTPHeaderField:"Authorization")
         request.setValue(clientID,forHTTPHeaderField:"trakt-api-key")
         request.setValue("2",forHTTPHeaderField:"trakt-api-version")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("FilmLog/0.1 (https://github.com/Darkspace-As/PlayLog)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json",forHTTPHeaderField:"Accept")
         return request
     }

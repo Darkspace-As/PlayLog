@@ -20,7 +20,7 @@ public enum ServerSnapshotReader {
     private struct Page: Decodable {
         struct Item: Decodable {
             struct User: Decodable { let Played: Bool?; let PlayCount: Int?; let LastPlayedDate: String?; let PlaybackPositionTicks: Int64? }
-            let Id: String; let Type: String; let ProviderIds: [String:String]?; let UserData: User?
+            let Id: String; let `Type`: String; let ProviderIds: [String:String]?; let UserData: User?
         }
         let Items: [Item]; let TotalRecordCount: Int?
     }
@@ -33,7 +33,7 @@ public enum ServerSnapshotReader {
     public static func decode(_ data: Data, source: Source, movies: [Int64:Target], episodes: [Int64:Target], capturedAt: Date) throws -> Preview {
         guard source.provider == .jellyfin || source.provider == .emby, data.count <= 8_000_000 else { throw FilmError.invalid }
         let page = try JSONDecoder().decode(Page.self,from:data)
-        guard page.Items.count <= 100, page.TotalRecordCount.map({ $0 >= 0 }) ?? true else { throw FilmError.invalid }
+        guard Set(page.Items.map(\.Id)).count == page.Items.count, page.Items.count <= 100, page.TotalRecordCount.map({ $0 >= 0 }) ?? true else { throw FilmError.invalid }
         let iso = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
         var snapshots: [StateSnapshot] = [], unmatched = 0
