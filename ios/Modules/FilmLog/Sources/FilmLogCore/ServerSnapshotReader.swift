@@ -4,12 +4,34 @@ import FoundationNetworking
 #endif
 
 public enum ServerSnapshotReader {
-    public static func request(provider: Provider, base: URL, userID: String, token: String, start: Int = 0) throws -> URLRequest {
-        guard provider == .jellyfin || provider == .emby, var parts = URLComponents(url:base,resolvingAgainstBaseURL:false), parts.scheme == "https", parts.host != nil, parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil, (0...1000000).contains(start),
-              !userID.isEmpty, userID.utf8.count <= 128, userID.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }),
-              !token.isEmpty, token.utf8.count <= 8192, !token.unicodeScalars.contains(where:{ CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }) else { throw FilmError.invalid }
+    private static func items(provider: Provider, base: URL, userID: String) throws -> URLComponents {
+        guard provider == .jellyfin || provider == .emby,
+              var parts = URLComponents(url: base, resolvingAgainstBaseURL: false), parts.scheme == "https",
+              parts.host?.isEmpty == false, parts.user == nil, parts.password == nil, parts.query == nil,
+              parts.fragment == nil, !userID.isEmpty, userID.utf8.count <= 128,
+              userID.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 })
+        else { throw FilmError.invalid }
         let prefix = parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path
         parts.path = prefix + "/Users/" + userID + "/Items"
+        return parts
+    }
+
+    /// Keep the original endpoint spelling for existing snapshot keys. No
+    /// token or pagination parameters are needed to compute the identity.
+    public static func sourceIdentity(provider: Provider, base: URL, userID: String) throws -> String {
+        var parts = try items(provider: provider, base: base, userID: userID)
+        parts.host = parts.host?.lowercased()
+        if parts.port == 443 { parts.port = nil }
+        guard let value = parts.string else { throw FilmError.invalid }
+        return value
+    }
+
+    public static func request(provider: Provider, base: URL, userID: String, token: String, start: Int = 0) throws -> URLRequest {
+        var parts = try items(provider: provider, base: base, userID: userID)
+        guard (0...1_000_000).contains(start), !token.isEmpty, token.utf8.count <= 8192,
+              !token.unicodeScalars.contains(where: {
+                  CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+              }) else { throw FilmError.invalid }
         parts.queryItems = [.init(name:"Recursive",value:"true"),.init(name:"IncludeItemTypes",value:"Movie,Episode"),.init(name:"Fields",value:"ProviderIds"),.init(name:"EnableUserData",value:"true"),.init(name:"StartIndex",value:String(start)),.init(name:"Limit",value:"100")]
         guard let url = parts.url else { throw FilmError.invalid }
         var request = URLRequest(url:url,timeoutInterval:20)

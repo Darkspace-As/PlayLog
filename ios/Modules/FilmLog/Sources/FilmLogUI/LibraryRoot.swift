@@ -30,6 +30,7 @@ enum FilmCredential {
 }
 
 enum DiagnosticCode: String {
+    case logoutUnconfirmed = "Jellyfin 会话注销未确认"
     case historyChoiceSaved = "观影版本已切换", historyChoiceFailed = "观影版本切换失败"
     case mergeSaved = "已合并影视备份", mergeFailed = "备份合并未完成"
     case restoreSaved = "影视档案已恢复", restoreFailed = "恢复已拒绝或未完成"
@@ -848,6 +849,9 @@ private struct FilmHelpPage: View {
             }
             Section("备份与合并") {
                 Text("备份未加密，请仅使用本人可信的档案。空档案可恢复，已有数据时仅添加匹配明确的缺失项。不同版本的同一事件可在设置中的历史冲突逐项对比。选择计入统计的版本后，原版本保留为副本，可再次切换。其余未合并项目保留在来源文件。")
+            }
+            Section("Jellyfin 配对") {
+                Text("仅连接可信的 HTTPS 服务器。使用个人访问令牌，或在已登录设备上批准 Quick Connect。配对使用服务器授予的个人会话，可能拥有写权限。FilmLog 只读取播放状态，核对账号并在你确认后保存匹配项。配对令牌不落盘，离开连接页时请求注销。若应用中断或未确认注销，请在 Jellyfin 的设备列表中移除会话。")
             }
             Section("Simkl 授权") {
                 Text("使用 AUTH V2 应用的公开 Client ID，前往 Simkl 批准只读访问。令牌仅存于本机钥匙串。可选择回到影视时检查变化，导入须先确认。只按明确的 TMDB 标识添加作品，已有作品默认保留原状态。不会根据状态补写观看日期或删除本机作品。")

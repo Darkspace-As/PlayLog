@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 
 public enum SimklFailure: Error, Equatable {
-    case client, expired, denied, scope, invalid, disconnected, rateLimited, unavailable
+    case client, expired, denied, scope, invalid, disconnected, rateLimited, unavailable, tooLarge
 }
 
 public struct SimklDevice {
@@ -202,29 +202,7 @@ public enum SimklOAuth {
         guard let url = request.url, url.host == "api.simkl.com", url.scheme == "https",
               request.httpMethod == "POST", url.query == nil,
               ["/oauth2/device", "/oauth2/token", "/oauth2/revoke"].contains(url.path) else { throw SimklFailure.invalid }
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.timeoutIntervalForResource = 25
-        let session = URLSession(configuration: config, delegate: SyncTransport.NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        try Task.checkCancellation()
-        #if canImport(Darwin)
-        let (stream, response) = try await session.bytes(for: request)
-        guard response.expectedContentLength <= 65_536 else { throw SimklFailure.invalid }
-        var data = Data()
-        for try await byte in stream {
-            guard data.count < 65_536 else { throw SimklFailure.invalid }
-            data.append(byte)
-        }
-        #else
-        // FoundationNetworking has no URLSession.AsyncBytes on Swift 6.1.
-        let (data, response) = try await session.data(for: request)
-        #endif
-        guard let http = response as? HTTPURLResponse, http.url == url, data.count <= 65_536 else {
-            throw SimklFailure.invalid
-        }
-        return (data, http.statusCode)
+        let reply = try await FilmHTTP.send(request, maximum: 65_536)
+        return (reply.data, reply.http.statusCode)
     }
 }

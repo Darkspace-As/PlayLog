@@ -175,6 +175,29 @@ final class FilmLogDevUITests: XCTestCase {
         XCTAssertFalse(app.progressIndicators.firstMatch.exists)
     }
 
+    @MainActor func testJellyfinQuickConnectRequiresTrustedURLAndActiveHost() {
+        for paused in [false, true] {
+            let app = launch(paused: paused)
+            openArchive(app)
+            tap(app, "film.archive.settings")
+            tap(app, "film.settings.platforms")
+            tap(app, "film.platform.jellyfin")
+            expect(app, page: "Jellyfin")
+            let connect = element(app, "film.server.quickConnect")
+            XCTAssertTrue(connect.waitForExistence(timeout: 10))
+            XCTAssertFalse(connect.isEnabled)
+            if !paused { capture(app, "jellyfin-before-pairing") }
+            tap(app, "film.server.base")
+            let address = app.textFields["film.server.base"]
+            address.typeText("https://fixture.invalid")
+            XCTAssertEqual(connect.isEnabled, !paused)
+            XCTAssertFalse(element(app, "film.server.preview").isEnabled)
+            // Do not submit the address or initiate a network request.
+            back(app, from: "Jellyfin", to: "平台连接")
+            app.terminate()
+        }
+    }
+
     @MainActor func testSimklRequiresPublicClientBeforeAuthorization() {
         let app = launch()
         openArchive(app)

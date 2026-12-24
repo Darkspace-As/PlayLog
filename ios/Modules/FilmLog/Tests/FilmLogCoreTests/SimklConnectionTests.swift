@@ -104,7 +104,10 @@ final class SimklConnectionTests: XCTestCase {
         next.available = true
         await next.foreground(model)
         await next.foreground(model)
-        XCTAssertEqual(calls, 2)
+        let another = SimklConnection(vault: vault, service: api)
+        another.available = true
+        await another.foreground(model)
+        XCTAssertEqual(calls, 2, "cross-window automatic pulls must observe the same cooldown")
         XCTAssertNil(next.pending)
         await next.disconnect(remote: true)
         XCTAssertEqual(revoked, 1)
@@ -136,15 +139,40 @@ final class SimklConnectionTests: XCTestCase {
         XCTAssertTrue(unchanged.isEmpty)
     }
 
-    @MainActor func testRevocationFailureRetainsGrantAndCursorSaveFailureDoesNotHideCommit() async throws {
+    @MainActor func testRevocationFailureSuspendsOtherWindowsAndRelaunchUntilRemoval() async throws {
         let vault = MemoryVault(), model = try archive()
         var api = service()
         api.revoke = { _ in throw SimklFailure.unavailable }
         let client = SimklConnection(vault: vault, service: api)
         client.available = true
         await client.connect(clientID: "synthetic")
+        let old = SimklConnection(vault: vault, service: api)
+        old.available = true
+        old.load()
+        await old.read(model, restart: false)
+        XCTAssertNotNil(old.pending)
         await client.disconnect(remote: true)
         XCTAssertNotNil(vault.data)
+        XCTAssertTrue(client.suspended)
+        await old.apply(model, changes: [], skip: false)
+        XCTAssertNil(old.pending)
+        let untouched = try await model.store.library(profile: model.profile)
+        XCTAssertTrue(untouched.isEmpty)
+        let next = SimklConnection(vault: vault, service: api)
+        next.available = true
+        next.load()
+        XCTAssertTrue(next.suspended)
+        await next.read(model, restart: false)
+        XCTAssertNil(next.pending)
+        await next.disconnect(remote: false)
+        XCTAssertNil(vault.data)
+    }
+
+    @MainActor func testCursorSaveFailureDoesNotHideCommit() async throws {
+        let vault = MemoryVault(), model = try archive()
+        let client = SimklConnection(vault: vault, service: service())
+        client.available = true
+        await client.connect(clientID: "synthetic")
         await client.read(model, restart: false)
         vault.rejectWrite = true
         await client.apply(model, changes: [], skip: false)
@@ -180,7 +208,11 @@ final class SimklConnectionTests: XCTestCase {
         XCTAssertEqual(attempts, 1)
         XCTAssertEqual(identities, 2)
         XCTAssertNil(client.pending)
-        XCTAssertEqual(original, vault.data)
+        XCTAssertNotEqual(original, vault.data)
+        XCTAssertTrue(client.suspended)
+        XCTAssertFalse(client.automatic)
+        other.load()
+        XCTAssertTrue(other.suspended)
         XCTAssertTrue(other.message?.contains("另一个窗口") == true)
     }
 }
