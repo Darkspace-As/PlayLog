@@ -476,7 +476,9 @@ struct GameRelay:Codable {
             var known=Set<String>()
             func protect(_ id:String) {if index.contains(id) {known.insert(id)}}
             for row in peer.rows {protect(TransferKey.row(row.id))}
-            for profile in peer.accounts {protect(TransferKey.account(profile.uid))}
+            for profile in peer.accounts {
+                protect(TransferKey.account(profile.uid));protect(TransferKey.alias(profile))
+            }
             for profile in peer.personal.profiles {protect(TransferKey.profile(profile.identity))}
             for shelf in peer.personal.shelves {protect(TransferKey.shelf(shelf.id))}
             let previous=MobileTransfer(device:peer.device,accounts:same.accounts,rows:same.rows,personal:same.personal)

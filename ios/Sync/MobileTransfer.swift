@@ -154,8 +154,9 @@ struct TransferMerge {
     var changedPersonal=0
     var summary:String {"账号 \(changedAccounts) · 游戏与场次 \(events.count) · 个人资料与列表 \(changedPersonal) · 冲突 \(conflicts.count)"}
 
-    // Keep independently edited local records. Only an explicitly paired peer
-    // can update existing values, and only if they still match its prior export.
+    // Only the shared comparison base may authorize updating an existing
+    // record. In a relay, revisions belong to different local journals. The
+    // previous values there were matched by content before invoking the merge.
     init(_ incoming:MobileTransfer,current:MobileTransfer,book:AccountLedger.Book,previous:MobileTransfer?,reappeared:Set<String>=[],
          independentRevisions:Bool=false,unlinked:Set<[String]>=[]) throws {
         guard previous==nil || previous?.device==incoming.device else {throw TransferFailure.invalid}
@@ -219,6 +220,13 @@ struct TransferMerge {
                       local.kind != "library" || local.appId == row.appId else {
                     conflicts.append("游戏或场次 · "+row.title);continue
                 }
+                if independentRevisions {
+                    guard row.appId==local.appId,
+                          row.kind != "library" || (row.minutes ?? -1) >= (local.minutes ?? -1) else {
+                        conflicts.append("商品标识已变更或累计时长回退 · "+row.title)
+                        continue
+                    }
+                }
                 row.rev=local.rev
             } else {
                 guard old==nil,!reappeared.contains(TransferKey.row(row.id)) else {conflicts.append("已在本机移除 · "+row.title);continue}
@@ -238,8 +246,12 @@ struct TransferMerge {
                 let local=personal.profiles[index]
                 if p==local {continue}
                 let preservesHistory=Set(local.pastCompletions ?? []).isSubset(of:Set(p.pastCompletions ?? []))
-                let preservesLast=Set(local.completionDates).isSubset(of:Set(p.completionDates)) || (local.status=="通关" && p.status=="通关")
+                let preservesLast=Set(local.completionDates).isSubset(of:Set(p.completionDates)) ||
+                    (!independentRevisions && local.status=="通关" && p.status=="通关")
                 guard old==local,preservesHistory,preservesLast else {conflicts.append("个人档案 · "+p.identity.value);continue}
+                if independentRevisions && (p.revision.isEmpty || p.revision==local.revision) {
+                    p.revision=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
+                }
                 personal.profiles[index]=p
             } else {
                 guard old==nil,!reappeared.contains(TransferKey.profile(p.identity)) else {conflicts.append("已移除的个人档案");continue}
