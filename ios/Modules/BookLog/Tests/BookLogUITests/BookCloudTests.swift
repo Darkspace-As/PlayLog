@@ -610,3 +610,108 @@ extension BookCloudTests {
         await rejected(.cannotResend) { try await a.step(left, reply) }
     }
 }
+
+private extension ReedenStore {
+    func fillBatchLibrary(count: Int, body: String) throws -> [String] {
+        let work = "local:" + UUID().uuidString
+        var ids: [String] = []
+        try exec("BEGIN IMMEDIATE")
+        do {
+            try exec("INSERT INTO works_v5(account,id,title) VALUES(?,?,?)", [local, work, "大书库"])
+            for index in 0..<count {
+                let id = UUID().uuidString
+                try exec("""
+                    INSERT INTO personal_notes_v6(account,id,work_id,kind,title,body,created,modified,revision)
+                    VALUES(?,?,?,'note',?,?,'2026-01-01T00:00:00Z','2026-01-02T00:00:00Z',1)
+                    """, [local, id, work, "第 \(index) 项", body])
+                ids.append(id)
+            }
+            try exec("COMMIT")
+            return ids.sorted()
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
+
+    func batchNoteCount() throws -> Int {
+        try rows("SELECT count(*) FROM personal_notes_v6 WHERE account=?", [local]) { int($0, 0) ?? -1 }.first ?? -1
+    }
+}
+
+extension BookCloudTests {
+    func testLargeNotesUseExistingTurnsAndRecoverRetriesWithoutAcknowledgingDeferredEdits() async throws {
+        guard ProcessInfo.processInfo.environment["BOOKLOG_SCALE"] == "1" else {
+            throw XCTSkip("Set BOOKLOG_SCALE=1 for multi-packet libraries")
+        }
+        let a = try Device(), b = try Device()
+        let started = Date()
+        let ids = try await a.store.fillBatchLibrary(count: 265, body: String(repeating: "x", count: 128 * 1024))
+        let first = try await a.store.prepareExchangeExport(account: local)
+        let initialNotes = first.count - 1
+        XCTAssertGreaterThan(initialNotes, 100)
+        XCTAssertGreaterThan(first.deferredNotes, 100)
+        XCTAssertEqual(initialNotes + first.deferredNotes, ids.count)
+        XCTAssertLessThanOrEqual(first.data.count, BookExchangeFile.maximumBytes)
+        let initialState = try await a.status()
+        XCTAssertNil(initialState)
+        try await a.store.confirmExchangeExport(first, account: local)
+        let beforeResend = try await a.status()
+        XCTAssertEqual(beforeResend?.deferredNotes, first.deferredNotes)
+        let pending = try await a.store.personalNote(account: local, id: ids[initialNotes])
+        let removed = try await a.store.personalNote(account: local, id: ids[initialNotes + 1])
+        try await a.store.updatePersonalNote(account: local, expected: XCTUnwrap(pending), kind: .note,
+                                             title: "最新版本", body: "分批期间的修改")
+        try await a.store.deletePersonalNote(account: local, expected: XCTUnwrap(removed))
+        let replay = try await a.store.prepareExchangeExport(account: local, resend: true)
+        XCTAssertEqual(replay.data, first.data)
+        try await b.receive(first.data)
+        let count1 = try await b.store.batchNoteCount()
+        XCTAssertEqual(count1, initialNotes)
+        try await a.receive(b.send())
+        let left = try await a.bind(), right = try await b.bind()
+        let middle = try await a.packet(left)
+        let midStatus = try await a.status()
+        XCTAssertGreaterThan(midStatus?.deferredNotes ?? 0, 0)
+        let retry = try await a.packet(left)
+        XCTAssertEqual(retry, middle)
+        let accepted = try await a.valid(left, outgoing: middle)
+        XCTAssertTrue(accepted)
+        let reply = try await b.packet(right, middle)
+        XCTAssertTrue(try BookExchangeFile.unpack(reply).changes.isEmpty)
+        let edited = try await b.store.personalNote(account: local, id: ids[initialNotes])
+        XCTAssertEqual(edited?.body, "分批期间的修改")
+        let notSent = try await b.store.personalNote(account: local, id: ids[initialNotes + 1])
+        XCTAssertNil(notSent)
+        let last = try await a.packet(left, reply)
+        let status = try await a.status()
+        XCTAssertEqual(status?.deferredNotes, 0)
+        let end = try await b.packet(right, last)
+        let after = try await a.packet(left, end)
+        XCTAssertTrue(try BookExchangeFile.unpack(after).changes.isEmpty)
+        let actual = try await b.store.batchNoteCount()
+        XCTAssertEqual(actual, ids.count - 1)
+        XCTAssertEqual(try b.location.choices().count, 4)
+        XCTAssertEqual(try a.location.choices().count, 1)
+        print("BOOK-BATCH \(ids.count) notes, first=\(first.data.count), next=\(middle.count), final=\(last.count), seconds=\(Date().timeIntervalSince(started))")
+    }
+
+    func testEscapedNotesRespectPacketBudgetAndPendingDeletionsStillFreezeAutomaticTurns() async throws {
+        let a = try Device(), b = try Device()
+        let work = try await a.work("先共享的书")
+        let prior = try await a.store.createPersonalNote(account: local, workID: work.id, kind: .note, title: "早期记录", body: "合成")
+        let (left, _) = try await a.pair(with: b)
+        let before = try await a.status()
+        // One UTF-8 byte that expands to six bytes in canonical JSON.
+        _ = try await a.store.fillBatchLibrary(count: 23, body: String(repeating: "\u{1}", count: 128 * 1024))
+        try await a.store.deletePersonalNote(account: local, expected: prior)
+        await rejected(.unresolved) { _ = try await a.packet(left) }
+        let after = try await a.status()
+        XCTAssertEqual(after, before)
+        let draft = try await a.store.prepareExchangeExport(account: local)
+        XCTAssertEqual(draft.deletions, 1)
+        XCTAssertGreaterThan(draft.deferredNotes, 0)
+        XCTAssertLessThanOrEqual(draft.data.count, BookExchangeFile.maximumBytes)
+        XCTAssertTrue(try BookExchangeFile.unpack(draft.data).changes.contains { $0.id == prior.id && $0.fields == nil })
+    }
+}
