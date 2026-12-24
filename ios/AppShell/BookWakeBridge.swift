@@ -160,6 +160,7 @@ import BookLogUI
     var body: some View {
         Section {
             LabeledContent("BookLog", value: detail)
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("shell.background.books")
             if let last = bridge.status.last {
                 LabeledContent("上次检查") {
