@@ -132,8 +132,10 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix: ${{ fromJSON(needs.shared-source.outputs.matrix) }}
-    runs-on: macos-26-intel
-    timeout-minutes: 65
+    # AX timed out repeatedly on the Intel pool. Use a fresh Apple silicon
+    # simulator for each lane. Both architectures still compile in preflight.
+    runs-on: macos-26
+    timeout-minutes: 115
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       PLAYLOG_SUITE: ${{ matrix.suite }}
@@ -189,7 +191,9 @@ jobs:
         run: xcrun simctl bootstatus "$PLAYLOG_SIM_DEVICE" -b
       - name: Run required iPhone test lane
         id: native
-        timeout-minutes: 35
+        # A DevHost runs its entire XCTest target, including result collection.
+        # Keep the same per-test deadlines and assertions.
+        timeout-minutes: ${{ (matrix.suite == 'BookLogDev' || matrix.suite == 'FilmLogDev') && 75 || 35 }}
         working-directory: ios
         run: |
           set -euo pipefail
