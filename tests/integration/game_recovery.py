@@ -42,6 +42,10 @@ def main():
         declaration("Sync/FolderSync.swift", "enum TransferDisk "),
         declaration("Sync/FolderSync.swift", "struct OutgoingReceipt "),
         declaration("App/HelpCenter.swift", "struct GameDiagnosticLog "),
+        declaration("App/HelpCenter.swift", "struct GameHelpTopic:"),
+        declaration("Design/NavigationGlyph.swift", "enum NavigationGlyph:"),
+        declaration("Design/NavigationGlyph.swift", "extension NavigationGlyph "),
+        declaration("Design/NavigationGlyph.swift", "enum PlayLogTabPolicy "),
         declaration("Agent/AgentZIP.swift", "enum AgentImportError:"),
         declaration("Agent/AgentZIP.swift", "func agentRequire("),
         declaration("Agent/AgentZIP.swift", "func agentSHA("),
@@ -61,6 +65,22 @@ func check(_ passed: Bool) { precondition(passed) }
 func rejects(_ operation: () throws -> Void) {
     do { try operation(); fatalError("unexpected success") } catch {}
 }
+let help=GameHelpTopic.all
+check(Set(help.map(\.id)).count==5 && help.count==5)
+check(help.allSatisfy { !$0.questions.isEmpty && $0.matches("  ").count==$0.questions.count })
+check(help.flatMap{$0.matches("资料 epic  订单")}.count==1)
+check(help.flatMap{$0.matches("增量包 pc  前序")}.count==1)
+check(help.flatMap{$0.matches("未知词组不存在")}.isEmpty)
+check(help.flatMap{$0.matches("商品 ID")}.count==1)
+print("PASS: five help categories, localized multi-term question and answer search")
+check(NavigationGlyph.moved(.today,in:"",by:-1)==nil)
+check(NavigationGlyph.moved(.profile,in:"",by:1)==nil)
+check(NavigationGlyph.moved(.profile,in:"",by:Int.min)==nil)
+let reordered=NavigationGlyph.moved(.profile,in:"invalid",by:-1)!
+check(NavigationGlyph.ordered(reordered)==[.today,.discover,.library,.profile,.footprint])
+check(NavigationGlyph.ordered(NavigationGlyph.moved(.profile,in:reordered,by:1)!)==NavigationGlyph.standard)
+check([0,1,2,3,2,1,0].map{PlayLogTabPolicy.hidesTabBar(rootDepth:$0)}==[false,true,true,true,true,true,false])
+print("PASS: tab order boundaries, round trip and native tab visibility over a three-level path")
 let old = Data(repeating: 1, count: 32)
 let new = Data(repeating: 2, count: 32)
 let other = Data(repeating: 3, count: 32)

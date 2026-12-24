@@ -18,6 +18,24 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(PlayLogChromeSurface.usesMaterial(false,reduceTransparency:false))
     }
 
+    @MainActor func testAccessibleTabReorderAndHelpSearch() throws {
+        XCTAssertNil(NavigationGlyph.moved(.today,in:"",by:-1))
+        XCTAssertNil(NavigationGlyph.moved(.profile,in:"",by:1))
+        let order=try XCTUnwrap(NavigationGlyph.moved(.library,in:"bad",by:-1))
+        XCTAssertEqual(NavigationGlyph.ordered(order),[.today,.library,.discover,.footprint,.profile])
+        let restored=try XCTUnwrap(NavigationGlyph.moved(.library,in:order,by:1))
+        XCTAssertEqual(NavigationGlyph.ordered(restored),NavigationGlyph.standard)
+        let topics=GameHelpTopic.all
+        XCTAssertEqual(Set(topics.map(\.id)).count,topics.count)
+        let backup=try XCTUnwrap(topics.first{$0.id=="backup"})
+        let matches=backup.matches("  前序 pc   增量包")
+        XCTAssertEqual(matches.count,1)
+        let index=try XCTUnwrap(matches.first)
+        XCTAssertTrue(backup.questions[index].0.contains("前序"))
+        XCTAssertTrue(backup.matches("未收录问题合成样例").isEmpty)
+        XCTAssertEqual(topics.flatMap{$0.matches("订单 epic 资料")}.count,1)
+    }
+
     @MainActor func testV4RootPathControlsVisibilityAndRouteIdentity() {
         let id = UUID()
         let first = PlayLogRootRoute(id:id) { Text("合成详情") }
@@ -30,6 +48,10 @@ final class NavigationTests: XCTestCase {
         path.append(first)
         XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
         path.append(GameSettingsRoute.help)
+        path.append(GameHelpRoute.article("backup",question:0))
+        XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
+        path.removeLast()
+        XCTAssertEqual(path.count,2)
         XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
         path.removeLast()
         XCTAssertTrue(PlayLogTabPolicy.hidesTabBar(rootDepth:path.count))
