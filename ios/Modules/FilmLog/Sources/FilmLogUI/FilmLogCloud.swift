@@ -1,0 +1,82 @@
+import Foundation
+import FilmLogCore
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+private enum FilmCloudSupported: EnvironmentKey {
+    static let defaultValue = false
+}
+public extension EnvironmentValues {
+    var filmLogCloudSupported: Bool {
+        get { self[FilmCloudSupported.self] }
+        set { self[FilmCloudSupported.self] = newValue }
+    }
+}
+#endif
+
+/// The shell owns the encrypted transport and Keychain. Only this module
+/// knows the film schema or the contents of the plaintext record stream.
+@MainActor public enum FilmLogCloud {
+    static let changed = Notification.Name("app.darkspace.filmlog.cloud.changed")
+
+    static func store(_ url: URL) throws -> FilmStore {
+        try Task.checkCancellation()
+        #if os(iOS)
+        guard UIApplication.shared.isProtectedDataAvailable else { throw CancellationError() }
+        #endif
+        return try FilmStore(cloudDatabaseURL: url)
+    }
+
+    public static func prepare(databaseURL: URL) async throws -> String {
+        try await store(databaseURL).prepareCloud()
+    }
+
+    public static func pair(databaseURL: URL, peer: String) async throws {
+        guard let id = UUID(uuidString: peer) else { throw FilmError.invalid }
+        try await store(databaseURL).pairCloud(peer: id)
+    }
+
+    public static func unpair(databaseURL: URL, localID: String) async throws {
+        guard let id = UUID(uuidString: localID) else { throw FilmError.invalid }
+        try await store(databaseURL).unpairCloud(localID: id)
+    }
+
+    public static func binding(databaseURL: URL) async throws -> Data {
+        try await store(databaseURL).cloudBinding()
+    }
+
+    public static func validate(databaseURL: URL, binding: Data) async throws -> Bool {
+        do { return try await store(databaseURL).cloudValid(binding: binding) }
+        catch is CancellationError { throw CancellationError() }
+        catch { return false }
+    }
+
+    public static func validateOutgoing(databaseURL: URL, binding: Data, data: Data) async throws -> Bool {
+        do { return try await store(databaseURL).cloudValid(binding: binding, outgoing: data) }
+        catch is CancellationError { throw CancellationError() }
+        catch { return false }
+    }
+
+    public static func step(databaseURL: URL, binding: Data, incoming: Data?,
+                            authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
+        try authorize()
+        let archive = try store(databaseURL)
+        let task = Task {
+            try await archive.cloudStep(binding: binding, incoming: incoming, authorize: authorize)
+        }
+        #if os(iOS)
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+            object: nil, queue: .main) { _ in task.cancel() }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        #endif
+        let (bytes, updated) = try await withTaskCancellationHandler(operation: {
+            try await task.value
+        }, onCancel: { task.cancel() })
+        if updated { NotificationCenter.default.post(name: changed, object: databaseURL) }
+        try Task.checkCancellation()
+        try authorize()
+        return bytes
+    }
+}
