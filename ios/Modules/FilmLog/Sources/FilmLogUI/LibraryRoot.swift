@@ -346,12 +346,12 @@ extension MediaKind {
                     Image(systemName: mediaFilter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                 }.accessibilityLabel("片库筛选与排序")
                 Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("搜索影视并加入")
-                Menu { Button("搜索影视") { showSearch = true }; Button("离线手动添加") { showManual = true }; Menu("显示方式") { ForEach(PosterLayout.allCases,id: \.self) { layout in Button { compact = layout == .list; posterStyle = layout } label: { Label(layout.title,systemImage:layout.icon) } } } } label: { Image(systemName: "plus.circle") }.accessibilityLabel("添加与显示方式")
+                Menu { Button("搜索影视") { showSearch = true }; Button("离线手动添加") { showManual = true }.accessibilityIdentifier("film.library.offline"); Menu("显示方式") { ForEach(PosterLayout.allCases,id: \.self) { layout in Button { compact = layout == .list; posterStyle = layout } label: { Label(layout.title,systemImage:layout.icon) } } } } label: { Image(systemName: "plus.circle") }.accessibilityLabel("添加与显示方式").accessibilityIdentifier("film.library.options")
             }
         }
     }
     @ViewBuilder private func entryGrid(_ entries: [LibraryEntry]) -> some View {
-        if entries.isEmpty { ContentUnavailableView { Label("暂无作品", systemImage: "film") } description: { Text("搜索影视并加入片库，或离线手动添加。") } actions: { Button("搜索影视") { showSearch = true }.buttonStyle(.borderedProminent) } }
+        if entries.isEmpty { ContentUnavailableView { Label("暂无作品", systemImage: "film") } description: { Text("搜索影视并加入片库，或离线手动添加。") } actions: { Button("搜索影视") { showSearch = true }.buttonStyle(.borderedProminent).accessibilityIdentifier("film.library.emptySearch") } }
         else if compact || posterStyle == .list || dynamicType.isAccessibilitySize {
             LazyVStack(spacing: 14) { ForEach(entries) { entry in NavigationLink { WorkPage(model: model, item: entry.item) } label: { FilmRow(item: entry.item, status: entry.status) }.buttonStyle(.plain) } }
         } else {
@@ -400,12 +400,12 @@ extension MediaKind {
                 LabeledContent("已记录观影", value: "\(model.events.count) 次")
                 LabeledContent("实际观看时长", value: model.events.isEmpty ? "暂无记录" : "\(model.events.compactMap(\.observedSeconds).count) 条已知时长")
                 NavigationLink("观影历史") { HistoryPage(events: model.events, entries: model.entries) }
-                NavigationLink("观影统计与日历") { ArchiveReportPage(model:model) }
+                NavigationLink("观影统计与日历") { ArchiveReportPage(model:model) }.accessibilityIdentifier("film.archive.report")
                 NavigationLink("标签分析") { TagReportPage(model:model) }
                 NavigationLink("为你推荐") { FilmRecommendationsPage(model:model) }
             }
             Section("管理") {
-                NavigationLink("设置") { SettingsPage(model: model, theme: $theme, appearance: $appearance, minimize: $minimize, requestSwitch: requestSwitch) }
+                NavigationLink("设置") { SettingsPage(model: model, theme: $theme, appearance: $appearance, minimize: $minimize, requestSwitch: requestSwitch) }.accessibilityIdentifier("film.archive.settings")
                 Button("重新读取档案") { Task { await model.load() } }.disabled(model.busy)
             }
         }.filmSurface().navigationTitle("档案")
@@ -564,7 +564,7 @@ private struct FilmRow: View {
     }
     var body: some View {
         Form {
-            Section("作品") { TextField("作品名称", text: $title); Picker("类型", selection: $kind) { ForEach([MediaKind.movie, .series, .anime], id: \.self) { Text($0.name).tag($0) } }; Picker("状态", selection: $status) { ForEach(LibraryStatus.allCases, id: \.self) { Text($0.name).tag($0) } } }
+            Section("作品") { TextField("作品名称", text: $title).accessibilityIdentifier("film.manual.title"); Picker("类型", selection: $kind) { ForEach([MediaKind.movie, .series, .anime], id: \.self) { Text($0.name).tag($0) } }; Picker("状态", selection: $status) { ForEach(LibraryStatus.allCases, id: \.self) { Text($0.name).tag($0) } } }
             if invalidTitle { Text("请输入有效的作品名称。").foregroundStyle(.red) }
             if let message = model.errorMessage { Text(message).foregroundStyle(.secondary) }
             Button("保存到片库") {
@@ -576,6 +576,7 @@ private struct FilmRow: View {
                     } catch { invalidTitle = true }
                 }
             }.disabled(!model.ready || model.busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("film.manual.save")
         }.navigationTitle("离线添加").onChange(of: title) { _, _ in draft = nil; invalidTitle = false }.onChange(of: kind) { _, _ in draft = nil }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
@@ -621,7 +622,7 @@ private struct FilmRow: View {
                         NavigationLink("服务器播放进度") { PlaybackSnapshotsPage(states: states) }
                     }
                     NavigationLink("观看提醒") { FilmReminderPage(entry:current) }
-                    if current.item.isFilm { Button("记录一次观影") { showRecord = true }.disabled(model.busy) }
+                    if current.item.isFilm { Button("记录一次观影") { showRecord = true }.disabled(model.busy).accessibilityIdentifier("film.work.record") }
                     if !current.item.isFilm { NavigationLink("季集管理与追剧进度") { SeriesPage(model:model,entry:current) } }
                     NavigationLink("观看历史") { HistoryPage(events: model.events.filter { $0.target.work == current.id }, entries: model.entries) }
                 } else { Text("加入片库后可管理个人档案。 ").foregroundStyle(.secondary) }
@@ -645,7 +646,7 @@ private struct FilmRow: View {
             if let message = model.errorMessage { Text(message).foregroundStyle(.secondary) }
             Button("保存观影记录") {
                 Task { if await model.record(entry, date: date, eventID: eventID, details: details) { dismiss() } }
-            }.disabled(model.busy || !details.valid)
+            }.disabled(model.busy || !details.valid).accessibilityIdentifier("film.watch.save")
         }.navigationTitle("新增观影记录")
             .onChange(of: date) { _, _ in eventID = UUID() }
             .onChange(of: details) { _, _ in eventID = UUID() }
@@ -701,7 +702,7 @@ struct HistoryPage: View {
             Section("数据来源") { NavigationLink("TMDB 连接") { CredentialPage() }; NavigationLink("其他影视平台") { List { NavigationLink("Trakt") { TraktSyncPage(model:model) }; NavigationLink("Jellyfin") { ServerSyncPage(model:model,provider:.jellyfin) }; NavigationLink("Emby") { ServerSyncPage(model:model,provider:.emby) }; NavigationLink("Bangumi") { BangumiSyncPage() }; NavigationLink("Plex") { OtherProviderPage(provider:.plex) }; NavigationLink("Simkl") { OtherProviderPage(provider:.simkl) } }.navigationTitle("平台连接").toolbar(.hidden, for: .tabBar) } }
             Section("数据管理") {
                 NavigationLink("导入观看历史") { HistoryImportPage(model:model) }
-                NavigationLink("备份与恢复") { FilmBackupPage(model:model) }
+                NavigationLink("备份与恢复") { FilmBackupPage(model:model) }.accessibilityIdentifier("film.settings.backup")
                 NavigationLink("历史冲突") { FilmConflictPage(model: model) }
             }
             Section("海报缓存") {
