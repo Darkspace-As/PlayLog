@@ -48,6 +48,13 @@ struct ShellPreferences: Codable, Equatable {
         return value
     }
 
+    /// A second iPad window can keep its own route while sharing module availability.
+    func forWindow(_ restored: String) -> Self {
+        var copy = self
+        if let id = ModuleID(rawValue: restored) { copy.select(id) }
+        return copy
+    }
+
     var current: ModuleID { ModuleID(rawValue: last) ?? .games }
     func enabled(_ id: ModuleID) -> Bool {
         order.contains(id.rawValue) && !disabled.contains(id.rawValue)

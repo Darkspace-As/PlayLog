@@ -4,16 +4,19 @@ import SwiftUI
 struct MultiAppShell<Root: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("app.darkspace.shell.preferences.v1") private var stored = Data()
+    @SceneStorage("app.darkspace.shell.window.v1") private var windowSelection = ""
     @State private var mounted = Set<ModuleID>()
     @State private var presenting = false
     @State private var pending: ShellPreferences?
+    @State private var editingBase: Data?
+    @State private var settingsChanged = false
     let root: (ModuleID, @escaping () -> Void) -> Root
 
     init(@ViewBuilder root: @escaping (ModuleID, @escaping () -> Void) -> Root) {
         self.root = root
     }
 
-    private var preferences: ShellPreferences { ShellPreferences.restore(stored) }
+    private var preferences: ShellPreferences { ShellPreferences.restore(stored).forWindow(windowSelection) }
 
     var body: some View {
         let current = preferences.current
@@ -23,6 +26,7 @@ struct MultiAppShell<Root: View>: View {
                 if visible || mounted.contains(module.id) {
                     root(module.id) {
                         guard preferences.current == module.id else { return }
+                        editingBase = stored
                         presenting = true
                     }
                     .environment(\.scenePhase, visible ? scenePhase : .inactive)
@@ -34,10 +38,23 @@ struct MultiAppShell<Root: View>: View {
                 }
             }
         }
-        .onChange(of: current, initial: true) { _, next in mounted.insert(next) }
+        .onChange(of: current, initial: true) { _, next in
+            mounted.insert(next)
+            windowSelection = next.rawValue
+        }
+        .alert("另一窗口已更新应用设置", isPresented: $settingsChanged) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("本次更改未保存，请重新打开切换器。")
+        }
         .sheet(isPresented: $presenting, onDismiss: {
-            if let pending, let data = try? JSONEncoder().encode(pending) { stored = data }
-            pending = nil
+            defer { pending = nil; editingBase = nil }
+            guard let pending else { return }
+            guard editingBase == stored else { settingsChanged = true; return }
+            if let data = try? JSONEncoder().encode(pending) {
+                stored = data
+                windowSelection = pending.last
+            }
         }) {
             ModuleSwitcher(draft: preferences) { updated in
                 pending = updated

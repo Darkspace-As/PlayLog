@@ -12,6 +12,10 @@ struct ShellContract {
         let repaired = ShellPreferences.restore(obsolete)
         precondition(repaired.order == ["film","games","books"] && repaired.current == .film)
         precondition(repaired.disabled == ["games"])
+        let otherWindow = initial.forWindow("books")
+        precondition(otherWindow.current == .books && initial.current == .games)
+        precondition(repaired.forWindow("games").current == .film)
+        precondition(repaired.forWindow("future").current == .film)
         var checks = 0
         for order in [["film","books","games"], ["games","books"], ["bad","film","film"], []] {
             for mask in 0..<8 {
