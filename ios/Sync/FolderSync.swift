@@ -16,7 +16,8 @@ struct TransferFile:FileDocument {
 /// Bound reads at the handle as well as at preflight. A dangling link must
 /// not be treated as permission to create or replace a missing marker.
 enum TransferDisk {
-    static func readIfPresent(_ url:URL,limit:Int) throws -> Data? {
+    private static func stream(_ url:URL,limit:Int,cancellable:Bool,
+                               consume:(Data,Int) throws -> Void) throws -> Int? {
         let fm=FileManager.default
         let attributes:[FileAttributeKey:Any]
         do {attributes=try fm.attributesOfItem(atPath:url.path)}
@@ -27,18 +28,34 @@ enum TransferDisk {
         guard size<=limit else {throw TransferFailure.large}
         let file=try FileHandle(forReadingFrom:url)
         defer {try? file.close()}
-        var result=Data()
-        while let bytes=try file.read(upToCount:min(size-result.count+1,256*1024)),!bytes.isEmpty {
-            try Task.checkCancellation()
-            guard bytes.count<=size-result.count else {throw TransferFailure.changedFile}
-            result.append(bytes)
+        var offset=0
+        while let bytes=try file.read(upToCount:min(size-offset+1,256*1024)),!bytes.isEmpty {
+            if cancellable {try Task.checkCancellation()}
+            guard bytes.count<=size-offset else {throw TransferFailure.changedFile}
+            try consume(bytes,offset)
+            offset+=bytes.count
         }
         let final=try fm.attributesOfItem(atPath:url.path)
-        guard result.count==size,final[.type] as? FileAttributeType == .typeRegular,
+        guard offset==size,final[.type] as? FileAttributeType == .typeRegular,
               final[.size] as? NSNumber == attributes[.size] as? NSNumber,
               final[.systemFileNumber] as? NSNumber == attributes[.systemFileNumber] as? NSNumber,
               final[.modificationDate] as? Date == attributes[.modificationDate] as? Date else {throw TransferFailure.changedFile}
-        return result
+        return offset
+    }
+    static func readIfPresent(_ url:URL,limit:Int,cancellable:Bool=true) throws -> Data? {
+        var result=Data()
+        let size=try stream(url,limit:limit,cancellable:cancellable) {bytes,_ in result.append(bytes)}
+        return size==nil ? nil:result
+    }
+    // Verify the complete original without loading another full-size copy.
+    // Only the marker for a write that already succeeded can defer cancellation.
+    static func verify(_ url:URL,expected:Data?,cancellable:Bool=true) throws {
+        let size=try stream(url,limit:expected?.count ?? 0,cancellable:cancellable) {bytes,offset in
+            guard let expected else {throw TransferFailure.changedFile}
+            let start=expected.startIndex+offset
+            guard bytes==expected[start..<(start+bytes.count)] else {throw TransferFailure.changedFile}
+        }
+        guard size==expected?.count else {throw TransferFailure.changedFile}
     }
     static func read(_ url:URL,limit:Int) throws -> Data {
         guard let data=try readIfPresent(url,limit:limit) else {throw TransferFailure.offline}
@@ -699,52 +716,91 @@ struct ReceptionStore {
     var url:URL = URL.applicationSupportDirectory.appendingPathComponent("mobile-reception.v1.json")
     private struct Progress:Codable {let transaction:UUID;let through:PendingReception.Step}
     private func marker(_ id:UUID)->URL {url.appendingPathExtension(id.uuidString+".step")}
-    func read() throws -> PendingReception? {
+    // The cursor is private to one ordered receive. Its in-memory bytes
+    // represent the exact durable source, including legacy JSON formatting.
+    struct Cursor:Sendable {
+        fileprivate let bytes:Data
+        fileprivate(set) var operation:PendingReception
+    }
+    private func progress(_ id:UUID,cancellable:Bool=true) throws -> PendingReception.Step? {
+        guard let data=try TransferDisk.readIfPresent(marker(id),limit:512,cancellable:cancellable) else {return nil}
+        let stored=try JSONDecoder().decode(Progress.self,from:data)
+        guard stored.transaction==id else {throw TransferFailure.invalid}
+        return stored.through
+    }
+    private func existing() throws -> Cursor? {
         guard let bytes=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit+2048) else {return nil}
         var item=try JSONDecoder().decode(PendingReception.self,from:bytes)
         try item.packet.validateLocal()
         guard item.through==nil,!item.paired || item.folderID != nil,
               item.relay==nil || (!item.paired && item.folderID==nil && item.transaction != nil) else {throw TransferFailure.invalid}
-        if let id=item.transaction,let data=try TransferDisk.readIfPresent(marker(id),limit:512) {
-            let progress=try JSONDecoder().decode(Progress.self,from:data)
-            guard progress.transaction==id else {throw TransferFailure.invalid}
-            item.through=progress.through
-        }
-        return item
+        if let id=item.transaction {item.through=try progress(id)}
+        return Cursor(bytes:bytes,operation:item)
     }
-    func begin(_ item:PendingReception) throws {
-        if let prior=try read() {
-            guard try prior.matches(item) else {throw TransferFailure.unfinished}
-            return
-        }
+    func read() throws -> PendingReception? {try existing()?.operation}
+    static func prepare(_ item:PendingReception) throws -> Cursor {
         guard item.through==nil else {throw TransferFailure.stalePreview}
         try item.packet.validateLocal()
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
         let bytes=try encoder.encode(item)
         guard bytes.count<=MobileTransfer.limit+2048 else {throw TransferFailure.large}
-        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try bytes.write(to:url,options:[.atomic,.completeFileProtection])
+        return Cursor(bytes:bytes,operation:item)
     }
-    // A small atomic marker avoids rewriting the source packet after every
-    // store. A legacy transaction without an ID uses the original replay path.
-    func advance(_ item:PendingReception,through step:PendingReception.Step) throws -> PendingReception {
-        guard let id=item.transaction else {return item}
-        guard !item.finished(step),let current=try read(),try current.matches(item) else {
+    func start(_ cursor:Cursor) throws {
+        try Task.checkCancellation()
+        guard cursor.operation.through==nil,try read()==nil else {throw TransferFailure.unfinished}
+        if let id=cursor.operation.transaction,try progress(id) != nil {throw TransferFailure.stalePreview}
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try cursor.bytes.write(to:url,options:[.atomic,.completeFileProtection])
+    }
+    @discardableResult func begin(_ item:PendingReception) throws -> Cursor {
+        if let prior=try existing() {
+            guard try prior.operation.matches(item) else {throw TransferFailure.unfinished}
+            return prior
+        }
+        let cursor=try Self.prepare(item)
+        try start(cursor)
+        return cursor
+    }
+    private func verify(_ cursor:Cursor,cancellable:Bool) throws {
+        do {try TransferDisk.verify(url,expected:cursor.bytes,cancellable:cancellable)}
+        catch TransferFailure.changedFile {throw TransferFailure.stalePreview}
+        catch TransferFailure.large {throw TransferFailure.stalePreview}
+        if let id=cursor.operation.transaction,try progress(id,cancellable:cancellable) != cursor.operation.through {
             throw TransferFailure.stalePreview
         }
+    }
+    // A cancelled task must still mark an already durable store. Never
+    // advance a replaced source, a different transaction or a newer step.
+    func markCommitted(_ cursor:inout Cursor,through step:PendingReception.Step) throws {
+        guard let id=cursor.operation.transaction else {return}
+        guard !cursor.operation.finished(step) else {throw TransferFailure.stalePreview}
+        try verify(cursor,cancellable:false)
         try JSONEncoder().encode(Progress(transaction:id,through:step))
             .write(to:marker(id),options:[.atomic,.completeFileProtection])
-        var next=item;next.through=step
-        return next
+        cursor.operation.through=step
+    }
+    func advance(_ item:PendingReception,through step:PendingReception.Step) throws -> PendingReception {
+        guard item.transaction != nil else {return item}
+        guard var cursor=try existing(),try cursor.operation.matches(item) else {throw TransferFailure.stalePreview}
+        try markCommitted(&cursor,through:step)
+        return cursor.operation
+    }
+    func complete(_ cursor:Cursor) throws {
+        try verify(cursor,cancellable:true)
+        try remove(cursor.operation.transaction)
     }
     func complete(expected:PendingReception?=nil) throws {
         if let expected {
             guard let current=try read(),try current.matches(expected) else {throw TransferFailure.stalePreview}
         }
+        try remove(expected?.transaction)
+    }
+    private func remove(_ transaction:UUID?) throws {
         do {try FileManager.default.removeItem(at:url)}
         catch let error as CocoaError where error.code == .fileNoSuchFile {}
-        if let id=expected?.transaction {try? FileManager.default.removeItem(at:marker(id))}
+        if let id=transaction {try? FileManager.default.removeItem(at:marker(id))}
     }
 }
 
@@ -1128,10 +1184,11 @@ struct ReceptionStore {
     // Manual, folder and authorized cloud receives share one ordered write
     // sequence and the same durable progress markers after each store.
     private func writeStores(_ merge:TransferMerge,revision:Int,personal:PlayerJournalModel,
-                             operation:inout PendingReception,grant:GameRelay.CloudGrant?) throws {
+                             cursor:inout ReceptionStore.Cursor,grant:GameRelay.CloudGrant?) throws {
         func committed(_ step:PendingReception.Step) throws {
-            operation=try reception.advance(operation,through:step)
-            recoveryStatus=operation.through?.label ?? ""
+            try reception.markCommitted(&cursor,through:step)
+            recoveryStatus=cursor.operation.through?.label ?? ""
+            try Task.checkCancellation()
         }
         if merge.changedAccounts>0 {
             try grant?.check()
@@ -1151,7 +1208,7 @@ struct ReceptionStore {
     }
 
     fileprivate struct CloudArrival:Sendable {
-        let operation:PendingReception
+        let cursor:ReceptionStore.Cursor
         let merge:TransferMerge
         let revision:Int
         let approval:Data
@@ -1166,17 +1223,17 @@ struct ReceptionStore {
             personal.configure(nil,key:"")
             guard personal.canMergeLocal else {throw TransferFailure.busy}
         }
-        var operation=input.operation
+        var cursor=input.cursor
         try grant.check()
-        try reception.begin(operation)
+        try reception.start(cursor)
         needsRecovery=true
         defer {changed+=1}
-        try writeStores(input.merge,revision:input.revision,personal:personal,operation:&operation,grant:grant)
+        try writeStores(input.merge,revision:input.revision,personal:personal,cursor:&cursor,grant:grant)
         try grant.check()
         try relayStore.publish(input.publication)
         generation=UUID()
         try grant.check()
-        try reception.complete(expected:operation)
+        try reception.complete(cursor)
         needsRecovery=false
     }
 
@@ -1205,10 +1262,10 @@ struct ReceptionStore {
         if operation.relay != nil && prepared.pending==nil {
             operation.relayDigest=try Self.pendingRelayDigest(operation)
         }
-        try reception.begin(operation)
+        var cursor=try reception.begin(operation)
         needsRecovery=true
         defer {changed+=1}
-        try writeStores(merge,revision:current.revision,personal:personal,operation:&operation,grant:nil)
+        try writeStores(merge,revision:current.revision,personal:personal,cursor:&cursor,grant:nil)
         if pair {
             guard canResumePair(operation),let next=prepared.next else {throw TransferFailure.permission}
             let history=checkpoint(peer.device)
@@ -1232,7 +1289,7 @@ struct ReceptionStore {
         if !merge.conflicts.isEmpty {
             remember([peer.label+" · 已保留本机内容，冲突 "+String(merge.conflicts.count)+" 项"])
         }
-        try reception.complete(expected:operation)
+        try reception.complete(cursor)
         needsRecovery=false
         return merge.summary
     }
@@ -1534,7 +1591,8 @@ struct ReceptionStore {
         receipt.acceptedTransaction=operation.transaction
         next.link?.cloud=receipt
         let publication=try GameRelay.Store().prepare(next,replacing:input.state,owner:link.owner)
-        return FolderSync.CloudArrival(operation:operation,merge:merge,revision:base.book.revision,
+        let cursor=try ReceptionStore.prepare(operation)
+        return FolderSync.CloudArrival(cursor:cursor,merge:merge,revision:base.book.revision,
                                        approval:receipt.approval,publication:publication)
     }
 

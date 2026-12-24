@@ -47,6 +47,7 @@ enum LocalJournal {
     static var writes=0
     static var reads=0
     static var onRead:(()->Void)?
+    static var cancelAfterSave=false
     static func read() throws -> [Session] {onRead?();reads+=1;return rows}
     static func save(_ input:[Session]) throws -> [Session] {
         if fail {throw TransferFailure.busy}
@@ -57,6 +58,7 @@ enum LocalJournal {
             } else {precondition(row.rev==0);row.rev=1;rows.append(row)}
         }
         writes+=1
+        if cancelAfterSave {withUnsafeCurrentTask {$0?.cancel()}}
         return rows
     }
 }
@@ -358,6 +360,28 @@ def main():
     _=try recoveredAgain.receive(selection.packet,personal:personal,pair:false,review:resumeAdd.1)
     precondition(LocalJournal.rows[0].note=="changed locally after turn" && LocalJournal.rows.count==2)
     print("PASS: additions-only confirmation survives process restart and cannot be widened")
+
+    do {
+        var after=try packet(10)
+        after.rows[0].id="cancel-during-commit"
+        let inspectedAfter=try recoveredAgain.plan(after,personal:personal,useBaseline:false)
+        let startWrites=LocalJournal.writes
+        LocalJournal.cancelAfterSave=true
+        let stoppedDuringWrite=Task {
+            try recoveredAgain.receive(after,personal:personal,pair:false,review:inspectedAfter.1)
+        }
+        do {_=try await stoppedDuringWrite.value;fatalError("cancelled write continued")} catch is CancellationError {}
+        LocalJournal.cancelAfterSave=false
+        let restarted=FolderSync()
+        let committed=try restarted.recovery()!
+        precondition(committed.through == .journal && LocalJournal.writes==startWrites+1)
+        LocalJournal.rows.removeAll{$0.id=="cancel-during-commit"}
+        let recovery=try restarted.plan(after,personal:personal,useBaseline:false)
+        precondition(recovery.0.events.isEmpty)
+        _=try restarted.receive(after,personal:personal,pair:false,review:recovery.1)
+        precondition(LocalJournal.writes==startWrites+1 && !restarted.needsRecovery)
+    }
+    print("PASS: cancellation just after save durably marks the journal; reviewed resume preserves a later local removal")
 }
 try await exercise()
 """,

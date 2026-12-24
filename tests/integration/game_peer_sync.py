@@ -116,6 +116,26 @@ rejects {try pendingStore.complete(expected:fresh)}
 check(try pendingStore.read()?.through == .journal)
 try pendingStore.complete(expected:advanced)
 print("PASS: legacy pending packet, identical later transaction, changed folder and revoked consent")
+
+var large=third
+large.rows[0].note=String(repeating:"x",count:660_000)
+let operation=PendingReception(packet:large,folderID:nil,paired:false,transaction:UUID())
+var cursor=try pendingStore.begin(operation)
+var stale=cursor
+let original=try Data(contentsOf:pendingStore.url)
+var changed=original
+changed[500_000] ^= 1
+try changed.write(to:pendingStore.url,options:.atomic)
+rejects {try pendingStore.markCommitted(&cursor,through:.journal)}
+rejects {try pendingStore.complete(cursor)}
+check(try Data(contentsOf:pendingStore.url)==changed)
+try original.write(to:pendingStore.url,options:.atomic)
+try pendingStore.markCommitted(&cursor,through:.journal)
+rejects {try pendingStore.markCommitted(&stale,through:.personal)}
+rejects {try pendingStore.complete(stale)}
+check(try pendingStore.read()?.through == .journal)
+try pendingStore.complete(cursor)
+print("PASS: same-length change in a later chunk and stale progress cannot advance or discard a receipt")
 """,
     ]
     subprocess.run(["swift", "-"], input="\n".join(parts), text=True,
