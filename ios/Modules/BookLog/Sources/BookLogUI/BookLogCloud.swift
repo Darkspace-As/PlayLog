@@ -51,9 +51,11 @@ public extension EnvironmentValues {
                             authorize: @escaping @Sendable () throws -> Void) async throws -> Data? {
         try checkAvailable()
         try authorize()
-        let directory = databaseURL.deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Automation", isDirectory: true)
-        let digest = ReadingDigestChannel(directory: directory)
+        // A standalone caller with a custom database layout must never touch
+        // another module's sibling directory.
+        let folder = databaseURL.deletingLastPathComponent()
+        let directory = folder.deletingLastPathComponent().appendingPathComponent("Automation", isDirectory: true)
+        let digest = folder.lastPathComponent == "Database" ? ReadingDigestChannel(directory: directory) : nil
         let job = Task {
             try await BookCloudWorker.step(location: .init(original: databaseURL), binding: binding,
                                            incoming: incoming, digest: digest, authorize: authorize)

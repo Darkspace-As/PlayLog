@@ -175,7 +175,10 @@ final class BookCloudTests: XCTestCase {
         XCTAssertEqual(before?.turn, 2)
         XCTAssertEqual(try b.location.choices(), previousCopies)
         try await b.receive(first, choose: .keepBothNotes)
-        let reply = try await b.packet(right, first)
+        let stillBound = try await b.valid(right)
+        XCTAssertFalse(stillBound)
+        await rejected { try await b.step(right, first) }
+        let reply = try await b.packet(b.bind(), first)
         _ = try await a.packet(left, reply)
         let notes = try await a.store.personalNotes(account: local)
         XCTAssertEqual(Set(notes.map(\.body)), ["左", "右"])
@@ -193,7 +196,9 @@ final class BookCloudTests: XCTestCase {
         let before = try await b.status()
         XCTAssertEqual(before?.turn, 2)
         try await b.receive(manual)
-        let reply = try await b.packet(right, manual)
+        let stillBound = try await a.valid(left)
+        XCTAssertFalse(stillBound)
+        let reply = try await b.packet(b.bind(), manual)
         XCTAssertEqual(try BookExchangeFile.unpack(reply).turn, 4)
     }
 
@@ -245,6 +250,77 @@ final class BookCloudTests: XCTestCase {
         let switched = try await a.valid(new)
         XCTAssertFalse(switched)
         await rejected { try await a.step(new) }
+    }
+
+    func testReauthorizationCanVerifyOldDeliveryButCannotRetryItAtANewLocation() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        _ = try await a.work("A")
+        let packet = try await a.packet(left)
+        let newGrant = try await a.bind()
+        XCTAssertNotEqual(left, newGrant)
+        let allowed = try await a.valid(newGrant, outgoing: packet)
+        XCTAssertFalse(allowed)
+        await rejected(.cannotResend) { try await a.step(newGrant) }
+        let copy = try await a.store.prepareExchangeExport(account: local, resend: true)
+        XCTAssertEqual(copy.data, packet)
+        let echo = try await a.step(newGrant, packet)
+        XCTAssertNil(echo)
+        let reply = try await b.packet(right, packet)
+        _ = try await a.packet(newGrant, reply)
+        let status = try await a.status()
+        XCTAssertEqual(status?.turn, 5)
+    }
+
+    func testCommittedReceiveAfterCancellationCanResumeWithoutApplyingTwice() async throws {
+        let a = try Device(), b = try Device()
+        let (left, right) = try await a.pair(with: b)
+        _ = try await a.work("A")
+        let packet = try await a.packet(left)
+        let recovered = b.location.recoveredDirectory
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            func check() throws {
+                lock.lock()
+                defer { lock.unlock() }
+                if done { throw CancellationError() }
+                done = true
+            }
+        }
+        let first = Once()
+        do {
+            _ = try await b.step(right, packet) {
+                if let children = try? FileManager.default.contentsOfDirectory(atPath: recovered.path), !children.isEmpty {
+                    try first.check()
+                }
+            }
+            XCTFail("Could not interrupt reply")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        let accepted = try await b.status()
+        XCTAssertEqual(accepted?.turn, 3)
+        XCTAssertEqual(accepted?.waitingForReply, false)
+        let snapshots = try b.location.choices()
+        let reply = try await b.packet(right, packet)
+        XCTAssertEqual(try BookExchangeFile.unpack(reply).turn, 4)
+        XCTAssertEqual(try b.location.choices(), snapshots)
+        let count = try await b.count()
+        XCTAssertEqual(count, 1)
+    }
+
+    func testHeldArchiveCannotUploadAndAcknowledgmentDoesNotResurrectBinding() async throws {
+        let a = try Device(), b = try Device()
+        let (left, _) = try await a.pair(with: b)
+        let packet = try await a.packet(left)
+        try await a.store.holdSource(account: local)
+        let blocked = try await a.valid(left, outgoing: packet)
+        XCTAssertFalse(blocked)
+        await rejected { try await a.bind() }
+        let hold = try await a.store.sourcePrivacyHold(account: local)
+        try await a.store.acknowledgeSourceHold(account: local, expected: XCTUnwrap(hold))
+        let valid = try await a.valid(left)
+        XCTAssertFalse(valid)
+        await rejected { try await a.step(left) }
     }
 
     func testAppliedChangeSuspendsOnlyAuthorizedDigest() async throws {

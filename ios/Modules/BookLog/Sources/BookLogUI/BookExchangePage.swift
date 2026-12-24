@@ -106,7 +106,7 @@ private func exchangeMessage(_ error: Error) -> String {
                             if (status?.turn ?? 0) < 2 {
                                 Text("先手动发送并接收一次回传，完成两台设备的配对。")
                             } else {
-                                Text("在应用切换器的“加密云同步”中配置。遇到冲突或删除时，在那里取回文件，再到此处接收并核对。")
+                                Text("从应用切换器进入“加密云同步”。出现冲突时可取回文件，在此核对。手动收发新轮次后需重新授权。")
                             }
                         }
                         .accessibilityIdentifier("book.exchange.cloud")
