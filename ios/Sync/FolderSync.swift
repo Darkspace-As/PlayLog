@@ -901,6 +901,7 @@ struct ReceptionStore {
         let partner:UUID?
         let waiting:Bool
         let hasCloudReceipt:Bool
+        let deliveryConfirmed:Bool
         let legacyPairing:Bool
         let head:Data
     }
@@ -914,8 +915,20 @@ struct ReceptionStore {
     func relayStatus() throws -> RelayStatus? {
         try relayStore.read(owner:MobileTransfer.deviceID).link.map {
             RelayStatus(id:$0.session,turn:$0.turn,partner:$0.partner,waiting:$0.waiting,
-                        hasCloudReceipt:$0.cloud != nil,legacyPairing:$0.children==nil,head:$0.head)
+                        hasCloudReceipt:$0.cloud != nil,deliveryConfirmed:$0.cloud?.observed==true,
+                        legacyPairing:$0.children==nil,head:$0.head)
         }
+    }
+    fileprivate func confirmedRelayDelivery() {
+        generation=UUID()
+        objectWillChange.send()
+    }
+    func relayRecoveryPlan(_ personal:PlayerJournalModel) throws -> (GameRelay,TransferMerge,Review) {
+        guard !working,let item=try recovery(),let header=item.relay else {throw TransferFailure.stalePreview}
+        let (merge,review)=try plan(item.packet,personal:personal,useBaseline:false,relay:header,keepExisting:item.keepExisting)
+        guard review.interrupted,review.recovery==item.transaction,review.keepExisting==(item.keepExisting ?? false)
+        else {throw TransferFailure.stalePreview}
+        return (GameRelay(header:header,changes:item.packet),merge,review)
     }
     func relayDraft(_ personal:PlayerJournalModel) throws -> RelayDraft {
         guard !working,try recovery()==nil,personal.canMergeLocal,personal.reloadCache() else {throw TransferFailure.busy}
@@ -1377,6 +1390,7 @@ struct ReceptionStore {
                 confirmed.link?.cloud?.observed=true
                 try grant.check()
                 try store.commit(confirmed,replacing:previous,owner:link.owner)
+                sync.confirmedRelayDelivery()
             }
             return nil
         }

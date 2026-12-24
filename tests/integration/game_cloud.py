@@ -176,8 +176,10 @@ final class Stop:@unchecked Sendable {
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
     await rejects {_=try await a.step(nil)}
     a.rows[0].note="A updated"
+    check(try !FolderSync.shared.relayStatus()!.deliveryConfirmed)
     let idleReads=LocalJournal.reads
     for _ in 0..<3 {check(try await a.step(third)==nil)}
+    check(try FolderSync.shared.relayStatus()!.deliveryConfirmed)
     check(LocalJournal.reads==idleReads)
     print("PASS: repeated GET of the exact issued bundle skips full local library scans")
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:third))
@@ -299,7 +301,13 @@ final class Stop:@unchecked Sendable {
     check(try ReceptionStore().read()?.relay?.turn==6)
     check(try await GameRelayCloud.validate(binding:a.key))
     await rejects {_=try await a.step(sixth)}
-    try a.importManual(sixth)
+    a.boot()
+    let (restored,proposal,review)=try FolderSync.shared.relayRecoveryPlan(PlayerJournalModel())
+    check(try restored.encode()==sixth && review.interrupted && !review.keepExisting)
+    check(proposal.events.count==2)
+    _=try FolderSync.shared.receive(restored.changes,personal:PlayerJournalModel(),pair:false,review:review)
+    a.save()
+    await rejects {_=try FolderSync.shared.relayRecoveryPlan(PlayerJournalModel())}
     check(a.rows.count==3 && a.rows[0].note=="B edit")
     check(try await !GameRelayCloud.validate(binding:a.key))
     print("PASS: all-or-nothing conflict freeze, late revocation, failed write, explicit recovery invalidates old cloud binding")

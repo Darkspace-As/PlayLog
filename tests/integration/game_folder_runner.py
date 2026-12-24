@@ -343,6 +343,9 @@ def main():
     let selection=try recoveredAgain.recovery()!
     let resumeAdd=try recoveredAgain.plan(selection.packet,personal:personal,useBaseline:false,relay:selection.relay)
     precondition(resumeAdd.1.keepExisting && resumeAdd.0.events.count==1)
+    let inspected=try recoveredAgain.relayRecoveryPlan(personal)
+    precondition(inspected.2==resumeAdd.1 && inspected.1.events==resumeAdd.0.events)
+    precondition(inspected.0.header==selection.relay && inspected.2.keepExisting)
     do {
         _=try recoveredAgain.plan(selection.packet,personal:personal,useBaseline:false,
                                   relay:selection.relay,keepExisting:false)

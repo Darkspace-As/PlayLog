@@ -513,8 +513,10 @@ private struct GameRelayPanel:View {
     @State private var name=""
     @State private var message=""
     @State private var blocked=false
+    @State private var canReviewRelay=false
 
     private func refresh() {
+        canReviewRelay=sync.needsRecovery && (try? sync.recovery()?.relay) != nil
         do {status=try sync.relayStatus();blocked=false}
         catch {blocked=true;message="暂存的交换记录无法核对。已停止写入，请保留原件。"}
         if let ticket=activeExport,blocked || ticket != status {
@@ -536,6 +538,13 @@ private struct GameRelayPanel:View {
             }
         }
         message=error.localizedDescription
+    }
+    private func previewRecovery() {
+        guard phase == .active else {return}
+        do {
+            let (packet,merge,review)=try sync.relayRecoveryPlan(personal)
+            inspection=Preview(packet:packet,outgoing:nil,incoming:Decision((merge,review)),additions:nil)
+        } catch {refresh();explain(error)}
     }
     private func previewExport() {
         do {
@@ -608,7 +617,8 @@ private struct GameRelayPanel:View {
                 if let status {
                     LabeledContent("交换编号",value:String(status.id.uuidString.prefix(8)))
                     LabeledContent("对方设备",value:status.partner.map{String($0.uuidString.prefix(8))} ?? "等待首次回包")
-                    let waiting=status.hasCloudReceipt ? "等待投递或回包":"等待对方回复"
+                    let waiting=status.deliveryConfirmed ? "已确认投递，等待回包" :
+                        (status.hasCloudReceipt ? "等待确认投递":"等待对方回复")
                     Label("第 \(status.turn) 轮 · "+(status.waiting ? waiting:"轮到本机回复"),
                           systemImage:status.waiting ? "hourglass":"arrow.up.doc")
                 } else if !blocked {
@@ -626,7 +636,17 @@ private struct GameRelayPanel:View {
             }
             if sync.needsRecovery {
                 Section {
-                    Label("上轮接收中断，请返回跨设备同步核对恢复。",systemImage:"exclamationmark.triangle")
+                    if canReviewRelay {
+                        Label("上轮接收中断",systemImage:"exclamationmark.triangle")
+                        if !sync.recoveryStatus.isEmpty {Text(sync.recoveryStatus).font(.subheadline)}
+                        Button(action:previewRecovery) {
+                            Label("核对待恢复的交换",systemImage:"doc.text.magnifyingglass")
+                        }
+                        .disabled(sync.working)
+                        .accessibilityIdentifier("games.relay.resume")
+                    } else {
+                        Label("上轮接收中断，请返回跨设备同步核对恢复。",systemImage:"exclamationmark.triangle")
+                    }
                 }
             } else if let locked,let protection {
                 GameRelayUnlock(service:protection,data:locked,finish:unlock)
@@ -665,6 +685,7 @@ private struct GameRelayPanel:View {
             }
             refresh()
         }
+        .onChange(of:sync.needsRecovery) {_,_ in refresh()}
         .onDisappear {activeRead=nil;locked=nil;readGeneration=nil}
         .alert("结束本次交换？",isPresented:Binding(get:{closing != nil},set:{if !$0 {closing=nil}}),presenting:closing) {ticket in
             Button("结束交换",role:.destructive) {
@@ -726,8 +747,13 @@ private struct GameRelayInspector:View {
                 } header:{Text("第 \(item.packet.header.turn) 轮")}
                 if let decision {
                     Section {
-                        Toggle("只接收新增，保留本机已有内容",isOn:$keepExisting)
-                            .accessibilityIdentifier("games.relay.additionsOnly")
+                        if decision.review.interrupted {
+                            Label(decision.review.keepExisting ? "继续仅接收新增内容":"沿用上次确认的合并方式",systemImage:"lock")
+                            if let step=decision.review.through {Text(step.label).font(.subheadline)}
+                        } else {
+                            Toggle("只接收新增，保留本机已有内容",isOn:$keepExisting)
+                                .accessibilityIdentifier("games.relay.additionsOnly")
+                        }
                         Text(decision.summary)
                     } header:{Text("预计合并")} footer:{
                         Text("两端都编辑过的项目保留本机版本。下次回包时可将本机版本交给对方核对。")
@@ -745,10 +771,14 @@ private struct GameRelayInspector:View {
                     GameRelayExportControl(packet:item.packet) {data in confirm(false,data)}
                 } else {
                     Section {
-                        Button("确认接收") {confirm(keepExisting,nil)}
+                        Button(decision?.review.interrupted==true ? "确认继续恢复":"确认接收") {confirm(keepExisting,nil)}
                             .accessibilityIdentifier("games.relay.confirm")
                     } footer:{
-                        Text("请向对方核对来源设备和交换编号。文件校验无法证明发送者身份。")
+                        if decision?.review.interrupted==true {
+                            Text("如已启用云同步，手动恢复后需要重新授权。")
+                        } else {
+                            Text("请向对方核对来源设备和交换编号。文件校验无法证明发送者身份。")
+                        }
                     }
                 }
             }.navigationTitle(item.outgoing==nil ? "接收预览":"导出预览").navigationBarTitleDisplayMode(.inline)
