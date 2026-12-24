@@ -1,0 +1,64 @@
+"""Check every simulator XCTest method in the same source snapshot as the local build."""
+import argparse
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[2]
+TARGETS = {
+    "PlayLog": (("PlayLogTests", "ios-tests"), ("PlayLogUITests", "ios-ui-tests")),
+    "BookLogDev": (("BookLogDevUITests", "ios/Modules/BookLog/DevHost/UITests"),),
+    "FilmLogDev": (("FilmLogDevUITests", "ios/Modules/FilmLog/DevHost/UITests"),),
+}
+CASE = re.compile(r"Test Case '-\[([\w.]+) (test\w+)\]' (passed|skipped|failed)\b")
+
+
+def discover(root, scheme):
+    names = set()
+    for target, directory in TARGETS[scheme]:
+        before = len(names)
+        for path in sorted((root / directory).rglob("*.swift")):
+            text = path.read_text(encoding="utf-8")
+            tests = re.findall(r"\bfunc\s+(test\w+)\s*\(", text)
+            if not tests:
+                continue
+            classes = re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", text)
+            if len(classes) != 1:
+                raise ValueError(f"Cannot uniquely assign XCTest methods in {path.name}")
+            for test in tests:
+                case = f"{target}.{classes[0]} {test}"
+                if case in names:
+                    raise ValueError(f"Duplicate method {case}")
+                names.add(case)
+        if len(names) == before:
+            raise ValueError(f"No tests discovered for {target}")
+    return names
+
+
+def verify(expected, log):
+    outcomes = {}
+    for suite, method, result in CASE.findall(log):
+        outcomes.setdefault(f"{suite} {method}", []).append(result)
+    incomplete = {case: outcomes.get(case, []) for case in sorted(expected)
+                  if outcomes.get(case) != ["passed"]}
+    if not expected or incomplete or "** TEST SUCCEEDED **" not in log:
+        raise ValueError(f"Missing, skipped, repeated or failed cases ({len(incomplete)}): {incomplete}")
+    if any("failed" in results for results in outcomes.values()):
+        raise ValueError("A failing test was reported")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--scheme", choices=TARGETS, required=True)
+    parser.add_argument("--log", type=Path)
+    args = parser.parse_args()
+    names = discover(args.root, args.scheme)
+    if args.log is None:
+        print(f"{args.scheme}: {len(names)} expected XCTest methods (inventory only)")
+        return
+    verify(names, args.log.read_text(encoding="utf-8", errors="replace"))
+    print(f"{args.scheme}: {len(names)} passing XCTest methods verified")
+
+
+if __name__ == "__main__":
+    main()

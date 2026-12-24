@@ -92,11 +92,12 @@ struct BackupCenter: View {
                             Text(module.backupLocation).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }.disabled(!preferences.enabled(module.id))
+                        .accessibilityIdentifier("shell.backup.open." + module.id.rawValue)
                 }
             }
         }
         .disabled(busy)
-        .onDisappear { operation?.cancel(); operation = nil; export = nil }
+        .onDisappear { operation?.cancel(); operation = nil }
         .navigationTitle("备份与恢复").navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: !unpacking) { result in
             guard let urls = try? result.get() else {

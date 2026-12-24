@@ -152,6 +152,32 @@ final class NavigationUITests: XCTestCase {
         expectRoot(app, "今天")
     }
 
+    @MainActor func testBackupCenterAndIndependentRoots() {
+        let app = launch()
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.backup")
+        XCTAssertTrue(app.navigationBars["备份与恢复"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["shell.backup.add"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["shell.backup.split"].exists)
+        evidence(app, "shell-backup-empty")
+        tap(app, "shell.backup.open.books")
+        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["我的"].tap()
+        tap(app, "shell.switch.books")
+        tap(app, "shell.open.film")
+        XCTAssertTrue(app.tabBars.buttons["片库"].waitForExistence(timeout: 15))
+        tap(app, "shell.switch.film")
+        tap(app, "shell.open.books")
+        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.tabBars.buttons["我的"].isSelected)
+        evidence(app, "shell-books-settings-restored")
+        app.tabBars.buttons["阅读"].tap()
+        tap(app, "shell.switch.books")
+        tap(app, "shell.open.games")
+        expectRoot(app, "今天")
+    }
+
     @MainActor func testRootTabsAndHelpHierarchy() {
         let app=launch()
         for title in rootTabs {
