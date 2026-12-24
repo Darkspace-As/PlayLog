@@ -18,6 +18,18 @@ python3 -m tests.integration.game_backup_source > "$joint/Sources/ModuleCheck/Ga
 swift run --package-path "$joint" --scratch-path "$temp/modules" -j 4 -Xswiftc -DCHECK_HOST_BACKUP ModuleCheck
 swift test --package-path ios/Modules/FilmLog --scratch-path "$temp/film" -j 4
 BOOKLOG_SCALE=1 swift test --package-path ios/Modules/BookLog --scratch-path "$temp/book" -j 4 --skip LiveDAVLoopbackTests
+# Exercise both shipped CLIs with tracked synthetic fixtures only. The UI
+# sample has reading data and characters, but no user-defined shelf.
+(
+    cd ios/Modules/BookLog
+    swift run --scratch-path "$temp/book" -j 4 booklog-demo > "$temp/demo.log"
+    cat "$temp/demo.log"
+    grep -Fxq 'Second import: duplicate, duplicate' "$temp/demo.log"
+    grep -Fxq 'Daily total seconds: 5400' "$temp/demo.log"
+    grep -Fxq 'Raw events: 2' "$temp/demo.log"
+    swift run --scratch-path "$temp/book" -j 4 booklog-reeden-check DevHost/Fixtures/synthetic-ui.red
+)
+echo 'PASS: BookLog synthetic CLI imports and replay'
 echo 'HTTPS loopback requires its own trusted local test server. Run book_dav_linux.sh separately in disposable Linux.'
 # Parse per target to avoid collisions between unrelated filenames.
 for dir in ios/Modules/*/Sources/* ios/Modules/*/Tests/* ios/Modules/*/DevHost ios-tests ios-ui-tests; do
