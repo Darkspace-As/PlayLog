@@ -284,6 +284,14 @@ final class NavigationUITests: XCTestCase {
         let filters=app.descendants(matching:.any).matching(identifier:"search.year").firstMatch
         XCTAssertTrue(query.waitForExistence(timeout:8))
         XCTAssertTrue(filters.waitForExistence(timeout:8))
+        let scope = app.segmentedControls["search.scope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 8))
+        scope.buttons["Steam 已入库"].tap()
+        XCTAssertTrue(app.textFields["search.query"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "search.empty").firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(filters.exists)
+        scope.buttons["Steam 商店"].tap()
+        XCTAssertTrue(filters.waitForExistence(timeout: 8))
         XCTAssertGreaterThanOrEqual(filters.frame.minY,query.frame.maxY)
         XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"search.empty").firstMatch.waitForExistence(timeout:5))
         XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"search.result").firstMatch.exists)

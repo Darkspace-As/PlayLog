@@ -140,7 +140,10 @@ struct LoginSheet: View {
                     profile=updated
                     importResult="已自动入库 \(plan.inserted) 项 · 更新 \(plan.updated) 项"
                 } else {self.error="游戏已更新，未能保存入库状态。"}
-            } catch {self.error="已保存预览，游戏库暂时无法更新。"}
+            } catch {
+                GameDiagnostics.shared.record(.accountImportFailed)
+                self.error="已保存预览，游戏库暂时无法更新。"
+            }
         }
     }
 
@@ -593,14 +596,21 @@ struct Accounts: View {
                 guard current() else {return}
                 readProfiles()
                 guard revision==started,revision != nil else {progress="账号已变更，请重新刷新。";return}
-                let plan=reading.plan(existing:try LocalJournal.read())
-                guard plan.conflicts==0 else {throw LedgerError.invalid}
-                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.rowsForSave())}
-                updated.acknowledge(plan)
+                do {
+                    let plan=reading.plan(existing:try LocalJournal.read())
+                    guard plan.conflicts==0 else {throw LedgerError.invalid}
+                    if !plan.changes.isEmpty {_=try LocalJournal.save(plan.rowsForSave())}
+                    updated.acknowledge(plan)
+                } catch {
+                    GameDiagnostics.shared.record(.accountImportFailed)
+                    failures += 1
+                    updated.issue = "公开游戏已读取，入库未完成。请核对本机游戏库。"
+                }
             } catch {
                 guard current() else {return}
                 readProfiles()
                 guard revision==started,revision != nil else {progress="账号已变更，已中止过期结果。";return}
+                GameDiagnostics.shared.record(.accountReadFailed)
                 failures+=1;updated=initial
                 let reason:ProfileAccess
                 switch error {
@@ -807,7 +817,7 @@ struct Accounts: View {
             request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
             try Archive.protectVerified(&request,archive,proof)
             let (data,response) = try await URLSession.shared.data(for:request)
-            guard attempt == token else { return }
+            guard attempt == token, !Task.isCancelled, scene == .active else { return }
             if (response as? HTTPURLResponse)?.statusCode == 404 {
                 attempt = ""; message = "登录链接已失效，请重新登录。";return
             }
@@ -992,14 +1002,14 @@ struct Accounts: View {
             }
             Button("取消",role:.cancel) {}
         } message: { _ in Text("将清除该账号的网页数据、昵称、头像及账号预览。已入库的游戏和游玩记录会保留。") }
-        .task(id:attempt) {
-            while !attempt.isEmpty && !Task.isCancelled {
+        .task(id: scene == .active ? attempt : "") {
+            while scene == .active && !attempt.isEmpty && !Task.isCancelled {
                 await checkLogin()
                 do { try await Task.sleep(for:.seconds(3)) } catch { break }
             }
         }
         .onChange(of:scene) { _,phase in
-            if phase == .active { Task { if !attempt.isEmpty {await checkLogin()} else {await refreshPublic()} } } else {stopRefresh()}
+            if phase == .active { if attempt.isEmpty { Task { await refreshPublic() } } } else {stopRefresh()}
         }
     }
 }

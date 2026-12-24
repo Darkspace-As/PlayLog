@@ -255,6 +255,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             identityRequest.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
             let (identityData,identityResponse) = try await URLSession.shared.data(for:identityRequest)
             guard (identityResponse as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            try Task.checkCancellation()
             let info = try JSONDecoder().decode(ArchiveInfo.self,from:identityData)
             let pinned = info.id
             guard Archive.valid(pinned),Archive.Proof(cursor:info.cursor,checkpoint:info.checkpoint).valid else { throw SyncProblem.rejected }
@@ -271,7 +272,12 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             var expected = Dictionary(uniqueKeysWithValues:prior.filter{$0.rev > 0}.map{($0.rev,$0)})
             if !connected {
                 archiveId = pinned; confirmedRows = prior; serverCursor = priorCursor
-                historyProof = priorProof;pendingRows = initialQueue;connected = true;mergeRows()
+                historyProof = priorProof;pendingRows = initialQueue;connected = true
+                // Even if the next page times out, remote rows must never use
+                // the local journal and group models from the previous scope.
+                versionGroups.configure(base,key:credential,archive:pinned,proof:priorProof)
+                personal.configure(base,key:credential,archive:pinned,proof:priorProof)
+                mergeRows()
             }
             if upgrading && initialQueue.contains(where: { row in
                 row.rev > 0 && !prior.contains(where:{$0.id == row.id && $0.rev == row.rev})
@@ -287,6 +293,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 let (body,response) = try await URLSession.shared.data(for:req)
                 if (response as? HTTPURLResponse)?.statusCode == 412 { throw archiveFailure(body) }
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
+                try Task.checkCancellation()
                 let page = try JSONDecoder().decode([Session].self,from:body)
                 for row in page {
                     guard row.validHistoryEvent,row.rev > cursor else { throw SyncProblem.rejected }
@@ -322,7 +329,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             versionGroups.configure(base,key:credential,archive:pinned,proof:historyProof)
             personal.configure(base,key:credential,archive:pinned,proof:historyProof)
             mergeRows()
+            try Task.checkCancellation()
             await versionGroups.refresh()
+            try Task.checkCancellation()
             await personal.refresh()
             // Independent records can still sync when another one conflicts.
             for sent in queue {
@@ -380,7 +389,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             pauseArchive()
             mergeRows()
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled { mergeRows(); return }
             if archiveChanged { pauseArchive(history:historyChanged);return }
             GameDiagnostics.shared.record(.serverUnavailable)
             if connected {
@@ -799,21 +808,49 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             EntryEditor(entry:item,library:rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) },submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }),localMode:!connected)
         }
         .onChange(of:folderSync.changed) {_,_ in if !connected {loadLocal()} }
-        .task(id:mobilePhase) {
-            guard mobilePhase == .active else {return}
-            while !Task.isCancelled {
-                if !connected && !busy && editing==nil {await folderSync.run(personal)}
-                do {try await Task.sleep(for:.seconds(60))} catch {return}
+        .task(id: mobilePhase) { await resumeSession() }
+        .task(id: folderPolling) {
+            guard folderPolling else { return }
+            await poll(every: .seconds(60), next: $nextFolderPoll) {
+                if !connected && !busy && editing == nil { await folderSync.run(personal) }
             }
         }
-        .task(id:connected) {
-            if !connected { recorderSnapshot = nil;recorderFailed = false;return }
-            while !Task.isCancelled {
-                await refreshPresence()
-                do { try await Task.sleep(for:.seconds(15)) } catch { break }
-            }
+        .task(id: presencePolling) {
+            if !connected { recorderSnapshot = nil; recorderFailed = false }
+            guard presencePolling else { return }
+            await poll(every: .seconds(15), next: $nextPresencePoll) { await refreshPresence() }
         }
-        .task {
+    }
+
+    @State private var sessionReady = false
+    @State private var nextArchivePoll: ContinuousClock.Instant?
+    @State private var nextFolderPoll: ContinuousClock.Instant?
+    @State private var nextPresencePoll: ContinuousClock.Instant?
+    private var folderPolling: Bool { sessionReady && mobilePhase == .active && !connected }
+    private var presencePolling: Bool { sessionReady && mobilePhase == .active && connected }
+
+    // Keep deadlines across short app switches. Never launch a new write in
+    // an inactive root, or reread credentials over an existing in-memory draft.
+    private func poll(every interval: Duration, next: Binding<ContinuousClock.Instant?>,
+                      action: () async -> Void) async {
+        let clock = ContinuousClock()
+        while !Task.isCancelled && mobilePhase == .active {
+            if let deadline = next.wrappedValue {
+                do { try await clock.sleep(until: deadline) } catch { return }
+            }
+            guard !Task.isCancelled, mobilePhase == .active else { return }
+            next.wrappedValue = clock.now.advanced(by: interval)
+            await action()
+            if !Task.isCancelled { next.wrappedValue = clock.now.advanced(by: interval) }
+        }
+    }
+
+    private func resumeSession() async {
+        guard !Task.isCancelled, mobilePhase == .active else { return }
+        if !sessionReady {
+            // Mark before the first suspension so a rapid activation cannot
+            // restore a second time over ongoing edits.
+            sessionReady = true
             if let saved = Archive.credentials(host) {
                 remember = true
                 key = saved.key
@@ -832,12 +869,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     personal.configure(URL(string:host),key:key,archive:identity,proof:historyProof)
                     mergeRows()
                 } else { loadLocal() }
+                nextArchivePoll = ContinuousClock().now.advanced(by: .seconds(25))
                 await refresh()
-            } else { loadLocal();await folderSync.run(personal) }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for:.seconds(25)) } catch { break }
-                if connected { await refresh() }
-            }
+                if !Task.isCancelled { nextArchivePoll = ContinuousClock().now.advanced(by: .seconds(25)) }
+            } else { loadLocal() }
+        }
+        await poll(every: .seconds(25), next: $nextArchivePoll) {
+            if connected { await refresh() }
         }
     }
 }

@@ -105,7 +105,17 @@ struct DiscoverBanner:View {
     }
 }
 
+private extension Session {
+    var ownedSteamID: Int? {
+        guard deleted != true, kind == "library", platform == "Steam",
+              let appId, let id = Int(appId), String(id) == appId,
+              (1...Int(UInt32.max)).contains(id) else { return nil }
+        return id
+    }
+}
+
 struct Discover: View {
+    @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.playlogLayout) private var visualStyle
     @Environment(\.playlogPalette) private var palette
     @Environment(\.dynamicTypeSize) private var textSize
@@ -117,8 +127,13 @@ struct Discover: View {
     var key = ""
     @AppStorage("steamRegion") private var region = "cn"
     private var gateway: SteamStore.Gateway? {base.map {SteamStore.Gateway(base:$0,key:key,archive:archive,proof:proof)}}
-    private var owned: [Int] {
-        entries.filter { $0.deleted != true && $0.kind == "library" && $0.platform == "Steam" }.compactMap { Int($0.appId ?? "") }
+    private let owned: Set<Int>
+    init(entries: [Session], base: URL? = nil, key: String = "") {
+        self.entries = entries
+        self.base = base
+        self.key = key
+        // One index per snapshot, not a library scan for each visible card.
+        owned = Set(entries.compactMap(\.ownedSteamID))
     }
     @State private var category = "推荐"
     @State private var board = "热销"
@@ -174,7 +189,7 @@ struct Discover: View {
         var games=input.filter{seen.insert($0.id).inserted}
         guard !term.isEmpty else {return games}
         for row in entries where row.deleted != true && row.platform=="Steam" && row.kind=="library" {
-            guard let id=Int(row.appId ?? ""),id>0,!seen.contains(id),StoreSearch.score(row.title,query:term)>0 else {continue}
+            guard let id=row.ownedSteamID,!seen.contains(id),StoreSearch.score(row.title,query:term)>0 else {continue}
             seen.insert(id)
             games.append(StoreItem(id:id,name:row.title,image:row.cover))
         }
@@ -216,7 +231,7 @@ struct Discover: View {
                     let previous=more ? (groups[key] ?? []) : []
                     let combined=ranked(previous+incoming,term:term)
                     let oldIDs = Set(previous.map(\.id))
-                    let ownedIDs = Set(owned)
+                    let ownedIDs = owned
                     let growth = combined.contains {
                         !oldIDs.contains($0.id) && (!hideOwned || !ownedIDs.contains($0.id)) && (!deals || $0.discount > 0)
                     }
@@ -308,7 +323,10 @@ struct Discover: View {
     }
     @ViewBuilder private var spotlight:some View {
         let games=featured
-        if !games.isEmpty {
+        if textSize.isAccessibilitySize && !games.isEmpty {
+            PlayLogSectionHeading(title: "精选")
+            ForEach(games) { game in tile(game, compact: false) }
+        } else if !games.isEmpty {
             TabView(selection:$featureIndex) {
                 ForEach(Array(games.enumerated()),id:\.element.id){index,game in
                     banner(game).tag(index)
@@ -352,7 +370,7 @@ struct Discover: View {
     }
     @ViewBuilder private var resultsList: some View {
         let games = visibleGroups[query.isEmpty ? board : "搜索"] ?? []
-        let ids=Set(owned)
+        let ids=owned
         let results=games.filter{(!hideOwned || !ids.contains($0.id)) && (!deals || $0.discount>0)}
         filterBar
             .onChange(of:[hideOwned,deals]) { _,_ in pages.filtersChanged() }
@@ -399,12 +417,9 @@ struct Discover: View {
             }.redacted(reason:.placeholder)
         }
         if visibleGroups.isEmpty && resultsScope==requestKey && !loading && !error.isEmpty {
-            let local=entries.filter{$0.platform=="Steam" && $0.kind=="library" && Int($0.appId ?? "") != nil}
-            if !local.isEmpty {
-                Text("本机已拥有").font(.headline)
-                ForEach(local.prefix(8)) {row in
-                    if let id=Int(row.appId ?? "") {tile(StoreItem(id:id,name:row.title,image:row.cover),compact:true)}
-                }
+            if !owned.isEmpty {
+                PlayLogSectionHeading(title: "已入库")
+                ForEach(ownedPreview) { item in tile(item, compact: true) }
             }
         }
         ForEach(["特惠","新品","热销","即将推出"], id: \.self) { name in
@@ -414,9 +429,20 @@ struct Discover: View {
         }
     }
 
+    private var ownedPreview: [StoreItem] {
+        var seen = Set<Int>()
+        var items: [StoreItem] = []
+        for row in entries {
+            guard let id = row.ownedSteamID, seen.insert(id).inserted else { continue }
+            items.append(StoreItem(id: id, name: row.title, image: row.cover))
+            if items.count == 8 { break }
+        }
+        return items
+    }
+
     @ViewBuilder private func recommendationGrid(_ name: String, items: [StoreItem]) -> some View {
         let single = visualStyle.verticalDiscover || textSize.isAccessibilitySize
-        let columns = Array(repeating: GridItem(.flexible(),spacing:PlayLogUI.small,alignment:.top), count: single ? 1 : 2)
+        let columns = Array(repeating: GridItem(.flexible(),spacing:PlayLogUI.small,alignment:.top), count: single ? 1 : (widthClass == .regular ? 3 : 2))
         HStack {
             PlayLogSectionHeading(title:name)
             Spacer()
@@ -1158,6 +1184,7 @@ struct StoreSearchScreen:View {
     let key:String
     let region:String
     @State private var query=""
+    @State private var localOnly = false
     @State private var year=0
     @State private var genre=""
     @State private var positive=0
@@ -1170,11 +1197,14 @@ struct StoreSearchScreen:View {
     @State private var ticket=UUID()
     @FocusState private var searching:Bool
     private var term:String? {StoreSearch.nonemptyQuery(query)}
-    private var criteria:[String] {[term ?? "",String(year),genre,String(positive),region]}
+    private var criteria: [String] {
+        if localOnly { return ["owned", term ?? ""] }
+        return ["store",term ?? "",String(year),genre,String(positive),region]
+    }
     private var hasFilters:Bool {year != 0 || !genre.isEmpty || positive != 0}
     private var matching:[StoreSearch.Hit] {
         guard term != nil,loadedCriteria==criteria else {return []}
-        return hits.filter(matches)
+        return localOnly ? hits : hits.filter(matches)
     }
     private func matches(_ hit:StoreSearch.Hit)->Bool {
         (year==0 || hit.year==year) && (positive==0 || (hit.positivePercent ?? -1)>=positive)
@@ -1207,9 +1237,27 @@ struct StoreSearchScreen:View {
             if loadedCriteria != scope {hits=[];loadedCriteria=nil}
             pages=PageWindow()
         }
+        if localOnly {
+            let snapshot = entries
+            let search = Task.detached(priority: .userInitiated) {
+                let products = snapshot.compactMap { row -> StoreSearch.Hit? in
+                    guard let id = row.ownedSteamID else { return nil }
+                    return StoreSearch.Hit(id: id, name: row.title, price: nil, image: row.cover)
+                }
+                return StoreSearch.localMatches(products, query: term)
+            }
+            let result = await withTaskCancellationHandler(operation: { await search.value },
+                                                           onCancel: { search.cancel() })
+            guard ticket == active, scope == criteria, !Task.isCancelled else { return }
+            hits = result
+            loadedCriteria = scope
+            loading = false
+            return
+        }
         let deadline=Task { @MainActor in
             do {try await Task.sleep(for:.seconds(22))}catch{return}
             guard ticket==active,scope==criteria else {return}
+            GameDiagnostics.shared.record(.storeFailed)
             ticket=UUID();loading=false;issue="搜索超时"
         }
         defer {deadline.cancel();if ticket==active {loading=false}}
@@ -1227,13 +1275,14 @@ struct StoreSearchScreen:View {
                           visibleGrowth:added.contains(where:matches))
         }catch {
             guard !Task.isCancelled,ticket==active,scope==criteria else {return}
+            GameDiagnostics.shared.record(.storeFailed)
             issue="暂时无法读取搜索结果"
         }
     }
     private var searchField:some View {
         HStack(spacing:PlayLogUI.tight) {
             Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-            TextField("游戏名称或别名",text:$query).focused($searching)
+            TextField(localOnly ? "游戏名称、别名或商品 ID" : "游戏名称或别名",text:$query).focused($searching)
                 .submitLabel(.search).autocorrectionDisabled().accessibilityIdentifier("search.query")
                 .onSubmit{searching=false}
             if !query.isEmpty {
@@ -1273,11 +1322,15 @@ struct StoreSearchScreen:View {
         }.accessibilityIdentifier("search.filters")
     }
     var body:some View {
-        let ownedIDs=Set(entries.filter{$0.deleted != true && $0.kind=="library" && $0.platform=="Steam"}.compactMap{$0.appId})
+        let ownedIDs=Set(entries.compactMap(\.ownedSteamID))
         VStack(spacing:PlayLogUI.tight) {
             VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                Picker("搜索范围", selection: $localOnly) {
+                    Text("Steam 商店").tag(false)
+                    Text("Steam 已入库").tag(true)
+                }.pickerStyle(.segmented).accessibilityIdentifier("search.scope")
                 searchField
-                filterBar
+                if !localOnly { filterBar }
             }.padding(.horizontal,PlayLogUI.pageMargin).padding(.top,PlayLogUI.tight)
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:PlayLogUI.standard) {
@@ -1290,7 +1343,19 @@ struct StoreSearchScreen:View {
                             NavigationLink {
                                 SteamDetail(seed:item,entries:entries,base:base,key:key,shopRegion:region)
                             } label: {
-                                DiscoverTile(item:item,row:true,isOwned:ownedIDs.contains(String(hit.id)))
+                                if localOnly {
+                                    // A local query doesn't download covers or contact
+                                    // the storefront. The detail link explicitly does.
+                                    HStack(spacing: PlayLogUI.small) {
+                                        Label(hit.name, systemImage: "gamecontroller")
+                                            .font(.headline).fixedSize(horizontal: false, vertical: true)
+                                        Spacer()
+                                        Text("商店详情").font(.caption).foregroundStyle(.secondary)
+                                        Image(systemName: "chevron.forward").foregroundStyle(.tertiary)
+                                    }.frame(minHeight: PlayLogUI.touchTarget).contentShape(Rectangle())
+                                } else {
+                                    DiscoverTile(item:item,row:true,isOwned:ownedIDs.contains(hit.id))
+                                }
                             }.buttonStyle(.plain).accessibilityIdentifier("search.result")
                             Divider()
                         }
@@ -1303,11 +1368,14 @@ struct StoreSearchScreen:View {
                         }else if !issue.isEmpty {
                             Button(issue+" · 重试"){Task{await load(more:retryMore)}}
                         }else if pages.paused {
-                            Text("没有更多符合当前筛选的结果").font(.subheadline).foregroundStyle(.secondary)
+                            Button("继续查找符合筛选的游戏") {
+                                pages.filtersChanged()
+                                Task { await load(more: true) }
+                            }
                             if hasFilters {Button("清除筛选"){year=0;genre="";positive=0}}
                         }else if pages.next != nil {automaticPage}
                         else if loadedCriteria==criteria && matching.isEmpty {
-                            ContentUnavailableView("没有匹配游戏",systemImage:"magnifyingglass")
+                            ContentUnavailableView(localOnly ? "已入库的 Steam 游戏中没有匹配项" : "没有匹配游戏",systemImage:"magnifyingglass")
                         }
                     }
                 }.padding(PlayLogUI.pageMargin)
@@ -1392,13 +1460,13 @@ struct StoreCollectionScreen:View {
         }
     }
     var body:some View {
-        let ownedIDs=Set(entries.filter{$0.deleted != true && $0.kind=="library" && $0.platform=="Steam"}.compactMap{$0.appId})
+        let ownedIDs=Set(entries.compactMap(\.ownedSteamID))
         List {
             if !expansion {Text("按同类型的 Steam 游戏查找，并非官方推荐。").font(.caption).foregroundStyle(.secondary)}
             ForEach(games) {game in
                 NavigationLink {
                     AnyView(SteamDetail(seed:game,entries:entries,base:base,key:key,shopRegion:region))
-                } label:{DiscoverTile(item:game,row:true,isOwned:ownedIDs.contains(String(game.id)))}
+                } label:{DiscoverTile(item:game,row:true,isOwned:ownedIDs.contains(game.id))}
             }
             if loading {ProgressView()}
             else if !issue.isEmpty {Button(issue){Task{await load()}}.disabled(finished)}
