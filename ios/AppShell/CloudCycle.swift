@@ -23,6 +23,9 @@ struct CloudCycle: Sendable {
     let step: @MainActor @Sendable (Data?) async throws -> Data?
     let markObserved: @MainActor @Sendable () throws -> Void
 
+    var previous: CloudMailbox.Object?
+    var retainIdle: (@MainActor @Sendable (CloudMailbox.Object) throws -> Void)?
+
     private func check(_ outgoing: Data? = nil) async throws {
         try Task.checkCancellation()
         try authorize()
@@ -36,7 +39,7 @@ struct CloudCycle: Sendable {
         guard BackupLock.validPassword(account.passphrase) else { throw CloudFailure.configuration }
         let mailbox = CloudMailbox(account: account, limit: purpose.maximum + 60, transport: transport)
         try await check()
-        let remote = try await mailbox.fetch()
+        let remote = try await mailbox.fetch(revalidating: previous, allowReuse: !recoveryOnly && retainIdle != nil)
         try await check()
         let incoming: Data?
         if let remote {
@@ -58,7 +61,12 @@ struct CloudCycle: Sendable {
         catch { throw CloudFailure.conflict }
         try Task.checkCancellation()
         try authorize()
-        guard let outgoing else { return .waiting }
+        guard let outgoing else {
+            // A 304 still went through authenticated decryption and the full
+            // module decision. New local edits can therefore initiate a turn.
+            if let remote, remote.reusable { try await retainIdle?(remote) }
+            return .waiting
+        }
         let sealed = try BackupLock.seal(outgoing, password: account.passphrase, for: purpose)
         try await check(outgoing)
         try await mailbox.put(sealed, replacing: remote)

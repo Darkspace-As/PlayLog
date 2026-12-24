@@ -16,7 +16,7 @@ enum CloudLane: String, CaseIterable, Codable, Sendable {
 }
 
 enum CloudFailure: String, Error, Codable, Sendable {
-    case configuration, authentication, incompatible, altered, conflict, disappeared, stale, temporary, storage
+    case configuration, authentication, incompatible, altered, conflict, disappeared, stale, temporary, storage, localChange
 }
 
 /// Only the device-local secret store holds this record. The app-specific
@@ -65,6 +65,7 @@ struct CloudResponse: Sendable {
     let status: Int
     let tag: String?
     let bytes: Data
+    var allowsRevalidation = false
 }
 
 protocol CloudTransport: Sendable {
@@ -77,7 +78,17 @@ struct CloudMailbox: Sendable {
     struct Object: Sendable {
         let tag: String
         let bytes: Data
+        let lane: CloudLane
+        let grant: UUID
+        let reusable: Bool
+
+        func belongs(to account: CloudAccount) -> Bool {
+            lane == account.lane && grant == account.grant
+        }
     }
+    // No disk or plaintext cache. At most one authenticated ciphertext per
+    // app survives an idle cycle, and only for this grant.
+    static let memoryLimit = 4_000_000
     let account: CloudAccount
     let limit: Int
     let transport: any CloudTransport
@@ -108,16 +119,37 @@ struct CloudMailbox: Sendable {
             bytes.dropFirst().dropLast().allSatisfy { $0 == 33 || (35...126).contains($0) }
     }
 
-    func fetch() async throws -> Object? {
+    func fetch(revalidating previous: Object? = nil, allowReuse: Bool = false) async throws -> Object? {
         try Task.checkCancellation()
-        let response = try await transport.send(request(), limit: limit)
+        var download = try request()
+        var candidate: Object?
+        if allowReuse {
+            download.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            if let previous, previous.reusable, previous.belongs(to: account),
+               !previous.bytes.isEmpty, previous.bytes.count <= min(limit, Self.memoryLimit), valid(previous.tag) {
+                download.setValue(previous.tag, forHTTPHeaderField: "If-None-Match")
+                candidate = previous
+            }
+        }
+        let response = try await transport.send(download, limit: limit)
         try Task.checkCancellation()
         if response.status == 404 { return nil }
+        if response.status == 304 {
+            // If-None-Match can compare weakly. Only an exact strong returned
+            // validator may later serve as the If-Match precondition.
+            guard let candidate, candidate.tag == response.tag, response.bytes.isEmpty else {
+                throw CloudFailure.incompatible
+            }
+            return Object(tag: candidate.tag, bytes: candidate.bytes, lane: account.lane,
+                          grant: account.grant, reusable: response.allowsRevalidation)
+        }
         guard response.status == 200 else { throw failure(response.status) }
-        guard let tag = response.tag, valid(tag), !response.bytes.isEmpty, response.bytes.count <= limit else {
+        guard let tag = response.tag, valid(tag), !response.bytes.isEmpty, response.bytes.count <= limit,
+              candidate?.tag != tag || candidate?.bytes == response.bytes else {
             throw CloudFailure.incompatible
         }
-        return Object(tag: tag, bytes: response.bytes)
+        return Object(tag: tag, bytes: response.bytes, lane: account.lane, grant: account.grant,
+                      reusable: allowReuse && response.allowsRevalidation && response.bytes.count <= Self.memoryLimit)
     }
 
     func put(_ bytes: Data, replacing prior: Object?) async throws {
@@ -127,7 +159,7 @@ struct CloudMailbox: Sendable {
         upload.httpBody = bytes
         upload.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         if let prior {
-            guard valid(prior.tag) else { throw CloudFailure.incompatible }
+            guard prior.belongs(to: account), valid(prior.tag) else { throw CloudFailure.incompatible }
             upload.setValue(prior.tag, forHTTPHeaderField: "If-Match")
         } else {
             upload.setValue("*", forHTTPHeaderField: "If-None-Match")
@@ -140,11 +172,13 @@ struct CloudMailbox: Sendable {
 }
 
 struct CloudHTTPS: CloudTransport {
+    var allowsCellularAccess = true
     func send(_ request: URLRequest, limit: Int) async throws -> CloudResponse {
         guard let url = request.url, url.scheme?.lowercased() == "https", limit > 0 else {
             throw CloudFailure.configuration
         }
         let config = URLSessionConfiguration.ephemeral
+        config.allowsCellularAccess = allowsCellularAccess
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -230,8 +264,11 @@ struct CloudHTTPS: CloudTransport {
             else if invalid { result?.resume(throwing: CloudFailure.incompatible) }
             else if let error { result?.resume(throwing: error) }
             else if let http {
+                let control = http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
+                let vary = http.value(forHTTPHeaderField: "Vary") ?? ""
                 result?.resume(returning: CloudResponse(status: http.statusCode,
-                    tag: http.value(forHTTPHeaderField: "ETag"), bytes: body))
+                    tag: http.value(forHTTPHeaderField: "ETag"), bytes: body,
+                    allowsRevalidation: !control.contains("no-store") && !vary.contains("*")))
             } else { result?.resume(throwing: CloudFailure.temporary) }
         }
     }

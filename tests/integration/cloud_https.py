@@ -17,6 +17,8 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/encoded/"):
             self.send_header("Content-Encoding", "other")
         self.send_header("Set-Cookie", "private=ignored")
+        if self.path.startswith("/no-store/"):
+            self.send_header("Cache-Control", "private, NO-STORE")
         if status == 307:
             self.send_header("Location", "/never")
         if tag:
@@ -43,6 +45,9 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
             if self.command == "GET":
                 if server.film is None:
                     return self.respond(404)
+                if self.headers.get("If-None-Match") == server.revision:
+                    server.film_hits += 1
+                    return self.respond(304, tag=server.revision)
                 return self.respond(200, server.film, server.revision)
             match, create = self.headers.get("If-Match"), self.headers.get("If-None-Match")
             data = self.rfile.read(int(self.headers["Content-Length"]))
@@ -57,6 +62,20 @@ class Mailbox(http.server.BaseHTTPRequestHandler):
             return self.respond(201 if create else 204)
         assert self.path.endswith("/PlayLog.gamerelay")
         route = self.path.split("/")[1]
+        if route == "unsolicited":
+            return self.respond(304, tag='"fixed"')
+        if route in {"conditional", "no-store", "bad-304", "weak-304", "invalid-200"}:
+            candidate = self.headers.get("If-None-Match")
+            if candidate is None:
+                return self.respond(200, b"opaque-cache", '"fixed"')
+            if route == "no-store" or candidate != '"fixed"':
+                server.failed = True
+                return self.respond(412)
+            if route == "invalid-200":
+                return self.respond(200, b"changed", '"fixed"')
+            if route == "conditional":
+                server.hits += 1
+            return self.respond(304, tag={"bad-304": '"other"', "weak-304": 'W/"fixed"'}.get(route, '"fixed"'))
         if route == "redirect":
             return self.respond(307)
         if route == "slow":
@@ -89,18 +108,19 @@ def main():
         server.socket = context.wrap_socket(server.socket, server_side=True)
         server.calls, server.failed, server.tag = [], False, None
         server.writes, server.film, server.revision = 0, None, None
+        server.hits = server.film_hits = 0
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
             subprocess.run(["./cloud", f"https://127.0.0.1:{server.server_port}/"], check=True, timeout=30)
-            assert not server.failed and server.data == b"opaque-2" and len(server.calls) == 20, server.calls
-            print("PASS: 20 local HTTPS requests, including rejected and cancelled calls")
+            assert not server.failed and server.data == b"opaque-2" and len(server.calls) == 32 and server.hits == 1, server.calls
+            print("PASS: 32 local HTTPS requests, encrypted object revalidation policy, revoked grants and cancellation")
             if Path("ModuleCheck").is_file():
                 subprocess.run(["./ModuleCheck", "--film-loopback", f"https://127.0.0.1:{server.server_port}/"],
                                check=True, timeout=90)
-                assert not server.failed and len(server.calls) == 35 and server.writes == 5, server.calls
+                assert not server.failed and len(server.calls) == 47 and server.writes == 5 and server.film_hits == 1, server.calls
                 assert server.data == b"opaque-2"
-                print("PASS: 15 additional FilmLog HTTPS requests, five authenticated conditional uploads")
+                print("PASS: 15 additional FilmLog HTTPS requests, five authenticated conditional uploads including a local edit after 304")
         finally:
             server.shutdown()
             worker.join()

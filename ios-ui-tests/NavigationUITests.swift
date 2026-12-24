@@ -220,6 +220,11 @@ final class NavigationUITests: XCTestCase {
         for (id, name) in [("games", "PlayLog"), ("books", "BookLog"), ("film", "FilmLog")] {
             tap(app, "shell.cloud." + id)
             XCTAssertTrue(app.navigationBars[name + " 云同步"].waitForExistence(timeout: 10))
+            let network = app.switches["shell.cloud.cellular"].firstMatch
+            XCTAssertTrue(network.waitForExistence(timeout: 8))
+            XCTAssertEqual(network.value as? String, "1")
+            network.tap()
+            XCTAssertEqual(network.value as? String, "0")
             let authorize = app.buttons["shell.cloud.authorize"].firstMatch
             if !authorize.waitForExistence(timeout: 3) { app.swipeUp() }
             XCTAssertTrue(authorize.waitForExistence(timeout: 8))

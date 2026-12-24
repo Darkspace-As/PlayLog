@@ -121,7 +121,10 @@ import FilmLogUI
                      UIApplication.protectedDataWillBecomeUnavailableNotification,
                      UIApplication.protectedDataDidBecomeAvailableNotification,
                      FilmLogBackgroundRefresh.authorizationDidChange,
+                     GameRelayCloud.pairingRevoked,
                      FilmLogCloud.pairingRevoked,
+                     BookLogCloud.pairingRevoked,
+                     UIApplication.didReceiveMemoryWarningNotification,
                      BookLogBackgroundRefresh.authorizationDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)), name: name, object: nil)
         }
@@ -149,10 +152,21 @@ import FilmLogUI
         default: break
         }
         var invalidate = Set<WakeJob>()
-        if event.name == FilmLogCloud.pairingRevoked, let url = event.object as? URL,
-           url.standardizedFileURL == Self.filmDatabase.standardizedFileURL {
-            CloudManager.shared.filmPairingRevoked()
-            invalidate.insert(.filmCloud)
+        if event.name == UIApplication.didReceiveMemoryWarningNotification || locked {
+            CloudManager.shared.discardEncryptedCopies()
+        }
+        let revoked: CloudLane?
+        switch event.name {
+        case GameRelayCloud.pairingRevoked: revoked = .games
+        case FilmLogCloud.pairingRevoked where (event.object as? URL)?.standardizedFileURL == Self.filmDatabase.standardizedFileURL:
+            revoked = .film
+        case BookLogCloud.pairingRevoked where (event.object as? URL)?.standardizedFileURL == Self.database.standardizedFileURL:
+            revoked = .books
+        default: revoked = nil
+        }
+        if let revoked {
+            CloudManager.shared.pairingRevoked(revoked)
+            invalidate.insert(revoked.job)
         }
         if event.name == BookLogBackgroundRefresh.authorizationDidChange { invalidate.insert(.reading) }
         if event.name == FilmLogBackgroundRefresh.authorizationDidChange { invalidate.insert(.film) }
@@ -200,6 +214,7 @@ import FilmLogUI
     private var detail: String {
         let status = state
         if status.draining { return "正在结束上次检查" }
+        if status.waitingForArchive { return "等待本应用的另一项检查结束" }
         if status.running { return "正在检查" }
         if status.submissionFailed { return "请求未提交" }
         switch status.gate {
@@ -220,6 +235,7 @@ import FilmLogUI
         case .skipped: return "已跳过"
         case .blocked: return "暂不可用"
         case .failed: return "未完成"
+        case .deferred: return "排队时系统时间已到，已延后"
         case .expired: return "运行时间已到"
         case .cancelled: return "已取消"
         case .interrupted: return "上次运行未正常结束"

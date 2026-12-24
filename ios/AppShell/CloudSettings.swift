@@ -42,6 +42,7 @@ private extension CloudFailure {
         case .altered: return "不能解锁云端文件，请核对目录、应用和加密密码。"
         case .conflict: return "配对、档案或记录需要核对。请先保留备份，再手动检查本轮文件。"
         case .disappeared: return "云端文件已不在原处。请检查目录或从云端历史版本恢复。"
+        case .localChange: return "本机档案刚刚更新，下次将按新内容重新核对。"
         case .stale: return "另一台设备更新了文件。下次会重新读取。"
         case .storage: return "暂时无法安全写入档案或恢复副本。请检查存储空间和档案状态。"
         case .temporary: return "暂时无法连接，稍后自动重试。"
@@ -110,6 +111,8 @@ private extension CloudConsent {
     @Environment(\.scenePhase) private var scene
     @State private var directory = ""
     @State private var username = ""
+    @State private var cellular = true
+    @ObservedObject private var wake = BookWakeBridge.shared
     @State private var access = ""
     @State private var passphrase = ""
     @State private var confirmation = ""
@@ -178,6 +181,15 @@ private extension CloudConsent {
                     if let last = record.last {
                         LabeledContent("最近检查") { Text(last, format: .dateTime.month().day().hour().minute()) }
                     }
+                    if !busy && manager.available(lane) {
+                        let interval = wake.states[lane.job]?.interval ?? .read(.standard, key: lane.job.intervalKey)
+                        let now = Date()
+                        if let time = record.earliest(interval, now: now), time > now {
+                            LabeledContent("最早自动检查") {
+                                Text(time, format: .dateTime.month().day().hour().minute())
+                            }.accessibilityIdentifier("shell.cloud.earliest")
+                        }
+                    }
                     if reviewKey.active && conflicts > 0 {
                         Label("有 \(conflicts) 项分歧，请到 FilmLog 的“需核对的版本”处理。", systemImage: "list.bullet.clipboard")
                             .accessibilityIdentifier("shell.cloud.film.conflicts")
@@ -191,12 +203,28 @@ private extension CloudConsent {
                     Button("取回云端加密文件") { run(record.grant, recovery: true) }
                         .disabled(busy || !manager.available(lane))
                 } footer: { Text(lane.recovery) }
-                BookWakeStatusSection(bridge: .shared, job: lane.job)
+                Section {
+                    Toggle("允许使用蜂窝网络", isOn: Binding(
+                        get: { manager.records[lane]?.allowsCellular ?? false },
+                        set: { enabled in
+                            do {
+                                try manager.setCellular(lane, grant: record.grant,
+                                                        seen: record.allowsCellular, allowed: enabled)
+                                message = nil
+                            } catch { message = "网络偏好未保存，请核对授权后重试。" }
+                        }))
+                        .accessibilityIdentifier("shell.cloud.cellular")
+                } footer: {
+                    Text("仅作用于当前应用的云同步和密文取回。关闭时会取消本机正在进行的请求。")
+                }
+                BookWakeStatusSection(bridge: wake, job: lane.job)
             } else {
                 Section {
                     TextField("https:// 目录地址，以 / 结尾", text: $directory).keyboardType(.URL)
                     TextField("用户名", text: $username)
                     SecureField("服务器应用专用密码", text: $access)
+                    Toggle("允许使用蜂窝网络", isOn: $cellular)
+                        .accessibilityIdentifier("shell.cloud.cellular")
                 } header: { Text("WebDAV 专用目录") }
                 footer: { Text("\(lane.preparation)两端将在此目录读写 \(lane.filename)。") }
                 Section {
@@ -239,7 +267,8 @@ private extension CloudConsent {
         .alert("允许 \(lane.title) 自动收发？", isPresented: $confirming) {
             Button("授权并检查") {
                 perform {
-                    try await manager.connect(lane, directory: directory, username: username, access: access, passphrase: passphrase)
+                    try await manager.connect(lane, directory: directory, username: username,
+                                              access: access, passphrase: passphrase, allowsCellular: cellular)
                     clearSecrets()
                     guard let grant = manager.records[lane]?.grant else { throw CancellationError() }
                     _ = try await manager.run(lane, grant: grant, automatic: false)

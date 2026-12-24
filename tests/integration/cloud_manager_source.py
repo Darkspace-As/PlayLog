@@ -49,8 +49,18 @@ private protocol ObservableObject {}
     static func clear(_ lane: CloudLane) throws { items.removeValue(forKey: lane) }
 }
 
-private actor ScriptedTransport: CloudTransport {
-    static let shared = ScriptedTransport()
+private struct ScriptedTransport: CloudTransport {
+    let cellular: Bool
+    static let shared = TransportLog()
+    func send(_ request: URLRequest, limit: Int) async throws -> CloudResponse {
+        guard cellular == (request.url?.lastPathComponent == CloudLane.games.filename) else {
+            throw Failure.wrongRecord
+        }
+        return try await Self.shared.send(request, limit: limit)
+    }
+}
+
+private actor TransportLog: CloudTransport {
     var requests = 0
     var filmRequests = 0
     func send(_ request: URLRequest, limit: Int) async throws -> CloudResponse {
@@ -76,6 +86,7 @@ private actor ScriptedTransport: CloudTransport {
     }
 }
 @MainActor private enum GameRelayCloud {
+    struct RetryableChange: Error, Sendable {}
     static func binding() async throws -> Data { Data([1]) }
     static func validate(binding: Data) async throws -> Bool { binding == Data([1]) }
     static func validateOutgoing(binding: Data, data: Data) async throws -> Bool { data == Data([7]) }
@@ -127,16 +138,27 @@ TEST = r"""
         } catch CloudFailure.configuration {}
         guard try await FilmLogCloud.validate(databaseURL: film, binding: old) else { throw Failure.wrongRecord }
         try await manager.connect(.film, directory: "https://example.invalid/cloud/", username: "fixture",
-                                  access: UUID().uuidString, passphrase: "Synthetic-Film-Setup")
+                                  access: UUID().uuidString, passphrase: "Synthetic-Film-Setup", allowsCellular: false)
         guard let filmID = manager.records[.film]?.grant, filmID != id, manager.authorized(.film),
               !manager.authorized(.games), CloudVault.items[.games]?.grant == id,
               CloudVault.items[.film]?.grant == filmID, !manager.authorized(.books),
               await manager.background(.film) == .completed, manager.records[.film]?.outcome == .uploaded,
               await manager.background(.film) == .skipped else { throw Failure.wrongRecord }
+        guard CloudConsent.read(.film, in: suite)?.allowsCellular == false,
+              CloudConsent.read(.games, in: suite)?.allowsCellular == true else { throw Failure.wrongRecord }
+        try manager.setCellular(.film, grant: filmID, seen: false, allowed: true)
+        let earlier = CloudPermit(lane: .film, grant: filmID, defaults: suite)
+        try earlier.check()
+        try manager.setCellular(.film, grant: filmID, seen: true, allowed: false)
+        do { try earlier.check(); throw Failure.wrongRecord } catch is CancellationError {}
+        do {
+            try manager.setCellular(.film, grant: filmID, seen: true, allowed: true)
+            throw Failure.wrongRecord
+        } catch CloudFailure.configuration {}
         try manager.disconnect(.games, seen: id)
         guard manager.authorized(.film), CloudVault.items.count == 1 else { throw Failure.wrongRecord }
         try await FilmLogCloud.unpair(databaseURL: film, localID: local)
-        manager.filmPairingRevoked()
+        manager.pairingRevoked(.film)
         guard await manager.background(.film) == .skipped,
               CloudConsent.read(.film, in: suite)?.frozen == .conflict else { throw Failure.wrongRecord }
         do { _ = try await manager.run(.film, grant: filmID, automatic: false); throw Failure.wrongRecord }
@@ -146,6 +168,7 @@ TEST = r"""
         try manager.disconnect(.film, seen: filmID)
         guard CloudVault.items.isEmpty, manager.records.isEmpty, manager.busy.isEmpty,
               await ScriptedTransport.shared.requests == 3 else { throw Failure.wrongRecord }
+        print("PASS: per-grant cellular policy, superseded permission and stale picker rejection")
         print("PASS: host cloud controller with test services, failed consent, interval, stale window and disconnect")
     }
 }
@@ -158,7 +181,7 @@ def main():
     source = source[source.index("@MainActor final class CloudManager:"):]
     for marker, replacement in [
         ("final class CloudManager:", "private final class CloudManager:"),
-        ("CloudHTTPS()", "ScriptedTransport.shared"),
+        ("CloudHTTPS(allowsCellularAccess: cellular)", "ScriptedTransport(cellular: cellular)"),
         ("UserDefaults.standard", "suite"),
         ("lane.permitted()", "lane.permitted(in: suite)"),
         ("CloudConsent.read(lane)", "CloudConsent.read(lane, in: suite)"),

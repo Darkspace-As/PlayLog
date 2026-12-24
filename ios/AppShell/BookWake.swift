@@ -34,7 +34,7 @@ enum BookWake {
     }
 
     enum Result: String, Codable {
-        case completed, skipped, blocked, failed, expired, cancelled, interrupted
+        case completed, skipped, blocked, failed, expired, cancelled, interrupted, deferred
         var successful: Bool { self == .completed || self == .skipped }
     }
 
@@ -62,6 +62,7 @@ enum BookWake {
         var gate: Gate = .unsupported
         var running = false
         var draining = false
+        var waitingForArchive = false
         var interval: Interval = .halfHour
         var queued: Date?
         var submissionFailed = false
@@ -87,6 +88,7 @@ enum BookWake {
     private var cutoff: Task<Void, Never>?
     private var active: UUID?
     private var executing: UUID?
+    private var waiters = [UUID: CheckedContinuation<Void, Never>]()
     private var complete: ((Bool) -> Void)?
     private(set) var status: BookWake.Status
     var publish: (BookWake.Status) -> Void = { _ in }
@@ -165,7 +167,7 @@ enum BookWake {
     }
 
     @discardableResult
-    func deliver(completion: @escaping (Bool) -> Void) -> UUID? {
+    func deliver(after sibling: BookWakeDriver? = nil, completion: @escaping (Bool) -> Void) -> UUID? {
         guard active == nil else { completion(false); return nil }
         status.queued = nil
         let gate = permission()
@@ -187,11 +189,10 @@ enum BookWake {
         active = id
         complete = completion
         status.running = true
-        // Reserve the interval before any I/O. A cold launch can see an unfinished run.
-        // The actual outcome replaces the reservation without counting a second failure.
-        let reservation = BookWake.Receipt(date: now(), result: .interrupted,
-                                           failures: min(4, (status.last?.failures ?? 0) + 1))
-        defaults.set(try? JSONEncoder().encode(reservation), forKey: logKey)
+        // Time spent queued for a sibling is not a provider failure. Record
+        // interrupted work only when a provider can actually start.
+        status.waitingForArchive = sibling != nil
+        reserve(queued: status.waitingForArchive)
         // Keep the next wake scheduled even if iOS kills this process mid-run.
         plan(.ready, delivered: true)
         cutoff = Task { [weak self, budget] in
@@ -200,12 +201,22 @@ enum BookWake {
         }
         operationTask = Task { [weak self] in
             guard let self, active == id, !Task.isCancelled else { return }
+            if let sibling {
+                await sibling.waitForIdle()
+                guard active == id, !Task.isCancelled else { return }
+            }
             guard permission() == .ready, background() else { stop(id, result: .cancelled); return }
+            if status.waitingForArchive {
+                status.waitingForArchive = false
+                reserve(queued: false)
+                publish(status)
+            }
             executing = id
             let outcome = await operation()
             executing = nil
             guard active == id else {
                 status.draining = false
+                resumeIfIdle()
                 publish(status)
                 return
             }
@@ -214,12 +225,40 @@ enum BookWake {
         return id
     }
 
+    private func reserve(queued: Bool) {
+        let prior = status.last?.failures ?? 0
+        let reservation = BookWake.Receipt(date: now(), result: queued ? .deferred : .interrupted,
+                                           failures: queued ? prior : min(4, prior + 1))
+        defaults.set(try? JSONEncoder().encode(reservation), forKey: logKey)
+    }
+
+    // A provider can ignore cancellation while committing. Wait for its real
+    // exit, without waking the process every 40 ms or holding a polling timer.
+    private func waitForIdle() async {
+        let token = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled || (!status.running && !status.draining) { continuation.resume() }
+                else { waiters[token] = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.waiters.removeValue(forKey: token)?.resume() }
+        }
+    }
+
+    private func resumeIfIdle() {
+        guard !status.running && !status.draining else { return }
+        let ready = waiters
+        waiters.removeAll()
+        for waiter in ready.values { waiter.resume() }
+    }
+
     private func waiting(at time: Date) -> Bool {
         guard let last = status.last, last.date <= time, last.earliest(status.interval) > time else { return false }
         return last.result.successful || last.failures > 0
     }
 
-    func expire(_ id: UUID) { stop(id, result: .expired) }
+    func expire(_ id: UUID) { stop(id, result: status.waitingForArchive ? .deferred : .expired) }
 
     private func stop(_ id: UUID, result: Result) {
         guard active == id else { return }
@@ -232,7 +271,7 @@ enum BookWake {
         let failures: Int
         switch result {
         case .failed, .expired, .interrupted: failures = min(4, prior + 1)
-        case .blocked, .cancelled: failures = prior
+        case .blocked, .cancelled, .deferred: failures = prior
         case .completed, .skipped: failures = 0
         }
         let receipt = BookWake.Receipt(date: now(), result: result, failures: failures)
@@ -249,7 +288,9 @@ enum BookWake {
         cutoff?.cancel()
         cutoff = nil
         status.running = false
+        status.waitingForArchive = false
         status.draining = executing == id
+        resumeIfIdle()
         record(result)
         plan(permission(), delivered: true)
         callback?(result.successful)
@@ -333,21 +374,19 @@ enum WakeJob: String, CaseIterable, Sendable {
                     self?.requests.removeValue(forKey: job)
                     defaults.removeObject(forKey: job.dueKey)
                 },
-                operation: { [weak self] in
-                    // A cancelled provider may still be closing a transaction from
-                    // an earlier batch. Never let its sibling enter that database.
-                    guard let self else { return .cancelled }
-                    if let other = job.sibling, let sibling = self.drivers[other] {
-                        while sibling.status.draining || (self.followers.contains(job) && sibling.status.running) {
-                            do { try await Task.sleep(for: .milliseconds(40)) } catch { return .cancelled }
-                        }
-                    }
-                    guard !Task.isCancelled, gate(job) == .ready, background() else { return .cancelled }
-                    return await operation(job)
-                })
-            driver.publish = { [weak self] status in self?.publish(job, status) }
+                operation: { await operation(job) })
+            driver.publish = { [weak self] status in self?.show(job, status) }
             drivers[job] = driver
         }
+    }
+
+    private func show(_ job: WakeJob, _ status: BookWake.Status) {
+        var visible = status
+        // A cold launch recomputes the nominal interval, but any earlier
+        // reservation retained by the pool still owns the actual deadline.
+        visible.queued = requests[job]
+        visible.submissionFailed = submissionFailed && requests[job] != nil
+        publish(job, visible)
     }
 
     private func schedule() {
@@ -363,11 +402,7 @@ enum WakeJob: String, CaseIterable, Sendable {
             submitted = nil
             submissionFailed = false
         }
-        for (job, driver) in drivers {
-            var visible = driver.status
-            visible.submissionFailed = submissionFailed && requests[job] != nil
-            publish(job, visible)
-        }
+        for (job, driver) in drivers { show(job, driver.status) }
     }
 
     func reconcile(invalidate: Set<WakeJob> = []) {
@@ -416,7 +451,11 @@ enum WakeJob: String, CaseIterable, Sendable {
         }
         reply = completion
         for job in due {
-            let token = drivers[job]?.deliver { [weak self] ok in self?.finished(job, id, ok) }
+            let sibling = job.sibling.flatMap { drivers[$0] }
+            let wait = followers.contains(job) || sibling?.status.draining == true
+            let token = drivers[job]?.deliver(after: wait ? sibling : nil) { [weak self] ok in
+                self?.finished(job, id, ok)
+            }
             if let token { active[job] = token }
         }
         // The reservation survives a process kill even before the first provider answers.

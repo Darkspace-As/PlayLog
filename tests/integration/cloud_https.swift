@@ -33,6 +33,24 @@ import Foundation
         precondition(after.bytes == b && before.tag != after.tag)
         let other = try await mailbox("ok", lane: .books).fetch()
         precondition(other == nil)
+        let recheck = mailbox("conditional")
+        let firstCopy = try await recheck.fetch(allowReuse: true)!
+        let same = try await recheck.fetch(revalidating: firstCopy, allowReuse: true)!
+        precondition(same.tag == firstCopy.tag && same.bytes == firstCopy.bytes && same.reusable)
+        let newGrant = mailbox("conditional")
+        let another = try await newGrant.fetch(revalidating: firstCopy, allowReuse: true)!
+        precondition(another.grant != firstCopy.grant)
+        try await reject(.incompatible) { try await newGrant.put(b, replacing: firstCopy) }
+        let privateBox = mailbox("no-store")
+        let noStore = try await privateBox.fetch(allowReuse: true)!
+        precondition(!noStore.reusable)
+        _ = try await privateBox.fetch(revalidating: noStore, allowReuse: true)
+        try await reject(.incompatible) { _ = try await mailbox("unsolicited").fetch(allowReuse: true) }
+        for path in ["bad-304", "invalid-200", "weak-304"] {
+            let unsafe = mailbox(path)
+            let original = try await unsafe.fetch(allowReuse: true)!
+            try await reject(.incompatible) { _ = try await unsafe.fetch(revalidating: original, allowReuse: true) }
+        }
         for path in ["weak", "missing", "multiple", "redirect", "large", "stream", "partial", "encoded"] {
             try await reject(.incompatible) { _ = try await mailbox(path).fetch() }
         }

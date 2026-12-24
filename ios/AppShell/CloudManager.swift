@@ -44,7 +44,8 @@ private enum CloudVault {
     static let shared = CloudManager()
     @Published private(set) var records = [CloudLane: CloudConsent]()
     @Published private(set) var busy = Set<CloudLane>()
-    private var filmPairingEpoch = UUID()
+    private var pairingEpoch = [CloudLane: UUID]()
+    private var idleObjects = [CloudLane: CloudMailbox.Object]()
     private var running = [CloudLane: (CloudPermit, Task<CloudCycle.Result, Error>)]()
 
     private init() {
@@ -63,14 +64,21 @@ private enum CloudVault {
     }
 
     func reconcile(stopping: Bool = false) {
+        for lane in CloudLane.allCases where !available(lane) || !authorized(lane) {
+            idleObjects.removeValue(forKey: lane)
+        }
         for (lane, (permit, task)) in running where stopping || !available(lane) {
             permit.cancel()
             task.cancel()
         }
     }
 
+    func discardEncryptedCopies() {
+        idleObjects.removeAll()
+    }
+
     func connect(_ lane: CloudLane, directory: String, username: String,
-                 access: String, passphrase: String) async throws {
+                 access: String, passphrase: String, allowsCellular: Bool = true) async throws {
         guard available(lane), !busy.contains(lane), records[lane] == nil,
               BackupLock.validPassword(passphrase), UIApplication.shared.applicationState == .active else {
             throw CloudFailure.configuration
@@ -82,7 +90,7 @@ private enum CloudVault {
                                       access: access, passphrase: passphrase)
         busy.insert(lane)
         defer { busy.remove(lane) }
-        let epoch = filmPairingEpoch
+        let epoch = pairingEpoch[lane]
         let binding: Data
         do {
             switch lane {
@@ -92,15 +100,17 @@ private enum CloudVault {
             }
         } catch is CancellationError { throw CancellationError() }
         catch FilmError.storage { throw CloudFailure.storage }
+        catch is GameRelayCloud.RetryableChange { throw CloudFailure.localChange }
         catch { throw CloudFailure.conflict }
         try Task.checkCancellation()
-        guard lane != .film || epoch == filmPairingEpoch else { throw CancellationError() }
+        guard epoch == pairingEpoch[lane] else { throw CancellationError() }
         guard available(lane), UIApplication.shared.applicationState == .active,
               records[lane] == nil else { throw CloudFailure.configuration }
         let value = CloudAccount(lane: lane, grant: UUID(), binding: binding, directory: directory,
                                  username: username, access: access, passphrase: passphrase)
         _ = try value.endpoint()
-        let initial = CloudConsent(grant: value.grant)
+        var initial = CloudConsent(grant: value.grant)
+        initial.cellular = allowsCellular ? nil : false
         try CloudVault.add(value)
         do {
             _ = try CloudVault.read(lane, grant: value.grant)
@@ -115,11 +125,11 @@ private enum CloudVault {
 
     /// Drop the in-flight lease immediately. Keep the vault item visible
     /// for explicit removal if the device is locked or the archive is reset.
-    func filmPairingRevoked() {
-        filmPairingEpoch = UUID()
-        running[.film]?.0.cancel()
-        running[.film]?.1.cancel()
-        let lane = CloudLane.film
+    func pairingRevoked(_ lane: CloudLane) {
+        pairingEpoch[lane] = UUID()
+        idleObjects.removeValue(forKey: lane)
+        running[lane]?.0.cancel()
+        running[lane]?.1.cancel()
         guard let prior = records[lane] else { return }
         var frozen = prior
         frozen.conclude(.failed, error: .conflict, now: Date())
@@ -136,6 +146,7 @@ private enum CloudVault {
         }
         running[lane]?.0.cancel()
         running[lane]?.1.cancel()
+        idleObjects.removeValue(forKey: lane)
         records[lane] = nil
         UserDefaults.standard.removeObject(forKey: lane.service)
         BookWakeBridge.shared.refresh()
@@ -151,17 +162,31 @@ private enum CloudVault {
         records[lane] = next
     }
 
+    func setCellular(_ lane: CloudLane, grant: UUID, seen: Bool, allowed: Bool) throws {
+        guard let record = records[lane], record.grant == grant,
+              record.allowsCellular == seen else { throw CloudFailure.configuration }
+        if !allowed {
+            running[lane]?.0.cancel()
+            running[lane]?.1.cancel()
+        }
+        try update(lane, grant: grant) { $0.cellular = allowed ? nil : false }
+    }
+
     private func cycle(_ account: CloudAccount, permit: CloudPermit, observed: Bool) -> CloudCycle {
         let binding = account.binding
         let lane = account.lane
         let authorize: @Sendable () throws -> Void = { try permit.check() }
-        return CloudCycle(account: account, observed: observed, transport: CloudHTTPS(), authorize: authorize,
+        let cellular = records[lane]?.allowsCellular == true
+        let transport = CloudHTTPS(allowsCellularAccess: cellular)
+        return CloudCycle(account: account, observed: observed, transport: transport, authorize: authorize,
             validate: { [weak self] outgoing in
                 guard self?.available(lane) == true else { throw CancellationError() }
                 switch lane {
                 case .games:
-                    if let outgoing { return try await GameRelayCloud.validateOutgoing(binding: binding, data: outgoing) }
-                    return try await GameRelayCloud.validate(binding: binding)
+                    do {
+                        if let outgoing { return try await GameRelayCloud.validateOutgoing(binding: binding, data: outgoing) }
+                        return try await GameRelayCloud.validate(binding: binding)
+                    } catch is GameRelayCloud.RetryableChange { throw CloudFailure.localChange }
                 case .film:
                     if let outgoing {
                         return try await FilmLogCloud.validateOutgoing(databaseURL: BookWakeBridge.filmDatabase,
@@ -176,7 +201,9 @@ private enum CloudVault {
                 }
             }, step: { incoming in
                 switch lane {
-                case .games: return try await GameRelayCloud.step(binding: binding, incoming: incoming, authorize: authorize)
+                case .games:
+                    do { return try await GameRelayCloud.step(binding: binding, incoming: incoming, authorize: authorize) }
+                    catch is GameRelayCloud.RetryableChange { throw CloudFailure.localChange }
                 case .film:
                     do {
                         return try await FilmLogCloud.step(databaseURL: BookWakeBridge.filmDatabase, binding: binding,
@@ -191,7 +218,14 @@ private enum CloudVault {
             }, markObserved: { [weak self] in
                 try permit.check()
                 guard let self else { throw CancellationError() }
-                try self.update(lane, grant: account.grant) { $0.observed = true }
+                if self.records[lane]?.observed != true {
+                    try self.update(lane, grant: account.grant) { $0.observed = true }
+                }
+            }, previous: idleObjects.removeValue(forKey: lane), retainIdle: { [weak self] object in
+                try permit.check()
+                guard let self, self.available(lane), self.records[lane]?.grant == account.grant,
+                      object.belongs(to: account) else { throw CancellationError() }
+                self.idleObjects[lane] = object
             })
     }
 
@@ -231,6 +265,7 @@ private enum CloudVault {
             }
             return result
         } catch {
+            idleObjects.removeValue(forKey: lane)
             let cancelled = error is CancellationError || Task.isCancelled
             let failure = error as? CloudFailure ?? (error is URLError ? .temporary : .conflict)
             if !recovery {

@@ -10,6 +10,9 @@ struct CloudConsent: Codable, Equatable, Sendable {
     var last: Date?
     var outcome: Outcome?
     var failures = 0
+    // Missing in earlier grants. Preserve the original network policy.
+    var cellular: Bool?
+    var allowsCellular: Bool { cellular ?? true }
 
     static func read(_ lane: CloudLane, in defaults: UserDefaults = .standard) -> Self? {
         guard let data = defaults.data(forKey: lane.service), data.count <= 1024,
@@ -32,11 +35,16 @@ struct CloudConsent: Codable, Equatable, Sendable {
         guard Self.read(lane, in: defaults) == self else { throw CloudFailure.configuration }
     }
 
-    func due(_ interval: BookWake.Interval, now: Date) -> Bool {
-        guard frozen == nil else { return false }
-        guard let last, last <= now else { return true }
+    func earliest(_ interval: BookWake.Interval, now: Date) -> Date? {
+        guard frozen == nil else { return nil }
+        guard let last, last <= now else { return now }
         let receipt = BookWake.Receipt(date: last, result: .completed, failures: failures)
-        return now >= receipt.earliest(interval)
+        return max(now, receipt.earliest(interval))
+    }
+
+    func due(_ interval: BookWake.Interval, now: Date) -> Bool {
+        guard let next = earliest(interval, now: now) else { return false }
+        return next <= now
     }
 
     mutating func conclude(_ result: Outcome, error: CloudFailure? = nil, now: Date) {
@@ -47,7 +55,7 @@ struct CloudConsent: Codable, Equatable, Sendable {
             frozen = nil
         } else if let error {
             failures = min(4, failures + 1)
-            if error != .temporary && error != .stale { frozen = error }
+            if error != .temporary && error != .stale && error != .localChange { frozen = error }
         }
     }
 }
@@ -73,6 +81,7 @@ extension CloudLane {
 final class CloudPermit: @unchecked Sendable {
     private let lane: CloudLane
     private let grant: UUID
+    private let allowsCellular: Bool
     private let defaults: UserDefaults
     private let lock = NSLock()
     private var valid = true
@@ -80,6 +89,7 @@ final class CloudPermit: @unchecked Sendable {
     init(lane: CloudLane, grant: UUID, defaults: UserDefaults = .standard) {
         self.lane = lane
         self.grant = grant
+        self.allowsCellular = CloudConsent.read(lane, in: defaults)?.allowsCellular ?? false
         self.defaults = defaults
     }
 
@@ -94,6 +104,7 @@ final class CloudPermit: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard valid, lane.permitted(in: defaults),
-              CloudConsent.read(lane, in: defaults)?.grant == grant else { throw CancellationError() }
+              let consent = CloudConsent.read(lane, in: defaults), consent.grant == grant,
+              !allowsCellular || consent.allowsCellular else { throw CancellationError() }
     }
 }

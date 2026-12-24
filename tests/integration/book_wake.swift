@@ -60,6 +60,7 @@ import Foundation
     static func main() async throws {
         try await multiplexed()
         try await pairedJobs()
+        try await deferredSibling()
         var combinations = 0
         for bits in 0..<128 {
             func set(_ bit: Int) -> Bool { (bits & (1 << bit)) != 0 }
@@ -285,6 +286,46 @@ import Foundation
         try await until { h.replies.count == 3 }
         precondition(!starts.contains(.filmCloud) && h.settings.object(forKey: WakeJob.filmCloud.dueKey) == nil)
         print("PASS: five jobs, same-database exclusion, cold-start rotation and withdrawal while queued")
+    }
+
+    static func deferredSibling() async throws {
+        let h = Harness()
+        defer { h.clear() }
+        var starts = [WakeJob]()
+        var visible = [WakeJob: BookWake.Status]()
+        let original = h.time.addingTimeInterval(123)
+        for job in [WakeJob.film, .filmCloud] { h.settings.set(original, forKey: job.dueKey) }
+        let pool = WakePool(defaults: h.settings, now: { h.time },
+            gate: { $0.module == .film ? .ready : .disabled },
+            background: { true }, submit: { h.requests.append($0) }, cancel: {},
+            operation: { job in
+                starts.append(job)
+                if job == .film { await withCheckedContinuation { h.release = $0 } }
+                return .completed
+            })
+        pool.publish = { visible[$0] = $1 }
+        pool.reconcile()
+        precondition(h.requests.last == original && visible[.filmCloud]?.queued == original)
+        h.time = original
+        let first = pool.deliver { h.replies.append($0) }!
+        try await until { h.release != nil && visible[.filmCloud]?.waitingForArchive == true }
+        let saved = BookWake.Receipt.restore(h.settings.data(forKey: WakeJob.filmCloud.logKey), now: h.time)
+        precondition(saved?.result == .deferred && saved?.failures == 0)
+        pool.expire(first)
+        precondition(visible[.filmCloud]?.last?.result == .deferred && visible[.filmCloud]?.last?.failures == 0)
+        precondition(visible[.film]?.draining == true && visible[.film]?.last?.failures == 1)
+        precondition(h.replies == [false] && starts == [.film])
+        h.time = h.requests.last!
+        pool.deliver { h.replies.append($0) }
+        try await until { visible[.filmCloud]?.waitingForArchive == true }
+        pool.expire(first)
+        try await Task.sleep(for: .milliseconds(5))
+        precondition(starts == [.film])
+        h.release?.resume()
+        try await until { h.replies.count == 2 }
+        precondition(h.replies.last == true && starts == [.film, .filmCloud])
+        precondition(visible[.filmCloud]?.last?.result == .completed && visible[.film]?.draining == false)
+        print("PASS: restored deadline, queued expiry without false failure, cancellation and real provider drain")
     }
 
     static func multiplexed() async throws {

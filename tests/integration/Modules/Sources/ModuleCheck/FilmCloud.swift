@@ -11,6 +11,7 @@ import FilmLogUI
     let suite = UUID().uuidString
     var account: CloudAccount!
     var permit: CloudPermit!
+    var idle: CloudMailbox.Object?
 
     init(_ dir: URL) async throws {
         file = dir.appendingPathComponent(UUID().uuidString + ".sqlite")
@@ -38,6 +39,8 @@ import FilmLogUI
     func run(_ server: any CloudTransport, recovery: Bool = false) async throws -> CloudCycle.Result {
         let file = file, binding = account.binding
         let check: @Sendable () throws -> Void = { [permit = self.permit!] in try permit.check() }
+        let prior = idle
+        idle = nil
         let request = CloudCycle(account: account, observed: CloudConsent.read(.film, in: settings)!.observed,
             transport: server, authorize: check, validate: { outgoing in
                 if let outgoing {
@@ -51,7 +54,7 @@ import FilmLogUI
                 var next = previous
                 next.observed = true
                 try next.save(.film, replacing: previous, in: settings)
-            })
+            }, previous: prior, retainIdle: { [weak self] in self?.idle = $0 })
         return try await request.run(recoveryOnly: recovery)
     }
 }
