@@ -1,8 +1,20 @@
-# Windows x64 便携候选交接 · 0.1.0-rc.1
+# Windows x64 便携候选交接 · 桌面 0.2
 
 [下载与入门](../README.md) · [随包说明](START.txt) · [使用与恢复](USAGE.md) · [草稿 PR #17](https://github.com/Darkspace-As/PlayLog/pull/17)
 
-## 单文件图形版
+## 档案体验版 · 2026-12-25
+
+接续 f61f186，复查 Games ee0e103。d0a34d5 为采集与规则更新，cde8272 为 iOS 游戏库和匹配测试，83db3ee 为桌面与完整流程测试。SQLite 仍为 v5，交换协议仍为 v1。新 EXE 的「设置」显示构建提交前十位。下载前按 [PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 的 head 和运行日志核对。未签名。
+
+| 旅程 | 已运行 | 尚需验收 |
+| --- | --- | --- |
+| 认出作品 | Windows 11 x64 26100 生成临时本地程序，在两个位置分别运行，重扫后一个作品、两次安装、两场时长准确相加。验证个人封面与别名、平台清单、Steam Build 缓存和历史分离。 | 真实游戏、各平台版本、启动器与用户实际库，Steam 哈希文件名封面未通用适配。 |
+| 本次回顾 | 本地编译的单文件运行 windows/tests/verify.py。验证活跃场次归档图片、无证据素材待整理、缩略图、存档校验与版本差异、恢复到新目录、270 条附加历史和桌面备份。八页 WPF 离屏渲染。 | 热键实际截取、遮挡、视频解码、真实存档、长时与高 DPI。回顾中的最近备份仅指作品，关联需要证据或用户选择。 |
+| 电脑到手机 | 真正生成的文件夹全量和增量 ZIP、完成标记，iOS 同源 JS 序列化后重复导入。Swift Foundation 三套测试和原生源文件语法解析覆盖精确身份、旧回执、重放、备份与个人资料保护。 | 未在 Xcode 构建或真机运行。需用真实文件提供器和测试档案验证预览、备份与恢复。未实现电脑侧手机收讫回执。 |
+
+桌面使用操作详见 [使用指南](USAGE.md)。迁移入口在「设置」，需暂停后复制到独立位置，校验后在目标电脑的空目录恢复。封面、备注、排除项、手动素材关联仅在本机和桌面备份，禁止同步运行中的数据库。图形页支持文件夹，WebDAV 新建及凭据仍通过原 CLI。保留预览不会自动删除。在线资料补全、成就、通用剧情进度、日记关联及新增平台不在本版。
+
+## 历史 · 0.1 单文件图形版
 
 - 延续下方基线，远端 Games 复查至 b097882，相关 Agent 接收和协议源码未变。保留 Games 后续更新，未替换手机目录。12bbf51 和 35cbc99 增加桌面发现、授权路径、重复登记复用、记录期间添加归档来源及共享目录单文件选择。原生采集器见 [Windows MSVC 运行](https://github.com/Darkspace-As/PlayLog/actions/runs/51606154425)。旧多文件附件仅用于工程复验。
 - 新版 Agent Windows 作业在打包后还会编译并测试单文件，上传内容仅 PlayLog.exe，归档名 PlayLog-Windows-x64。改在该运行的单文件步骤核对 SHA-256、提交和 EXE。完整资源、代码、使用说明均随文件嵌入。第三方说明可从使用说明页打开。GitHub 运行附件保留 30 天。
@@ -13,7 +25,7 @@
 ## 基线和隔离
 
 - 2026-12-24 开工，远端 main d0a4bc0 已合入 feat/agent-a1 e6c45da，包括 b2bc5e7。Games bb0eef9 领先 main 46 个提交。integration/multi-app 2d12e58 包含该 Games 快照，相关 iOS Agent、同步与测试路径一致。四线 agent/ 相同。以 Games 为父线，不回拷 iOS；PR 仅贡献本轮变动。
-- 推送 67b1700 后复核，Games 已推进到 121fb7d，integration/multi-app 到 47a6fea。同步 Games 新增的四个提交，保留 G-059–061 的云端配对工作，协调两个共享 Markdown 章节。最新 Games 和本分支的 iOS、ios-tests 保持一致。
+- 推送 67b1700 后复核，Games 已推进到 121fb7d，integration/multi-app 到 47a6fea。同步 Games 新增的四个提交，保留 G-059–061 的云端配对工作，协调两个共享 Markdown 章节。该检查点 Games 和本分支的 iOS、ios-tests 保持一致。
 - 既有工作流没有匹配本分支的 push 或 PR 触发器。新增 agent-windows.yml 用 windows-2025 和只读仓库权限，仅本分支 Agent 路径和显式提交标记 [agent-rc] 触发，也支持工作流注册后的手工调度。未改 main、Tags、Release、签名身份及手机构建。日后合入主线前另查 mobile.yml 对工作流文件路径的匹配。
 - 旧版多文件包每次核对 PR 最新 SHA、Actions 的 head_sha、产物 BUILD.txt 与 SHA256。只采用对应成功运行的附件。30 天后附件可能过期，保留自己的下载副本。未签名，不使用身份或证书。依赖清单和第三方声明随包提供，完整发行许可审查待办。
 

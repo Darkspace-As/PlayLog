@@ -2,14 +2,16 @@
 
 PlayLog 的独立 Windows 本地游戏采集器。无需从指定启动器启动游戏：对已登记的游戏进程进行观察，将游玩场次、媒体及存档整理成可供 PlayLog 导入的私人档案。
 
-> **单文件图形候选版 · Windows x64**。未签名。已验证 Windows 11 x64 26100 合成环境，真实平台游戏和 iPhone 尚待验收。
+> **单文件档案体验版 0.2 · Windows x64**。未签名。已验证 Windows 11 x64 26100 合成环境，真实平台游戏和 iPhone 尚待验收。
 
 ## 下载和使用
 
 1. 直接取得 PlayLog.exe 时，放在固定的本地目录，双击即可。也可登录 GitHub，在 [Agent 专用构建](https://github.com/Darkspace-As/PlayLog/actions/workflows/agent-windows.yml?query=branch%3Afeat%2Fagent-windows-ready) 选择与 [草稿 #17](https://github.com/Darkspace-As/PlayLog/pull/17) 当前 SHA 对应的成功运行。下载 PlayLog-Windows-x64（保留 30 天）。GitHub 自动压缩附件，取出其中唯一的 PlayLog.exe 即可。用 Get-FileHash 与该运行的构建日志核对。
 2. 「发现游戏」会自动找 Steam、Epic、Xbox、Amazon Games 和 GOG。点「启用自动记录」确认范围，按需勾选 Steam 本地历史、自动归档及 Alt + F10 截图，再点「应用并扫描」。平台没找到时粘贴或选择整个游戏目录。有歧义的程序留在「待确认」。独立程序可直接选 EXE。
-3. 照常打开游戏，结束后在「游玩记录」查看。「游戏库 → 查看」显示本机观察时间、平台累计、来源、可核实的版本及归档。「截图与存档」可另存原件或把版本恢复到新目录。左侧有内置使用说明。
-4. 选「导出到手机」，把 ZIP 放到 iPhone「文件」。用含 PC 档案入口的 PlayLog 在「我的 → 同步与备份 → PC 游戏档案」预览并导入。保留原包，另备份手机 PC 档案和兼容场次回执。
+3. 照常打开游戏，结束后在「游玩记录」查看。「游戏库 → 查看档案」可以搜索、收藏、改名、选封面或重新定位本体。「本次回顾」显示观察证据与关联素材。「截图与存档」支持看大图、打开录像、对比存档版本并恢复到新目录。左侧有内置使用说明。
+4. 在「导出到手机」配置私人交换目录并选择范围，或手动把 ZIP 放到 iPhone「文件」。电脑发布后需在手机确认。用含 PC 档案入口的 PlayLog 在「我的 → 同步与备份 → PC 游戏档案」预览并导入。保留原包，另备份手机 PC 档案和兼容场次回执。
+
+升级前完全退出并备份 %LOCALAPPDATA%\PlayLogAgent。新版可在暂停后用「设置 → 备份与迁移」。个人备注、封面与收藏仅随电脑档案备份。手机游戏库的新增入口需要相应 iOS 代码构建，仍待 Apple 环境验证。
 
 [使用、备份、恢复和卸载](docs/USAGE.md) · [验证范围和交接](docs/WINDOWS_RC.md) · [旧版命令行托盘说明](docs/START.txt)
 
