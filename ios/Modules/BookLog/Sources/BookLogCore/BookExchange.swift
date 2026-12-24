@@ -71,6 +71,7 @@ public struct BookExchangeDifference: Identifiable, Sendable {
     public let incoming: String?
     public var canKeepBoth: Bool { kind == .note && local != nil && incoming != nil }
     public let needsChoice: Bool
+    public internal(set) var alignsRound = false
 }
 
 public struct BookExchangePreview: Sendable, Identifiable {
@@ -84,6 +85,7 @@ public struct BookExchangePreview: Sendable, Identifiable {
     public var conflicts: [BookExchangeDifference] { differences.filter(\.needsChoice) }
     let changes: [ExchangeRecord]
     let pendingLocalDeletion: Bool
+    let roundAliases: [String: String]
     let cursor: ExchangeCursor
     let checkpoint: ImportCheckpoint
 }

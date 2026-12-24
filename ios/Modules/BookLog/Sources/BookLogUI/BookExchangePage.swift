@@ -33,7 +33,7 @@ private struct ExchangeDocument: FileDocument {
 private func exchangeMessage(_ error: Error) -> String {
     if (error as? ArchiveRecoveryError) == .busy { return "正在更新档案，请稍后重试。" }
     switch error as? BookExchangeError {
-    case .parallelRounds: return "同一版本在两端建立了编号相同的不同轮次。请分别保留两份档案并核对历史。"
+    case .parallelRounds: return "同一编号的轮次存在日期重叠、状态差异或身份冲突。请保留两端档案，先核对重读日期和记录。"
     case .cannotResend: return "相关记录已变化，无法补存原文件。请使用上次保存的文件，或在两端断开后重新配对。"
     case .unavailable: return "当前设备无法核验同步记录。"
     case .tooLarge: return "超出同步文件容量，请使用独立备份。"
@@ -503,7 +503,7 @@ private func exchangeMessage(_ error: Error) -> String {
         HStack {
             VStack(alignment: .leading) {
                 Text(item.context.isEmpty ? item.kind.label : "\(item.context) · \(item.kind.label)").lineLimit(2)
-                Text(item.incoming ?? "对端已删除").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(item.alignsRound ? "确认是否为同一次阅读" : (item.incoming ?? "对端已删除")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             if decided {
                 Spacer()
@@ -519,7 +519,14 @@ private func exchangeMessage(_ error: Error) -> String {
 
     var body: some View {
         List {
-            if item.needsChoice {
+            if item.alignsRound {
+                Section {
+                    choose(.acceptPeer, "确认是同一次阅读")
+                        .accessibilityIdentifier("book.exchange.sameRound")
+                    if selection != nil { Button("取消选择") { selection = nil } }
+                } header: { Text("两端分别创建了相同编号的轮次") }
+                  footer: { Text("确认后采用对端轮次编号，保留两端时长和历史。书签不同需另行选择。如属两次不同阅读，请取消本次合并。") }
+            } else if item.needsChoice {
                 Section("处理方式") {
                     choose(.keepLocal, "保留本机")
                     choose(.acceptPeer, item.incoming == nil ? "确认删除" : "采用对端")

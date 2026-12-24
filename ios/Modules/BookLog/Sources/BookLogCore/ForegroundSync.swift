@@ -7,6 +7,7 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
     public let receiptScope:UUID
     public let refreshWhileOpen: Bool
     private(set) var backgroundGrant: BookBackgroundGrant?
+    private(set) var foregroundGrant: BookBackgroundGrant?
     public init(root:String,path:String,user:String,password:String,autoRefresh:Bool,receiptScope:UUID=UUID(),refreshWhileOpen:Bool=false)throws {
         guard root.utf8.count<=4096,path.utf8.count<=4096,let url=URL(string:root),path.lowercased().hasSuffix(".red") else{throw BackupSyncError.unsupportedResource}
         let dav=try WebDAVReadOnly(root:url);_ = try dav.download(segments:path.components(separatedBy:"/"))
@@ -22,12 +23,16 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
         guard let old, sameResourceAndAuthorization(as:old) else{return try .init(root:root,path:path,user:user,password:password,autoRefresh:autoRefresh,refreshWhileOpen:refreshWhileOpen)}
         var value = try Self(root:root,path:path,user:user,password:password,autoRefresh:autoRefresh,receiptScope:old.receiptScope,refreshWhileOpen:refreshWhileOpen)
         value.backgroundGrant = old.backgroundGrant
+        if autoRefresh && old.autoRefresh && refreshWhileOpen == old.refreshWhileOpen {
+            value.foregroundGrant = old.foregroundGrant
+        }
         return value
     }
     public func validated() throws -> Self {
         var value = try Self(root: root, path: path, user: user, password: password, autoRefresh: autoRefresh,
                              receiptScope: receiptScope, refreshWhileOpen: refreshWhileOpen)
         if backgroundGrant?.scope == receiptScope { value.backgroundGrant = backgroundGrant }
+        if autoRefresh && foregroundGrant?.scope == receiptScope { value.foregroundGrant = foregroundGrant }
         return value
     }
     /// The grant lives only with the existing device-only Keychain item.
@@ -42,13 +47,44 @@ public struct DAVConnectionSettings: Codable, Sendable, Equatable {
         guard let backgroundGrant, backgroundGrant.scope == receiptScope else { return false }
         return try backgroundGrant.matches(location: location)
     }
+    public func settingForegroundRefresh(_ enabled: Bool, whileOpen: Bool,
+                                         location: BookArchiveLocation) throws -> Self {
+        var changed = try Self(root: root, path: path, user: user, password: password, autoRefresh: enabled,
+                               receiptScope: receiptScope, refreshWhileOpen: whileOpen)
+        changed.backgroundGrant = backgroundGrant
+        changed.foregroundGrant = enabled ? try BookBackgroundGrant(location: location, scope: receiptScope) : nil
+        return changed
+    }
+
+    public func allowsForegroundRefresh(at location: BookArchiveLocation) throws -> Bool {
+        guard autoRefresh, let foregroundGrant, foregroundGrant.scope == receiptScope else { return false }
+        return try foregroundGrant.matches(location: location)
+    }
+
+    /// Called from the writer immediately before COMMIT. Never prompt for
+    /// access here. Revocation and re-enabling issue distinct consent nonces.
+    func confirmAuthorization(current: Self?, at location: BookArchiveLocation, background: Bool) throws {
+        try Task.checkCancellation()
+        guard let current, current.receiptScope == receiptScope,
+              current.sameResourceAndAuthorization(as: self),
+              let grant = background ? backgroundGrant : foregroundGrant,
+              grant.scope == receiptScope,
+              (background ? current.backgroundGrant : current.foregroundGrant) == grant,
+              background || (autoRefresh && current.autoRefresh && current.refreshWhileOpen == refreshWhileOpen),
+              try grant.matchesFile(location: location)
+        else { throw CancellationError() }
+    }
+
     // Old Keychain blobs without a scope are deliberately given a fresh cache namespace.
-    private enum CodingKeys:String,CodingKey {case root,path,user,password,autoRefresh,receiptScope,refreshWhileOpen,backgroundGrant}
+    private enum CodingKeys:String,CodingKey {case root,path,user,password,autoRefresh,receiptScope,refreshWhileOpen,backgroundGrant,foregroundGrant}
     public init(from decoder:Decoder)throws {
         let c=try decoder.container(keyedBy:CodingKeys.self)
         try self.init(root:c.decode(String.self,forKey:.root),path:c.decode(String.self,forKey:.path),user:c.decode(String.self,forKey:.user),password:c.decode(String.self,forKey:.password),autoRefresh:c.decode(Bool.self,forKey:.autoRefresh),receiptScope:c.decodeIfPresent(UUID.self,forKey:.receiptScope) ?? UUID(),refreshWhileOpen:c.decodeIfPresent(Bool.self,forKey:.refreshWhileOpen) ?? false)
         if let grant = try? c.decode(BookBackgroundGrant.self, forKey: .backgroundGrant), grant.scope == receiptScope {
             backgroundGrant = grant
+        }
+        if autoRefresh, let grant = try? c.decode(BookBackgroundGrant.self, forKey: .foregroundGrant), grant.scope == receiptScope {
+            foregroundGrant = grant
         }
     }
 }

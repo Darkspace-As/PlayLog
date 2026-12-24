@@ -46,7 +46,10 @@ private struct BookLogBackgroundSupportedKey: EnvironmentKey {
             Task { @MainActor in session.stopBackgroundRefresh() }
         }
         defer { center.removeObserver(lock) }
-        let outcome = await BookBackgroundWorker.perform(location: location, digest: readingDigestChannel, load: credential)
+        let outcome = await BookBackgroundWorker.perform(location: location, digest: readingDigestChannel,
+            load: credential, commitLoad: { archive in
+                try ConnectionKeychain.load(archive: archive, noninteractive: true)
+            })
         if session.generation != initial {
             center.post(name: selectionChanged, object: nil)
             center.post(name: authorizationDidChange, object: nil)
@@ -285,6 +288,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     @Published var activeArchive="original"
     @Published var savedConnection=false
     @Published var automaticRefresh=false
+    @Published private(set) var foregroundConsentNeeded = false
     @Published private(set) var downloading = false
     @Published private(set) var connectionUnavailable = false
     @Published private(set) var openConflicts = 0
@@ -642,7 +646,13 @@ private func importSummary(_ r: ReedenImportResult) -> String {
                 try await self.exchangeStore().confirmExchangeExport(draft, account: self.account)
                 await self.reload()
             },
-            preview: { data in try await self.exchangeStore().previewExchange(data, account: self.account) },
+            preview: { data in
+                do { return try await self.exchangeStore().previewExchange(data, account: self.account) }
+                catch BookExchangeError.parallelRounds {
+                    try Task.checkCancellation()
+                    return try await self.exchangeStore().reviewParallelExchange(data, account: self.account)
+                }
+            },
             commit: { preview, decisions, trust in
                 let store = try self.exchangeStore()
                 self.busy = true
@@ -674,6 +684,19 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         guard !busy else{throw ArchiveRecoveryError.busy};busy=true;defer{busy=false}
         let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}}
         return try await recovery.prepare(from:url,using:database())
+    }
+    func prepareUnlockedBackup(_ data: Data) async throws -> RecoveryPreview {
+        guard sceneActive, !busy, visibility == .available else { throw ArchiveRecoveryError.busy }
+        busy = true
+        defer { busy = false }
+        return try await recovery.prepareUnlocked(data, using: database())
+    }
+    func validateSnapshot(_ backup: TemporaryBookBackup) async throws {
+        guard sceneActive, !busy, visibility == .available else { throw ArchiveRecoveryError.busy }
+        try await database().validateTemporaryBackup(backup)
+        try session.check(window: window, archive: activeArchive)
+        try Task.checkCancellation()
+        guard sceneActive, visibility == .available else { throw ArchiveRecoveryError.busy }
     }
     func cancelRecovery() async {await recovery.cancel()}
     func activateRecovery(_ id: UUID) async throws {
@@ -708,13 +731,18 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         guard visibility == .available else { throw ReedenError.sourceHeld }
         return result
     }
-    func currentConnection() throws -> DAVConnectionSettings? {guard allowExternalConnections else{return nil};let _=try database();return try ConnectionKeychain.load(archive:activeArchive)}
+    func currentConnection(noninteractive: Bool = false) throws -> DAVConnectionSettings? {
+        guard allowExternalConnections else { return nil }
+        _ = try database()
+        return try ConnectionKeychain.load(archive: activeArchive, noninteractive: noninteractive)
+    }
     func readConnectionState() {
         do {
-            let settings = try currentConnection()
+            let settings = try currentConnection(noninteractive: true)
             savedConnection = settings != nil
-            automaticRefresh = settings?.autoRefresh ?? false
-            refreshWhileOpen = settings?.refreshWhileOpen ?? false
+            automaticRefresh = (try? settings?.allowsForegroundRefresh(at: location)) == true
+            foregroundConsentNeeded = settings?.autoRefresh == true && !automaticRefresh
+            refreshWhileOpen = automaticRefresh && settings?.refreshWhileOpen == true
             backgroundGranted = (try? settings?.allowsBackgroundRefresh(at: location)) == true
             connectionUnavailable = false
         } catch {
@@ -744,10 +772,8 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     func changeAutomaticRefresh(_ enabled: Bool, whileOpen: Bool? = nil) throws {
         guard sceneActive, (!busy || downloading), !revoking, visibility == .available,
               let existing = try currentConnection() else { throw ArchiveRecoveryError.busy }
-        let changed = try DAVConnectionSettings(root: existing.root, path: existing.path,
-            user: existing.user, password: existing.password, autoRefresh: enabled,
-            receiptScope: existing.receiptScope, refreshWhileOpen: whileOpen ?? existing.refreshWhileOpen)
-            .retainingScope(from: existing)
+        let changed = try existing.settingForegroundRefresh(enabled,
+            whileOpen: whileOpen ?? (automaticRefresh && existing.refreshWhileOpen), location: location)
         if !enabled || (existing.refreshWhileOpen && !changed.refreshWhileOpen) {
             session.stopAutomaticRefresh()
         }
@@ -783,7 +809,9 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         guard sceneActive, !busy, !revoking, try currentConnection() == nil else { throw ArchiveRecoveryError.busy }
         busy = true
         defer { busy = false }
-        let s = try database(), cfg = try settings.retainingScope(from: nil)
+        let s = try database(), fresh = try settings.retainingScope(from: nil)
+        let cfg = try fresh.settingForegroundRefresh(fresh.autoRefresh,
+            whileOpen: fresh.refreshWhileOpen, location: location)
         try await s.requireSourceAvailable(account: account)
         try await s.forgetSyncReceipts(account:account)
         try Task.checkCancellation()
@@ -813,14 +841,16 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     func foregroundRefresh(periodic: Bool) async {
         guard !Task.isCancelled, hostAllowsAutomatic, sceneActive, pending == nil,
               visibility == .available, allowExternalConnections, !busy, !revoking,
-              let cfg = try? currentConnection(),
-              cfg.permitsAutomaticRefresh(hostAllowed: hostAllowsAutomatic, active: sceneActive, periodic: periodic)
+              let cfg = try? currentConnection(noninteractive: true),
+              cfg.permitsAutomaticRefresh(hostAllowed: hostAllowsAutomatic, active: sceneActive, periodic: periodic),
+              (try? cfg.allowsForegroundRefresh(at: location)) == true
         else { return }
         await synchronize(root: cfg.root, path: cfg.path, user: cfg.user, password: cfg.password,
-                          quiet: true, receiptScope: cfg.receiptScope)
+                          quiet: true, receiptScope: cfg.receiptScope, automaticSettings: cfg)
     }
     func synchronize(root: String, path: String, user: String, password: String,
-                     quiet: Bool = false, receiptScope: UUID? = nil, forceDownload: Bool = false) async {
+                     quiet: Bool = false, receiptScope: UUID? = nil, forceDownload: Bool = false,
+                     automaticSettings: DAVConnectionSettings? = nil) async {
         guard !Task.isCancelled, sceneActive, pending == nil, visibility == .available, allowExternalConnections,
               !busy, !revoking, !quiet || hostAllowsAutomatic else { return }
         let request = UUID()
@@ -845,9 +875,16 @@ private func importSummary(_ r: ReedenImportResult) -> String {
                 }
             }
             downloading = true
+            let target = location
             let response = try await session.synchronize(window: window, archive: activeArchive, owner: owner,
                                                          automatic: quiet, saved: receiptScope != nil) {
-                try await sync.synchronize(dav: dav, segments: path.components(separatedBy: "/"),
+                if quiet {
+                    guard let automaticSettings else { throw CancellationError() }
+                    return try await sync.synchronizeForeground(automaticSettings, location: target, account: source,
+                        load: { archive in try ConnectionKeychain.load(archive: archive, noninteractive: true) },
+                        progress: report)
+                }
+                return try await sync.synchronize(dav: dav, segments: path.components(separatedBy: "/"),
                                            account: source, credentials: credentials, receiptScope: receiptScope,
                                            forceDownload: forceDownload, progress: report)
             }
@@ -1376,7 +1413,7 @@ private struct NotePage:View {
 private struct SettingsPage:View {
     @ObservedObject var model:BookModel;@Binding var theme:String;let importFile:()->Void
     let presentSwitcher: (() -> Void)?
-    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section("BookLog"){NavigationLink("设备间同步"){BookExchangePage(actions:model.exchangeActions,archives:{ArchiveChoicesPage(model:model)}).bookDetail()};NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("设备间同步"){Text("在一台设备创建文件，另一台接收后再回传。首包包括自建作品、版本、个人轮次、手工记录、书签、收藏与笔记。Reeden 作品及其关联记录、封面、账号和授权不会传递。宿主支持时默认加密，请分开传递密码和文件。密码无法找回。未加密文件仅交给可信设备。丢失文件可尝试补存。如已更改相关记录，请在两端断开后重新配对。仅在应用提示保存成功后才交给对方。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权读取指定 WebDAV .red 文件。可选进入应用时刷新，并单独开启前台每 15 分钟检查。多窗口共用间隔。切到其他应用会停止当前窗口的读取，宿主暂停自动检查后仍可手动同步。若服务器误报无变化，可重新下载并核对。")};Section("后台检查"){Text("宿主支持时，可单独授权当前档案和连接。系统决定执行时机，锁屏、暂停或已有同步时不读取。每次只检查已选文件。大备份请手动同步。恢复副本和更换连接后需重新授权。").accessibilityIdentifier("book.help.background")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("可按书名、更新时间或记录类型查找冲突，逐条核对后确认。ISBN 指向不同版本时不会覆盖原作品。")};Section("如何查看重读和阅读日历？"){Text("书架的已结束轮次可筛选读完、重读和弃读。最近一轮误结束时可以恢复为在读。档案中的日历按原始日期分开显示 Reeden 和手工时长，连续阅读只计算当月有正时长的日期。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
+    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section("BookLog"){NavigationLink("设备间同步"){BookExchangePage(actions:model.exchangeActions,archives:{ArchiveChoicesPage(model:model)}).bookDetail()};NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("支持加密的宿主默认提供密码保护，密码无法找回。明文备份包含阅读记录、笔记和封面，务必妥善保管。恢复时先核对内容，启用后会保留原档案。")};Section("设备间同步"){Text("在一台设备创建文件，另一台接收后再回传。首包包括自建作品、版本、个人轮次、手工记录、书签、收藏与笔记。Reeden 作品及其关联记录、封面、账号和授权不会传递。宿主支持时默认加密，请分开传递密码和文件。密码无法找回。未加密文件仅交给可信设备。丢失文件可尝试补存。如已更改相关记录，请在两端断开后重新配对。仅在应用提示保存成功后才交给对方。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权读取指定 WebDAV .red 文件。可选进入应用时刷新，并单独开启前台每 15 分钟检查。多窗口共用间隔。切到其他应用会停止当前窗口的读取，宿主暂停自动检查后仍可手动同步。若服务器误报无变化，可重新下载并核对。")};Section("后台检查"){Text("宿主支持时，可单独授权当前档案和连接。系统决定执行时机，锁屏、暂停或已有同步时不读取。每次只检查已选文件。大备份请手动同步。恢复副本和更换连接后需重新授权。").accessibilityIdentifier("book.help.background")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("可按书名、更新时间或记录类型查找冲突，逐条核对后确认。ISBN 指向不同版本时不会覆盖原作品。")};Section("如何查看重读和阅读日历？"){Text("书架的已结束轮次可筛选读完、重读和弃读。最近一轮误结束时可以恢复为在读。档案中的日历按原始日期分开显示 Reeden 和手工时长，连续阅读只计算当月有正时长的日期。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
 }
 private struct ReadingAutomationPage:View {
     @ObservedObject var model:BookModel
@@ -1545,6 +1582,11 @@ private struct SyncPage: View {
                         do { try model.changeAutomaticRefresh(enabled); failed = false }
                         catch { failed = true; readSettings() }
                     }))
+                    if model.foregroundConsentNeeded {
+                        Text("档案或授权已变化。核对服务器和文件后，可重新开启前台自动刷新。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("book.sync.foregroundConsent")
+                    }
                     if model.automaticRefresh {
                         Toggle("前台每 15 分钟检查", isOn: Binding(get: {
                             model.refreshWhileOpen
@@ -1726,68 +1768,245 @@ private struct DAVBackupPicker:View {
         .task(id:attempt){loading=true;failed=false;defer{loading=false};do{let result=try await model.discoverBackups(root:root,user:user,password:password);try Task.checkCancellation();files=result;loaded=true}catch{if !Task.isCancelled{failed=true}}}
     }
 }
-private struct SnapshotPage: View {
+private struct BackupShareSheet: UIViewControllerRepresentable {
+    let backup: TemporaryBookBackup
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [backup.file], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+@MainActor private struct SnapshotPage: View {
     @ObservedObject var model: BookModel
+    @Environment(\.bookLogBackupProtection) private var protection
+    @Environment(\.scenePhase) private var phase
     @State private var export: TemporaryBookBackup?
-    @State private var failed = false, busy = false, select = false
     @State private var preview: RecoveryPreview?
-    @State private var exporting = false
+    @State private var sharing = false, select = false, confirmPlain = false
+    @State private var creating = false, encrypted = true
+    @State private var locked: Data?
+    @State private var password = "", confirmation = ""
+    @State private var message: String?
+    @State private var work: Task<Void, Never>?
+    private var busy: Bool { work != nil || model.busy }
 
     var body: some View {
         List {
-            Section("独立备份") {
-                Button(export == nil ? "创建独立备份" : "重新创建备份") { exporting = true }
-                    .disabled(busy || model.busy)
-                if let export {
-                    LabeledContent("文件大小", value: ByteCountFormatter.string(fromByteCount: Int64(export.bytes),
-                                                                         countStyle: .file))
-                    ShareLink(item: export.file) {
-                        Label("导出备份（未加密）", systemImage: "square.and.arrow.up")
-                    }.disabled(busy)
-                    Button("移除临时文件") { self.export = nil }.disabled(busy)
+            if let protection, creating || locked != nil {
+                passwordSection(protection)
+            } else {
+                Section("独立备份") {
+                    Button(export == nil ? "创建独立备份" : "重新创建备份") {
+                        resetInput()
+                        message = nil
+                        if protection == nil { confirmPlain = true }
+                        else { creating = true }
+                    }
+                    .accessibilityIdentifier("book.backup.create")
+                    if let export {
+                        LabeledContent("文件大小", value: ByteCountFormatter.string(fromByteCount: Int64(export.bytes),
+                                                                               countStyle: .file))
+                        Button {
+                            perform {
+                                try await model.validateSnapshot(export)
+                                sharing = true
+                            }
+                        } label: {
+                            Label(export.isProtected ? "导出加密备份" : "导出备份（未加密）",
+                                  systemImage: "square.and.arrow.up")
+                        }
+                        Button("移除临时文件") { self.export = nil }
+                    }
+                }
+                Section("恢复档案") {
+                    Button("选择备份文件") { select = true }
+                        .accessibilityIdentifier("book.backup.restore")
+                    NavigationLink("本机档案与切换") { ArchiveChoicesPage(model: model) }
+                    LabeledContent("当前档案", value: model.activeArchive == "original" ? "原始档案" : "恢复档案")
                 }
             }
-            Section("恢复档案") {
-                Button("选择备份文件") { select = true }.disabled(busy || model.busy)
-                NavigationLink("本机档案与切换") { ArchiveChoicesPage(model: model) }
-                LabeledContent("当前档案", value: model.activeArchive == "original" ? "原始档案" : "恢复档案")
-            }
-            if busy { ProgressView("正在处理备份…") }
-            if failed { Text("操作未完成，原档案已保留。").foregroundStyle(.secondary) }
+            if work != nil { ProgressView("正在处理备份…") }
+            if let message { Text(message).foregroundStyle(.secondary) }
         }
+        .disabled(busy || phase != .active)
         .navigationTitle("备份与恢复").bookDetail()
-        .confirmationDialog("创建未加密的独立备份？", isPresented: $exporting, titleVisibility: .visible) {
-            Button("创建备份") {
-                Task {
-                    busy = true
-                    defer { busy = false }
-                    do { export = try await model.snapshot(); failed = false }
-                    catch { failed = true }
-                }
+        .privacySensitive()
+        .accessibilityHidden(phase != .active)
+        .opacity(phase == .active ? 1 : 0)
+        .toolbar {
+            if work != nil { ToolbarItem(placement: .cancellationAction) { Button("取消") { cancel() } } }
+        }
+        .onDisappear { if !sharing && !select && preview == nil { cancel() } }
+        .onChange(of: phase) { _, value in
+            if value != .active {
+                clearPasswords()
+                if !sharing && !select { cancel() }
+                if value == .background { sharing = false; export = nil; preview = nil }
             }
+        }
+        .onChange(of: protection != nil) { _, _ in cancel() }
+        .confirmationDialog("创建未加密的独立备份？", isPresented: $confirmPlain, titleVisibility: .visible) {
+            Button("创建备份") { create(nil) }
+            Button("取消", role: .cancel) { resetInput() }
         } message: {
             Text("包含本档案的阅读记录、笔记和封面。请仅导出到可信位置。")
         }
-        .fileImporter(isPresented: $select, allowedContentTypes: [
-            UTType(filenameExtension: "booklogbackup") ?? .data,
-            UTType(filenameExtension: "sqlite") ?? .data
-        ], allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $select, allowedContentTypes: [.data]) { result in
             switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                Task {
-                    busy = true
-                    defer { busy = false }
-                    do { preview = try await model.prepareRecovery(url); failed = false }
-                    catch { failed = true }
-                }
+            case .success(let url): read(url)
             case .failure(let error):
-                if (error as? CocoaError)?.code != .userCancelled { failed = true }
+                if (error as? CocoaError)?.code != .userCancelled { message = "无法读取所选文件。" }
             }
         }
+        .sheet(isPresented: $sharing) { if let export { BackupShareSheet(backup: export) } }
         .sheet(item: $preview, onDismiss: { Task { await model.cancelRecovery() } }) { item in
             NavigationStack { RecoveryConfirmPage(preview: item, model: model) }
+                .privacySensitive()
+                .opacity(phase == .active ? 1 : 0)
+                .disabled(phase != .active)
+                .accessibilityHidden(phase != .active)
         }
+    }
+
+    private func passwordSection(_ provider: BookLogExchangeProtection) -> some View {
+        Section {
+            if creating {
+                Toggle("加密独立备份", isOn: $encrypted)
+                    .accessibilityIdentifier("book.backup.encrypt")
+                    .onChange(of: encrypted) { _, _ in clearPasswords() }
+            }
+            if encrypted || locked != nil {
+                SecureField("密码（至少 12 个字符）", text: $password)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("book.backup.password")
+                if creating {
+                    SecureField("再次输入密码", text: $confirmation)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("book.backup.confirm")
+                }
+                if !password.isEmpty && provider.accepted(password) == nil {
+                    Text("至少 12 个字符，最多 1024 个 UTF-8 字节，不能全为空白或包含空字符。")
+                        .foregroundStyle(.secondary)
+                } else if creating && !confirmation.isEmpty && password != confirmation {
+                    Text("两次输入的密码不同。").foregroundStyle(.secondary)
+                }
+                Button(creating ? "创建加密备份" : "解锁并预览") {
+                    if creating { create(provider) }
+                    else if let locked { unlock(locked, provider: provider) }
+                }
+                .accessibilityIdentifier("book.backup.submit")
+                .disabled(provider.accepted(password) == nil || (creating && confirmation != password))
+            } else {
+                Button("创建未加密备份") { confirmPlain = true }
+            }
+            Button("取消", role: .cancel) { resetInput(); message = nil }
+        } header: {
+            Text(creating ? "备份保护" : "加密档案")
+        } footer: {
+            if creating && encrypted { Text("加密支持最大 64 MB 的备份。密码无法找回。") }
+            else if !creating { Text("预览后确认启用，原档案将保留。") }
+        }
+    }
+
+    private func clearPasswords() {
+        password = ""
+        confirmation = ""
+    }
+    private func resetInput() {
+        clearPasswords()
+        locked = nil
+        confirmPlain = false
+        creating = false
+        encrypted = true
+    }
+    private func cancel() {
+        work?.cancel()
+        resetInput()
+        export = nil
+        preview = nil
+    }
+
+    private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        message = nil
+        work = Task {
+            defer { work = nil }
+            do {
+                try Task.checkCancellation()
+                try await operation()
+            } catch {
+                guard !Task.isCancelled else { return }
+                export = nil
+                if (error as? ReedenError) == .sizeLimit {
+                    message = "加密备份上限为 64 MB。较大档案可单独确认创建未加密备份。"
+                } else if (error as? ReedenError) == .stalePlan {
+                    message = "档案已变化，请重新创建备份。"
+                } else {
+                    message = "操作未完成，原档案已保留。请检查文件、权限和可用空间。"
+                }
+            }
+        }
+    }
+
+    private func create(_ provider: BookLogExchangeProtection?) {
+        let key = password, repeated = confirmation
+        clearPasswords()
+        export = nil
+        perform {
+            let source = try await model.snapshot()
+            let result: TemporaryBookBackup
+            if let provider {
+                result = try await provider.protectBackup(source, password: key, confirmation: repeated)
+            } else {
+                result = source
+            }
+            try await model.validateSnapshot(result)
+            resetInput()
+            export = result
+        }
+    }
+    private func read(_ url: URL) {
+        export = nil
+        perform {
+            let envelope = try await Task.detached(priority: .userInitiated) {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                return try BookBackupEnvelope.selectedEnvelope(url)
+            }.value
+            try Task.checkCancellation()
+            guard phase == .active else { throw CancellationError() }
+            if let envelope {
+                guard let protection, protection.recognizes(envelope) else {
+                    message = "请使用支持此加密备份格式的宿主打开文件。"
+                    return
+                }
+                locked = envelope
+            } else {
+                try await showPreview(model.prepareRecovery(url))
+            }
+        }
+    }
+    private func unlock(_ bytes: Data, provider: BookLogExchangeProtection) {
+        let key = password
+        clearPasswords()
+        perform {
+            let data: Data
+            do { data = try await provider.unlockBackup(bytes, password: key) }
+            catch {
+                if !Task.isCancelled { message = "密码不正确或备份已损坏，请重试。" }
+                return
+            }
+            try Task.checkCancellation()
+            resetInput()
+            try await showPreview(model.prepareUnlockedBackup(data))
+        }
+    }
+    private func showPreview(_ item: RecoveryPreview) async throws {
+        guard !Task.isCancelled, phase == .active else {
+            await model.cancelRecovery()
+            throw CancellationError()
+        }
+        preview = item
     }
 }
 private struct RecoveryConfirmPage:View {

@@ -439,3 +439,82 @@ extension BookExchangeTests {
         XCTAssertEqual(try a.location.choices().count, 1)
     }
 }
+
+extension BookExchangeTests {
+    func testManualParallelRoundReviewPreservesChildrenAcrossBothDevicesAndRollbackCopy() async throws {
+        let a = try Peer("A"), b = try Peer("B")
+        defer { a.clean(); b.clean() }
+        let (_, edition, first, _, _) = try await a.seed()
+        try await a.store.closeRound(account: a.account, runID: first.id, day: "2026-01-02", state: .finished)
+        try await b.receive(a.send())
+        let left = try await a.store.startRound(account: a.account, editionID: edition.id, day: "2026-01-03")
+        let right = try await b.store.startRound(account: b.account, editionID: edition.id, day: "2026-01-03")
+        try await a.store.addManualEntry(account: a.account, entry: .init(runID: left.id, day: "2026-01-03",
+                                                                         zone: "Asia/Shanghai", seconds: 110))
+        try await b.store.addManualEntry(account: b.account, entry: .init(runID: right.id, day: "2026-01-04",
+                                                                         zone: "Asia/Shanghai", seconds: 220))
+        try await a.store.setPosition(account: a.account, runID: left.id, expected: nil,
+                                      value: .init(page: 5, chapter: "左侧"))
+        try await b.store.setPosition(account: b.account, runID: right.id, expected: nil,
+                                      value: .init(page: 7, chapter: "右侧"))
+        let incoming = try await b.send()
+        do { _ = try await a.preview(incoming); XCTFail() }
+        catch BookExchangeError.parallelRounds {}
+        let plan = try await a.store.reviewParallelExchange(incoming.data, account: a.account)
+        XCTAssertEqual(plan.conflicts.count, 2)
+        let merge = try XCTUnwrap(plan.conflicts.first(where: \.alignsRound))
+        let bookmark = try XCTUnwrap(plan.conflicts.first { $0.kind == .position })
+        XCTAssertTrue(merge.local?.contains("110") == true)
+        XCTAssertTrue(merge.incoming?.contains("220") == true)
+        do {
+            _ = try await a.store.commitExchange(plan, account: a.account, location: a.location,
+                choices: [merge.id: .keepLocal, bookmark.id: .acceptPeer])
+            XCTFail("Implicit identity mapping")
+        } catch BookExchangeError.unresolved {}
+        let receipt = try await a.store.commitExchange(plan, account: a.account, location: a.location,
+            choices: [merge.id: .acceptPeer, bookmark.id: .keepLocal])
+        let original = try ReedenStore(path: a.location.databaseURL(id: XCTUnwrap(receipt.recoveryID)).path)
+        let archived = try await original.rounds(account: a.account, editionID: edition.id)
+        XCTAssertEqual(archived.first?.id, left.id)
+        XCTAssertEqual(archived.first?.seconds, 110)
+        let reply = try await a.send()
+        try await b.receive(reply, choice: .acceptPeer)
+        for peer in [a, b] {
+            let rounds = try await peer.store.rounds(account: peer.account, editionID: edition.id)
+            let position = try await peer.store.position(account: peer.account, runID: right.id)
+            let report = try await peer.store.integrity(account: peer.account)
+            XCTAssertTrue(report.healthy)
+            XCTAssertEqual(rounds.count, 2)
+            XCTAssertEqual(rounds.first?.id, right.id)
+            XCTAssertEqual(rounds.first?.seconds, 330)
+            XCTAssertEqual(rounds.first?.entryCount, 2)
+            XCTAssertEqual(position?.page, 5)
+        }
+    }
+
+    func testOverlappingDaysOrDifferentDatesCannotBeAligned() async throws {
+        for sameStart in [true, false] {
+            let a = try Peer("A"), b = try Peer("B")
+            defer { a.clean(); b.clean() }
+            let (_, edition, first, _, _) = try await a.seed()
+            try await a.store.closeRound(account: a.account, runID: first.id, day: "2026-01-02", state: .finished)
+            try await b.receive(a.send())
+            let left = try await a.store.startRound(account: a.account, editionID: edition.id, day: "2026-01-03")
+            let right = try await b.store.startRound(account: b.account, editionID: edition.id,
+                                                       day: sameStart ? "2026-01-03" : "2026-01-04")
+            if sameStart {
+                for (peer, round) in [(a, left), (b, right)] {
+                    try await peer.store.addManualEntry(account: peer.account, entry: .init(runID: round.id,
+                        day: "2026-01-04", zone: "Asia/Shanghai", seconds: 100))
+                }
+            }
+            let incoming = try await b.send()
+            let before = try await a.status()
+            do { _ = try await a.store.reviewParallelExchange(incoming.data, account: a.account); XCTFail() }
+            catch BookExchangeError.parallelRounds {}
+            let after = try await a.status()
+            XCTAssertEqual(before, after)
+            XCTAssertEqual(try a.location.choices().count, 1)
+        }
+    }
+}

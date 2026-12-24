@@ -261,3 +261,24 @@ python3 -B Tools/verify_privacy_resources.py /tmp/r7books/debug
 - 186 项 XCTest，0 失败。16 项云同步专项单独运行通过。新增三项覆盖可用空间不足和无法读取容量、增量与库页预算，以及连续 9 个空轮次及其逐次重发和读回。两端均无新增恢复副本。空间不足或无法核验时，原摘要、轮次、业务数据和副本清单均未变化，恢复容量后同一文件重试成功并记录 1 份副本。
 - 13 项 CLI 通过。万本合成档案、十万条日记录及五万条笔记规模回归总流程 8.684 秒。没有充满真实磁盘，容量异常由测试输入提供。
 - 两个 SwiftPM 输出中的隐私清单与源码逐字节相同，理由列表匹配。另用合成目录分别模拟文件被修改和缺失，验证脚本均拒绝。iOS 语法解析通过，Xcode 编译、归档与隐私报告、系统存储竞争和原生 UI 尚未验证。HTTPS 与云调度仍交总控验证。
+
+## V12.8 · 2026-12-24 · 独立备份保护、重读核对与授权复查
+
+覆盖 `6afb076454fc77578bc0a014aac502a39ab56409`。Swift 6.1.2，Linux x86_64，目录 `ios/Modules/BookLog`。只使用临时合成档案和注入的响应。
+
+```sh
+swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/BookLogCore/*.swift Sources/BookLogUI/*.swift DevHost/*.swift DevHost/UITests/*.swift Tests/BookLogCoreTests/*.swift Tests/BookLogUITests/*.swift
+swift test --scratch-path /tmp/r8books -j 3 --filter ProtectedBackupTests
+swift test --scratch-path /tmp/r8books -j 3 --filter BookExchangeTests
+swift test --scratch-path /tmp/r8books -j 3 --filter ReedenTests
+BOOKLOG_SCALE=1 swift test --scratch-path /tmp/r8books -j 3 --skip LiveDAVLoopbackTests
+python3 -B Tools/verify_reeden_check.py /tmp/r8books/debug/booklog-reeden-check
+python3 -B Tools/verify_privacy_resources.py /tmp/r8books/debug
+git diff --check 2299b7f..HEAD
+```
+
+- 196 项 XCTest，0 失败。定向运行包含 4 项受保护备份、16 项文件交换和 58 项 Reeden 用例。全套含 17 项云收发用例。13 项 CLI 通过，两份 SwiftPM 隐私资源与源文件一致。
+- 错误密码、用途错误、损坏与超限输入不会激活新档案。通过固定回调测试封装边界，用真实合成 BOOKLOG1 数据走恢复校验与独立启用，验证原档案保留、回执不继承、其他账号隐私保护与过期分享拒绝。模块没有自行实现密码算法。
+- 同一轮次两端分别登记 110 秒和 220 秒，人工核对日期和书签后两端均为 330 秒，合并前副本仍保留 110 秒。覆盖同日重复风险、起始日不一致、过期核对、云端冻结和重新授权后往返。
+- 旧版连接手动读取通过，未建立档案绑定不发自动请求。前台重试前撤权、写入过程撤权、后台 200 与 304 提交前授权变化均未推进原有内容。合成规模导入 10,000 本书、100,000 条日记录和 50,000 条笔记，含查询、检查及重复导入共 18.634 秒。
+- iOS 语法解析通过。Apple SDK 类型检查、系统钥匙串、原生界面、真实系统分享、锁屏和大型档案压力未验。宿主负责实际外层加密和 HTTPS 回环，不计入本报告。

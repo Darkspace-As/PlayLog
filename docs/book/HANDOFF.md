@@ -1,3 +1,14 @@
+## V12.8 · 2026-12-24 · 独立备份保护、重读核对与授权复查
+
+`feat/book-prototype` 继续使用原 `BookLogRoot` 和 SQLite V9。备份 `37fd45c16d78eb32d622c7b1aa48b6b1c79f2203`，重读恢复 `235de7d9570ee946e36a78b19b7118fe79b5ccad`，自动授权复查 `6802f09c99673f47d5a9a4961ae9bed74ca75f65`。
+
+- 宿主给 `\.bookLogBackupProtection` 注入独立 `.bookBackup` 用途的 `BookLogExchangeProtection`。禁止将同步信封提供者当成备份提供者。完整 BOOKLOG1 原文最多 64,000,000 字节，外层增加 60 字节，以 `BookBakLocked/1\n` 开始，后缀 `.bookloglock`。原有明文备份需要独立确认。独立宿主默认无加密提供者。
+- 已接入的前台 WebDAV 自动刷新需要与当前档案匹配。旧连接未携带此授权时保留凭据及手动同步，用户核对后可重新开启。后台授权独立保留。两种自动检查在 iOS 落库前均会无交互读取当前连接并复核授权。
+- 并行重读默认阻止自动合并。进入“接收同步文件”手工核对，符合条件才能逐项确认同一轮次。手工完成新一轮后需重新配置云端。具体条件见[技术说明](RESEARCH.md)。
+- 原生标识 `book.backup.create`、`book.backup.encrypt`、`book.backup.password`、`book.backup.confirm`、`book.backup.submit`、`book.backup.restore`、`book.exchange.sameRound` 与 `book.sync.foregroundConsent`。参见[用户流程](../../ios/Modules/BookLog/README.md)与[测试报告](TEST_REPORT.md)。
+
+---
+
 ## V12.7.1 · 2026-12-24 · 自动合并前的本机空间检查
 
 `feat/book-prototype` 源码 `7722b5e39ba27b7fb961eaf55dbf6562c8ab5db4`。四个宿主调用保持不变。宿主收到 `BookLogCloud.StorageIssue` 后提示检查设备储存空间，再由用户重试。磁盘容量与估算结果仅限本机，不要拼入请求或遥测。设备间同步页会显示当前配对累计生成的自动副本数、空间警告和本机档案入口。没有固定份数上限，也不自动清理档案。

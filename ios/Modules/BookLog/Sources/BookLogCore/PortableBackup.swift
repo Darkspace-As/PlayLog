@@ -55,15 +55,34 @@ extension ReedenStore {
 public final class TemporaryBookBackup: Sendable {
     public let file: URL
     public let bytes: Int
+    public var isProtected: Bool { file.pathExtension == "bookloglock" }
+    fileprivate let checkpoint: ImportCheckpoint
 
-    fileprivate init(export: URL) throws {
+    fileprivate init(export: URL, checkpoint: ImportCheckpoint) throws {
         let info = try export.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize,
-              size > 0, export.lastPathComponent == "BookLog.booklogbackup",
+              size > 0, ["BookLog.booklogbackup", "BookLog.bookloglock"].contains(export.lastPathComponent),
               UUID(uuidString: export.deletingLastPathComponent().lastPathComponent) != nil
         else { throw ReedenError.invalidArchive }
         file = export
         bytes = size
+        self.checkpoint = checkpoint
+    }
+
+    /// The host produces a purpose-specific envelope in memory. Its scoped
+    /// share file never contains plaintext and owns no archive credentials.
+    public func protectedCopy(_ envelope: Data, directory: URL) throws -> TemporaryBookBackup {
+        guard !isProtected, bytes <= BookBackupEnvelope.limit, envelope.count == bytes + BookBackupEnvelope.overhead,
+              envelope.starts(with: BookBackupEnvelope.header) else { throw ReedenError.invalidArchive }
+        let folder = try BoundedLocalFile.privateFolder(in: directory)
+        do {
+            let url = folder.appendingPathComponent("BookLog.bookloglock")
+            try BookBackupEnvelope.write(envelope, to: url)
+            return try TemporaryBookBackup(export: url, checkpoint: checkpoint)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
     }
 
     deinit {
@@ -85,16 +104,83 @@ extension ReedenStore {
         guard try rows("SELECT 1 FROM source_holds_v8 LIMIT 1", [], { _ in true }).isEmpty else {
             throw ReedenError.sourceHeld
         }
+        let checkpoint = try importCheckpoint(account: "reeden.local-import")
         let export = try exportPortableBackup(directory: directory)
         do {
             try Task.checkCancellation()
             guard try rows("SELECT 1 FROM source_holds_v8 LIMIT 1", [], { _ in true }).isEmpty else {
                 throw ReedenError.sourceHeld
             }
-            return try TemporaryBookBackup(export: export)
+            let result = try TemporaryBookBackup(export: export, checkpoint: checkpoint)
+            try validateTemporaryBackup(result)
+            return result
         } catch {
             try? FileManager.default.removeItem(at: export.deletingLastPathComponent())
             throw error
         }
+    }
+
+    public func validateTemporaryBackup(_ item: TemporaryBookBackup) throws {
+        try Task.checkCancellation()
+        guard try rows("SELECT 1 FROM source_holds_v8 LIMIT 1", [], { _ in true }).isEmpty else {
+            throw ReedenError.sourceHeld
+        }
+        if archivePath != ":memory:" {
+            guard let exchangeIdentity,
+                  try BookBackgroundGrant.identity(of: URL(fileURLWithPath: archivePath)) == exchangeIdentity
+            else { throw ReedenError.stalePlan }
+        }
+        guard try importCheckpoint(account: "reeden.local-import") == item.checkpoint else { throw ReedenError.stalePlan }
+    }
+}
+
+public enum BookBackupEnvelope {
+    public static let limit = 64_000_000
+    public static let overhead = 60
+    public static let header = Data("BookBakLocked/1\n".utf8)
+    public static let portableHeader = Data("BOOKLOG1\n".utf8)
+
+    /// Never read an entire legacy archive just to detect the locked prefix.
+    public static func selectedEnvelope(_ url: URL) throws -> Data? {
+        try Task.checkCancellation()
+        guard url.isFileURL else { throw ReedenError.invalidArchive }
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, let bytes = values.fileSize, bytes > 0
+        else { throw ReedenError.invalidArchive }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard try handle.read(upToCount: header.count) == header else {
+            guard url.pathExtension.lowercased() != "bookloglock" else { throw ReedenError.invalidArchive }
+            return nil
+        }
+        guard bytes > overhead, bytes <= limit + overhead else { throw ReedenError.sizeLimit }
+        let data = try BoundedLocalFile.read(url, maxBytes: limit + overhead)
+        guard data.starts(with: header) else { throw ReedenError.invalidArchive }
+        return data
+    }
+
+    static func write(_ data: Data, to url: URL) throws {
+        try Task.checkCancellation()
+        #if os(iOS)
+        try data.write(to: url, options: [.completeFileProtection, .withoutOverwriting])
+        #else
+        try data.write(to: url, options: .withoutOverwriting)
+        #endif
+        try BoundedLocalFile.protect(url)
+        try Task.checkCancellation()
+    }
+}
+
+extension ArchiveRecoveryCoordinator {
+    /// Re-enter the ordinary portable backup pipeline after authentication.
+    /// The plaintext exists only in a private staging folder during validation.
+    public func prepareUnlocked(_ bytes: Data, using current: ReedenStore) async throws -> RecoveryPreview {
+        guard bytes.count <= BookBackupEnvelope.limit, bytes.starts(with: BookBackupEnvelope.portableHeader)
+        else { throw ReedenError.invalidArchive }
+        let folder = try BoundedLocalFile.privateFolder(in: FileManager.default.temporaryDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = folder.appendingPathComponent("BookLog.booklogbackup")
+        try BookBackupEnvelope.write(bytes, to: input)
+        return try await prepare(from: input, using: current)
     }
 }
