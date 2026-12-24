@@ -10,11 +10,64 @@ private let selectionChanged = Notification.Name("BookLog.archiveSelectionChange
 private let connectionChanged = Notification.Name("BookLog.connectionChanged")
 private let summaryChanged = Notification.Name("BookLog.readingDigestChanged")
 
+private let backgroundFinished = Notification.Name("BookLog.backgroundFinished")
+
+private struct BookLogBackgroundSupportedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+/// The host owns registration, app enablement, pause state and expiration.
+/// Cancellation of perform's parent task reaches the shared download task.
+@MainActor public enum BookLogBackgroundRefresh {
+    public typealias Outcome = BookBackgroundWorker.Outcome
+    public nonisolated static let authorizationDidChange = Notification.Name("BookLog.backgroundAuthorizationChanged")
+
+    private static let credential: BookBackgroundWorker.Load = { archive in
+        guard UIApplication.shared.isProtectedDataAvailable else { throw ConnectionKeychain.Failure.unavailable }
+        return try ConnectionKeychain.load(archive: archive, noninteractive: true)
+    }
+
+    /// nil means temporarily unavailable. Do not interpret it as new consent.
+    public static func authorization(databaseURL: URL) -> Bool? {
+        guard UIApplication.shared.isProtectedDataAvailable else { return nil }
+        return BookBackgroundWorker.authorization(location: .init(original: databaseURL), load: credential)
+    }
+
+    public static func perform(databaseURL: URL, readingDigestChannel: ReadingDigestChannel? = nil) async -> Outcome {
+        guard !Task.isCancelled else { return .cancelled }
+        guard UIApplication.shared.isProtectedDataAvailable else { return .unavailable }
+        let location = BookArchiveLocation(original: databaseURL)
+        let session = BookArchiveSession.shared(for: location)
+        let initial = session.generation
+        let center = NotificationCenter.default
+        let lock = center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                      object: nil, queue: .main) { _ in
+            Task { @MainActor in session.stopBackgroundRefresh() }
+        }
+        defer { center.removeObserver(lock) }
+        let outcome = await BookBackgroundWorker.perform(location: location, digest: readingDigestChannel, load: credential)
+        if session.generation != initial {
+            center.post(name: selectionChanged, object: nil)
+            center.post(name: authorizationDidChange, object: nil)
+        }
+        if outcome == .updated || outcome == .unchanged || outcome == .failed {
+            center.post(name: summaryChanged, object: nil)
+            center.post(name: backgroundFinished, object: nil)
+        }
+        return outcome
+    }
+}
+
 private struct BookLogAutomaticRefreshKey: EnvironmentKey {
     static let defaultValue = true
 }
 
 public extension EnvironmentValues {
+    /// Standalone hosts have no background scheduler by default.
+    var bookLogBackgroundRefreshSupported: Bool {
+        get { self[BookLogBackgroundSupportedKey.self] }
+        set { self[BookLogBackgroundSupportedKey.self] = newValue }
+    }
     /// The host may pause checks but cannot grant per-connection consent.
     var bookLogAutomaticRefreshAllowed: Bool {
         get { self[BookLogAutomaticRefreshKey.self] }
@@ -97,6 +150,10 @@ public extension EnvironmentValues {
         .onChange(of: hostAllowed) { _, value in model.setHostPermission(value) }
         .onReceive(NotificationCenter.default.publisher(for: connectionChanged)) { _ in
             if model.visibility == .available { model.connectionDidChange() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: backgroundFinished)) { _ in
+            guard scenePhase == .active, model.visibility == .available else { return }
+            Task { await model.backgroundDidFinish() }
         }
         .onReceive(NotificationCenter.default.publisher(for: summaryChanged)) { _ in
             model.readDigestState()
@@ -230,6 +287,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     @Published private(set) var refreshWhileOpen = false
     @Published private(set) var syncProgress: BackupSyncProgress?
     @Published private(set) var revoking = false
+    @Published private(set) var backgroundGranted = false
     private var hostAllowsAutomatic = true
     private var sceneActive = false
     private var activeRequest: UUID?
@@ -245,7 +303,15 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     }
     func setHostPermission(_ allowed: Bool) {
         hostAllowsAutomatic = allowed
-        if !allowed { session.stopAutomaticRefresh(owner: owner) }
+        if !allowed {
+            session.stopAutomaticRefresh(owner: owner)
+            session.stopBackgroundRefresh()
+        }
+    }
+    func backgroundDidFinish() async {
+        guard sceneActive, visibility == .available, !busy else { return }
+        syncStatus = nil
+        await reload()
     }
     func connectionDidChange() {
         previewTask?.cancel()
@@ -257,7 +323,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         }
     }
     var lastSuccessfulCheck: DiagnosticEntry? {
-        logs.first { $0.code == "SYNC_OK" || $0.code == "SYNC_NOT_MODIFIED" }
+        logs.first { ["SYNC_OK", "SYNC_NOT_MODIFIED", "SYNC_BACKGROUND_OK", "SYNC_BACKGROUND_NOT_MODIFIED"].contains($0.code) }
     }
     func stopDownload() { session.stopDownload(owner: owner) }
     var latestSync: DiagnosticEntry? { logs.first { $0.code.hasPrefix("SYNC_") } }
@@ -436,6 +502,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     private func refreshArchiveWindows() throws {
         try session.visibilityChanged(window: window, archive: activeArchive)
         NotificationCenter.default.post(name: selectionChanged, object: nil)
+        NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
     }
 
     func fail(_ code:String) async {
@@ -585,6 +652,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             try invalidateDigest(disable: true)
         }, operation: operation)
         NotificationCenter.default.post(name: selectionChanged, object: nil)
+        NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
     }
     func cover(_ workID:String) async throws->Data? {try await database().cover(account:account,workID:workID)}
     func setCover(_ workID:String,url:URL) async throws {let s=try database(),archive=activeArchive;let data=try await Task.detached(priority:.userInitiated){try LocalCoverImage.thumbnail(from:url)}.value;try await s.setCover(account:account,workID:workID,jpeg:data);if archive==activeArchive{await reload()}}
@@ -605,9 +673,11 @@ private func importSummary(_ r: ReedenImportResult) -> String {
             savedConnection = settings != nil
             automaticRefresh = settings?.autoRefresh ?? false
             refreshWhileOpen = settings?.refreshWhileOpen ?? false
+            backgroundGranted = (try? settings?.allowsBackgroundRefresh(at: location)) == true
             connectionUnavailable = false
         } catch {
             connectionUnavailable = true
+            backgroundGranted = false
             refreshWhileOpen = false
             automaticRefresh = false
         }
@@ -615,14 +685,27 @@ private func importSummary(_ r: ReedenImportResult) -> String {
     private func notifyConnectionChange() throws {
         try session.connectionChanged(window: window, archive: activeArchive)
         NotificationCenter.default.post(name: connectionChanged, object: nil)
+        NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
     }
 
+    func changeBackgroundRefresh(_ enabled: Bool, expectedScope: UUID?) throws {
+        guard sceneActive, (!busy || downloading), !revoking, visibility == .available,
+              let existing = try currentConnection(), existing.receiptScope == expectedScope
+        else { throw ArchiveRecoveryError.busy }
+        session.stopBackgroundRefresh()
+        let changed = try existing.settingBackgroundRefresh(enabled, location: location)
+        try ConnectionKeychain.save(changed, archive: activeArchive)
+        backgroundGranted = enabled
+        NotificationCenter.default.post(name: connectionChanged, object: nil)
+        NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
+    }
     func changeAutomaticRefresh(_ enabled: Bool, whileOpen: Bool? = nil) throws {
         guard sceneActive, (!busy || downloading), !revoking, visibility == .available,
               let existing = try currentConnection() else { throw ArchiveRecoveryError.busy }
         let changed = try DAVConnectionSettings(root: existing.root, path: existing.path,
             user: existing.user, password: existing.password, autoRefresh: enabled,
             receiptScope: existing.receiptScope, refreshWhileOpen: whileOpen ?? existing.refreshWhileOpen)
+            .retainingScope(from: existing)
         if !enabled || (existing.refreshWhileOpen && !changed.refreshWhileOpen) {
             session.stopAutomaticRefresh()
         }
@@ -630,6 +713,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         automaticRefresh = changed.autoRefresh
         refreshWhileOpen = changed.refreshWhileOpen
         NotificationCenter.default.post(name: connectionChanged, object: nil)
+        NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
     }
     func refreshSavedConnection(force: Bool = false) async {
         guard sceneActive, !busy, !revoking, visibility == .available else { return }
@@ -681,6 +765,7 @@ private func importSummary(_ r: ReedenImportResult) -> String {
         refreshWhileOpen = false
         syncStatus = nil
         NotificationCenter.default.post(name: connectionChanged, object: nil)
+        NotificationCenter.default.post(name: BookLogBackgroundRefresh.authorizationDidChange, object: nil)
         try await store.forgetSyncReceipts(account: account)
     }
     func foregroundRefresh(periodic: Bool) async {
@@ -1249,7 +1334,7 @@ private struct NotePage:View {
 private struct SettingsPage:View {
     @ObservedObject var model:BookModel;@Binding var theme:String;let importFile:()->Void
     let presentSwitcher: (() -> Void)?
-    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权读取指定 WebDAV .red 文件。可选进入应用时刷新，并单独开启前台每 15 分钟检查。多窗口共用间隔。切到其他应用会停止当前窗口的读取，宿主暂停自动检查后仍可手动同步。若服务器误报无变化，可重新下载并核对。")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("可按书名、更新时间或记录类型查找冲突，逐条核对后确认。ISBN 指向不同版本时不会覆盖原作品。")};Section("如何查看重读和阅读日历？"){Text("书架的已结束轮次可筛选读完、重读和弃读。最近一轮误结束时可以恢复为在读。档案中的日历按原始日期分开显示 Reeden 和手工时长，连续阅读只计算当月有正时长的日期。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
+    var body:some View {List {if let presentSwitcher { Section { BookAppButton(action:presentSwitcher) } };Section("数据"){NavigationLink("连接与导入"){List{Section("Reeden"){Button("导入备份",action:importFile).disabled(model.busy);NavigationLink("WebDAV 备份同步"){SyncPage(model:model)};LabeledContent("前台自动刷新",value:model.automaticRefresh ? "已启用":"未启用")};Section{NavigationLink("备份与恢复"){SnapshotPage(model:model)}};Section{NavigationLink("导入日志"){DiagnosticsPage(model:model)}}}.navigationTitle("连接与导入").bookDetail()}};Section("阅读偏好"){NavigationLink("阅读目标"){GoalPage()};if model.digestSupported{NavigationLink("快捷指令与阅读摘要"){ReadingAutomationPage(model:model)}}};Section("外观"){NavigationLink("主题与显示"){ThemePage(theme:$theme).navigationTitle("主题与显示").bookDetail()}};Section("支持"){NavigationLink("帮助与诊断"){List{NavigationLink("常见问题"){List{Section("私密或删除标记"){Text("遇到无法确认的来源私密或删除状态，导入和同步会停止，会暂停展示旧档案并关闭自动采集和摘要。不会自动删除；可在档案保护页面检查日志。")};Section("备份安全吗？"){Text("独立备份有完整性校验，但没有加密；其中可能包含私人阅读记录。请妥善保管。")};Section("如何在线查书？"){Text("在书架选择在线查找书籍。仅点击查询时向 Open Library 发送输入的书名或 ISBN。核对版本后确认添加，不会替换已有作品。离线可自建书籍或读取 EPUB 资料。")};Section("如何导入？"){Text("在 Reeden 导出备份，然后在连接与导入中选择 .red 文件。")};Section("自动同步"){Text("可授权读取指定 WebDAV .red 文件。可选进入应用时刷新，并单独开启前台每 15 分钟检查。多窗口共用间隔。切到其他应用会停止当前窗口的读取，宿主暂停自动检查后仍可手动同步。若服务器误报无变化，可重新下载并核对。")};Section("后台检查"){Text("宿主支持时，可单独授权当前档案和连接。系统决定执行时机，锁屏、暂停或已有同步时不读取。每次只检查已选文件。大备份请手动同步。恢复副本和更换连接后需重新授权。").accessibilityIdentifier("book.help.background")};Section("快捷指令与阅读摘要"){Text("宿主提供此功能时，可授权生成近期阅读汇总。摘要在跨日、跨时区或两小时后失效。快捷指令只读摘要，不自动同步 Reeden。切换档案需重新授权。")};Section("为什么没有进度？"){Text("来源未提供时显示未知，不推断章节或百分比。")};Section("如何处理导入冲突？"){Text("可按书名、更新时间或记录类型查找冲突，逐条核对后确认。ISBN 指向不同版本时不会覆盖原作品。")};Section("如何查看重读和阅读日历？"){Text("书架的已结束轮次可筛选读完、重读和弃读。最近一轮误结束时可以恢复为在读。档案中的日历按原始日期分开显示 Reeden 和手工时长，连续阅读只计算当月有正时长的日期。")}}.navigationTitle("常见问题").bookDetail()};NavigationLink("运行日志"){DiagnosticsPage(model:model)};NavigationLink("数据完整性检查"){IntegrityPage(model:model)};NavigationLink("导入冲突"){ConflictPage(model:model)}}.navigationTitle("帮助与诊断").bookDetail()}}}.navigationTitle("我的")}
 }
 private struct ReadingAutomationPage:View {
     @ObservedObject var model:BookModel
@@ -1330,6 +1415,9 @@ private func statusText(for code: String) -> String {
     switch code {
     case "SYNC_OK": return "同步完成"
     case "SYNC_NOT_MODIFIED": return "备份无变化"
+    case "SYNC_BACKGROUND_OK": return "后台核对完成"
+    case "SYNC_BACKGROUND_NOT_MODIFIED": return "后台检查完成，备份无变化"
+    case "SYNC_BACKGROUND_LIMIT": return "备份超过后台读取上限，请在前台手动同步。"
     case "SYNC_STALE_PLAN": return "同步期间档案已变化。请核对最新记录后重试。"
     case "SYNC_LIBRARY_MISMATCH": return "来源书库或版本不匹配，未合并。请核对备份或切换至新档案。"
     case "SYNC_AUTH_REQUIRED": return "授权失效，请检查账号或重新连接。"
@@ -1375,7 +1463,10 @@ private struct SyncPage: View {
     @ObservedObject var model: BookModel
     @Environment(\.scenePhase) private var phase
     @Environment(\.bookLogAutomaticRefreshAllowed) private var hostAllowed
+    @Environment(\.bookLogBackgroundRefreshSupported) private var supportsBackground
     @State private var showRecheck = false
+    @State private var showBackground = false
+    @State private var backgroundScope: UUID?
     @State private var root = "", path = "", user = "", password = ""
     @State private var confirm = false, save = false, auto = false
     @State private var failed = false, showRevoke = false, showPicker = false
@@ -1415,6 +1506,12 @@ private struct SyncPage: View {
                             catch { failed = true; readSettings() }
                         }))
                     }
+                    if supportsBackground {
+                        Toggle("允许系统后台检查", isOn: Binding(get: { model.backgroundGranted }, set: { value in
+                            if value { showBackground = true }
+                            else { setBackground(false) }
+                        })).accessibilityIdentifier("book.sync.background")
+                    }
                     Button("立即同步") { Task { await model.refreshSavedConnection() } }.disabled(model.busy)
                     Button("重新下载并核对") { showRecheck = true }.disabled(model.busy)
                 }.disabled((model.busy && !model.downloading) || phase != .active || model.revoking)
@@ -1433,7 +1530,7 @@ private struct SyncPage: View {
                 if let stamp = model.latestSync { LabeledContent("最近尝试（UTC）", value: stamp.date) }
                 if let stamp = model.lastSuccessfulCheck {
                     LabeledContent("上次成功（UTC）", value: stamp.date)
-                    if stamp.code == "SYNC_OK" {
+                    if stamp.code == "SYNC_OK" || stamp.code == "SYNC_BACKGROUND_OK" {
                         Text("新增 \(stamp.inserted) · 更新 \(stamp.updated) · 冲突 \(stamp.conflicts)")
                             .foregroundStyle(.secondary)
                     }
@@ -1460,6 +1557,7 @@ private struct SyncPage: View {
             showPicker = false
             showRevoke = false
             showRecheck = false
+            showBackground = false
             root = ""
             path = ""
             user = ""
@@ -1482,9 +1580,15 @@ private struct SyncPage: View {
                 showPicker = false
                 showRevoke = false
                 showRecheck = false
+                showBackground = false
                 password = ""
                 confirm = false
             }
+        }
+        .confirmationDialog("允许后台检查这份备份？", isPresented: $showBackground, titleVisibility: .visible) {
+            Button("允许当前档案") { setBackground(true) }
+        } message: {
+            Text("系统安排时间，仅在设备解锁时读取此连接选定的备份，并合并到当前档案。可能使用移动网络。可随时关闭。")
         }
         .confirmationDialog("重新核对完整备份？", isPresented: $showRecheck, titleVisibility: .visible) {
             Button("重新下载") { Task { await model.refreshSavedConnection(force: true) } }
@@ -1530,9 +1634,18 @@ private struct SyncPage: View {
         }.disabled(model.busy || phase != .active)
     }
 
+    private func setBackground(_ enabled: Bool) {
+        guard supportsBackground, phase == .active else { return }
+        do {
+            try model.changeBackgroundRefresh(enabled, expectedScope: backgroundScope)
+            failed = false
+        } catch { failed = true; readSettings() }
+    }
+
     private func readSettings() {
         model.readConnectionState()
         let cfg = try? model.currentConnection()
+        backgroundScope = cfg?.receiptScope
         endpoint = cfg.flatMap { URL(string: $0.root)?.host }
         file = cfg?.path.components(separatedBy: "/").last
     }
