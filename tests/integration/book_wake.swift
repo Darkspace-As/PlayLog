@@ -117,6 +117,7 @@ import Foundation
         try await until { host.replies.count == 2 }
         host.driver.expire(first)
         precondition(host.runs == 1 && host.replies == [false, true])
+        precondition(host.send() == nil && host.runs == 1 && host.replies.last == true)
         print("PASS: locked deferral, disabled modules, OS refusal, foreground handoff and duplicate wakes")
 
         host.answer = .failed
@@ -127,6 +128,13 @@ import Foundation
             precondition(host.requests.last == host.time.addingTimeInterval(Double(60 * delay)))
             precondition(host.replies.last == false)
         }
+        var relaunchReplies = [Bool]()
+        let restarted = BookWakeDriver(defaults: host.settings, now: { host.time },
+            permission: { .ready }, background: { true },
+            submit: { date in precondition(date == host.time.addingTimeInterval(4 * 3600)) },
+            unschedule: { fatalError() }, operation: { fatalError("Early request escaped backoff") })
+        precondition(restarted.deliver { relaunchReplies.append($0) } == nil)
+        precondition(relaunchReplies == [true])
         let bytes = host.settings.data(forKey: BookWake.logKey)
         precondition(BookWake.Receipt.restore(bytes, now: host.time)?.failures == 4)
         precondition(BookWake.Receipt.restore(bytes, now: host.time.addingTimeInterval(-60)) == nil)
@@ -158,6 +166,7 @@ import Foundation
             h.driver.expire(token)
             precondition(h.replies == [false] && !h.driver.status.running)
             if reason == 2 || reason == 5 { precondition(h.driver.status.last?.result == .expired) }
+            h.time = h.time.addingTimeInterval(1800)
             h.wait = false
             h.background = true
             h.gate = .ready

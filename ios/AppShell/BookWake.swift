@@ -141,6 +141,15 @@ enum BookWake {
             completion(gate != .locked)
             return nil
         }
+        // Replacing a pending system request can fail. A stale delivery must
+        // not bypass backoff, even if the app was relaunched in the meantime.
+        let time = now()
+        if let last = status.last, last.date <= time, last.earliest > time,
+           last.result == .completed || last.failures > 0 {
+            plan(gate, delivered: true)
+            completion(true)
+            return nil
+        }
         let id = UUID()
         active = id
         complete = completion

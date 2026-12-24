@@ -23,7 +23,9 @@ import BookLogUI
     private var installed = false
     private var locked = false
     private var foregroundTransition = false
-    private lazy var driver: BookWakeDriver = {
+    private lazy var driver = makeDriver()
+
+    private func makeDriver() -> BookWakeDriver {
         let service = BookWakeDriver(
             defaults: .standard,
             permission: { [weak self] in self?.permission() ?? .unsupported },
@@ -54,7 +56,7 @@ import BookLogUI
             })
         service.publish = { [weak self] state in self?.status = state }
         return service
-    }()
+    }
 
     private func permission() -> BookWake.Gate {
         let app = UIApplication.shared

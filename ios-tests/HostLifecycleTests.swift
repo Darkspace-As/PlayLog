@@ -32,13 +32,15 @@ final class HostLifecycleTests: XCTestCase {
         defer { storage.removePersistentDomain(forName: suite) }
         var replies: [Bool] = []
         var calls = 0
-        let driver = BookWakeDriver(defaults: storage, permission: { .ready },
+        var clock = Date()
+        let driver = BookWakeDriver(defaults: storage, now: { clock }, permission: { .ready },
                                     background: { true }, submit: { _ in }, unschedule: {}) {
             calls += 1
             return .completed
         }
         let first = try XCTUnwrap(driver.deliver { replies.append($0) })
         driver.expire(first)
+        clock = clock.addingTimeInterval(1800)
         let second = try XCTUnwrap(driver.deliver { replies.append($0) })
         driver.expire(first)
         XCTAssertEqual(replies, [false])
