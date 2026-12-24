@@ -25,11 +25,14 @@ struct MobileSyncPanel:View {
     @State private var discardReception=false
     @State private var recoveryPreview:PendingReception?
 
-    private func preview(_ packet:MobileTransfer,fromFolder:Bool,recovery:Bool=false) {
+    private func preview(_ packet:MobileTransfer,fromFolder:Bool,recovery:Bool=false,relay:GameRelayHeader?=nil) {
         do {
-            let (merge,receipt)=try sync.plan(packet,personal:personal,useBaseline:fromFolder)
+            let (merge,receipt)=try sync.plan(packet,personal:personal,useBaseline:fromFolder,relay:relay)
             review=receipt
             details=merge.summary
+            if let relay {
+                details="手动交换 · 第 "+String(relay.turn)+" 轮"+(receipt.keepExisting ? " · 仅新增":"")+"\n"+details
+            }
             if !merge.conflicts.isEmpty {details+="\n"+merge.conflicts.prefix(5).joined(separator:"\n")}
             self.fromFolder=fromFolder;restoringReception=recovery;pending=packet
         } catch {notice=error.localizedDescription}
@@ -97,14 +100,20 @@ struct MobileSyncPanel:View {
                     Button("重新核对并继续") {
                         do {
                             guard let item=try sync.recovery() else {return}
-                            preview(item.packet,fromFolder:sync.canResumePair(item),recovery:true)
+                            preview(item.packet,fromFolder:sync.canResumePair(item),recovery:true,relay:item.relay)
                         }catch {notice=error.localizedDescription}
                     }
                     Button("另存原接收文件") {
                         do {
                             guard let item=try sync.recovery() else {return}
-                            document=try TransferFile(item.packet.encode())
-                            exportName="PlayLog-恢复副本-"+item.packet.label
+                            if let header=item.relay {
+                                let original=GameRelay(header:header,changes:item.packet)
+                                document=try TransferFile(original.encode())
+                                exportName=original.name+"-恢复副本"
+                            } else {
+                                document=try TransferFile(item.packet.encode())
+                                exportName="PlayLog-恢复副本-"+item.packet.label
+                            }
                             exporting=true
                         }catch {notice=error.localizedDescription}
                     }
@@ -133,8 +142,16 @@ struct MobileSyncPanel:View {
                 }
             }
             Section {
+                NavigationLink {
+                    GameRelayPanel(sync:sync)
+                } label:{
+                    Label("双向增量交换",systemImage:"arrow.left.arrow.right")
+                }.accessibilityIdentifier("games.relay")
+            } footer:{Text("两台设备轮流导出和接收文件。每轮由你确认，无需共享目录。")}
+            Section {
                 Button("导出跨设备文件") {
                     do {
+                        guard try sync.recovery()==nil else {throw TransferFailure.unfinished}
                         document=try TransferFile(MobileTransfer.current().encode())
                         exportName="PlayLog-"+MobileTransfer.deviceID.uuidString
                         exporting=true
@@ -174,7 +191,8 @@ struct MobileSyncPanel:View {
         } message:{Text("该目录的访问者可读取昵称、头像、游戏和笔记。不要使用公开或多人共享的文件夹。")}
         .alert("接收设备 "+(pending?.label ?? "")+" 的数据？",isPresented:Binding(get:{pending != nil},set:{if !$0{pending=nil}}),presenting:pending) { packet in
             if fromFolder {Button("合并并自动接收后续更新"){accept(packet,pair:true)}}
-            if !(restoringReception && fromFolder) {Button("仅合并一次"){accept(packet,pair:false)}}
+            if review?.relay != nil {Button("继续本轮交换"){accept(packet,pair:false)}}
+            else if !(restoringReception && fromFolder) {Button("仅合并一次"){accept(packet,pair:false)}}
             Button("取消",role:.cancel){}
         } message:{_ in Text(details+"\n冲突保留本机记录，不传播删除。")}
         .alert("结束恢复？",isPresented:$discardReception,presenting:recoveryPreview) { item in
@@ -183,7 +201,7 @@ struct MobileSyncPanel:View {
                 do {try sync.finishRecovery(item)} catch {notice=error.localizedDescription}
             }
             Button("取消",role:.cancel){recoveryPreview=nil}
-        } message:{ item in Text("设备 "+item.packet.label+" · "+item.packet.summary+"\n保留已写入的内容，并删除应用内暂存的接收文件。建议先另存原文件。")}
+        } message:{ item in Text("设备 "+item.packet.label+" · "+item.packet.summary+(item.relay==nil ? "":"\n此操作会同时结束本次双向交换。")+"\n保留已写入的内容，并删除应用内暂存的接收文件。建议先另存原文件。")}
         .task {
             do {_=try sync.recovery()} catch {notice="恢复记录无法读取。"+error.localizedDescription}
         }
@@ -217,6 +235,277 @@ struct MobileSyncPanel:View {
             case .failure(let error): notice=error.localizedDescription
             }
         }
+    }
+}
+
+private struct GameRelayPanel:View {
+    struct Preview:Identifiable {
+        let id=UUID()
+        let packet:GameRelay
+        let outgoing:FolderSync.RelayDraft?
+        let incoming:Decision?
+        let additions:Decision?
+    }
+    struct Decision {
+        let review:FolderSync.Review
+        let summary:String
+        let conflicts:[String]
+        init(_ plan:(TransferMerge,FolderSync.Review)) {
+            review=plan.1;summary=plan.0.summary
+            conflicts=Array(plan.0.conflicts.prefix(20))
+        }
+    }
+
+    @ObservedObject var sync:FolderSync
+    @EnvironmentObject private var personal:PlayerJournalModel
+    @State private var status:FolderSync.RelayStatus?
+    @State private var closing:FolderSync.RelayStatus?
+    @State private var inspection:Preview?
+    @State private var pendingExport:FolderSync.RelayStatus?
+    @State private var activeExport:FolderSync.RelayStatus?
+    @State private var activeRead:UUID?
+    @State private var importing=false
+    @State private var exporting=false
+    @State private var document=TransferFile()
+    @State private var name=""
+    @State private var message=""
+    @State private var blocked=false
+
+    private func refresh() {
+        do {status=try sync.relayStatus();blocked=false}
+        catch {blocked=true;message="暂存的交换记录无法核对。已停止写入，请保留原件。"}
+        if let ticket=activeExport,blocked || ticket != status {
+            exporting=false;activeExport=nil;document=TransferFile()
+            message="交换已变化，已停止后续导出。系统已保存的文件可能仍在。"
+        }
+    }
+    private func explain(_ error:Error) {
+        if error is DecodingError {
+            message="请核对交换文件是否完整。普通快照可以返回跨设备同步，从单次传输入口接收。"
+            return
+        }
+        if let reason=error as? TransferFailure {
+            switch reason {
+            case .changedPeer,.permission:
+                message="设备或轮次不匹配。请核对交换编号，并向对方索取紧接上轮的回包。"
+                return
+            default:break
+            }
+        }
+        message=error.localizedDescription
+    }
+    private func previewExport() {
+        do {
+            let draft=try sync.relayDraft(personal)
+            inspection=Preview(packet:draft.packet,outgoing:draft,incoming:nil,additions:nil)
+        } catch {explain(error)}
+    }
+    private func open(_ url:URL) {
+        let ticket=UUID(),generation=sync.generation
+        activeRead=ticket;message=""
+        Task { @MainActor in
+            defer {if activeRead==ticket {activeRead=nil}}
+            do {
+                let packet=try await Task.detached(priority:.userInitiated) {
+                    let scoped=url.startAccessingSecurityScopedResource()
+                    defer {if scoped {url.stopAccessingSecurityScopedResource()}}
+                    return try GameRelay.decode(TransferFolder.read(url))
+                }.value
+                guard activeRead==ticket,!Task.isCancelled else {return}
+                guard generation==sync.generation,!sync.needsRecovery else {throw TransferFailure.stalePreview}
+                let incoming=Decision(try sync.plan(packet.changes,personal:personal,useBaseline:false,relay:packet.header))
+                let additions=Decision(try sync.plan(packet.changes,personal:personal,useBaseline:false,
+                                                      relay:packet.header,keepExisting:true))
+                inspection=Preview(packet:packet,outgoing:nil,incoming:incoming,additions:additions)
+            } catch {if activeRead==ticket {explain(error)}}
+        }
+    }
+    private func confirm(_ item:Preview,keepExisting:Bool) {
+        inspection=nil
+        defer {refresh()}
+        do {
+            if let outgoing=item.outgoing {
+                document=try TransferFile(sync.issueRelay(outgoing,personal:personal))
+                name=item.packet.name
+                pendingExport=try sync.relayStatus()
+            } else if let approval=keepExisting ? item.additions:item.incoming {
+                let result=try sync.receive(item.packet.changes,personal:personal,pair:false,review:approval.review)
+                message="本轮已接收。"+result
+            }
+        } catch {explain(error)}
+    }
+    var body:some View {
+        Form {
+            Section {
+                LabeledContent("本机",value:String(MobileTransfer.deviceID.uuidString.prefix(8)))
+                if let status {
+                    LabeledContent("交换编号",value:String(status.id.uuidString.prefix(8)))
+                    LabeledContent("对方设备",value:status.partner.map{String($0.uuidString.prefix(8))} ?? "等待首次回包")
+                    Label("第 \(status.turn) 轮 · "+(status.waiting ? "等待对方回复":"轮到本机回复"),
+                          systemImage:status.waiting ? "hourglass":"arrow.up.doc")
+                } else if !blocked {
+                    Label("当前没有交换",systemImage:"iphone.gen3")
+                }
+            } header:{Text("双向增量交换")}
+            if sync.needsRecovery {
+                Section {
+                    Label("上轮接收中断，请返回跨设备同步核对恢复。",systemImage:"exclamationmark.triangle")
+                }
+            } else if !blocked {
+                Section {
+                    Button(action:previewExport) {
+                        Label(status==nil ? "预览首包":(status?.waiting==true ? "重新导出上一包":"预览本轮回包"),
+                              systemImage:"square.and.arrow.up")
+                    }.accessibilityIdentifier("games.relay.export")
+                    if status==nil || status?.waiting==true {
+                        Button {importing=true} label:{
+                            Label(status==nil ? "接收对方的首包":"接收下一包",systemImage:"square.and.arrow.down")
+                        }.accessibilityIdentifier("games.relay.import")
+                    }
+                    if activeRead != nil {ProgressView("正在核对文件")}
+                } footer:{
+                    Text("首包包含本机档案。之后只传新增与变更，没有变化也可回包。不传播删除。")
+                }.disabled(sync.working || activeRead != nil)
+                if let status {
+                    Button("结束本次交换",role:.destructive) {closing=status}
+                        .disabled(sync.working || activeRead != nil).accessibilityIdentifier("games.relay.end")
+                }
+            }
+            if !message.isEmpty {
+                Section {Text(message).font(.callout).textSelection(.enabled)}
+            }
+        }
+        .navigationTitle("双向交换").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+        .task(id:sync.generation) {refresh()}
+        .onDisappear {activeRead=nil}
+        .alert("结束本次交换？",isPresented:Binding(get:{closing != nil},set:{if !$0 {closing=nil}}),presenting:closing) {ticket in
+            Button("结束交换",role:.destructive) {
+                do {try sync.closeRelay(ticket);message="已结束交换，游戏记录已保留。"}
+                catch {explain(error)}
+                refresh()
+            }
+            Button("取消",role:.cancel){}
+        } message:{_ in Text("清除暂存回包并拒收此编号的后续文件。已导出或被对方保存的文件无法撤回。")}
+        .sheet(item:$inspection,onDismiss:{
+            guard let expected=pendingExport else {return}
+            pendingExport=nil
+            guard (try? sync.relayStatus())==expected else {
+                document=TransferFile();message="交换状态已变化，请重新核对。";return
+            }
+            activeExport=expected;exporting=true
+        }) {item in
+            GameRelayInspector(item:item,folderEnabled:sync.enabled) {keep in confirm(item,keepExisting:keep)}
+        }
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) {result in
+            do {open(try result.get())} catch {explain(error)}
+        }
+        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:name) {result in
+            defer {document=TransferFile();activeExport=nil}
+            guard let expected=activeExport,(try? sync.relayStatus())==expected else {
+                message="交换状态已变化。请在“文件”中核对已保存的副本。";return
+            }
+            switch result {
+            case .success:message="文件已导出，请自行交给另一台设备。"
+            case .failure:message="未能完成导出。可以重新导出相同的文件。"
+            }
+        }
+    }
+}
+
+private struct GameRelayInspector:View {
+    let item:GameRelayPanel.Preview
+    let folderEnabled:Bool
+    let confirm:(Bool)->Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var keepExisting=false
+    private var decision:GameRelayPanel.Decision? {keepExisting ? item.additions:item.incoming}
+    var body:some View {
+        let changes=item.packet.changes
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("交换编号",value:String(item.packet.header.session.uuidString.prefix(8)))
+                    LabeledContent("来源设备",value:changes.label)
+                    if let target=item.packet.header.recipient {
+                        LabeledContent("目标设备",value:String(target.uuidString.prefix(8)))
+                    }
+                    Text(changes.summary).foregroundStyle(.secondary)
+                    if !changes.rows.isEmpty || !changes.accounts.isEmpty || changes.personal.hasData {
+                        NavigationLink("查看文件内容") {GameRelayContents(changes:changes)}
+                    }
+                } header:{Text("第 \(item.packet.header.turn) 轮")}
+                if let decision {
+                    Section {
+                        Toggle("只接收新增，保留本机已有内容",isOn:$keepExisting)
+                            .accessibilityIdentifier("games.relay.additionsOnly")
+                        Text(decision.summary)
+                    } header:{Text("预计合并")} footer:{
+                        Text("两端都编辑过的项目保留本机版本。下次回包时可将本机版本交给对方核对。")
+                    }
+                    if !decision.conflicts.isEmpty {
+                        Section("保留本机 · 最多显示 20 项") {
+                            ForEach(decision.conflicts.indices,id:\.self) {i in Text(decision.conflicts[i])}
+                        }
+                    }
+                    if folderEnabled {
+                        Section {Label("本机已启用文件夹自动同步，合并的资料也会按原授权同步。",systemImage:"folder")}
+                    }
+                }
+                Section {
+                    Button(item.outgoing==nil ? "确认接收":"选择保存位置") {confirm(keepExisting)}
+                        .accessibilityIdentifier("games.relay.confirm")
+                } footer:{
+                    if item.outgoing != nil {
+                        Text("JSON 未加密，可能包含头像、账号资料和笔记。请只交给可信设备。取消保存后可重新导出同一包。")
+                    } else {
+                        Text("请向对方核对来源设备和交换编号。文件校验无法证明发送者身份。")
+                    }
+                }
+            }.navigationTitle(item.outgoing==nil ? "接收预览":"导出预览").navigationBarTitleDisplayMode(.inline)
+            .toolbar {ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}}}
+        }
+    }
+}
+
+private struct GameRelayContents:View {
+    let changes:MobileTransfer
+    var body:some View {
+        List {
+            if !changes.accounts.isEmpty {
+                Section("账号及其游戏库") {
+                    ForEach(changes.accounts,id:\.uid) {value in
+                        LabeledContent(value.site.rawValue+" · "+value.alias,value:"\(value.games.count) 款")
+                    }
+                }
+            }
+            if !changes.rows.isEmpty {
+                Section("游戏与场次") {
+                    ForEach(changes.rows) {row in
+                        VStack(alignment:.leading) {
+                            Text(row.title)
+                            Text(row.platform+" · "+(row.account ?? row.device)).foregroundStyle(.secondary).font(.caption)
+                            if let note=row.note,!note.isEmpty {Text(note).font(.callout)}
+                        }
+                    }
+                }
+            }
+            if !changes.personal.profiles.isEmpty {
+                Section("个人档案") {
+                    ForEach(changes.personal.profiles) {value in
+                        VStack(alignment:.leading) {
+                            Text(value.identity.platform+" · "+value.identity.value)
+                            Text(value.status).font(.caption).foregroundStyle(.secondary)
+                            if !value.note.isEmpty {Text(value.note).font(.callout)}
+                        }
+                    }
+                }
+            }
+            if !changes.personal.shelves.isEmpty {
+                Section("智能列表") {
+                    ForEach(changes.personal.shelves) {item in Text(item.name)}
+                }
+            }
+        }.privacySensitive().navigationTitle("文件内容").navigationBarTitleDisplayMode(.inline)
     }
 }
 

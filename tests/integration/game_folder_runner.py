@@ -82,7 +82,8 @@ struct GameDiagnostics {
 enum TransferFolder {
     static func fingerprint(_ input:Data)->Data {
         if let result=Fixture.fingerprints[input] {return result}
-        let output=Data(repeating:UInt8(Fixture.fingerprints.count+1),count:32)
+        var output=Data(repeating:0,count:24)
+        withUnsafeBytes(of:UInt64(Fixture.fingerprints.count+1).bigEndian) {output.append(contentsOf:$0)}
         Fixture.fingerprints[input]=output
         return output
     }
@@ -104,7 +105,7 @@ enum TransferFolder {
     parts += [
         *(declaration("Sync/FolderSync.swift", start) for start in (
             "struct OutgoingReceipt ", "final class TransferOperation:",
-            "struct PeerCheckpoint:", "struct PeerCheckpointStore ",
+            "struct PeerCheckpoint:", "struct PeerCheckpointStore ", "struct GameRelay:",
             "@MainActor final class FolderSync:",
         )),
         r"""
@@ -222,6 +223,125 @@ enum TransferFolder {
     precondition(after.accounts.isEmpty && !restarted.needsRecovery && LocalJournal.rows.count==1)
     precondition(LocalJournal.writes==3 && PlayerJournalModel.writes==1)
     print("PASS: resume only unfinished stores after account and session removal during personal write failure")
+
+    let staleDraft=try restarted.relayDraft(personal)
+    LocalJournal.rows[0].note="Another window"
+    do {
+        _=try restarted.issueRelay(staleDraft,personal:personal)
+        fatalError("stale preview exported")
+    } catch TransferFailure.stalePreview {}
+    let fresh=try restarted.relayDraft(personal)
+    let offerBytes=try restarted.issueRelay(fresh,personal:personal)
+    let currentStatus=try restarted.relayStatus()!
+    precondition(currentStatus.turn==1 && currentStatus.waiting)
+    let newWindow=FolderSync()
+    let resend=try newWindow.relayDraft(personal)
+    let reissued=try newWindow.issueRelay(resend,personal:personal)
+    precondition(reissued==offerBytes)
+    let offer=try GameRelay.decode(offerBytes)
+    let remote=try GameRelay.State().advancing(offer,owner:device,sending:false)
+    var other=MobileTransfer(device:device,accounts:[],rows:offer.changes.rows,personal:offer.changes.personal)
+    other.rows[0].rev=1;other.rows[0].note="remote return"
+    let response=try remote.draft(other)
+    let reply=try newWindow.plan(response.changes,personal:personal,useBaseline:false,relay:response.header)
+    let keep=try newWindow.plan(response.changes,personal:personal,useBaseline:false,
+                                relay:response.header,keepExisting:true)
+    precondition(keep.0.events.isEmpty && keep.0.conflicts.count==1 && reply.0.events.count==1)
+    LocalJournal.fail=true
+    do {
+        _=try newWindow.receive(response.changes,personal:personal,pair:false,review:reply.1)
+        fatalError("failed relay journal ignored")
+    } catch TransferFailure.busy {}
+    let recovered=FolderSync()
+    let interrupted=try recovered.recovery()!
+    precondition(interrupted.relay==response.header)
+    let recoveryFile=ReceptionStore().url
+    let rescueBytes=try Data(contentsOf:recoveryFile)
+    var corrupted=interrupted
+    corrupted.keepExisting=true
+    try JSONEncoder().encode(corrupted).write(to:recoveryFile)
+    do {_=try recovered.recovery();fatalError("changed recovery policy accepted")}
+    catch TransferFailure.invalid {}
+    try rescueBytes.write(to:recoveryFile)
+    do {
+        _=try recovered.plan(interrupted.packet,personal:personal,useBaseline:false)
+        fatalError("v1 import bypassed pending relay")
+    } catch TransferFailure.permission {}
+    do {
+        _=try recovered.relayDraft(personal)
+        fatalError("relay exposed partial import")
+    } catch TransferFailure.busy {}
+    LocalJournal.fail=false
+    let resumed=try recovered.plan(interrupted.packet,personal:personal,useBaseline:false,relay:interrupted.relay)
+    _=try recovered.receive(interrupted.packet,personal:personal,pair:false,review:resumed.1)
+    let finalStatus=try recovered.relayStatus()!
+    precondition(finalStatus.turn==2 && !finalStatus.waiting && LocalJournal.rows[0].note=="remote return")
+    // A crash can occur after writing the turn file but before removing the
+    // pending transaction. The original proof may now finish only the receipt.
+    let completedWrites=LocalJournal.writes
+    LocalJournal.rows[0].note="changed locally after turn"
+    try ReceptionStore().begin(interrupted)
+    let cleanup=try recovered.plan(interrupted.packet,personal:personal,useBaseline:false,relay:interrupted.relay)
+    precondition(cleanup.0.events.isEmpty && cleanup.0.changedPersonal==0)
+    _=try recovered.receive(interrupted.packet,personal:personal,pair:false,review:cleanup.1)
+    precondition(!recovered.needsRecovery && LocalJournal.writes==completedWrites)
+    precondition(LocalJournal.rows[0].note=="changed locally after turn")
+    print("PASS: corrupt policy rejected and interrupted receipt cleanup leaves a later edit untouched")
+    do {try recovered.closeRelay(currentStatus);fatalError("old close confirmation accepted")}
+    catch TransferFailure.stalePreview {}
+    let delayed=try recovered.relayDraft(personal)
+    try recovered.closeRelay(finalStatus)
+    do {_=try recovered.issueRelay(delayed,personal:personal);fatalError("closed session exported")}
+    catch TransferFailure.stalePreview {}
+    print("PASS: stale draft, resend, interrupted relay recovery, v1 bypass refusal and revocation")
+
+    var offerLocal=try packet(1)
+    offerLocal.rows[0].id="remote-added"
+    let intro=try GameRelay.State().draft(offerLocal)
+    let join=try recovered.plan(intro.changes,personal:personal,useBaseline:false,relay:intro.header)
+    LocalJournal.fail=true
+    do {
+        _=try recovered.receive(intro.changes,personal:personal,pair:false,review:join.1)
+        fatalError("journal failure ignored on new session")
+    } catch TransferFailure.busy {}
+    let stopped=try recovered.recovery()!
+    try recovered.finishRecovery(stopped)
+    LocalJournal.fail=false
+    do {
+        _=try recovered.plan(intro.changes,personal:personal,useBaseline:false,relay:intro.header)
+        fatalError("stopped invitation revived")
+    } catch TransferFailure.permission {}
+    precondition(!recovered.needsRecovery && !LocalJournal.rows.contains{$0.id=="remote-added"})
+    print("PASS: cancelled first reception retires the invitation without importing its game")
+
+    let newOffer=try recovered.relayDraft(personal)
+    let newData=try recovered.issueRelay(newOffer,personal:personal)
+    let firstHop=try GameRelay.State().advancing(GameRelay.decode(newData),owner:device,sending:false)
+    other.rows=newOffer.packet.changes.rows
+    other.rows[0].note="other edit"
+    other.rows.append(offerLocal.rows[0])
+    let selective=try firstHop.draft(other)
+    let insertion=try recovered.plan(selective.changes,personal:personal,useBaseline:false,
+                                     relay:selective.header,keepExisting:true)
+    precondition(insertion.0.events.count==1 && insertion.0.events[0].id=="remote-added")
+    LocalJournal.fail=true
+    do {
+        _=try recovered.receive(selective.changes,personal:personal,pair:false,review:insertion.1)
+        fatalError("injected selective failure ignored")
+    } catch TransferFailure.busy {}
+    LocalJournal.fail=false
+    let recoveredAgain=FolderSync()
+    let selection=try recoveredAgain.recovery()!
+    let resumeAdd=try recoveredAgain.plan(selection.packet,personal:personal,useBaseline:false,relay:selection.relay)
+    precondition(resumeAdd.1.keepExisting && resumeAdd.0.events.count==1)
+    do {
+        _=try recoveredAgain.plan(selection.packet,personal:personal,useBaseline:false,
+                                  relay:selection.relay,keepExisting:false)
+        fatalError("recovery switched consent")
+    } catch TransferFailure.stalePreview {}
+    _=try recoveredAgain.receive(selection.packet,personal:personal,pair:false,review:resumeAdd.1)
+    precondition(LocalJournal.rows[0].note=="changed locally after turn" && LocalJournal.rows.count==2)
+    print("PASS: additions-only confirmation survives process restart and cannot be widened")
 }
 try await exercise()
 """,

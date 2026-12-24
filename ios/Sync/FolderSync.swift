@@ -300,6 +300,229 @@ struct PeerCheckpointStore {
     }
 }
 
+/// A separate, opt-in file exchange. One explicit reply per turn. The legacy
+/// v1 snapshot and watched-folder transport never see these documents.
+struct GameRelay:Codable {
+    typealias Header=GameRelayHeader
+    private struct Document:Codable {let payload:GameRelay;let checksum:Data}
+    var format="playlog-game-relay"
+    var version=1
+    let header:Header
+    var changes:MobileTransfer
+    var name:String {"GameExchange-\(changes.label)-\(header.turn)"}
+
+    static func bytes<T:Encodable>(_ value:T) throws -> Data {
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
+        return try encoder.encode(value)
+    }
+    func encode() throws -> Data {
+        let digest=TransferFolder.fingerprint(try Self.bytes(self))
+        let data=try Self.bytes(Document(payload:self,checksum:digest))
+        guard data.count<=MobileTransfer.limit else {throw TransferFailure.large}
+        return data
+    }
+    static func decode(_ data:Data) throws -> Self {
+        guard data.count<=MobileTransfer.limit else {throw TransferFailure.large}
+        let file=try JSONDecoder().decode(Document.self,from:data)
+        let item=file.payload
+        guard try TransferFolder.fingerprint(Self.bytes(item))==file.checksum,
+              item.format=="playlog-game-relay",item.version==1,
+              (1..<Int.max).contains(item.header.turn),
+              item.header.turn==1
+                ? item.header.recipient==nil && item.header.parent==nil
+                : item.header.recipient != nil && item.header.parent?.count==32 else {throw TransferFailure.invalid}
+        _=try MobileTransfer.decode(item.changes.encode())
+        return item
+    }
+
+    /// Hash actual content, excluding revisions assigned independently when
+    /// importing a session or profile. A reply can acknowledge an empty diff.
+    struct Index:Codable {
+        var entries=[String:Data]()
+        private func key(_ id:String)->String {
+            TransferFolder.fingerprint(Data(id.utf8)).base64EncodedString()
+        }
+        var valid:Bool {
+            entries.count<=150_000 && entries.allSatisfy{
+                $0.key.utf8.count==44 && Data(base64Encoded:$0.key)?.count==32 && $0.value.count==32
+            }
+        }
+        func contains(_ id:String)->Bool {entries[key(id)] != nil}
+        private func identity(_ profile:PortableAccount) throws -> Data {
+            TransferFolder.fingerprint(try GameRelay.bytes([profile.uid,profile.externalID,profile.publicPlayerID]))
+        }
+        func unlinked(_ peer:MobileTransfer,current:MobileTransfer) throws -> Set<[String]> {
+            let provided=Set(peer.accounts.map(\.key))
+            var local=[[String]:Data]()
+            for profile in current.accounts {local[profile.key]=try identity(profile)}
+            var checked=Set<[String]>(),blocked=Set<[String]>()
+            for row in peer.rows {
+                guard let alias=row.account,!alias.isEmpty else {continue}
+                let pair=[row.platform,alias]
+                guard !provided.contains(pair),checked.insert(pair).inserted else {continue}
+                let prior=entries[key("alias|"+row.platform+"|"+alias)]
+                if prior != local[pair] {blocked.insert(pair)}
+            }
+            return blocked
+        }
+        mutating func filter(_ packet:MobileTransfer,changed:Bool) throws -> MobileTransfer {
+            func include<T:Encodable>(_ id:String,_ value:T) throws -> Bool {
+                let k=key(id),digest=TransferFolder.fingerprint(try GameRelay.bytes(value))
+                let different=entries[k] != digest
+                if changed {entries[k]=digest}
+                return different==changed
+            }
+            var result=packet
+            result.rows=try packet.rows.filter {row in
+                var content=row;content.rev=1
+                return try include(TransferKey.row(row.id),content)
+            }
+            result.accounts=try packet.accounts.filter {
+                if changed {entries[key(TransferKey.alias($0))]=try identity($0)}
+                return try include(TransferKey.account($0.uid),$0)
+            }
+            result.personal.profiles=try packet.personal.profiles.filter {profile in
+                var content=profile;content.revision=""
+                return try include(TransferKey.profile(profile.identity),content)
+            }
+            result.personal.shelves=try packet.personal.shelves.filter {
+                try include(TransferKey.shelf($0.id),$0)
+            }
+            guard entries.count<=150_000 else {throw TransferFailure.large}
+            return result
+        }
+    }
+
+    struct Link:Codable {
+        let owner:UUID
+        let session:UUID
+        let partner:UUID?
+        let turn:Int
+        let head:Data
+        var index:Index
+        let resend:GameRelay?
+        var waiting:Bool {resend != nil}
+    }
+    struct State:Codable {
+        var version=1
+        var link:Link?
+        var retired=[UUID]()
+        func validate(owner:UUID) throws {
+            guard version==1,retired.count<=4096,Set(retired).count==retired.count else {throw TransferFailure.invalid}
+            guard let link else {return}
+            guard link.owner==owner,!retired.contains(link.session),link.partner != owner,
+                  link.head.count==32,(1..<Int.max).contains(link.turn),link.index.valid,
+                  link.partner != nil || (link.turn==1 && link.waiting) else {throw TransferFailure.invalid}
+            if let packet=link.resend {
+                let data=try packet.encode()
+                _=try GameRelay.decode(data)
+                guard packet.changes.device==owner,packet.header.session==link.session,
+                      packet.header.turn==link.turn,packet.header.recipient==link.partner,
+                      TransferFolder.fingerprint(data)==link.head else {throw TransferFailure.invalid}
+            }
+        }
+        func draft(_ local:MobileTransfer) throws -> GameRelay {
+            try validate(owner:local.device)
+            guard retired.count<4096 else {throw TransferFailure.large}
+            if let resend=link?.resend {return resend}
+            _=try MobileTransfer.decode(local.encode())
+            var next=link?.index ?? Index()
+            let diff=try next.filter(local,changed:true)
+            if let link,try !link.index.unlinked(diff,current:local).isEmpty {throw TransferFailure.conflict}
+            let header=Header(session:link?.session ?? UUID(),turn:(link?.turn ?? 0)+1,
+                              recipient:link?.partner,parent:link?.head)
+            let outgoing=GameRelay(header:header,changes:diff)
+            _=try outgoing.encode()
+            return outgoing
+        }
+        func advancing(_ packet:GameRelay,owner:UUID,sending:Bool) throws -> Self {
+            try validate(owner:owner)
+            let data=try packet.encode()
+            _=try GameRelay.decode(data)
+            let header=packet.header,source=packet.changes.device
+            guard retired.count<4096,!retired.contains(header.session),sending==(source==owner),
+                  sending ? header.recipient==link?.partner : header.recipient==(link==nil ? nil:owner)
+            else {throw TransferFailure.permission}
+            if let link {
+                guard link.waiting != sending,header.session==link.session,header.turn==link.turn+1,
+                      header.parent==link.head,sending || link.partner==nil || link.partner==source
+                else {throw TransferFailure.changedPeer}
+            } else if header.turn != 1 {throw TransferFailure.changedPeer}
+            var next=link?.index ?? Index()
+            _=try next.filter(packet.changes,changed:true)
+            var result=self
+            result.link=Link(owner:owner,session:header.session,partner:sending ? header.recipient:source,
+                             turn:header.turn,head:TransferFolder.fingerprint(data),index:next,
+                             resend:sending ? packet:nil)
+            return result
+        }
+
+        /// Reconstruct a comparison base solely from matching local facts.
+        /// Local deletions stay protected even when a changed record returns.
+        func comparison(_ peer:MobileTransfer,current:MobileTransfer) throws -> (MobileTransfer,Set<String>) {
+            var index=link?.index ?? Index()
+            let touchedRows=Set(peer.rows.map(\.id))
+            let touchedProfiles=Set(peer.personal.profiles.map(\.identity))
+            let touchedShelves=Set(peer.personal.shelves.map(\.id))
+            let touchedAccounts=Set(peer.accounts.map(\.uid))
+            let aliases=Set(peer.accounts.map(\.key))
+            var touched=current
+            touched.rows.removeAll{!touchedRows.contains($0.id)}
+            touched.personal.profiles.removeAll{!touchedProfiles.contains($0.identity)}
+            touched.personal.shelves.removeAll{!touchedShelves.contains($0.id)}
+            touched.accounts.removeAll{!touchedAccounts.contains($0.uid) && !aliases.contains($0.key)}
+            let same=try index.filter(touched,changed:false)
+            var known=Set<String>()
+            func protect(_ id:String) {if index.contains(id) {known.insert(id)}}
+            for row in peer.rows {protect(TransferKey.row(row.id))}
+            for profile in peer.accounts {protect(TransferKey.account(profile.uid))}
+            for profile in peer.personal.profiles {protect(TransferKey.profile(profile.identity))}
+            for shelf in peer.personal.shelves {protect(TransferKey.shelf(shelf.id))}
+            let previous=MobileTransfer(device:peer.device,accounts:same.accounts,rows:same.rows,personal:same.personal)
+            return (previous,known)
+        }
+        func closing() throws -> Self {
+            guard let link,retired.count<4096 else {throw TransferFailure.stalePreview}
+            var result=self;result.retired.append(link.session);result.link=nil
+            return result
+        }
+    }
+
+    struct Store {
+        var url=URL.applicationSupportDirectory.appendingPathComponent("game-relay.v1.json")
+        private let limit=44_000_000
+        private struct File:Codable {let state:State;let checksum:Data}
+        private var marker:URL {url.appendingPathExtension("known")}
+        /// Record and outbox advance together, before presenting the exporter.
+        /// A cancelled or failed export can be reissued byte for byte.
+        func read(owner:UUID) throws -> State {
+            guard let data=try TransferDisk.readIfPresent(url,limit:limit) else {
+                guard try TransferDisk.readIfPresent(marker,limit:64)==nil else {throw TransferFailure.changedPeer}
+                return State()
+            }
+            let file=try JSONDecoder().decode(File.self,from:data)
+            guard try file.checksum==TransferFolder.fingerprint(GameRelay.bytes(file.state)) else {
+                throw TransferFailure.changedPeer
+            }
+            try file.state.validate(owner:owner)
+            return file.state
+        }
+        func commit(_ next:State,replacing old:State,owner:UUID) throws {
+            try next.validate(owner:owner)
+            guard try GameRelay.bytes(read(owner:owner))==GameRelay.bytes(old) else {throw TransferFailure.stalePreview}
+            let digest=TransferFolder.fingerprint(try GameRelay.bytes(next))
+            let data=try GameRelay.bytes(File(state:next,checksum:digest))
+            guard data.count<=limit else {throw TransferFailure.large}
+            try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try data.write(to:url,options:[.atomic,.completeFileProtection])
+            if !FileManager.default.fileExists(atPath:marker.path) {
+                try Data([1]).write(to:marker,options:[.atomic,.completeFileProtection])
+            }
+        }
+    }
+}
+
 /// Before changing multiple stores, retain the exact accepted source. A replay
 /// is a fresh merge against current data, never a replacement of the archive.
 struct PendingReception:Codable {
@@ -308,6 +531,9 @@ struct PendingReception:Codable {
     let paired:Bool
     var transaction:UUID?
     var authorization:UUID?
+    var relay:GameRelayHeader?
+    var keepExisting:Bool?
+    var relayDigest:Data?
     enum Step:Int,Codable {
         case accounts=1,journal=2,personal=3
         var label:String {
@@ -323,7 +549,8 @@ struct PendingReception:Codable {
 
     func matches(_ other:Self) throws -> Bool {
         guard transaction==other.transaction,authorization==other.authorization,
-              folderID==other.folderID,paired==other.paired,through==other.through else {return false}
+              folderID==other.folderID,paired==other.paired,through==other.through,relay==other.relay,
+              keepExisting==other.keepExisting,relayDigest==other.relayDigest else {return false}
         return try packet.encode()==other.packet.encode()
     }
     func mayResume(enabled:Bool,folder:String?,authorization:UUID?) -> Bool {
@@ -339,7 +566,8 @@ struct ReceptionStore {
         guard let bytes=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit+2048) else {return nil}
         var item=try JSONDecoder().decode(PendingReception.self,from:bytes)
         _=try MobileTransfer.decode(item.packet.encode())
-        guard item.through==nil,!item.paired || item.folderID != nil else {throw TransferFailure.invalid}
+        guard item.through==nil,!item.paired || item.folderID != nil,
+              item.relay==nil || (!item.paired && item.folderID==nil && item.transaction != nil) else {throw TransferFailure.invalid}
         if let id=item.transaction,let data=try TransferDisk.readIfPresent(marker(id),limit:512) {
             let progress=try JSONDecoder().decode(Progress.self,from:data)
             guard progress.transaction==id else {throw TransferFailure.invalid}
@@ -404,9 +632,19 @@ struct ReceptionStore {
         guard let raw=UserDefaults.standard.string(forKey:"playlog.folder.id"),UUID(uuidString:raw) != nil else {return nil}
         return raw
     }
+    private func pendingRelayDigest(_ item:PendingReception) throws -> Data {
+        var original=item
+        original.relayDigest=nil;original.through=nil
+        return TransferFolder.fingerprint(try GameRelay.bytes(original))
+    }
     func recovery() throws -> PendingReception? {
         do {
             let item=try reception.read()
+            if let item,item.relay != nil || item.relayDigest != nil || item.keepExisting != nil {
+                guard item.relay != nil,try item.relayDigest==pendingRelayDigest(item) else {
+                    throw TransferFailure.invalid
+                }
+            }
             needsRecovery=item != nil
             recoveryStatus=item?.through?.label ?? ""
             return item
@@ -420,6 +658,19 @@ struct ReceptionStore {
     }
     func finishRecovery(_ reviewed:PendingReception) throws {
         guard !working else {throw TransferFailure.busy}
+        if let header=reviewed.relay {
+            guard let latest=try recovery(),try latest.matches(reviewed) else {throw TransferFailure.stalePreview}
+            let owner=MobileTransfer.deviceID,state=try relayStore.read(owner:owner)
+            if !state.retired.contains(header.session) {
+                var closed=state
+                if let active=state.link {
+                    guard active.session==header.session else {throw TransferFailure.stalePreview}
+                    closed=try state.closing()
+                } else {closed.retired.append(header.session)}
+                try relayStore.commit(closed,replacing:state,owner:owner)
+                generation=UUID()
+            }
+        }
         try reception.complete(expected:reviewed)
         needsRecovery=false
         status="已保留当前本机内容。目录和原始备份未更改。"
@@ -500,6 +751,70 @@ struct ReceptionStore {
         UserDefaults.standard.set(bookmark,forKey:"playlog.folder")
         enabled=true;status="已选择目录，等待首次同步。"
     }
+    private let relayStore=GameRelay.Store()
+
+    struct RelayStatus:Equatable {
+        let id:UUID
+        let turn:Int
+        let partner:UUID?
+        let waiting:Bool
+        let head:Data
+    }
+    struct RelayDraft {
+        let packet:GameRelay
+        let generation:UUID
+        let preview:Data
+        let source:Data?
+        let replay:Bool
+    }
+    func relayStatus() throws -> RelayStatus? {
+        try relayStore.read(owner:MobileTransfer.deviceID).link.map {
+            RelayStatus(id:$0.session,turn:$0.turn,partner:$0.partner,waiting:$0.waiting,head:$0.head)
+        }
+    }
+    func relayDraft(_ personal:PlayerJournalModel) throws -> RelayDraft {
+        guard !working,try recovery()==nil,personal.canMergeLocal,personal.reloadCache() else {throw TransferFailure.busy}
+        let state=try relayStore.read(owner:MobileTransfer.deviceID)
+        let packet:GameRelay,source:Data?
+        if let retry=state.link?.resend {
+            packet=retry;source=nil
+        } else {
+            let local=try MobileTransfer.current()
+            guard personal.validBundle(local.personal) else {throw TransferFailure.invalid}
+            packet=try state.draft(local)
+            source=TransferFolder.fingerprint(try local.encode())
+        }
+        guard personal.validBundle(packet.changes.personal) else {throw TransferFailure.invalid}
+        return RelayDraft(packet:packet,generation:generation,preview:TransferFolder.fingerprint(try packet.encode()),
+                          source:source,replay:state.link?.waiting==true)
+    }
+    func issueRelay(_ draft:RelayDraft,personal:PlayerJournalModel) throws -> Data {
+        guard generation==draft.generation,!working,try recovery()==nil,
+              personal.canMergeLocal,personal.reloadCache() else {throw TransferFailure.stalePreview}
+        let owner=MobileTransfer.deviceID,state=try relayStore.read(owner:owner)
+        let data=try draft.packet.encode()
+        guard TransferFolder.fingerprint(data)==draft.preview else {throw TransferFailure.stalePreview}
+        if draft.replay {
+            guard try state.link?.resend?.encode()==data else {throw TransferFailure.stalePreview}
+            return data
+        }
+        let now=try MobileTransfer.current()
+        guard personal.validBundle(now.personal),try TransferFolder.fingerprint(now.encode())==draft.source else {
+            throw TransferFailure.stalePreview
+        }
+        let next=try state.advancing(draft.packet,owner:owner,sending:true)
+        try relayStore.commit(next,replacing:state,owner:owner)
+        generation=UUID()
+        objectWillChange.send()
+        return data
+    }
+    func closeRelay(_ expected:RelayStatus) throws {
+        guard !working,try recovery()==nil,try relayStatus()==expected else {throw TransferFailure.stalePreview}
+        let owner=MobileTransfer.deviceID,state=try relayStore.read(owner:owner)
+        try relayStore.commit(state.closing(),replacing:state,owner:owner)
+        generation=UUID()
+        objectWillChange.send()
+    }
     struct Review:Equatable {
         let generation:UUID
         let revision:Int
@@ -511,6 +826,9 @@ struct ReceptionStore {
         let interrupted:Bool
         let resumePaired:Bool
         let permission:UUID?
+        let relay:GameRelayHeader?
+        let keepExisting:Bool
+        let relayBase:Data?
     }
     private struct Preparation {
         let merge:TransferMerge
@@ -518,14 +836,21 @@ struct ReceptionStore {
         let prior:PeerCheckpoint?
         let next:PeerCheckpoint?
         let pending:PendingReception?
+        let exchange:(GameRelay.State,GameRelay.State)?
     }
-    private func prepare(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> Preparation {
+    private func prepare(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool,
+                         relay:GameRelayHeader?=nil,keepExisting:Bool?=nil) throws -> Preparation {
+        guard relay==nil || !useBaseline else {throw TransferFailure.permission}
         guard personal.canMergeLocal,personal.reloadCache() else {throw TransferFailure.busy}
         guard !useBaseline || peer.device != MobileTransfer.deviceID else {throw TransferFailure.invalid}
         let pending=try recovery()
+        let preserve=pending?.keepExisting ?? keepExisting ?? false
+        guard !preserve || relay != nil,keepExisting==nil || keepExisting==preserve else {
+            throw TransferFailure.stalePreview
+        }
         if let pending {
             guard try pending.packet.encode()==peer.encode() else {throw TransferFailure.unfinished}
-            guard useBaseline==canResumePair(pending) else {throw TransferFailure.permission}
+            guard pending.relay==relay,useBaseline==canResumePair(pending) else {throw TransferFailure.permission}
         }
         guard personal.validBundle(peer.personal) else {throw TransferFailure.invalid}
         let digest=TransferFolder.fingerprint(try peer.encode())
@@ -547,7 +872,31 @@ struct ReceptionStore {
         let book=try AccountLedger(scope:"local").load()
         let now=try MobileTransfer.current()
         guard personal.validBundle(now.personal) else {throw TransferFailure.invalid}
-        var merge=try TransferMerge(peer,current:now,book:book,previous:old,reappeared:restored)
+        var exchange:(GameRelay.State,GameRelay.State)?
+        var relayBase:Data?,alreadyCommitted=false
+        var unlinked=Set<[String]>()
+        if let relay {
+            let package=GameRelay(header:relay,changes:peer)
+            let state=try relayStore.read(owner:now.device)
+            relayBase=TransferFolder.fingerprint(try GameRelay.bytes(state))
+            if pending != nil,let link=state.link,!link.waiting,link.session==relay.session,
+               link.partner==peer.device,link.turn==relay.turn,try link.head==TransferFolder.fingerprint(package.encode()) {
+                // Crash between persisting the new turn and removing the receipt.
+                alreadyCommitted=true
+            } else {
+                exchange=(state,try state.advancing(package,owner:now.device,sending:false))
+                let comparison=try state.comparison(peer,current:now)
+                old=preserve ? nil:comparison.0
+                restored=comparison.1
+                unlinked=try (state.link?.index ?? GameRelay.Index()).unlinked(peer,current:now)
+            }
+        }
+        var merge=try TransferMerge(peer,current:now,book:book,previous:old,reappeared:restored,
+                                    independentRevisions:relay != nil,unlinked:unlinked)
+        if alreadyCommitted {
+            merge.profiles=book.accounts;merge.events=[];merge.personal=now.personal
+            merge.changedAccounts=0;merge.changedPersonal=0;merge.conflicts=[]
+        }
         if let pending,pending.finished(.accounts) {
             // An edit or removal made after a committed step wins on resume.
             // Sessions cannot be linked to an account removed in the meantime.
@@ -568,11 +917,13 @@ struct ReceptionStore {
                           local:TransferFolder.fingerprint(try now.encode()),incoming:digest,
                           baseline:try prior.map{TransferFolder.fingerprint(try encoder.encode($0))},
                           recovery:pending?.transaction,through:pending?.through,interrupted:pending != nil,
-                          resumePaired:pending != nil && useBaseline,permission:authorization(peer.device))
-        return Preparation(merge:merge,review:review,prior:prior,next:next,pending:pending)
+                          resumePaired:pending != nil && useBaseline,permission:authorization(peer.device),
+                          relay:relay,keepExisting:preserve,relayBase:relayBase)
+        return Preparation(merge:merge,review:review,prior:prior,next:next,pending:pending,exchange:exchange)
     }
-    func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool) throws -> (TransferMerge,Review) {
-        let item=try prepare(peer,personal:personal,useBaseline:useBaseline)
+    func plan(_ peer:MobileTransfer,personal:PlayerJournalModel,useBaseline:Bool,
+              relay:GameRelayHeader?=nil,keepExisting:Bool?=nil) throws -> (TransferMerge,Review) {
+        let item=try prepare(peer,personal:personal,useBaseline:useBaseline,relay:relay,keepExisting:keepExisting)
         return (item.merge,item.review)
     }
     private func alreadyAccepted(_ peer:MobileTransfer) throws -> Bool {
@@ -585,7 +936,7 @@ struct ReceptionStore {
 
     func receive(_ peer:MobileTransfer,personal:PlayerJournalModel,pair:Bool,review:Review?=nil) throws -> String {
         guard review==nil || !working else {throw TransferFailure.busy}
-        let prepared=try prepare(peer,personal:personal,useBaseline:pair)
+        let prepared=try prepare(peer,personal:personal,useBaseline:pair,relay:review?.relay,keepExisting:review?.keepExisting)
         let merge=prepared.merge,current=prepared.review
         if let review {
             guard review==current else {throw TransferFailure.stalePreview}
@@ -600,10 +951,14 @@ struct ReceptionStore {
             }
         }
         var operation=prepared.pending ?? PendingReception(packet:peer,folderID:pair ? folderID:nil,paired:pair,
-                                                           transaction:UUID(),authorization:pair ? authorization(peer.device):nil)
+                                                           transaction:UUID(),authorization:pair ? authorization(peer.device):nil,
+                                                           relay:current.relay,keepExisting:current.relay==nil ? nil:current.keepExisting)
         // Never commit even one local store under an expired grant. Switching
         // a pending paired request to a one-off needs a separate preview.
         if pair && !canResumePair(operation) {throw TransferFailure.permission}
+        if operation.relay != nil && prepared.pending==nil {
+            operation.relayDigest=try pendingRelayDigest(operation)
+        }
         try reception.begin(operation)
         needsRecovery=true
         // A paired import can be explicitly resumed as a one-off after
@@ -633,6 +988,10 @@ struct ReceptionStore {
             UserDefaults.standard.set(true,forKey:prefix+"history."+peer.device.uuidString)
             UserDefaults.standard.set(true,forKey:prefix+peer.device.uuidString)
             try history.stage(previous:nil,next:next)
+        }
+        if let (old,next)=prepared.exchange {
+            try relayStore.commit(next,replacing:old,owner:MobileTransfer.deviceID)
+            generation=UUID()
         }
         if !merge.conflicts.isEmpty {
             remember([peer.label+" · 已保留本机内容，冲突 "+String(merge.conflicts.count)+" 项"])
