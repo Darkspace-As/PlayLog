@@ -17,6 +17,9 @@ struct CloudConsent: Codable, Equatable, Sendable {
     var paused: Bool?
     var automaticPaused: Bool { paused == true }
     var retryAfter: Date?
+    var lastSuccess: Date?
+    var lastFailure: CloudFailure?
+    var lastAutomatic: Bool?
 
     func serverDeadline(now: Date) -> Date? {
         guard let date = retryAfter, date > now, date.timeIntervalSince(now) <= 86_400 else { return nil }
@@ -64,9 +67,12 @@ struct CloudConsent: Codable, Equatable, Sendable {
         outcome = result
         if serverDeadline(now: now) == nil { retryAfter = nil }
         if result == .waiting || result == .uploaded {
+            lastSuccess = now
+            lastFailure = nil
             failures = 0
             frozen = nil
         } else if let error {
+            lastFailure = error
             failures = min(4, failures + 1)
             if error != .temporary && error != .stale && error != .localChange { frozen = error }
         }

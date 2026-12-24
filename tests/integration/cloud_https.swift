@@ -62,6 +62,9 @@ import Foundation
                       "Thu, 01 Jan 2025 01:00:00 GMT", String(repeating: "0", count: 65)] {
             precondition(CloudRetry.parse(value, now: now) == nil)
         }
+        for legacy in ["Wednesday, 01-Jan-25 01:30:00 GMT", "Wed Jan  1 01:30:00 2025"] {
+            precondition(CloudRetry.parse(legacy, now: now) == now.addingTimeInterval(5400))
+        }
         precondition(CloudRetry.parse(" 00120 ", now: now) == now.addingTimeInterval(120))
         precondition(CloudRetry.parse(String(repeating: "9", count: 50), now: now) == now.addingTimeInterval(86_400))
         for (path, seconds) in [("limited", 7200.0), ("later", 5400.0)] {

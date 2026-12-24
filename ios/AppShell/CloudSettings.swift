@@ -45,7 +45,7 @@ private extension CloudFailure {
         case .localChange: return "本机档案刚刚更新，下次将按新内容重新核对。"
         case .stale: return "另一台设备更新了文件。下次会重新读取。"
         case .storage: return "暂时无法安全写入档案或恢复副本。请检查存储空间和档案状态。"
-        case .temporary: return "暂时无法连接，稍后自动重试。"
+        case .temporary: return "暂时无法连接，请稍后重试。"
         }
     }
 }
@@ -63,6 +63,45 @@ private extension CloudConsent {
         case .failed: return "稍后重试"
         case .cancelled: return "上次已取消"
         }
+    }
+}
+
+/// One current, device-local receipt. Never render raw server responses,
+/// account identifiers, URLs, ETags or any of the grant's secret fields.
+@MainActor private struct CloudDiagnostics: View {
+    let lane: CloudLane
+    @ObservedObject var manager: CloudManager
+    var body: some View {
+        List {
+            if let record = manager.records[lane] {
+                Section("本机检查") {
+                    LabeledContent("应用", value: lane.title)
+                    LabeledContent("自动收发", value: record.automaticPaused ? "已关闭" : "已开启")
+                    if let last = record.last {
+                        LabeledContent("最近检查") { Text(last, format: .dateTime.month().day().hour().minute()) }
+                    }
+                    if let automatic = record.lastAutomatic {
+                        LabeledContent("发起方式", value: automatic ? "自动" : "手动")
+                    }
+                    if let date = record.lastSuccess {
+                        LabeledContent("最近成功") { Text(date, format: .dateTime.month().day().hour().minute()) }
+                    }
+                }
+                Section {
+                    LabeledContent("状态", value: manager.busy.contains(lane) ? "检查中" : record.summary)
+                    if let reason = record.frozen ?? record.lastFailure {
+                        Label(reason.detail, systemImage: "exclamationmark.triangle")
+                    }
+                    if let date = record.serverDeadline(now: Date()) {
+                        LabeledContent("服务器要求等待至") { Text(date, format: .dateTime.month().day().hour().minute()) }
+                    }
+                } footer: {
+                    Text("成功表示本机完成一次检查或提交。请在另一台设备核对是否已接收。撤销本机授权会清除此处的信息。")
+                }
+            } else {
+                ContentUnavailableView("已移除本机授权", systemImage: "lock.slash")
+            }
+        }.navigationTitle("同步诊断").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -185,9 +224,11 @@ private extension CloudConsent {
                 Section {
                     LabeledContent("状态", value: busy ? "检查中" : record.summary)
                     LabeledContent("云端文件", value: lane.filename)
-                    if let last = record.last {
-                        LabeledContent("最近检查") { Text(last, format: .dateTime.month().day().hour().minute()) }
-                    }
+                    NavigationLink {
+                        CloudDiagnostics(lane: lane, manager: manager)
+                    } label: {
+                        Label("同步诊断", systemImage: "stethoscope")
+                    }.accessibilityIdentifier("shell.cloud.diagnostics")
                     if let until = record.serverDeadline(now: Date()) {
                         LabeledContent("服务器要求等待至") {
                             Text(until, format: .dateTime.month().day().hour().minute())

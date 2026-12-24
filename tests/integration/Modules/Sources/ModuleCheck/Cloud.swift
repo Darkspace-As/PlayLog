@@ -14,6 +14,7 @@ actor CloudTestServer: CloudTransport {
     private var failures = [412, 503]
     private var dropConfirmation = true
     private var corrupt = false
+    func dropNextConfirmation() { dropConfirmation = true }
     func tamper() { corrupt = true }
     func loseObject() { packet = nil }
     func send(_ request: URLRequest, limit: Int) throws -> CloudResponse {
@@ -29,7 +30,7 @@ actor CloudTestServer: CloudTransport {
         guard request.httpMethod == "PUT", let data = request.httpBody,
               request.value(forHTTPHeaderField: "If-Match") == (packet == nil ? nil : tag),
               request.value(forHTTPHeaderField: "If-None-Match") == (packet == nil ? "*" : nil),
-              lane.purpose.recognizes(data),
+              data.count <= lane.purpose.maximum + 60, lane.purpose.recognizes(data),
               !BackupLock.Purpose.gameRelay.recognizes(data),
               data.range(of: Data("synthetic-".utf8)) == nil else { throw Failure.wrongRecord }
         if !failures.isEmpty { return .init(status: failures.removeFirst(), tag: nil, bytes: Data()) }
@@ -130,6 +131,34 @@ enum CloudTest {
         for device in [a, b] {
             guard try await device.store.localWorkCount(account: BookDevice.profile) == 2 else { throw Failure.wrongRecord }
         }
+        // Exactly 16 MiB of note bodies plus metadata cannot fit the
+        // single-packet bound. Exercise the actual two-device encryption
+        // path after pairing, not just the module's manual file codec.
+        let library = try await a.store.createWork(account: BookDevice.profile, title: "synthetic-large")
+        let note = String(repeating: "x", count: 128 * 1024)
+        var expected = Set<String>()
+        for index in 0..<128 {
+            let saved = try await a.store.createPersonalNote(account: BookDevice.profile, workID: library.id,
+                kind: .note, title: "synthetic-\(index)", body: note)
+            expected.insert(saved.id)
+        }
+        guard try await a.run(server) == .uploaded else { throw Failure.wrongRecord }
+        _ = try await b.store.createWork(account: BookDevice.profile, title: "synthetic-reverse")
+        guard try await b.run(server) == .uploaded else { throw Failure.wrongRecord }
+        let initial = try await b.store.personalNotes(account: BookDevice.profile, limit: 200).count
+        guard initial > 0, initial < expected.count else { throw Failure.wrongRecord }
+        await server.dropNextConfirmation()
+        do { try await a.run(server); throw Failure.wrongRecord } catch let error as URLError {
+            guard error.code == .networkConnectionLost else { throw error }
+        }
+        guard await server.revision == 7, try await a.run(server) == .waiting,
+              await server.revision == 7, try await b.run(server) == .uploaded else { throw Failure.wrongRecord }
+        let received = try await b.store.personalNotes(account: BookDevice.profile, limit: 200)
+        guard received.count == expected.count, Set(received.map(\.id)) == expected,
+              received.allSatisfy({ $0.body == note && $0.workID == library.id }),
+              try await a.store.localWorkCount(account: BookDevice.profile) == 4,
+              try await b.store.localWorkCount(account: BookDevice.profile) == 4 else { throw Failure.wrongRecord }
+        print("PASS: encrypted BookLog split after \(initial) of 128 large notes, reverse edit and lost second upload acknowledgment")
         await server.tamper()
         do { try await a.run(server); throw Failure.wrongRecord } catch CloudFailure.altered {}
         await server.loseObject()
@@ -139,7 +168,7 @@ enum CloudTest {
         let checks = AutomaticChecks()
         a.settings.set(checks.updating(.pause(.books), seen: checks), forKey: AutomaticChecks.key)
         do { try await a.run(server); throw Failure.wrongRecord } catch is CancellationError {}
-        guard await server.revision == 4 else { throw Failure.wrongRecord }
+        guard await server.revision == 8 else { throw Failure.wrongRecord }
         print("PASS: two SQLite archives, encrypted cloud turns, 412, 503, lost reply, recovery, tamper, loss and revoke")
     }
 }

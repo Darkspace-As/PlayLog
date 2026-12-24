@@ -88,8 +88,20 @@ struct CloudRetry: Error, Sendable {
             parser.timeZone = TimeZone(secondsFromGMT: 0)
             parser.calendar = Calendar(identifier: .gregorian)
             parser.isLenient = false
-            parser.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-            guard let date = parser.date(from: value), parser.string(from: date) == value else { return nil }
+            // HTTP-date recipients also accept RFC 850 and asctime dates.
+            // Restrict two-digit years to the rolling 100-year window.
+            parser.twoDigitStartDate = parser.calendar.date(byAdding: .year, value: -50, to: now)
+            var candidate = value
+            if value.contains(",") {
+                parser.dateFormat = value.prefix(4).last == ","
+                    ? "EEE, dd MMM yyyy HH:mm:ss 'GMT'" : "EEEE, dd-MMM-yy HH:mm:ss 'GMT'"
+            } else {
+                parser.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+                if value.utf8.count == 24, value.dropFirst(7).hasPrefix("  ") {
+                    candidate = String(value.prefix(8)) + value.dropFirst(9)
+                }
+            }
+            guard let date = parser.date(from: candidate), parser.string(from: date) == candidate else { return nil }
             seconds = date.timeIntervalSince(now)
         }
         guard seconds > 0 else { return nil }

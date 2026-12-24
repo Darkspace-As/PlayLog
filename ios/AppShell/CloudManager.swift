@@ -266,7 +266,10 @@ private enum CloudVault {
         let permit = CloudPermit(lane: lane, grant: grant, automatic: automatic)
         do {
             if !recovery {
-                try update(lane, grant: grant) { $0.conclude(.uploading, now: Date()) }
+                try update(lane, grant: grant) {
+                    $0.lastAutomatic = automatic
+                    $0.conclude(.uploading, now: Date())
+                }
             }
             let account = try CloudVault.read(lane, grant: grant)
             let request = cycle(account, permit: permit, observed: prior.observed)

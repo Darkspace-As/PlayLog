@@ -117,8 +117,13 @@ TEST = r"""
               manager.authorized(.games), !manager.authorized(.books),
               await manager.background(.games) == .completed,
               manager.records[.games]?.outcome == .uploaded,
+              manager.records[.games]?.lastAutomatic == true,
+              let lastSuccess = manager.records[.games]?.lastSuccess,
               manager.records[.games]?.observed == true,
               await manager.background(.games) == .skipped else { throw Failure.wrongRecord }
+        guard let raw = suite.data(forKey: CloudLane.games.service), raw.count <= 1024,
+              let plain = String(data: raw, encoding: .utf8), !plain.contains("https:"),
+              !plain.contains("synthetic"), !plain.contains("Synthetic-Game-Setup") else { throw Failure.wrongRecord }
         let automatic = CloudPermit(lane: .games, grant: id, automatic: true, defaults: suite)
         try manager.setPaused(.games, grant: id, seen: false, paused: true)
         guard !manager.authorized(.games), await manager.background(.games) == .skipped,
@@ -141,6 +146,7 @@ TEST = r"""
         do { _ = try await manager.run(.games, grant: id, automatic: false); throw Failure.wrongRecord }
         catch CloudFailure.temporary {}
         guard let prior = CloudConsent.read(.games, in: suite),
+              prior.lastSuccess == lastSuccess, prior.lastAutomatic == false, prior.lastFailure == .temporary,
               let until = prior.retryAfter, until.timeIntervalSinceNow > 10_700,
               prior.earliest(.halfHour, now: Date()) == until,
               prior.earliest(.daily, now: Date())! > until,
