@@ -197,6 +197,32 @@ final class ReadGate:@unchecked Sendable {
     print("PASS: main actor stays responsive; two concurrent edits invalidate the read and cancellation never mutates the outbox")
 }
 
+@MainActor func checkSendPreparation(_ device:Side) async throws {
+    let before=try device.state()
+    for mode in 0..<3 {
+        let gate=ReadGate(),grant=Stop(),limit=before.link?.waiting==true ? 2:3
+        LocalJournal.onRead=gate.block
+        let task=Task {
+            try await GameRelayCloud.step(binding:device.key,incoming:nil) {
+                try grant.after(mode==2 ? limit:100)
+            }
+        }
+        try await gate.suspendUntilReading()
+        if mode==0 {task.cancel()}
+        if mode==1 {try Data([1]).write(to:LocalJournal.url,options:.atomic)}
+        gate.proceed.signal()
+        do {
+            _=try await task.value
+            fatalError("upload prepared from invalid source")
+        } catch is GameRelayCloud.RetryableChange {check(mode==1)}
+          catch is CancellationError {check(mode != 1)}
+        LocalJournal.onRead=nil
+        check(try GameRelay.bytes(device.state())==GameRelay.bytes(before))
+        check(try ReceptionStore().read()==nil)
+    }
+    if before.link?.waiting==true {print("PASS: cancelled build, journal replacement and permission expiry never stage a new item or consume a retry")}
+}
+
 @MainActor func exercise() async throws {
     let revocations=Revocations()
     let observer=NotificationCenter.default.addObserver(forName:GameRelayCloud.pairingRevoked,object:nil,queue:nil) {
@@ -247,10 +273,12 @@ final class ReadGate:@unchecked Sendable {
     a.rows[0].note="A updated";a.rows[0].rev+=1
     await rejects {_=try await a.step(nil,check:{throw CancellationError()})}
     check(try a.state().link?.turn==2)
+    try await checkSendPreparation(a)
     let third=try await a.step(nil)!
     check(try GameRelay.decode(third).header.turn==3)
     check(try await GameRelayCloud.validateOutgoing(binding:a.key,data:third))
     try await checkPendingRead(a,data:third)
+    try await checkSendPreparation(a)
     let rawLedger=try Data(contentsOf:GameRelay.Store().url)
     check(!String(decoding:rawLedger,as:UTF8.self).contains(a.key.base64EncodedString()))
     check(try await !GameRelayCloud.validateOutgoing(binding:a.key,data:manual))
