@@ -1,18 +1,26 @@
 # PlayLog 多应用开发交接
 
-2026-12-24 · 第十轮 · **可进入原生联调，尚不具备最终发行验收条件。**
+2026-12-24 · 第十一轮 · **可进入原生联调，尚不具备最终发行验收条件。**
 
 ## 版本
 
 | 分支 | 整合输入或实际测试版本 | 详情 |
 |---|---|---|
-| Games | b0978821e3317ac76b645f4e8d398f129bdaebbe | [游戏交接](../development/AI_HANDOFF.md) |
-| feat/book-prototype | 092a769d6f74a4d1e1e8c4ffe99432115531585c | [书籍交接](../book/HANDOFF.md) |
-| feat/film-prototype | f4f72f589046570296a353fa7807284a772f4f3b | [影视交接](../film/HANDOFF.md) |
-| integration/multi-app | 9e09d51c839af67fb9f03a487e08840e580fff64 | 本轮完整回归基线，后续仅增加独立升级检查和文档。升级检查见 [74419ce412b0b600dba8b099e367e7207c3089aa](https://github.com/Darkspace-As/PlayLog/commit/74419ce412b0b600dba8b099e367e7207c3089aa)，最新文档提交可执行 git rev-parse HEAD 查询 |
+| Games | ee0e103c823ac4208a9735c6fbac769b4cdd0868 | [游戏交接](../development/AI_HANDOFF.md) |
+| feat/book-prototype | 36d114a5494e9c1bba89a4c047411c2a53ae4121 | [书籍交接](../book/HANDOFF.md) |
+| feat/film-prototype | d5b49783341690e9db1330c37da2c8981b3e651a | [影视交接](../film/HANDOFF.md) |
+| integration/multi-app | bd964cf0a7f22077940d826bd2c7e88f158f51af | 本轮完整回归基线，后续仅更新文档。最终提交见 git rev-parse HEAD |
 | main | d0a4bc0def087dffe858d5c376ac1def0126105a | 未变更 |
 
-## 第十轮升级与恢复
+## 第十一轮升级与恢复
+
+- 云端条件写入遇到 412 后，自动流程最多再读取一次。若服务器文件已消失、重新读取仍是同一版本或竞争持续，停止当前尝试。先取回密文和备份，核对对端记录与服务器版本历史。
+- 游戏出现写入结果不明时，请保留原接收文件。选择保留本机将跳过对应步骤，未完成的剩余步骤仍需核对。账号公开检查可逐项关闭，偏好保存失败时复查撤权。
+- 书籍按依赖关系分轮发送，查看剩余条数和待核对文件。文件核对不推进轮次。筛选只影响可见项，确认统计包含整轮删除和冲突。必要历史组、接收或下一轮回执超限时，保留原档案，勿尝试拆改文件。
+- 影视选版前查看将移出的版本与其他集的季名变更。预览失效后重新选择。Simkl 读取与确认前检查远端账号，待复核期间暂停该任务的后台预约。云交换不受此状态影响。
+- 加密导出成功后，当前会话可重新选择已保存的副本逐块核对。核对不验证用户记住的密码。实际恢复前仍应在新档案中验证。清空、锁屏或退出会话后重新使用各自的恢复入口。
+
+### 升级兼容与原有操作
 
 - 升级前分别备份。本轮沿用三应用各自的数据目录和协议。上一轮 FilmLog 配对侧库 v2 的向后兼容限制仍然存在。旧客户端不能使用新版配对状态。不要将其复制到另一台设备。
 - “切换应用 → 加密云同步”中可分别暂停自动收发，保留配对和手动处理权限。此开关不停止 GOG、Reeden 或 Simkl 的自动读取。宿主整体暂停仍会阻止网络。服务器要求等待时，所有对该云端文件的访问都延后。先从“同步诊断”核对最近尝试和错误类型。设备成功提交后仍须核对另一端。
@@ -44,7 +52,7 @@
 
 ## 复验与恢复
 
-从 [README](../../README.md) 和 [测试矩阵](TEST_MATRIX.md) 运行。按[文件归属](OWNERSHIP.md)核对[合并记录](MERGE_LOG.md)。如需比对旧版，查看[第九轮快照](https://github.com/Darkspace-As/PlayLog/tree/477dc579b1a7b9a6df9448f9ce94fac0e8a6191f)。
+从 [README](../../README.md) 和 [测试矩阵](TEST_MATRIX.md) 运行。按[文件归属](OWNERSHIP.md)核对[合并记录](MERGE_LOG.md)。如需比对旧版，查看[第十轮快照](https://github.com/Darkspace-As/PlayLog/tree/f60327c5a6cd0cdf7d364728c4f0bfd4264af09f)。
 
 保持原 Bundle ID、游戏历史路径、Agent 协议、BookLog V9、BOOKLOG1 和 FilmLog 独立快照校验。保留用户原件，在合成或脱敏副本上分别验证升级、错库拒绝、撤权、冲突和断电。业务存储之间没有全局事务。已确认的影视合并不支持一键撤销。其他限制见[模块合同](MODULE_CONTRACT.md)与[看板](TASK_BOARD.md)。
 

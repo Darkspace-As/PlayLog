@@ -292,3 +292,54 @@ Games 继承 work/ios-recovery。feat/agent-a1 已在 main 历史中。ci/runner
 | feat/film-prototype | f4f72f589046570296a353fa7807284a772f4f3b | Record FilmLog transfer benchmarks, restore safeguards and test scope |
 
 [联合回归基线](https://github.com/Darkspace-As/PlayLog/commit/9e09d51c839af67fb9f03a487e08840e580fff64)已含全部运行时代码和联测。后两次合并只更新游戏与影视交接文件。随后提交 [74419ce412b0b600dba8b099e367e7207c3089aa](https://github.com/Darkspace-As/PlayLog/commit/74419ce412b0b600dba8b099e367e7207c3089aa)，运行 bash tests/integration/check_cloud_upgrade.sh 跨版本验证 180 组云授权回执，全部通过。最终整合文档提交以 git rev-parse HEAD 及远端报告为准。详见[测试矩阵](TEST_MATRIX.md)、[交接](HANDOFF.md)与[文件归属](OWNERSHIP.md)。无签名、无发行。
+
+## 第十一轮 · 2026-12-24
+
+整合起点 f60327c5a6cd0cdf7d364728c4f0bfd4264af09f。保留既有开发分支。合并前逐次核对远端、祖先、变动范围、文件归属、未提交文件和预合并树，提交前核对暂存树。未合并 main，未修改独立 Agent、工作流或历史标签。独立 Windows Agent 分支在此期间有外部提交。
+
+| 分支 | 第十轮远端 | 第十一轮交接 |
+|---|---|---|
+| Games | b0978821e3317ac76b645f4e8d398f129bdaebbe | ee0e103c823ac4208a9735c6fbac769b4cdd0868 |
+| feat/book-prototype | 092a769d6f74a4d1e1e8c4ffe99432115531585c | 36d114a5494e9c1bba89a4c047411c2a53ae4121 |
+| feat/film-prototype | f4f72f589046570296a353fa7807284a772f4f3b | d5b49783341690e9db1330c37da2c8981b3e651a |
+
+### 整合分支提交
+
+| SHA | 内容 | 已审查的输入 |
+|---|---|---|
+| 5049aba6f8e2044adf1417c48ef694c6dbff3d0e | 合入 feat/film-prototype | e86d37d3f338794af78757301bd4191439e45a05 |
+| da216c1f65eeeb94ca8c1f24bb446363a5bbadf5 | 合入 Games | 4d16a57fac0902d5249983a72176f4f20addd4d1 |
+| c2292a193676a390311e1e27fb30d524c501db2e | 合入 feat/book-prototype | 5b7b3de6e4fd974a0f62a65f9178835d50950cea |
+| f504ebba765361205c351e172e3104ea37649435 | Park Simkl reads awaiting review and share the module retry deadline with system refresh | 宿主 |
+| f7c5595ee2c33517ed212764dfec541391ea4e9e | Reconcile automatic WebDAV write races once against a freshly authenticated version | 宿主 |
+| 73dcfbc42f5ff357ab2be41da28fe0e05f978335 | 合入 Games | eaee9674aa96073eb96f687040a43a96c99ef871 |
+| 884212490ad475fa2292abb3ca46c1bd6ff64ed4 | 合入 feat/book-prototype | 9d9af5547ec6d8a7952cd8ff21db6be8d3c6ca5e |
+| ca8c2d0891109bff199f4d78c1304733c05f7210 | Compare saved encrypted backups with a transient export digest using stable streamed reads | 宿主 |
+| f362829e15180854de9552a77b7944e5465223c7 | 合入 feat/film-prototype | d5b49783341690e9db1330c37da2c8981b3e651a |
+| f79f36eb98ac384a3581af9723921bb6e0bd36dd | 合入 feat/book-prototype | aae3e7709b831c6688788cc777a7703897cbd857 |
+| 8e46d7e8507f53e8b366471062f0e5b1c8bc7f72 | 合入 Games | a38358b4bb929607be8fffb6d14680a6ac0d2de8 |
+| ec96b0681ed442f4472b8cacb8a78220833e4d44 | Exercise a conditional race over TLS and replay legacy receipts through the current client | 宿主 |
+| fb9a6cb5bbf3cb3c91c3d25fcb8ffa5ff253026e | 合入 Games | ee0e103c823ac4208a9735c6fbac769b4cdd0868 |
+| bd964cf0a7f22077940d826bd2c7e88f158f51af | 合入 feat/book-prototype | 2575724cae616557f7a6cfd818c1f6f99f8d9ef5 |
+| 86ee351401b76a55d50a87eb32d680734990d5c0 | 合入 feat/book-prototype | 36d114a5494e9c1bba89a4c047411c2a53ae4121 |
+
+### 应用分支提交
+
+| 开发分支 | SHA | 内容 |
+|---|---|---|
+| Games | 4d16a57fac0902d5249983a72176f4f20addd4d1 | Reserve Games receive progress before writes and review ambiguous outcomes |
+| Games | eaee9674aa96073eb96f687040a43a96c99ef871 | Prepare cloud account ledgers off the main actor and publish against exact bytes |
+| Games | a38358b4bb929607be8fffb6d14680a6ac0d2de8 | Pause interrupted Games public opt-outs and let players revoke a single account |
+| Games | ee0e103c823ac4208a9735c6fbac769b4cdd0868 | Record Games interruption, ledger and consent validation evidence |
+| feat/book-prototype | 5b7b3de6e4fd974a0f62a65f9178835d50950cea | Batch large BookLog catalogs with parent-aware ordering, whole histories and cursor budgets |
+| feat/book-prototype | 9d9af5547ec6d8a7952cd8ff21db6be8d3c6ca5e | Identify the latest BookLog exchange file without advancing either device or cloud read-back |
+| feat/book-prototype | aae3e7709b831c6688788cc777a7703897cbd857 | Filter BookLog conflicts while confirming whole-plan effects and bounding cursor keys |
+| feat/book-prototype | 2575724cae616557f7a6cfd818c1f6f99f8d9ef5 | Preflight both the accepted and projected BookLog receipt before a cross-device merge |
+| feat/book-prototype | 36d114a5494e9c1bba89a4c047411c2a53ae4121 | Record BookLog structural batch contracts, whole-plan review and two-device capacity tests |
+| feat/film-prototype | 0faca38c23c4282669edc10db9538b832be9a2df | Recheck Simkl account before reading or applying and expose review and retry scheduling |
+| feat/film-prototype | 980f9a4a3e1d99f20e7684e3d6a1bf380a2b0912 | Avoid empty cross-archive commits and test real FilmLog capacity limits |
+| feat/film-prototype | e86d37d3f338794af78757301bd4191439e45a05 | Integrate Simkl identity and background scheduling checks |
+| feat/film-prototype | 6ef1b631d0cf11bb67d3ca87bb8f75af008781d8 | Preview FilmLog recovery evictions and verify packet limits across restart |
+| feat/film-prototype | d5b49783341690e9db1330c37da2c8981b3e651a | Document FilmLog capacity evidence, idle measurements and recovery review |
+
+[回归基线](https://github.com/Darkspace-As/PlayLog/commit/bd964cf0a7f22077940d826bd2c7e88f158f51af)包含全部运行时代码和测试。后续书籍分支合并与总控提交只更新文档。合并完毕的实际 SHA 以 Git 与最终验收报告为准。详见[矩阵](TEST_MATRIX.md)、[交接](HANDOFF.md)和[文件归属](OWNERSHIP.md)。

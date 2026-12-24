@@ -24,3 +24,9 @@
 第四轮由总控维护 AutomaticChecks、AutomaticCheckControls、ScenePrivacy、HostLifecycleTests、跨模块 Incremental 联测与应用根的环境注入。各模块独占环境键定义、自动任务与本地数据。Games 维护 game_public_updates、PC 游标验证和多窗口游戏库通知。BookLog 维护前台授权、进度和导入校验。FilmLog 维护 Trakt 位置文件及 Jellyfin 身份核对。总控不读写三者的账号凭据、远端标记或任务队列。
 
 总控在游戏提交后协调 Home 接线。agent、CI、历史版本不随本次变更。只从复核的 SHA 增量合并。书籍实际从 d2a036c 的 V11 上传接续，未使用早期拟定的 feat/book 分支。后续接收其他历史输入时，先比较归属与祖先，不替换目录。
+
+## 第十一轮 · 2026-12-24
+
+- Games 独占游戏账号、接收步骤、测试与开发文档。BookLog 独占作品依赖、预算、回执核对、预览和 DevHost。FilmLog 独占影视库、配对与选版、规模测试和 DevHost。
+- 总控独立工作树 feat/shell-oauth-r11 只维护 FilmLogUI 中的 SimklConnection、SimklAccountPage、FilmBackground 和对应测试。提交 0faca38c23c4282669edc10db9538b832be9a2df 在影视分支完成核查合并，随后进入整合分支。
+- 总控在 integration/multi-app 维护后台调度、条件写入、加密导出与稳定读取、宿主测试、隔离 HTTPS 和跨版本联测，负责总文档、复审及四分支原子推送。未修改独立 Agent 或工作流。
