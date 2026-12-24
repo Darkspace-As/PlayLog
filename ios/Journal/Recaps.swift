@@ -119,6 +119,54 @@ private struct MonthlyRecapPage: View {
     @Environment(\.playlogAccent) private var accent
     private let calendar=Calendar.current
 
+    private func dailyActivity(_ snapshot: MonthlyPlaySnapshot) -> some View {
+        Section("每日活动") {
+            HStack(alignment:.bottom,spacing:2) {
+                ForEach(snapshot.days) { day in
+                    RoundedRectangle(cornerRadius:2)
+                        .fill(accent.opacity(day.seconds==0 ? 0.10:0.9))
+                        .frame(height:3+56*CGFloat(day.seconds)/CGFloat(max(1,snapshot.peakDay?.seconds ?? 0)))
+                        .frame(maxWidth:.infinity)
+                        .accessibilityLabel(day.id.formatted(date:.abbreviated,time:.omitted)+"，"+shortTime(day.seconds))
+                }
+            }.frame(height:64,alignment:.bottom)
+            NavigationLink {
+                List {
+                    ForEach(snapshot.days.filter{$0.seconds>0}) {day in
+                        NavigationLink {
+                            List(snapshot.sessions(on:day.id)) {row in
+                                VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                                    Text(row.title).font(.headline)
+                                    Text(row.platform+" · "+duration([row])).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:day.id.formatted(date:.abbreviated,time:.omitted)))
+                        }label:{LabeledContent(day.id.formatted(date:.abbreviated,time:.omitted),value:shortTime(day.seconds))}
+                    }
+                }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"本月活动明细"))
+            }label:{Label("全部活跃日期",systemImage:"calendar.day.timeline.left")}
+            .disabled(snapshot.active==0)
+        }
+    }
+
+    private func gameRankings(_ ranking: [ReportRanking]) -> some View {
+        Section {
+            if ranking.isEmpty {Text("本月暂无游玩记录").foregroundStyle(.secondary)}
+            ForEach(ranking) {rank in
+                NavigationLink {
+                    List(rank.rows) {row in
+                        LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
+                    }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:rank.title))
+                }label:{
+                    VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                        LabeledContent(rank.title,value:shortTime(rank.seconds))
+                        Text(rank.platforms).font(.caption).foregroundStyle(.secondary)
+                        ProgressView(value:Double(rank.seconds),total:Double(max(1,ranking.first?.seconds ?? 0))).tint(accent)
+                    }
+                }
+            }
+        }header:{Text("本月游戏排行")} footer:{Text("按实际场次与日历边界统计，重叠时间只计一次；不从平台累计时长倒推历史。")}
+    }
+
     var body: some View {
         let snapshot=MonthlyPlaySnapshot(rows:rows,selected:month,calendar:calendar)
         let identity=GameIdentity(rows,links:links)
@@ -136,48 +184,8 @@ private struct MonthlyRecapPage: View {
                     LabeledContent("最活跃",value:peak.id.formatted(date:.abbreviated,time:.omitted))
                 }
             }
-            Section("每日活动") {
-                HStack(alignment:.bottom,spacing:2) {
-                    ForEach(snapshot.days) { day in
-                        RoundedRectangle(cornerRadius:2)
-                            .fill(accent.opacity(day.seconds==0 ? 0.10:0.9))
-                            .frame(height:3+56*CGFloat(day.seconds)/CGFloat(max(1,snapshot.peakDay?.seconds ?? 0)))
-                            .frame(maxWidth:.infinity)
-                            .accessibilityLabel(day.id.formatted(date:.abbreviated,time:.omitted)+"，"+shortTime(day.seconds))
-                    }
-                }.frame(height:64,alignment:.bottom)
-                NavigationLink {
-                    List {
-                        ForEach(snapshot.days.filter{$0.seconds>0}) {day in
-                            NavigationLink {
-                                List(snapshot.sessions(on:day.id)) {row in
-                                    VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
-                                        Text(row.title).font(.headline)
-                                        Text(row.platform+" · "+duration([row])).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:day.id.formatted(date:.abbreviated,time:.omitted)))
-                            }label:{LabeledContent(day.id.formatted(date:.abbreviated,time:.omitted),value:shortTime(day.seconds))}
-                        }
-                    }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"本月活动明细"))
-                }label:{Label("全部活跃日期",systemImage:"calendar.day.timeline.left")}
-                .disabled(snapshot.active==0)
-            }
-            Section("本月游戏排行") {
-                if ranking.isEmpty {Text("本月暂无游玩记录").foregroundStyle(.secondary)}
-                ForEach(ranking) {rank in
-                    NavigationLink {
-                        List(rank.rows) {row in
-                            LabeledContent(row.date.formatted(date:.abbreviated,time:.shortened),value:duration([row]))
-                        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:rank.title))
-                    }label:{
-                        VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
-                            LabeledContent(rank.title,value:shortTime(rank.seconds))
-                            Text(rank.platforms).font(.caption).foregroundStyle(.secondary)
-                            ProgressView(value:Double(rank.seconds),total:Double(max(1,ranking.first?.seconds ?? 0))).tint(accent)
-                        }
-                    }
-                }
-            }footer:{Text("按实际场次与日历边界统计，重叠时间只计一次；不从平台累计时长倒推历史。")}
+            dailyActivity(snapshot)
+            gameRankings(ranking)
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"月度回顾"))
     }
 }
@@ -406,11 +414,11 @@ struct RunJournal: View {
                         } label:{LabeledContent("全部完成记录",value:"\(completed.count) 轮")}
                     }
                 }
-                Section("数据") {
+                Section {
                     NavigationLink {
                         RunBackupPage(identity:identity,bytes:$bytes)
                     } label:{Label("周目备份与恢复",systemImage:"externaldrive")}
-                } footer:{Text("周目仅保存在当前设备和档案，不自动计入实际游玩时长或平台成就。")}
+                } header:{Text("数据")} footer:{Text("周目仅保存在当前设备和档案，不自动计入实际游玩时长或平台成就。")}
             }else {
                 Text("周目数据无法读取，已保留原数据。").foregroundStyle(.secondary)
             }

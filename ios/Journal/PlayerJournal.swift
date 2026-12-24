@@ -877,7 +877,25 @@ struct SmartShelvesView: View {
         } catch SyncProblem.conflict {message="列表内容已变化，请核对后重试。"}
         catch {message="列表名称重复、为空或超过 40 字。"}
     }
-    var body: some View {
+    private func shelfRow(_ item:SmartShelf) -> some View {
+        Button {apply(item);dismiss()} label:{
+            VStack(alignment:.leading,spacing:5){
+                Text(item.name).font(.headline)
+                Text(item.summary).font(.caption).foregroundStyle(.secondary)
+            }
+        }.swipeActions(allowsFullSwipe:false) {
+            Button("移除",role:.destructive){target=item;confirmingRemoval=true}
+            Button("重命名"){target=item;rename=item.name;confirmingRename=true}.tint(.indigo)
+        }.contextMenu {
+            Button {target=item;rename=item.name;confirmingRename=true} label:{Label("重命名",systemImage:"pencil")}
+            Button {target=item;confirmingUpdate=true} label:{
+                Label("用当前筛选更新",systemImage:"line.3.horizontal.decrease.circle")
+            }
+            Button(role:.destructive){target=item;confirmingRemoval=true} label:{Label("移除",systemImage:"trash")}
+        }
+    }
+
+    private var shelfList: some View {
         List {
             Section("智能列表") {
                 LabeledContent("当前筛选",value:current.summary)
@@ -894,21 +912,7 @@ struct SmartShelvesView: View {
                     }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || name.count>40 || model.busy)
                 }
                 ForEach(model.shelves.items) { item in
-                    Button {apply(item);dismiss()} label:{
-                        VStack(alignment:.leading,spacing:5){
-                            Text(item.name).font(.headline)
-                            Text(item.summary).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.swipeActions(allowsFullSwipe:false) {
-                        Button("移除",role:.destructive){target=item;confirmingRemoval=true}
-                        Button("重命名"){target=item;rename=item.name;confirmingRename=true}.tint(.indigo)
-                    }.contextMenu {
-                        Button {target=item;rename=item.name;confirmingRename=true} label:{Label("重命名",systemImage:"pencil")}
-                        Button {target=item;confirmingUpdate=true} label:{
-                            Label("用当前筛选更新",systemImage:"line.3.horizontal.decrease.circle")
-                        }
-                        Button(role:.destructive){target=item;confirmingRemoval=true} label:{Label("移除",systemImage:"trash")}
-                    }
+                    shelfRow(item)
                 }
                 if !message.isEmpty {Text(message).font(.caption).foregroundStyle(.secondary)}
             }
@@ -918,6 +922,10 @@ struct SmartShelvesView: View {
                 }
             }
         }.navigationTitle("收藏夹").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
+    }
+
+    var body: some View {
+        shelfList
         .alert("重命名智能列表",isPresented:$confirmingRename,presenting:target) { item in
             TextField("列表名称",text:$rename)
             Button("保存"){change(item,.rename(rename))}
@@ -926,7 +934,7 @@ struct SmartShelvesView: View {
         .alert("用当前筛选更新列表？",isPresented:$confirmingUpdate,presenting:target) { item in
             Button("更新"){change(item,.replaceFilters(current))}
             Button("取消",role:.cancel){}
-        } message:{ item in Text("「"+item.name+"」将从「"+item.summary+"」改为「"+current.summary+"」。") }
+        } message:{ item in Text("「\(item.name)」将从「\(item.summary)」改为「\(current.summary)」。") }
         .alert("移除此智能列表？",isPresented:$confirmingRemoval,presenting:target) { item in
             Button("移除",role:.destructive){change(item,.remove)}
             Button("取消",role:.cancel){}
