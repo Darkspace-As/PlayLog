@@ -25,6 +25,7 @@ if [[ -n "${PLAYLOG_SWIFT_CRYPTO:-}" ]]; then
     mkdir -p "$joint/Sources/TestKDF"
     printf '#include <openssl/evp.h>\n' > "$joint/Sources/TestKDF/shim.h"
     printf 'module TestKDF [system] { header "shim.h" link "crypto" export * }\n' > "$joint/Sources/TestKDF/module.modulemap"
+    python3 -m tests.integration.cloud_manager_source > "$joint/Sources/ModuleCheck/CloudManagerFixture.swift"
     cp ios/AppShell/{AutomaticChecks,BookWake,BackupLock,CloudConsent,CloudMailbox,CloudCycle}.swift "$joint/Sources/ModuleCheck"
 else
     echo 'Backup encryption interoperability not run. Set PLAYLOG_SWIFT_CRYPTO to a local Swift Crypto checkout on Linux.'

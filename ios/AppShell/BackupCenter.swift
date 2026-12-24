@@ -2,7 +2,7 @@ import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct ExportFile: FileDocument {
+struct ExportFile: FileDocument {
     static let readableContentTypes: [UTType] = [.data, .json]
     let bytes: Data
     init(_ bytes: Data) { self.bytes = bytes }

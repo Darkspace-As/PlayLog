@@ -48,6 +48,9 @@ struct PlayLogHost: View {
                 Home().environment(\.gameSwitcher, present)
                     .environment(\.gameAutomaticRefreshAllowed, permitted)
                     .environment(\.gameRelayProtection, HostFileProtection.gameFiles)
+                    .task(id: permitted) {
+                        if permitted { await CloudManager.shared.foreground(.games) }
+                    }
             case .books:
                 BookLogRoot(
                     databaseURL: BookWakeBridge.database,
@@ -55,11 +58,16 @@ struct PlayLogHost: View {
                     presentSwitcher: present
                 )
                 .environment(\.bookLogAutomaticRefreshAllowed, permitted)
+                .environment(\.bookLogCloudSupported, true)
+                .task(id: permitted) {
+                    if permitted { await CloudManager.shared.foreground(.books) }
+                }
                 .environment(\.bookLogExchangeProtection, HostFileProtection.bookFiles)
                 .environment(\.bookLogBackgroundRefreshSupported, BookWakeBridge.shared.registered)
             case .film:
                 FilmLogRoot(presentSwitcher: present)
                     .environment(\.filmLogAutomaticRefreshAllowed, permitted)
+                    .environment(\.filmLogBackgroundRefreshSupported, BookWakeBridge.shared.registered)
                     .environment(\.filmLogInteractiveAuthorizationAllowed, interactive)
             case .music:
                 // Not registered. Keep a recovery path if a future entry has no factory.

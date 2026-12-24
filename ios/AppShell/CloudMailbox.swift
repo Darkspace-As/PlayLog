@@ -25,8 +25,15 @@ struct CloudAccount: Codable, Sendable {
     let passphrase: String
 
     func endpoint() throws -> URL {
+        guard (1...4096).contains(binding.count) else { throw CloudFailure.configuration }
+        return try Self.endpoint(lane: lane, directory: directory, username: username,
+                                 access: access, passphrase: passphrase)
+    }
+
+    static func endpoint(lane: CloudLane, directory: String, username: String,
+                         access: String, passphrase: String) throws -> URL {
         let clean = CharacterSet.controlCharacters.union(.whitespacesAndNewlines)
-        guard (1...4096).contains(binding.count), (1...1024).contains(directory.utf8.count),
+        guard (1...1024).contains(directory.utf8.count),
               !directory.contains("\\"), directory.rangeOfCharacter(from: clean) == nil,
               let parts = URLComponents(string: directory), parts.scheme?.lowercased() == "https",
               let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,

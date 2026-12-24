@@ -3,6 +3,42 @@ import XCTest
 @testable import PlayLog
 
 final class HostLifecycleTests: XCTestCase {
+    @MainActor func testCloudReceiptsDoNotGrantAccessAfterRemovalOrPause() throws {
+        let suite = "shell.cloud.tests." + UUID().uuidString
+        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { storage.removePersistentDomain(forName: suite) }
+        let consent = CloudConsent(grant: UUID())
+        let permit = CloudPermit(lane: .books, grant: consent.grant, defaults: storage)
+        try consent.save(.books, replacing: nil, in: storage)
+        XCTAssertThrowsError(try permit.check())
+        storage.set(try JSONEncoder().encode(ShellPreferences()), forKey: ShellPreferences.storageKey)
+        try permit.check()
+        XCTAssertThrowsError(try CloudPermit(lane: .games, grant: consent.grant, defaults: storage).check())
+        let checks = AutomaticChecks()
+        storage.set(checks.updating(.pause(.books), seen: checks), forKey: AutomaticChecks.key)
+        XCTAssertThrowsError(try permit.check())
+        storage.removeObject(forKey: AutomaticChecks.key)
+        permit.cancel()
+        XCTAssertThrowsError(try permit.check())
+        let reset = CloudConsent(grant: UUID())
+        try reset.save(.books, replacing: consent, in: storage)
+        XCTAssertThrowsError(try consent.save(.books, replacing: consent, in: storage))
+        XCTAssertThrowsError(try CloudPermit(lane: .books, grant: consent.grant, defaults: storage).check())
+    }
+
+    @MainActor func testCloudFailuresFreezeUntilManualReview() {
+        let now = Date()
+        var receipt = CloudConsent(grant: UUID())
+        receipt.conclude(.failed, error: .temporary, now: now)
+        receipt.conclude(.failed, error: .stale, now: now)
+        XCTAssertFalse(receipt.due(.halfHour, now: now.addingTimeInterval(3599)))
+        XCTAssertTrue(receipt.due(.halfHour, now: now.addingTimeInterval(3600)))
+        receipt.conclude(.failed, error: .altered, now: now)
+        XCTAssertFalse(receipt.due(.halfHour, now: now.addingTimeInterval(86400)))
+        receipt.conclude(.waiting, now: now)
+        XCTAssertTrue(receipt.due(.halfHour, now: now.addingTimeInterval(1800)))
+    }
+
     @MainActor func testHiddenBookGrantIsNotQueriedWhenDisabledOrPaused() throws {
         var selection = ShellPreferences()
         selection.setEnabled(false, for: .books)

@@ -144,6 +144,11 @@ import SwiftUI
                         Label("备份与恢复", systemImage: "externaldrive")
                     }.accessibilityIdentifier("shell.backup")
                     NavigationLink {
+                        CloudSettings(manager: .shared)
+                    } label: {
+                        Label("加密云同步", systemImage: "icloud.and.arrow.up")
+                    }.accessibilityIdentifier("shell.cloud")
+                    NavigationLink {
                         AutomaticCheckControls(store: automatic, modules: ordered)
                     } label: {
                         Label {

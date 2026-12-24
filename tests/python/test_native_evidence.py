@@ -1,5 +1,8 @@
 """Synthetic logs exercise the checker, never count as simulator evidence."""
 import plistlib
+import tempfile
+from pathlib import Path
+from tests.integration.native_evidence import verify_privacy
 import unittest
 from tests.integration.native_evidence import ROOT, TARGETS, discover, verify, verify_manifest
 
@@ -26,6 +29,26 @@ class NativeEvidenceTests(unittest.TestCase):
                        dict(UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes": False})):
             with self.assertRaises(ValueError):
                 verify_manifest({**fixture, **change})
+
+    def test_privacy_resources_require_host_and_both_book_bundles(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            name = "PrivacyInfo.xcprivacy"
+            project = (ROOT / "ios/project.yml").read_text(encoding="utf8")
+            self.assertIn("{path: AppShell/PrivacyInfo.xcprivacy, buildPhase: resources}", project)
+            (app / name).write_bytes((ROOT / "ios/AppShell" / name).read_bytes())
+            root = ROOT / "ios/Modules/BookLog"
+            self.assertEqual((root / "Package.swift").read_text(encoding="utf8").count(name), 2)
+            for target in ("BookLogCore", "BookLogUI"):
+                with self.assertRaises(ValueError):
+                    verify_privacy(app)
+                bundle = app / ("BookLog_" + target + ".bundle")
+                bundle.mkdir()
+                (bundle / name).write_bytes((root / "Sources" / target / name).read_bytes())
+            verify_privacy(app)
+            (app / name).write_bytes(plistlib.dumps({}))
+            with self.assertRaises(ValueError):
+                verify_privacy(app)
 
     def test_every_result_required(self):
         names = {"Example.Target testFirst", "Example.Target testSecond"}

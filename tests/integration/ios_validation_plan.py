@@ -14,6 +14,7 @@ SUITES = {
         "testRootTabsAndHelpHierarchy",
         "testModuleSwitchRestoresNavigationAndLastApplication",
         "testBackupCenterAndIndependentRoots",
+        "testCloudSetupRequiresExplicitPairedAuthorization",
         "testDiscardModuleManagementDraft",
         "testPauseChecksAndPreserveIndividualChoices",
         "testBackgroundStatusDoesNotGrantPermission",

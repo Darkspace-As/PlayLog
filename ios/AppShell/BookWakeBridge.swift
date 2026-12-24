@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import BackgroundTasks
 import BookLogUI
+import FilmLogUI
 
 /// The application delegate runs even on a cold background launch with no mounted window.
 @MainActor final class PlayLogAppDelegate: NSObject, UIApplicationDelegate {
@@ -18,17 +19,17 @@ import BookLogUI
         URL.applicationSupportDirectory.appending(path: "BookLog/Database/reeden-staging.sqlite")
     }
 
-    @Published private(set) var status = BookWake.Status()
+    @Published private(set) var states = [WakeJob: BookWake.Status]()
     private(set) var registered = false
     private var installed = false
     private var locked = false
     private var foregroundTransition = false
     private lazy var driver = makeDriver()
 
-    private func makeDriver() -> BookWakeDriver {
-        let service = BookWakeDriver(
+    private func makeDriver() -> WakePool {
+        let service = WakePool(
             defaults: .standard,
-            permission: { [weak self] in self?.permission() ?? .unsupported },
+            gate: { [weak self] job in self?.permission(job) ?? .unsupported },
             background: { [weak self] in
                 self?.foregroundTransition == false && UIApplication.shared.applicationState == .background
             },
@@ -37,11 +38,25 @@ import BookLogUI
                 request.earliestBeginDate = earliest
                 try BGTaskScheduler.shared.submit(request)
             },
-            unschedule: {
+            cancel: {
                 BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: BookWake.identifier)
             },
-            operation: {
+            operation: { job in
                 guard !Task.isCancelled else { return .cancelled }
+                switch job {
+                case .film:
+                    switch await FilmLogBackgroundRefresh.perform() {
+                    case .updated, .unchanged: return .completed
+                    case .skipped: return .skipped
+                    case .unavailable: return .blocked
+                    case .failed: return .failed
+                    case .cancelled: return .cancelled
+                    @unknown default: return .failed
+                    }
+                case .gameCloud: return await CloudManager.shared.background(.games)
+                case .bookCloud: return await CloudManager.shared.background(.books)
+                case .reading: break
+                }
                 let result = await BookLogBackgroundRefresh.perform(
                     databaseURL: BookWakeBridge.database,
                     readingDigestChannel: BookLogSummary.channel(in: .applicationSupportDirectory))
@@ -54,11 +69,11 @@ import BookLogUI
                 @unknown default: return .failed
                 }
             })
-        service.publish = { [weak self] state in self?.status = state }
+        service.publish = { [weak self] job, state in self?.states[job] = state }
         return service
     }
 
-    private func permission() -> BookWake.Gate {
+    private func permission(_ job: WakeJob) -> BookWake.Gate {
         let app = UIApplication.shared
         let defaults = UserDefaults.standard
         if defaults.object(forKey: ShellPreferences.storageKey) == nil { return .unauthorized }
@@ -67,10 +82,17 @@ import BookLogUI
         // A refused write must also stop the runner even if the old preference is still readable.
         let checks = saved == memory ? saved : AutomaticChecks(stored: Data())
         return BookWake.permission(
-            registered: registered, systemAllows: app.backgroundRefreshStatus == .available,
+            module: job.module, registered: registered, systemAllows: app.backgroundRefreshStatus == .available,
             preferences: defaults.data(forKey: ShellPreferences.storageKey),
             checks: checks, protectedData: !locked && app.isProtectedDataAvailable
-        ) { BookLogBackgroundRefresh.authorization(databaseURL: Self.database) }
+        ) {
+            switch job {
+            case .reading: return BookLogBackgroundRefresh.authorization(databaseURL: Self.database)
+            case .film: return FilmLogBackgroundRefresh.authorization()
+            case .gameCloud: return CloudManager.shared.authorized(.games)
+            case .bookCloud: return CloudManager.shared.authorized(.books)
+            }
+        }
     }
 
     func start() {
@@ -92,6 +114,7 @@ import BookLogUI
                      UIApplication.backgroundRefreshStatusDidChangeNotification,
                      UIApplication.protectedDataWillBecomeUnavailableNotification,
                      UIApplication.protectedDataDidBecomeAvailableNotification,
+                     FilmLogBackgroundRefresh.authorizationDidChange,
                      BookLogBackgroundRefresh.authorizationDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)), name: name, object: nil)
         }
@@ -118,22 +141,39 @@ import BookLogUI
             foregroundTransition = false
         default: break
         }
-        driver.reconcile(invalidate: event.name == BookLogBackgroundRefresh.authorizationDidChange)
+        var invalidate = Set<WakeJob>()
+        if event.name == BookLogBackgroundRefresh.authorizationDidChange { invalidate.insert(.reading) }
+        if event.name == FilmLogBackgroundRefresh.authorizationDidChange { invalidate.insert(.film) }
+        CloudManager.shared.reconcile(stopping: locked || foregroundTransition ||
+            event.name == UIApplication.didEnterBackgroundNotification)
+        driver.reconcile(invalidate: invalidate)
     }
 
-    func setInterval(_ interval: BookWake.Interval, seen: BookWake.Interval) -> Bool {
-        driver.setInterval(interval, seen: seen)
+    func setInterval(_ interval: BookWake.Interval, seen: BookWake.Interval, job: WakeJob) -> Bool {
+        driver.setInterval(interval, seen: seen, for: job)
     }
 
     func refresh() {
         guard installed else { return }
+        CloudManager.shared.reconcile()
         driver.reconcile()
     }
 }
 
 @MainActor struct BookWakeStatusSection: View {
     @ObservedObject var bridge: BookWakeBridge
+    let job: WakeJob
     @State private var intervalChanged = false
+    private var state: BookWake.Status { bridge.states[job] ?? .init() }
+    private var key: String { job == .reading ? "shell.background" : "shell.background." + job.rawValue }
+    private var title: String {
+        switch job {
+        case .reading: return "BookLog · Reeden"
+        case .film: return "FilmLog · Simkl"
+        case .gameCloud: return "PlayLog · 云同步"
+        case .bookCloud: return "BookLog · 云同步"
+        }
+    }
 
     private func intervalTitle(_ interval: BookWake.Interval) -> String {
         switch interval {
@@ -145,7 +185,7 @@ import BookLogUI
     }
 
     private var detail: String {
-        let status = bridge.status
+        let status = state
         if status.draining { return "正在结束上次检查" }
         if status.running { return "正在检查" }
         if status.submissionFailed { return "请求未提交" }
@@ -175,28 +215,28 @@ import BookLogUI
 
     var body: some View {
         Section {
-            LabeledContent("BookLog", value: detail)
+            LabeledContent(title, value: detail)
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("shell.background.books")
-            let seen = bridge.status.interval
+                .accessibilityIdentifier(job == .reading ? "shell.background.books" : key + ".status")
+            let seen = state.interval
             Picker("最短检查间隔", selection: Binding(
-                get: { bridge.status.interval },
-                set: { intervalChanged = !bridge.setInterval($0, seen: seen) }
+                get: { state.interval },
+                set: { intervalChanged = !bridge.setInterval($0, seen: seen, job: job) }
             )) {
                 ForEach(BookWake.Interval.allCases, id: \.self) { interval in
                     Text(intervalTitle(interval)).tag(interval)
                 }
             }
-            .accessibilityIdentifier("shell.background.interval")
+            .accessibilityIdentifier(key + ".interval")
             if intervalChanged {
                 Text("设置已变化或未保存，请核对后重试。").foregroundStyle(.secondary)
             }
-            if bridge.status.gate == .ready, let date = bridge.status.queued {
+            if state.gate == .ready, let date = state.queued {
                 LabeledContent("最早请求时间") {
                     Text(date, format: .dateTime.month().day().hour().minute())
-                }.accessibilityIdentifier("shell.background.earliest")
+                }.accessibilityIdentifier(key + ".earliest")
             }
-            if let last = bridge.status.last {
+            if let last = state.last {
                 LabeledContent("上次检查") {
                     VStack(alignment: .trailing, spacing: 3) {
                         Text(description(last.result))
@@ -205,14 +245,18 @@ import BookLogUI
                     }
                 }
             }
-            if bridge.status.submissionFailed || bridge.status.gate == .locked {
+            if state.submissionFailed || state.gate == .locked {
                 Button("重新检查调度状态") { bridge.refresh() }
-                    .accessibilityIdentifier("shell.background.retry")
+                    .accessibilityIdentifier(key + ".retry")
             }
         } header: {
             Text("后台刷新")
         } footer: {
-            Text("在 BookLog 的 WebDAV 设置中单独授权。系统决定实际运行时间，失败后会延长重试间隔。暂停自动检查也会暂停后台刷新。")
+            switch job {
+            case .reading: Text("在 BookLog 的 WebDAV 设置中单独授权。系统决定实际运行时间，失败后会延长重试间隔。")
+            case .film: Text("在 FilmLog 的 Simkl 连接中授权。后台只检查变化，确认后才会入库。")
+            case .bookCloud, .gameCloud: Text("此间隔也用于前台自动同步。锁屏、停用或暂停自动检查时不收发。")
+            }
         }
     }
 }

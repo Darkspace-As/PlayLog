@@ -77,7 +77,7 @@ extension AutomaticChecks {
                     .accessibilityIdentifier("shell.checks.all")
                 }
             } footer: {
-                Text("更改立即作用于所有窗口。暂停不会撤销授权，也不影响设备文件同步。")
+                Text("更改立即作用于所有窗口。暂停也会停止加密云同步。授权保留，仍可手动交换文件。")
             }
             if !policy.needsRepair {
                 Section {
@@ -110,7 +110,8 @@ extension AutomaticChecks {
                     Text("暂停 FilmLog 也会暂停 Simkl 和 Jellyfin 配对的授权、读取与确认保存。仍可退出连接，或手动使用个人令牌读取 Jellyfin。")
                 }
             }
-            BookWakeStatusSection(bridge: .shared)
+            BookWakeStatusSection(bridge: .shared, job: .reading)
+            BookWakeStatusSection(bridge: .shared, job: .film)
         }
         .onAppear { BookWakeBridge.shared.refresh() }
         .navigationTitle("自动检查").navigationBarTitleDisplayMode(.inline)

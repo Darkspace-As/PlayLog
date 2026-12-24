@@ -60,6 +60,27 @@ def verify_manifest(manifest):
         raise ValueError("Missing or unexpected background job")
 
 
+def verify_privacy(directory):
+    """Require the host and package reasons in the actual built app."""
+    def declares(path, required):
+        data = plistlib.loads(path.read_bytes())
+        sections = data.get("NSPrivacyAccessedAPITypes", [])
+        return all(any(
+            element.get("NSPrivacyAccessedAPIType") == "NSPrivacyAccessedAPICategory" + category
+            and set(reasons).issubset(element.get("NSPrivacyAccessedAPITypeReasons", []))
+            for element in sections
+        ) for category, reasons in required.items())
+
+    name = "PrivacyInfo.xcprivacy"
+    if not declares(directory / name, {"UserDefaults": ["CA92.1"], "FileTimestamp": ["C617.1", "3B52.1"]}):
+        raise ValueError("Missing host preferences or file access reasons")
+    packages = list(directory.rglob(name))
+    for product, reasons in (("BookLogCore", {"DiskSpace": ["E174.1"], "FileTimestamp": ["C617.1", "3B52.1"]}),
+                             ("BookLogUI", {"UserDefaults": ["CA92.1"]})):
+        if not any(product in path.parent.name and declares(path, reasons) for path in packages):
+            raise ValueError(f"Missing {product} privacy resource")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
@@ -75,6 +96,7 @@ def main():
         if not args.manifest:
             parser.error("PlayLog evidence requires the built app's Info.plist")
         verify_manifest(plistlib.loads(args.manifest.read_bytes()))
+        verify_privacy(args.manifest.parent)
     verify(names, args.log.read_text(encoding="utf-8", errors="replace"))
     print(f"{args.scheme}: {len(names)} passing XCTest methods verified")
 

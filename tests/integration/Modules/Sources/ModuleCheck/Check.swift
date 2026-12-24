@@ -54,6 +54,7 @@ enum ModuleCheck {
         try await Incremental.run(dir: dir, fixture: fixture)
         #if CHECK_BACKUP_LOCK
         try await CloudTest.run(dir)
+        try await CloudManagerTest.run()
         #endif
         try BackupTests.run(dir: dir, portable: portable, filmData: filmBytes, bookData: bookBytes)
         #endif

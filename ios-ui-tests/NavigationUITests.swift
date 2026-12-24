@@ -178,6 +178,28 @@ final class NavigationUITests: XCTestCase {
         expectRoot(app, "今天")
     }
 
+    @MainActor func testCloudSetupRequiresExplicitPairedAuthorization() {
+        let app = launch()
+        expectRoot(app, "今天")
+        tap(app, "shell.switch.games")
+        tap(app, "shell.cloud")
+        XCTAssertTrue(app.navigationBars["加密云同步"].waitForExistence(timeout: 10))
+        for (id, name) in [("games", "PlayLog"), ("books", "BookLog")] {
+            tap(app, "shell.cloud." + id)
+            XCTAssertTrue(app.navigationBars[name + " 云同步"].waitForExistence(timeout: 10))
+            let authorize = app.buttons["shell.cloud.authorize"].firstMatch
+            if !authorize.waitForExistence(timeout: 3) { app.swipeUp() }
+            XCTAssertTrue(authorize.waitForExistence(timeout: 8))
+            XCTAssertFalse(authorize.isEnabled)
+            XCTAssertFalse(app.buttons["立即同步"].exists)
+            evidence(app, "shell-cloud-" + id)
+            back(app)
+        }
+        back(app)
+        tap(app, "shell.done")
+        expectRoot(app, "今天")
+    }
+
     @MainActor func testPauseChecksAndPreserveIndividualChoices() {
         let app = launch()
         expectRoot(app, "今天")
