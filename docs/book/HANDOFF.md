@@ -1,3 +1,13 @@
+## V12.6.1 · 2026-12-24 · 同步文件的可选密码保护
+
+`feat/book-prototype` 源码 `55367fdc305e8ca2df8e7848834d05350748c414`。保留 BookLogRoot 根签名、SQLite V9、BOOKLOG1 和自建书库的内部交换协议。以下 V12.6 明文说明适用于旧文件与无保护能力的独立宿主。
+
+- 宿主通过 BookLogUI 的 `.environment(\.bookLogExchangeProtection, provider)` 注入 `BookLogExchangeProtection(seal:open:recognizes:validPassword:)`。两个数据处理函数接收 Data 与 NFC 密码，允许抛错，须可在非主线程运行。识别和密码规则检查应轻量且无需交互。额外文件开销上限 80 字节。
+- 支持的宿主默认加密。关闭后仍须单独确认明文导出。独立 DevHost 不注入，沿用明文确认。加密文件仅能由兼容宿主解锁。旧明文文件仍可按原规则预览。
+- 验收入口为“我的 → 连接与导入 → 设备间同步”。可用标识 `book.exchange.encrypt`、`book.exchange.password`、`book.exchange.confirm` 和 `book.exchange.submit`。在两台设备核验首次发送、错误密码重试、明文回传、取消、切到后台和修改档案。只在发送方明确提示保存成功后传递文件。详见[测试报告](TEST_REPORT.md)。
+
+---
+
 ## V12.6 · 2026-12-24 · 设备间文件同步与恢复
 
 分支 `feat/book-prototype`。当前源码 `dbc77252e844c0c0f688be1fb5d4b4851f9d028a`。根参数、后台调度接口、V9 和 BOOKLOG1 兼容范围保持不变。原始应用继续自行管理数据库和授权。宿主无需为设备间同步新增系统任务、联网权限或公共文件夹。
