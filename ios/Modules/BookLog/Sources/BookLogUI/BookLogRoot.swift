@@ -100,6 +100,7 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
     @Published var busy=false
     @Published var generation=0
     @Published var categories:[ShelfCategory]=[]
+    @Published var localCount = 0
     @Published var manualTotal:Int?
     @Published var archiveGeneration=0
     @Published var activeArchive="original"
@@ -157,11 +158,11 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
                 do{try invalidateDigest(disable:true)}catch{message="摘要撤权失败，请勿使用旧摘要。"}
                 logs=(try? await s.diagnostics(account:account)) ?? [];return
             }
-            let nextSummary=try await s.summary(account:account),nextBooks=try await s.books(account:account),nextDays=try await s.days(account:account),nextLogs=try await s.diagnostics(account:account),nextCategories=try await s.shelves(account:account),nextManual=try await s.manualSeconds(account:account)
+            let nextSummary=try await s.summary(account:account),nextBooks=try await s.books(account:account),nextDays=try await s.days(account:account),nextLogs=try await s.diagnostics(account:account),nextCategories=try await s.shelves(account:account),nextManual=try await s.manualSeconds(account:account),nextLocalCount=try await s.localWorkCount(account:account)
             guard token==reloadToken,archive==activeArchive else{return}
             if try await s.sourcePrivacyHold(account:account) != nil {guard token==reloadToken,archive==activeArchive else{return};await reload();return}
             guard token==reloadToken,archive==activeArchive else{return}
-            currentHold=nil;visibility = .available;summary=nextSummary;books=nextBooks;days=nextDays;logs=nextLogs;categories=nextCategories;manualTotal=nextManual
+            currentHold=nil;visibility = .available;summary=nextSummary;books=nextBooks;days=nextDays;logs=nextLogs;categories=nextCategories;manualTotal=nextManual;localCount=nextLocalCount
             let cfg=allowExternalConnections ? (try? ConnectionKeychain.load(archive:archive)):nil;savedConnection=cfg != nil;automaticRefresh=cfg?.autoRefresh ?? false;generation += 1;await refreshDigest()
         }catch{if token==reloadToken{visibility = .unavailable;try? invalidateDigest(disable:true);message="无法读取本地档案。"}}
     }
@@ -234,6 +235,13 @@ private struct PendingImport:Identifiable {let id=UUID();let value:ReedenPreview
 
     func localWorks(query:String,offset:Int) async throws->[LibraryWork] {try await database().works(account:account,localOnly:true,query:query,limit:100,offset:offset)}
     func work(_ source:String) async throws->LibraryWork? {try await database().workForSource(account:account,sourceBookID:source)}
+    func addEPUB(title: String, author: String?, publisher: String?, isbn: String?) async throws {
+        guard !busy, visibility == .available else { throw ArchiveRecoveryError.busy }
+        busy = true
+        defer { busy = false }
+        _ = try await database().addEPUB(account: account, title: title, author: author, publisher: publisher, isbn: isbn)
+        await reload()
+    }
     func addWork(title:String,author:String?) async throws->LibraryWork {let w=try await database().createWork(account:account,title:title,author:author);await reload();return w}
     func editions(_ work:String) async throws->[LibraryEdition] {try await database().editions(account:account,workID:work)}
     func addEdition(work:String,label:String,format:String?,isbn:String?,publisher:String?) async throws {let _=try await database().createEdition(account:account,workID:work,label:label,format:format,isbn:isbn,publisher:publisher);await reload()}
@@ -353,7 +361,7 @@ private struct ReadingHome:View {
     var body: some View {
         ScrollView { VStack(alignment: .leading, spacing: 20) {
             ForEach(ReadingHomeLayout.resolved(layout).sections, id: \.self) { section in homeSection(section) }
-            if model.books.isEmpty {
+            if model.books.isEmpty && model.localCount == 0 {
                 ContentUnavailableView("书架为空", systemImage: "books.vertical")
                 Button(action: importFile) { Label("导入 Reeden 备份", systemImage: "square.and.arrow.down").padding(12) }
                     .buttonStyle(.plain).modifier(GlassAction()).disabled(model.busy)
@@ -372,13 +380,18 @@ private struct ReadingHome:View {
     @ViewBuilder private func homeSection(_ section: ReadingHomeSection) -> some View {
         switch section {
         case .overview:
-            Surface {
+            if !model.books.isEmpty { Surface {
                 Text("Reeden 累计阅读").font(.subheadline).foregroundStyle(.secondary)
                 Text(duration(model.summary?.seconds)).font(.largeTitle.bold()).monospacedDigit()
                 HStack { Label("\(model.summary?.days ?? 0) 天", systemImage: "calendar"); Spacer(); Label("\(model.summary?.readBooks ?? 0) 本", systemImage: "book") }.font(.subheadline).foregroundStyle(.secondary)
-            }
+            } }
         case .personal:
-            if let manual = model.manualTotal { Surface { LabeledContent("手工阅读记录", value: duration(manual)); NavigationLink("自建书籍与版本") { PersonalWorksPage(model: model) } } }
+            Surface {
+                NavigationLink { PersonalWorksPage(model: model) } label: {
+                    LabeledContent("自建书籍与版本", value: "\(model.localCount) 本")
+                }
+                if let manual = model.manualTotal { LabeledContent("手工阅读记录", value: duration(manual)) }
+            }
         case .goal:
             if !model.books.isEmpty { Surface { GoalSummary(days: model.days); NavigationLink("阅读目标") { GoalPage() } } }
         case .heatmap:
@@ -641,7 +654,7 @@ private extension ReadingRoundState {var label:String {switch self{case .active:
 private struct PersonalWorksPage:View {
     @ObservedObject var model:BookModel
     @State private var works:[LibraryWork]=[],query="",failed=false,loading=false,more=false,create=false,request=UUID()
-    var body:some View {List{ForEach(works){w in NavigationLink{WorkEditionsPage(work:w,model:model)}label:{VStack(alignment:.leading,spacing:4){Text(w.title).font(.headline);if let a=w.author{Text(a).font(.caption).foregroundStyle(.secondary)}}}};if more || failed{Button(failed ? "重试":"加载更多"){Task{await load(reset:failed)}}.disabled(loading)}}.overlay{if works.isEmpty && !loading && !failed{ContentUnavailableView("暂无自建书籍",systemImage:"books.vertical")}}.searchable(text:$query,prompt:"书名、作者").navigationTitle("自建书籍").bookDetail().toolbar{ToolbarItem(placement:.topBarTrailing){Button{create=true}label:{Image(systemName:"plus").accessibilityLabel("新建书籍")}}}.sheet(isPresented:$create){NavigationStack{NewWorkPage(model:model)}}.task(id:"\(query)|\(model.generation)"){await load(reset:true)}}
+    var body:some View {List{ForEach(works){w in NavigationLink{WorkEditionsPage(work:w,model:model)}label:{VStack(alignment:.leading,spacing:4){Text(w.title).font(.headline);if let a=w.author{Text(a).font(.caption).foregroundStyle(.secondary)}}}};if more || failed{Button(failed ? "重试":"加载更多"){Task{await load(reset:failed)}}.disabled(loading)}}.overlay{if works.isEmpty && !loading && !failed{ContentUnavailableView("暂无自建书籍",systemImage:"books.vertical")}}.searchable(text:$query,prompt:"书名、作者、ISBN").navigationTitle("自建书籍").bookDetail().toolbar{ToolbarItem(placement:.topBarTrailing){Button{create=true}label:{Image(systemName:"plus").accessibilityLabel("新建书籍")}}}.sheet(isPresented:$create){NavigationStack{NewWorkPage(model:model)}}.task(id:"\(query)|\(model.generation)"){await load(reset:true)}}
     private func load(reset:Bool) async {if loading && !reset{return};let token=UUID();request=token;loading=true;failed=false;if reset{works=[];more=false};defer{if token==request{loading=false}};do{let next=try await model.localWorks(query:query,offset:works.count);try Task.checkCancellation();guard token==request else{return};works+=next;more=next.count==100}catch{if token==request && !Task.isCancelled{failed=true}}}
 }
 private struct NewWorkPage:View {
@@ -649,7 +662,79 @@ private struct NewWorkPage:View {
     let expected:LibraryWork?
     @State private var title:String,author:String,saving=false,error=false
     init(model:BookModel,expected:LibraryWork?=nil){self.model=model;self.expected=expected;_title=State(initialValue:expected?.title ?? "");_author=State(initialValue:expected?.author ?? "")}
-    var body:some View {Form{TextField("书名",text:$title);TextField("作者（选填）",text:$author);if error{Text("未保存，请检查输入或重新打开编辑页。").foregroundStyle(.secondary)}}.navigationTitle(expected==nil ? "新建书籍":"编辑作品").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}.disabled(saving)};ToolbarItem(placement:.confirmationAction){Button("保存"){Task{saving=true;defer{saving=false};do{let title=title.trimmingCharacters(in:.whitespacesAndNewlines);if let expected{try await model.editWork(expected,title:title,author:optionalField(author))}else{let _=try await model.addWork(title:title,author:optionalField(author))};dismiss()}catch{error=true}}}.disabled(optionalField(title)==nil || saving || model.busy)}}.interactiveDismissDisabled(saving)}
+    @State private var choosing = false, reading = false, fromEPUB = false
+    @State private var publisher = "", isbn = "", importError = false
+    var body: some View {
+        Form {
+            if expected == nil {
+                Section {
+                    Button {
+                        choosing = true
+                    } label: {
+                        Label("从 EPUB 读取书籍资料", systemImage: "doc.badge.plus")
+                    }.disabled(reading || saving)
+                    if reading { ProgressView("读取资料…") }
+                    if importError { Text("未能读取。请选择未加密、100 MB 以内的 EPUB。").foregroundStyle(.secondary) }
+                }
+            }
+            Section("作品") {
+                TextField("书名", text: $title)
+                TextField("作者（选填）", text: $author)
+            }.disabled(reading || saving)
+            if fromEPUB {
+                Section("EPUB 版本") {
+                    TextField("出版社（选填）", text: $publisher)
+                    TextField("ISBN（选填）", text: $isbn)
+                } footer: {
+                    Text("只保存已确认的资料，不复制电子书或生成阅读时长。")
+                }.disabled(reading || saving)
+            }
+            if error { Text("未保存，请检查输入或重新打开编辑页。").foregroundStyle(.secondary) }
+        }
+        .navigationTitle(expected == nil ? "新建书籍" : "编辑作品")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") { Task { await save() } }
+                    .disabled(optionalField(title) == nil || saving || reading || model.busy)
+            }
+        }
+        .interactiveDismissDisabled(saving)
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType(filenameExtension: "epub") ?? .data]) { result in
+            guard case .success(let url) = result else { return }
+            reading = true
+            importError = false
+            Task {
+                defer { reading = false }
+                do {
+                    let value = try await Task.detached(priority: .userInitiated) {
+                        let access = url.startAccessingSecurityScopedResource()
+                        defer { if access { url.stopAccessingSecurityScopedResource() } }
+                        return try EPUBMetadata.read(BoundedLocalFile.read(url, maxBytes: 100 * 1024 * 1024))
+                    }.value
+                    title = value.title
+                    author = value.author ?? ""
+                    publisher = value.publisher ?? ""
+                    isbn = value.isbn ?? ""
+                    fromEPUB = true
+                } catch { importError = true }
+            }
+        }
+    }
+    @MainActor private func save() async {
+        guard let name = optionalField(title), !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            if let expected { try await model.editWork(expected, title: name, author: optionalField(author)) }
+            else if fromEPUB {
+                try await model.addEPUB(title: name, author: optionalField(author),
+                                        publisher: optionalField(publisher), isbn: optionalField(isbn))
+            } else { _ = try await model.addWork(title: name, author: optionalField(author)) }
+            dismiss()
+        } catch { self.error = true }
+    }
 }
 private struct SourceWorkPage:View {
     let sourceID:String;@ObservedObject var model:BookModel;@State private var work:LibraryWork?,failed=false

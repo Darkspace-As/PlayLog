@@ -104,5 +104,5 @@ public actor ArchiveRecoveryCoordinator {
     private func cancelPending(){if let pending{try? FileManager.default.removeItem(at:pending.url.deletingLastPathComponent().deletingLastPathComponent())};pending=nil}
 }
 extension ReedenStore {
-    func localWorkCount(account:String)throws->Int {try rows("SELECT COUNT(*) FROM works_v5 WHERE account=? AND source_book_id IS NULL",[account]){int($0,0) ?? 0}.first ?? 0}
+    public func localWorkCount(account:String)throws->Int {try rows("SELECT COUNT(*) FROM works_v5 WHERE account=? AND source_book_id IS NULL",[account]){int($0,0) ?? 0}.first ?? 0}
 }

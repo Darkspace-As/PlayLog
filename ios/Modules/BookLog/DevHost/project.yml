@@ -1,7 +1,7 @@
 # Local development host only; never register this @main in production shell.
 name: BookLogDev
 packages:
-  BookLogPrototype:
+  BookLog:
     path: ..
 targets:
   BookLogDev:
@@ -13,9 +13,9 @@ targets:
       - DevReadingShortcuts.swift
       - {path: Fixtures/synthetic-ui.red, buildPhase: resources}
     dependencies:
-      - package: BookLogPrototype
+      - package: BookLog
         product: BookLogUI
-      - package: BookLogPrototype
+      - package: BookLog
         product: BookLogCore
     settings:
       base:
