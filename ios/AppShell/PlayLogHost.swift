@@ -24,14 +24,30 @@ struct GameSwitcherButton: View {
     }
 }
 
+enum HostFileProtection {
+    // Only stateless functions cross the host boundary. Authentication and file selection
+    // remain scoped to the module's sheet. Never store a password on behalf of either app.
+    static let gameFiles = GameRelayProtection(
+        seal: { try BackupLock.seal($0, password: $1, for: .gameRelay) },
+        open: { try BackupLock.open($0, password: $1, for: .gameRelay) },
+        recognizes: { BackupLock.Purpose.gameRelay.recognizes($0) },
+        validPassword: { BackupLock.validPassword($0) })
+    static let bookFiles = BookLogExchangeProtection(
+        seal: { try BackupLock.seal($0, password: $1, for: .bookExchange) },
+        open: { try BackupLock.open($0, password: $1, for: .bookExchange) },
+        recognizes: { BackupLock.Purpose.bookExchange.recognizes($0) },
+        validPassword: { BackupLock.validPassword($0) })
+}
+
 @MainActor
 struct PlayLogHost: View {
     var body: some View {
-        MultiAppShell(automatic: .shared) { id, permitted, present in
+        MultiAppShell(automatic: .shared) { id, permitted, interactive, present in
             switch id {
             case .games:
                 Home().environment(\.gameSwitcher, present)
                     .environment(\.gameAutomaticRefreshAllowed, permitted)
+                    .environment(\.gameRelayProtection, HostFileProtection.gameFiles)
             case .books:
                 BookLogRoot(
                     databaseURL: BookWakeBridge.database,
@@ -39,10 +55,12 @@ struct PlayLogHost: View {
                     presentSwitcher: present
                 )
                 .environment(\.bookLogAutomaticRefreshAllowed, permitted)
+                .environment(\.bookLogExchangeProtection, HostFileProtection.bookFiles)
                 .environment(\.bookLogBackgroundRefreshSupported, BookWakeBridge.shared.registered)
             case .film:
                 FilmLogRoot(presentSwitcher: present)
                     .environment(\.filmLogAutomaticRefreshAllowed, permitted)
+                    .environment(\.filmLogInteractiveAuthorizationAllowed, interactive)
             case .music:
                 // Not registered. Keep a recovery path if a future entry has no factory.
                 VStack(spacing: 16) {

@@ -87,6 +87,25 @@ enum BackupTests {
         precondition(first.prefix(32) != second.prefix(32) && first[32..<44] != second[32..<44])
         precondition(first.range(of: Data("BOOKLOG1\n".utf8)) == nil)
         precondition((try? BackupSet.review(first, checks: checks)) == nil)
+        // Cross-check serialization in the reverse direction without writing plaintext to disk.
+        let node = Process(), input = Pipe()
+        node.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        node.arguments = ["node", "-e", #"""
+        const crypto = require("node:crypto"), bytes = require("node:fs").readFileSync(0);
+        const key = crypto.pbkdf2Sync("Synthétique-2026!", bytes.subarray(16,32), 600000, 32, "sha256");
+        const aes = crypto.createDecipheriv("aes-256-gcm", key, bytes.subarray(32,44));
+        aes.setAAD(bytes.subarray(0,32));
+        aes.setAuthTag(bytes.subarray(-16));
+        const hash = crypto.createHash("sha256").update(aes.update(bytes.subarray(44,-16))).update(aes.final());
+        if (hash.digest("base64") !== process.argv[1]) process.exit(2);
+        """#, hash(plaintext).base64EncodedString()]
+        node.standardInput = input
+        try node.run()
+        try input.fileHandleForWriting.write(contentsOf: first)
+        try input.fileHandleForWriting.close()
+        node.waitUntilExit()
+        precondition(node.terminationStatus == 0)
+
         let legacy = try BackupLock.open(first, password: "Synthétique-2026!")
         let restored = try BackupSet.inspect(legacy, checks: checks)
         precondition(legacy == plaintext && restored.items.map(\.id) == [.games, .books, .film])
@@ -196,6 +215,27 @@ enum BackupTests {
         print("PASS: identical backups, explicit replacement, extra or missing consent, original selection preserved")
         #if CHECK_BACKUP_LOCK
         try checkEncryption(encoded, checks: checks)
+        let secret = "Synthetic exchange password"
+        let rawRelay = try GameRelay(header: .init(session: UUID(), turn: 1, recipient: nil, parent: nil),
+                                     changes: packet).encode()
+        let adapter = HostFileProtection.gameFiles
+        let protected = try adapter.protect(rawRelay, with: secret)
+        precondition((try? adapter.password(secret, repeatValue: secret + "wrong")) == nil)
+        precondition((try? adapter.unlock(protected, with: secret + "wrong")) == nil)
+        precondition(!HostFileProtection.bookFiles.recognizes(protected))
+        precondition(protected.count == rawRelay.count + 60 && !BackupLock.recognizes(protected))
+        precondition((try? BackupLock.open(protected, password: secret, for: .bookExchange)) == nil)
+        precondition((try? GameRelay.decode(protected)) == nil)
+        let decoded = try adapter.unlock(protected, with: secret)
+        let checked = try decoded.changes.encode()
+        precondition(checked == game)
+        for domain in [BackupLock.Purpose.bundle, .bookExchange] {
+            var swapped = protected
+            swapped.replaceSubrange(0..<domain.magic.count, with: domain.magic)
+            precondition(domain.recognizes(swapped))
+            precondition((try? BackupLock.open(swapped, password: secret, for: domain)) == nil)
+        }
+        print("PASS: Node decrypts Swift package, Games relay round-trip and authenticated purpose isolation")
         #endif
         selected.remove(.games)
         let partial = try selected.encode(digest: hash)

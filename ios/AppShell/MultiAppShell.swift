@@ -13,10 +13,10 @@ import SwiftUI
     @State private var opening: ModuleID?
     @State private var editingBase: ShellPreferences?
     @State private var settingsChanged = false
-    let root: (ModuleID, Bool, @escaping () -> Void) -> Root
+    let root: (ModuleID, Bool, Bool, @escaping () -> Void) -> Root
 
     init(automatic: AutomaticCheckStore,
-         @ViewBuilder root: @escaping (ModuleID, Bool, @escaping () -> Void) -> Root) {
+         @ViewBuilder root: @escaping (ModuleID, Bool, Bool, @escaping () -> Void) -> Root) {
         self.automatic = automatic
         self.root = root
     }
@@ -31,7 +31,9 @@ import SwiftUI
                 let visible = current == module.id
                 if visible || mounted.contains(module.id) {
                     let permitted = automatic.value.permits(module.id, in: window, active: scenePhase == .active)
-                    root(module.id, permitted) {
+                    let interactive = automatic.value.permitsBrowserSession(
+                        module.id, in: window, background: scenePhase == .background)
+                    root(module.id, permitted, interactive) {
                         guard preferences.current == module.id else { return }
                         editingBase = preferences
                         presenting = true
@@ -232,7 +234,7 @@ import SwiftUI
 struct ShellPreview: PreviewProvider {
     static var previews: some View {
         let storage = UserDefaults(suiteName: "app.darkspace.shell.preview")!
-        return MultiAppShell(automatic: AutomaticCheckStore(defaults: storage)) { id, _, present in
+        return MultiAppShell(automatic: AutomaticCheckStore(defaults: storage)) { id, _, _, present in
             if id == .games {
                 NavigationStack { Button("切换应用", action: present).navigationTitle("示例一") }
             } else {

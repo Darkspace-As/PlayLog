@@ -54,6 +54,12 @@ struct AutomaticChecks: Equatable {
             && !needsRepair && !pauseAll && !paused.contains(id)
     }
 
+    /// A system browser can make its presenting scene temporarily inactive.
+    /// This only allows continuation of an existing session; starting still requires active.
+    func permitsBrowserSession(_ id: ModuleID, in window: ShellPreferences, background: Bool) -> Bool {
+        id == .film && permits(id, in: window, active: !background)
+    }
+
     /// Serialize read, comparison and publication on the same actor as the
     /// UI. A failed write must not grant access even for the current scene.
     @MainActor static func persist(_ change: Change, seen: Self, in defaults: UserDefaults)

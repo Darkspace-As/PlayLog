@@ -20,6 +20,22 @@ final class ShellBackupTests: XCTestCase {
         XCTAssertThrowsError(try BackupLock.seal(plain, password: "short"))
     }
 
+    func testExchangeFilesCannotBeRelabeledAcrossModules() throws {
+        let secret = "Synthetic module isolation"
+        for source in [BackupLock.Purpose.gameRelay, .bookExchange, .bundle] {
+            let plain = Data("Synthetic round trip".utf8)
+            let file = try BackupLock.seal(plain, password: secret, for: source)
+            XCTAssertEqual(file.count, plain.count + 60)
+            XCTAssertEqual(try BackupLock.open(file, password: secret, for: source), plain)
+            for target in [BackupLock.Purpose.bundle, .gameRelay, .bookExchange] where source != target {
+                XCTAssertFalse(target.recognizes(file))
+                var renamed = file
+                renamed.replaceSubrange(0..<target.magic.count, with: target.magic)
+                XCTAssertThrowsError(try BackupLock.open(renamed, password: secret, for: target))
+            }
+        }
+    }
+
     func testExactTransferAndOpaqueRoundTrip() throws {
         var account = BrowserProfile(site: .steam, alias: "Synthetic", id: UUID())
         try account.receive([Candidate(title: "Fixture", appId: "1", cover: "", minutes: 3)])

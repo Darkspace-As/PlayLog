@@ -65,6 +65,18 @@ class SourceLayoutTests(unittest.TestCase):
                     self.assertIn('public extension EnvironmentValues',code)
         self.assertEqual(host.count('AutomaticRefreshAllowed, permitted)'),3)
 
+    def test_host_binds_protected_exports_and_only_interactive_browser_continuations(self):
+        shell = ROOT / 'ios/AppShell'
+        host = (shell / 'PlayLogHost.swift').read_text(encoding='utf8')
+        self.assertIn(r'.environment(\.gameRelayProtection, HostFileProtection.gameFiles)', host)
+        self.assertIn(r'.environment(\.bookLogExchangeProtection, HostFileProtection.bookFiles)', host)
+        self.assertEqual(host.count(r'.environment(\.filmLogInteractiveAuthorizationAllowed, interactive)'), 1)
+        self.assertNotIn('.onOpenURL', host)
+        self.assertNotIn('CFBundleURLTypes', (shell / 'Info.plist').read_text(encoding='utf8'))
+        self.assertNotRegex(host, r'access_token|code_verifier|client_secret|SecItem')
+        protection = (shell / 'BackupLock.swift').read_text(encoding='utf8')
+        self.assertNotRegex(protection, r'UserDefaults|FileManager|URLSession|os_log|print\(')
+
     def test_book_wake_has_one_handler_and_no_host_credentials(self):
         ios=ROOT/'ios'
         bridge=(ios/'AppShell/BookWakeBridge.swift').read_text(encoding='utf8')

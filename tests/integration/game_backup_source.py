@@ -24,6 +24,8 @@ def source():
     account = account[:account.index("    init(_ account:")] + member(mobile, "var valid:Bool") + "\n}"
     packet = declaration(mobile, "struct MobileTransfer:")
     packet = packet[:packet.index("    static var deviceID:")] + packet[packet.index("    func encode()"):]
+    relay = declaration("Sync/FolderSync.swift", "struct GameRelay:")
+    relay = relay[:relay.index("    struct Index:Codable")] + "}"
     parts = [
         (ROOT / "Session.swift").read_text(encoding="utf8"),
         declaration("Library/Editor.swift", "enum SyncProblem:"),
@@ -32,6 +34,14 @@ def source():
         declaration(mobile, "enum TransferFailure:"),
         account,
         packet,
+        declaration(mobile, "struct GameRelayHeader:"),
+        "enum TransferFolder { static func fingerprint(_ data: Data) -> Data { BackupTests.hash(data) } }",
+        relay,
+        "#if CHECK_BACKUP_LOCK",
+        "import BookLogUI",
+        declaration("Sync/MobileSyncPanel.swift", "struct GameRelayProtection:"),
+        declaration("AppShell/PlayLogHost.swift", "enum HostFileProtection"),
+        "#endif",
         *(declaration(journal, name) for name in (
             "struct PersonalIdentity:", "struct PersonalChallenge:", "struct PersonalProfile:",
             "struct SmartShelf:", "struct PersonalBundle:",

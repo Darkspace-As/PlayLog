@@ -86,12 +86,16 @@ import Foundation
                             let allowed = ModuleID.allCases.filter { setting.permits($0, in: window, active: active) }
                             let expected = active && !all && !individual.contains(window.current) ? [window.current] : []
                             precondition(allowed == expected)
+                            let continuing = ModuleID.allCases.filter {
+                                setting.permitsBrowserSession($0, in: window, background: !active)
+                            }
+                            precondition(continuing == expected.filter { $0 == .film })
                             count += 1
                         }
                     }
                 }
             }
         }
-        print("PASS: \(count) automatic-check states, stale resume, concurrent suspension and fail-closed repair")
+        print("PASS: \(count) automatic-check and browser states, stale resume, concurrent suspension and fail-closed repair")
     }
 }

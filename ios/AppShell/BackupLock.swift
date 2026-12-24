@@ -1,4 +1,5 @@
 import Foundation
+import BookLogCore
 #if os(Linux) && CHECK_BACKUP_LOCK
 import Crypto
 import TestKDF
@@ -9,17 +10,35 @@ import CryptoKit
 
 /// Immutable suite v1. No algorithm, allocation or iteration parameters come from a file.
 /// AAD = version + salt. Combined AES-GCM carries nonce, ciphertext and tag.
-/// The encrypted payload is an unmodified PlayLogSet/1, including the entire manifest.
+/// Each consumer accepts a distinct authenticated header and retains its own file parser.
 enum BackupLock {
     enum Failure: Error { case password, unavailable, invalid }
-    private static let magic = Data("PlayLogLocked/1\n".utf8)
+    enum Purpose: Sendable {
+        case bundle, gameRelay, bookExchange
+        var magic: Data {
+            switch self {
+            case .bundle: return Data("PlayLogLocked/1\n".utf8)
+            case .gameRelay: return Data("GameLogLocked/1\n".utf8)
+            case .bookExchange: return Data("BookLogLocked/1\n".utf8)
+            }
+        }
+        var maximum: Int {
+            switch self {
+            case .bundle: return BackupSet.limit + 8192
+            case .gameRelay: return MobileTransfer.limit
+            case .bookExchange: return BookExchangeFile.maximumBytes
+            }
+        }
+
+        func recognizes(_ file: Data) -> Bool { file.starts(with: magic) }
+    }
     private static let saltBytes = 16
-    private static let headerSize = magic.count + saltBytes
+    private static let headerSize = 16 + saltBytes
     private static let overhead = headerSize + 12 + 16
     private static let rounds: UInt32 = 600_000
-    static let fileLimit = BackupSet.limit + 8192 + overhead
+    static let fileLimit = Purpose.bundle.maximum + overhead
 
-    static func recognizes(_ file: Data) -> Bool { file.starts(with: magic) }
+    static func recognizes(_ file: Data) -> Bool { Purpose.bundle.recognizes(file) }
 
     static func validPassword(_ value: String) -> Bool {
         let normalized = value.precomposedStringWithCanonicalMapping
@@ -48,10 +67,10 @@ enum BackupLock {
         return SymmetricKey(data: key)
     }
 
-    static func seal(_ package: Data, password: String) throws -> Data {
-        guard !package.isEmpty, package.count <= fileLimit - overhead else { throw Failure.invalid }
+    static func seal(_ package: Data, password: String, for purpose: Purpose = .bundle) throws -> Data {
+        guard !package.isEmpty, package.count <= purpose.maximum else { throw Failure.invalid }
         let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
-        let header = magic + salt
+        let header = purpose.magic + salt
         let key = try derive(password, salt: salt)
         let box = try AES.GCM.seal(package, using: key, authenticating: header)
         guard let combined = box.combined else { throw Failure.unavailable }
@@ -59,8 +78,8 @@ enum BackupLock {
         return header + combined
     }
 
-    static func open(_ file: Data, password: String) throws -> Data {
-        guard file.count > overhead, file.count <= fileLimit, recognizes(file) else { throw Failure.invalid }
+    static func open(_ file: Data, password: String, for purpose: Purpose = .bundle) throws -> Data {
+        guard file.count > overhead, file.count <= purpose.maximum + overhead, purpose.recognizes(file) else { throw Failure.invalid }
         let header = Data(file.prefix(headerSize))
         let key = try derive(password, salt: Data(header.suffix(saltBytes)))
         // Use a zero-based buffer even when the input is a slice.

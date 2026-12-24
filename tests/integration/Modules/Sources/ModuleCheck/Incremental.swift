@@ -71,14 +71,29 @@ enum Incremental {
         let draft = try await db.prepareExchangeExport(account: alias)
         guard draft.count == 1 else { throw Failure.wrongRecord }
         try await db.confirmExchangeExport(draft, account: alias)
-        let preview = try await peer.previewExchange(draft.data, account: alias)
+        func transfer(_ data: Data) throws -> Data {
+            #if CHECK_BACKUP_LOCK
+            let adapter = HostFileProtection.bookFiles
+            guard adapter.validPassword(password) else { throw Failure.modifiedSnapshot }
+            let locked = try adapter.seal(data, password)
+            guard locked.count == data.count + 60, adapter.recognizes(locked),
+                  !HostFileProtection.gameFiles.recognizes(locked),
+                  (try? BackupLock.open(locked, password: password)) == nil,
+                  (try? BackupLock.open(locked, password: password + "wrong", for: .bookExchange)) == nil
+            else { throw Failure.modifiedSnapshot }
+            return try adapter.open(locked, password)
+            #else
+            return data
+            #endif
+        }
+        let preview = try await peer.previewExchange(transfer(draft.data), account: alias)
         let applied = try await peer.commitExchange(preview, account: alias, location: peerLocation,
                                                      choices: [:], trustNewPair: true)
         guard applied.applied == 1, applied.recoveryID != nil else { throw Failure.wrongRecord }
         try await peer.setFavorite(account: alias, workID: created.id, enabled: true)
         let reply = try await peer.prepareExchangeExport(account: alias)
         try await peer.confirmExchangeExport(reply, account: alias)
-        let replyPreview = try await db.previewExchange(reply.data, account: alias)
+        let replyPreview = try await db.previewExchange(transfer(reply.data), account: alias)
         let local = BookArchiveLocation(original: dir.appendingPathComponent("sync-books.sqlite"))
         async let duplicate = films.importTraktHistory(history, profile: profile, connection: connection)
         let result = try await db.commitExchange(replyPreview, account: alias, location: local, choices: [:])

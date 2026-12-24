@@ -6,11 +6,13 @@ HOST = "simkl.com"
 PATH = "/.well-known/oauth-authorization-server"
 MAX_SIZE = 65536
 ENDPOINTS = {
+    "issuer": "https://simkl.com",
+    "authorization_endpoint": "https://simkl.com/oauth2/authorize",
     "device_authorization_endpoint": "https://api.simkl.com/oauth2/device",
     "token_endpoint": "https://api.simkl.com/oauth2/token",
     "revocation_endpoint": "https://api.simkl.com/oauth2/revoke",
 }
-GRANTS = {"urn:ietf:params:oauth:grant-type:device_code", "refresh_token"}
+GRANTS = {"authorization_code", "urn:ietf:params:oauth:grant-type:device_code", "refresh_token"}
 
 
 def _exact_object(entries):
@@ -25,7 +27,16 @@ def verify(data):
     fields = json.loads(data, object_pairs_hook=_exact_object)
     if not isinstance(fields, dict) or any(fields.get(k) != v for k, v in ENDPOINTS.items()):
         raise ValueError("Unexpected OAuth endpoint")
-    for key, required in (("grant_types_supported", GRANTS), ("scopes_supported", {"media:read"})):
+
+    if fields.get("authorization_response_iss_parameter_supported") is not True:
+        raise ValueError("Issuer validation unavailable")
+    for key, required in (
+        ("grant_types_supported", GRANTS),
+        ("scopes_supported", {"media:read"}),
+        ("response_types_supported", {"code"}),
+        ("code_challenge_methods_supported", {"S256"}),
+        ("token_endpoint_auth_methods_supported", {"none"}),
+    ):
         options = fields.get(key)
         if (not isinstance(options, list) or not all(isinstance(opt, str) for opt in options)
                 or not required.issubset(options)):
@@ -43,7 +54,7 @@ def main():
         verify(response.read(MAX_SIZE + 1))
     finally:
         connection.close()
-    print("PASS: Simkl public discovery, device and refresh grants, endpoints and media:read. No account access.")
+    print("PASS: Simkl public discovery, issuer, public code with S256, device, refresh and media:read. No account access.")
 
 
 if __name__ == "__main__":
