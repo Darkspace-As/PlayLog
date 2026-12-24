@@ -11,7 +11,7 @@ struct BookBackgroundGrant: Codable, Sendable, Equatable {
     let inode: UInt64
     let created: Date?
 
-    private static func identity(of url: URL) throws -> (UInt64, UInt64, Date?) {
+    static func identity(of url: URL) throws -> (UInt64, UInt64, Date?) {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               let device = attributes[.systemNumber] as? NSNumber,

@@ -1,0 +1,370 @@
+import Foundation
+
+private extension BookExchangeKind {
+    var table: String {
+        switch self {
+        case .work: return "works_v5"
+        case .edition: return "editions_v5"
+        case .round: return "runs_v5"
+        case .entry: return "manual_entries_v5"
+        case .position: return "positions_v9"
+        case .note: return "personal_notes_v6"
+        case .favorite: return "favorites_v9"
+        }
+    }
+
+    var primary: String {
+        switch self {
+        case .position: return "run_id"
+        case .favorite: return "work_id"
+        default: return "id"
+        }
+    }
+
+    // Local works only. Even user notes attached to source identities are
+    // excluded so that no receiving device needs to infer a source mapping.
+    var query: String {
+        let selected = ([primary] + columns).map { "x." + $0 }.joined(separator: ",")
+        let base = "SELECT \(selected) FROM \(table) x "
+        let work = "JOIN works_v5 w ON w.account=x.account AND w.id="
+        let edition = "JOIN editions_v5 e ON e.account=x.account AND e.id="
+        let run = "JOIN runs_v5 r ON r.account=x.account AND r.id=x.run_id "
+        let end = " WHERE x.account=? AND w.source_book_id IS NULL"
+        switch self {
+        case .work: return base + "WHERE x.account=? AND x.source_book_id IS NULL"
+        case .edition: return base + work + "x.work_id" + end + " AND x.source_book_id IS NULL"
+        case .note, .favorite: return base + work + "x.work_id" + end
+        case .round, .entry, .position:
+            let parent = self == .round ? "x" : "r"
+            return base + (self == .round ? "" : run) + edition + parent + ".edition_id " +
+                work + "e.work_id" + end + " AND e.source_book_id IS NULL"
+        }
+    }
+}
+
+extension ReedenStore {
+    private func checkExchange(_ account: String) throws {
+        try Task.checkCancellation()
+        if archivePath != ":memory:" {
+            guard let exchangeIdentity,
+                  let current = try? BookBackgroundGrant.identity(of: URL(fileURLWithPath: archivePath)),
+                  current == exchangeIdentity else { throw BookExchangeError.stale }
+        }
+        guard !account.isEmpty, !account.contains("\0"), account.utf8.count <= 512 else {
+            throw BookExchangeError.invalidFile
+        }
+        guard try rows("SELECT 1 FROM source_holds_v8 LIMIT 1", [], { _ in true }).isEmpty else {
+            throw BookExchangeError.held
+        }
+    }
+
+    private func withExchange<Value>(_ account: String, writing: Bool = false, _ action: () throws -> Value) throws -> Value {
+        try exec(writing ? "BEGIN IMMEDIATE" : "BEGIN")
+        do {
+            try checkExchange(account)
+            let value = try action()
+            try checkExchange(account)
+            try exec(writing ? "COMMIT" : "ROLLBACK")
+            return value
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func exchangeCursor(_ account: String) throws -> ExchangeCursor? {
+        guard let data = try receipt(account: account, resource: ExchangeCursor.resource) else { return nil }
+        guard data.utf8.count <= BookExchangeFile.maximumBytes,
+              let value = try? JSONDecoder().decode(ExchangeCursor.self, from: Data(data.utf8)),
+              (1...1_000_000).contains(value.turn), value.stamps.count <= BookExchangeFile.maximumRows
+        else { throw BookExchangeError.invalidFile }
+        return value
+    }
+
+    private func saveExchange(_ cursor: ExchangeCursor, account: String) throws {
+        let data = try BookExchangeFile.encode(cursor)
+        guard data.count <= BookExchangeFile.maximumBytes else { throw BookExchangeError.tooLarge }
+        try exec("""
+            INSERT INTO sync_receipts(account,resource,etag) VALUES(?,?,?)
+            ON CONFLICT(account,resource) DO UPDATE SET etag=excluded.etag
+            """, [account, ExchangeCursor.resource, String(decoding: data, as: UTF8.self)])
+    }
+
+    private func exchangeEvent(_ code: String, account: String, inserted: Int = 0, updated: Int = 0,
+                               conflicts: Int = 0) throws {
+        try exec("INSERT INTO diagnostics(account,code,inserted,updated,conflicts) VALUES(?,?,?,?,?)",
+                 [account, code, String(inserted), String(updated), String(conflicts)])
+        try exec("DELETE FROM diagnostics WHERE account=? AND id NOT IN (SELECT id FROM diagnostics WHERE account=? ORDER BY id DESC LIMIT 100)",
+                 [account, account])
+    }
+
+    public func exchangeStatus(account: String) throws -> BookExchangeStatus? {
+        try withExchange(account) { try exchangeCursor(account)?.status }
+    }
+
+    public func disconnectExchange(account: String, expected: UUID) throws {
+        try withExchange(account, writing: true) {
+            guard try exchangeCursor(account)?.token == expected else { throw BookExchangeError.stale }
+            try exec("DELETE FROM sync_receipts WHERE account=? AND resource=?", [account, ExchangeCursor.resource])
+            try exchangeEvent("EXCHANGE_RESET", account: account)
+        }
+    }
+
+    private func localExchangeRows(_ account: String) throws -> [String: ExchangeRecord] {
+        var records: [String: ExchangeRecord] = [:]
+        var bytes = 0
+        for kind in BookExchangeKind.allCases {
+            let count = kind.columns.count
+            let _: [Void] = try rows(kind.query, [account]) { s in
+                if records.count.isMultiple(of: 128) { try Task.checkCancellation() }
+                guard let id = str(s, 0) else { throw BookExchangeError.invalidHistory }
+                let fields = (0..<count).map { str(s, Int32($0 + 1)) }
+                bytes += fields.reduce(id.utf8.count) { $0 + ($1?.utf8.count ?? 0) }
+                guard records.count < BookExchangeFile.maximumRows, bytes <= BookExchangeFile.maximumBytes * 2
+                else { throw BookExchangeError.tooLarge }
+                let record = ExchangeRecord(kind: kind, id: id, fields: fields)
+                try record.validate()
+                guard records.updateValue(record, forKey: record.key) == nil else { throw BookExchangeError.invalidHistory }
+            }
+        }
+        return records
+    }
+
+    /// Preparing a file is read-only. Only a successful save in the system
+    /// picker can advance the sender's turn.
+    public func prepareExchangeExport(account: String, resend: Bool = false) throws -> BookExchangeDraft {
+        try withExchange(account) {
+            let origin = try exchangeCursor(account)
+            guard (origin?.sent == true) == resend else { throw BookExchangeError.unexpectedTurn }
+            let checkpoint = try importCheckpoint(account: account)
+            let records = try localExchangeRows(account)
+            if resend, let origin {
+                guard let keys = origin.sentKeys else { throw BookExchangeError.cannotResend }
+                var changes: [ExchangeRecord] = []
+                for key in keys {
+                    try Task.checkCancellation()
+                    guard try records[key]?.stamp() == origin.stamps[key] else { throw BookExchangeError.cannotResend }
+                    if let row = records[key] { changes.append(row) }
+                    else { changes.append(try .tombstone(key)) }
+                }
+                let packet = ExchangePacket(pair: origin.pair, turn: origin.turn, token: origin.token,
+                                            replyTo: origin.replyTo, changes: changes)
+                return BookExchangeDraft(id: origin.token, turn: origin.turn, count: changes.count,
+                    deletions: changes.filter { $0.fields == nil }.count, data: try BookExchangeFile.pack(packet),
+                    cursor: origin, previous: origin.token, checkpoint: checkpoint)
+            }
+            let base = origin?.stamps ?? [:]
+            var stamps: [String: String] = [:], changes: [ExchangeRecord] = []
+            var deletions = 0
+            for key in Set(records.keys).union(base.keys).sorted() {
+                try Task.checkCancellation()
+                if let row = records[key] {
+                    let stamp = try row.stamp()
+                    if stamp != base[key] { changes.append(row) }
+                    stamps[key] = stamp
+                } else {
+                    changes.append(try .tombstone(key))
+                    deletions += 1
+                }
+            }
+            let turn = (origin?.turn ?? 0) + 1
+            guard turn <= 1_000_000, changes.count <= BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
+            let cursor = ExchangeCursor(pair: origin?.pair ?? UUID(), turn: turn, token: UUID(), sent: true, stamps: stamps,
+                                        sentKeys: changes.map(\.key), replyTo: origin?.token)
+            guard try BookExchangeFile.encode(cursor).count <= BookExchangeFile.maximumBytes else {
+                throw BookExchangeError.tooLarge
+            }
+            let packet = ExchangePacket(pair: cursor.pair, turn: turn, token: cursor.token, replyTo: origin?.token, changes: changes)
+            return BookExchangeDraft(id: cursor.token, turn: turn, count: changes.count, deletions: deletions,
+                data: try BookExchangeFile.pack(packet), cursor: cursor, previous: origin?.token, checkpoint: checkpoint)
+        }
+    }
+
+    public func confirmExchangeExport(_ draft: BookExchangeDraft, account: String) throws {
+        try withExchange(account, writing: true) {
+            guard try importCheckpoint(account: account) == draft.checkpoint,
+                  try exchangeCursor(account)?.token == draft.previous else { throw BookExchangeError.stale }
+            if draft.previous == draft.id { return }
+            try saveExchange(draft.cursor, account: account)
+            try exchangeEvent("EXCHANGE_SENT", account: account)
+        }
+    }
+
+    public func previewExchange(_ data: Data, account: String) throws -> BookExchangePreview {
+        let packet = try BookExchangeFile.unpack(data)
+        return try withExchange(account) {
+            let origin = try exchangeCursor(account)
+            if let origin {
+                guard packet.pair == origin.pair else { throw BookExchangeError.wrongPair }
+                guard packet.token != origin.token, packet.turn > origin.turn else { throw BookExchangeError.repeatedFile }
+                guard origin.sent, packet.turn == origin.turn + 1, packet.replyTo == origin.token else {
+                    throw BookExchangeError.unexpectedTurn
+                }
+            } else if packet.turn != 1 { throw BookExchangeError.wrongPair }
+            let checkpoint = try importCheckpoint(account: account)
+            let local = try localExchangeRows(account)
+            let base = origin?.stamps ?? [:]
+            var next = base
+            let incoming = Dictionary(uniqueKeysWithValues: packet.changes.map { ($0.key, $0) })
+            var differences: [BookExchangeDifference] = []
+            var inserted = 0, updated = 0, deleted = 0, unchanged = 0
+            for record in packet.changes {
+                try Task.checkCancellation()
+                let key = record.key, current = local[key]
+                let previous = base[key]
+                if record.fields == nil && previous == nil { throw BookExchangeError.invalidFile }
+                if let parent = record.parent {
+                    guard base[parent] != nil || incoming[parent]?.fields != nil else { throw BookExchangeError.invalidHistory }
+                    if let current, current.parent != parent { throw BookExchangeError.invalidHistory }
+                }
+                if record.kind == .round, let previousFields = current?.fields, let fields = record.fields,
+                   previousFields[1] != fields[1] || previousFields[2] != fields[2] { throw BookExchangeError.invalidHistory }
+                next[key] = try record.stamp()
+                if current == record || (record.fields == nil && current == nil) { unchanged += 1; continue }
+                let needsChoice = try record.fields == nil || current?.stamp() != previous
+                if record.fields == nil { deleted += 1 }
+                else if current == nil { inserted += 1 }
+                else { updated += 1 }
+                var parent = record.parent ?? current?.parent
+                var title = ""
+                for _ in 0..<4 {
+                    guard let p = parent, let item = local[p] ?? incoming[p] else { break }
+                    if let fields = item.fields {
+                        var part: String?
+                        switch item.kind {
+                        case .work: part = fields[0]
+                        case .edition: part = fields[1]
+                        case .round: part = fields[1].map { "第 \($0) 轮" }
+                        default: break
+                        }
+                        if let part { title = title.isEmpty ? part : part + " · " + title }
+                    }
+                    parent = item.parent
+                }
+                differences.append(.init(id: key, kind: record.kind, context: title, local: current?.display,
+                                         incoming: record.display, needsChoice: needsChoice))
+            }
+            guard next.count <= BookExchangeFile.maximumRows else { throw BookExchangeError.tooLarge }
+            let cursor = ExchangeCursor(pair: packet.pair, turn: packet.turn, token: packet.token, sent: false, stamps: next)
+            return BookExchangePreview(turn: packet.turn, inserted: inserted, updated: updated, deleted: deleted,
+                unchanged: unchanged, differences: differences, changes: packet.changes, cursor: cursor, checkpoint: checkpoint)
+        }
+    }
+}
+
+
+extension ReedenStore {
+    private func writeExchange(_ item: ExchangeRecord, account: String, replacing: Bool) throws {
+        let kind = item.kind
+        let predicate = " WHERE account=? AND \(kind.primary)=?"
+        if let fields = item.fields {
+            if replacing {
+                guard !kind.columns.isEmpty else { throw BookExchangeError.invalidHistory }
+                let set = kind.columns.map { $0 + "=?" }.joined(separator: ",")
+                try exec("UPDATE \(kind.table) SET \(set)" + predicate, fields + [account, item.id])
+            } else {
+                // A local ID that is already occupied outside the permitted
+                // projection must never turn a new record into an overwrite.
+                let names = ["account", kind.primary] + kind.columns
+                let values = Array(repeating: "?", count: names.count).joined(separator: ",")
+                try exec("INSERT INTO \(kind.table)(\(names.joined(separator: ","))) VALUES(\(values))",
+                         [account, item.id] + fields)
+            }
+        } else {
+            guard replacing, kind.deletable else { throw BookExchangeError.invalidHistory }
+            try exec("DELETE FROM \(kind.table)" + predicate, [account, item.id])
+        }
+    }
+
+    private func validateExchangeHistory(_ account: String) throws {
+        let invalid = [
+            """
+            SELECT 1 FROM runs_v5 r LEFT JOIN runs_v5 p ON p.account=r.account
+              AND p.edition_id=r.edition_id AND p.number=r.number-1
+            WHERE r.account=? AND r.number>1 AND (p.ended IS NULL OR r.started<p.ended) LIMIT 1
+            """,
+            """
+            SELECT 1 FROM manual_entries_v5 e JOIN runs_v5 r ON r.account=e.account AND r.id=e.run_id
+            WHERE e.account=? AND (e.day<r.started OR e.day>r.ended) LIMIT 1
+            """,
+            """
+            SELECT 1 FROM manual_entries_v5 WHERE account=? GROUP BY day,zone HAVING SUM(seconds)>86400 LIMIT 1
+            """
+        ]
+        for query in invalid {
+            guard try rows(query, [account], { _ in true }).isEmpty else { throw BookExchangeError.invalidHistory }
+        }
+    }
+
+    /// Writes are local only. Before the first mutation, create a selectable
+    /// standalone copy using the existing online SQLite snapshot mechanism.
+    public func commitExchange(_ preview: BookExchangePreview, account: String, location: BookArchiveLocation,
+                               choices: [String: BookExchangeChoice], trustNewPair: Bool = false) throws -> BookExchangeResult {
+        try checkExchange(account)
+        guard preview.turn > 1 || trustNewPair else { throw BookExchangeError.wrongPair }
+        guard Set(choices.keys) == Set(preview.conflicts.map(\.id)),
+              preview.conflicts.allSatisfy({ choices[$0.id] != .keepBothNotes || $0.canKeepBoth })
+        else { throw BookExchangeError.unresolved }
+        let file = URL(fileURLWithPath: archivePath).standardizedFileURL
+        guard try location.activeURL().standardizedFileURL == file,
+              try importCheckpoint(account: account) == preview.checkpoint else { throw BookExchangeError.stale }
+        let differences = Dictionary(uniqueKeysWithValues: preview.differences.map { ($0.id, $0) })
+        let actions = preview.changes.filter { differences[$0.key] != nil && choices[$0.key] != .keepLocal }
+        var staging: URL?
+        var published: URL?
+        var committed = false
+        defer {
+            if let staging { try? FileManager.default.removeItem(at: staging) }
+            if !committed, let published, (try? location.activeID()) != published.lastPathComponent {
+                try? FileManager.default.removeItem(at: published)
+            }
+        }
+        if !actions.isEmpty {
+            try location.prepareRecoveredDirectory()
+            let folder = try BoundedLocalFile.privateFolder(in: location.original.deletingLastPathComponent())
+            staging = folder
+            _ = try exportSnapshot(directory: folder)
+        }
+        let result: BookExchangeResult = try withExchange(account, writing: true) {
+            guard try importCheckpoint(account: account) == preview.checkpoint,
+                  try location.activeURL().standardizedFileURL == file else { throw BookExchangeError.stale }
+            let local = try localExchangeRows(account)
+            var copies = 0
+            for kind in BookExchangeKind.allCases {
+                let group = actions.filter { $0.kind == kind }
+                // End the prior round before inserting a new active round.
+                for replacing in [true, false] {
+                    for item in group where (local[item.key] != nil) == replacing {
+                        try Task.checkCancellation()
+                        if choices[item.key] == .keepBothNotes, let original = local[item.key] {
+                            try writeExchange(.init(kind: .note, id: UUID().uuidString, fields: original.fields),
+                                              account: account, replacing: false)
+                            copies += 1
+                        }
+                        try writeExchange(item, account: account, replacing: replacing)
+                    }
+                }
+            }
+            try validateExchangeHistory(account)
+            try saveExchange(preview.cursor, account: account)
+            let inserted = actions.filter { local[$0.key] == nil }.count + copies
+            let updated = actions.filter { local[$0.key] != nil && $0.fields != nil }.count
+            try exchangeEvent("EXCHANGE_APPLIED", account: account, inserted: inserted, updated: updated,
+                              conflicts: preview.conflicts.count)
+            if let staging {
+                let children = try FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
+                guard children.count == 1, let child = children.first, UUID(uuidString: child.lastPathComponent) != nil else {
+                    throw BookExchangeError.invalidHistory
+                }
+                let target = location.recoveredDirectory.appendingPathComponent(child.lastPathComponent, isDirectory: true)
+                try FileManager.default.moveItem(at: child, to: target)
+                published = target
+            }
+            guard try location.activeURL().standardizedFileURL == file else { throw BookExchangeError.stale }
+            return .init(applied: actions.count, kept: differences.count - actions.count,
+                         copied: copies, recoveryID: published?.lastPathComponent)
+        }
+        committed = true
+        return result
+    }
+}

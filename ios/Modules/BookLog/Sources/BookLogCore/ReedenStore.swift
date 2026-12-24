@@ -18,6 +18,8 @@ public struct DiagnosticEntry: Identifiable, Sendable {
 public actor ReedenStore {
     private let db:OpaquePointer
     private let importSession = UUID()
+    let archivePath: String
+    let exchangeIdentity: (UInt64, UInt64, Date?)?
     private let transient=unsafeBitCast(-1,to:sqlite3_destructor_type.self)
     public init(path: String, existingOnly: Bool = false) throws {
         let h = try DatabaseBoundary.open(path, as: .reeden, existingOnly: existingOnly)
@@ -31,6 +33,8 @@ public actor ReedenStore {
             throw error
         }
         db = h
+        archivePath = path
+        exchangeIdentity = path == ":memory:" ? nil : try? BookBackgroundGrant.identity(of: URL(fileURLWithPath: path))
     }
 
     static func migrate(_ h: OpaquePointer, from v: Int) throws {
@@ -228,7 +232,7 @@ public actor ReedenStore {
         } catch {try? exec("ROLLBACK");throw error}
     }
     private static let diagnosticFailures: Set<String> = ["SYNC_BACKGROUND_NOT_MODIFIED","SYNC_BACKGROUND_LIMIT","IMPORT_READ_FAILED","IMPORT_PARSE_FAILED","IMPORT_WRITE_FAILED","IMPORT_ARCHIVE_INVALID","IMPORT_ARCHIVE_UNSUPPORTED","IMPORT_LIMIT","IMPORT_SCHEMA_UNSUPPORTED","IMPORT_IDENTITY_CONFLICT","IMPORT_PRIVACY_UNSUPPORTED","SYNC_FAILED","SYNC_STALE_PLAN","SYNC_LIBRARY_MISMATCH","SYNC_OFFLINE","SYNC_INTERRUPTED","SYNC_NOT_MODIFIED","SYNC_AUTH_REQUIRED","SYNC_RESOURCE_MISSING","SYNC_RATE_LIMIT","SYNC_SERVER_ERROR","SYNC_REDIRECT_DENIED","SYNC_DOWNLOAD_LIMIT","SYNC_FORMAT_INVALID","SYNC_PRIVACY_UNSUPPORTED","SYNC_SOURCE_HELD","SYNC_DIRECTORY_FAILED","SYNC_CONFIG_INVALID","SYNC_CANCELLED","BACKUP_FAILED"]
-    private static let diagnosticCodes = diagnosticFailures.union(["IMPORT_OK", "SYNC_OK", "SYNC_BACKGROUND_OK", "CONFLICT_RESOLVED"])
+    private static let diagnosticCodes = diagnosticFailures.union(["IMPORT_OK", "SYNC_OK", "SYNC_BACKGROUND_OK", "CONFLICT_RESOLVED", "EXCHANGE_SENT", "EXCHANGE_APPLIED", "EXCHANGE_RESET"])
     public func recordFailure(account:String,code:String)throws {
         guard Self.diagnosticFailures.contains(code) else{return}
         if code == "IMPORT_PRIVACY_UNSUPPORTED" || code == "SYNC_PRIVACY_UNSUPPORTED" {try holdSource(account:account)}
