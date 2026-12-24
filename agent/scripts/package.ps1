@@ -22,7 +22,7 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer
 $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
 if (!$dumpbin) { throw 'dumpbin not found' }
 $imports = & $dumpbin /dependents $exe
-if ($LASTEXITCODE -or $imports -match '^\s*(?:VCRUNTIME|MSVCP|sqlite3|libgcc|libwinpthread|libssl|libcrypto).*\.dll') { throw 'Check native dependencies' }
+if ($LASTEXITCODE -or ($imports -match '^\s*(?:VCRUNTIME|MSVCP|sqlite3|libgcc|libwinpthread|libssl|libcrypto).*\.dll')) { throw 'Check native dependencies' }
 $imports | Tee-Object -FilePath (Join-Path $stage 'DEPENDENCIES.txt')
 $meta = cargo metadata --filter-platform x86_64-pc-windows-msvc --format-version 1 --locked --offline | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Cannot read locked crate metadata' }
