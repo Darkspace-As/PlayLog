@@ -1,5 +1,9 @@
 # PlayLog · AI 接手说明
 
+## Windows Agent 接续 · 2026-12-24
+
+从 Games bb0eef9 接续 A1–A8，用 feat/agent-windows-ready 交付独立 Windows 候选。[PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 指向 Games。验证范围、回滚、用户步骤与待办见 [Windows 交接](../../agent/docs/WINDOWS_RC.md)。保留既有 iOS、旧备份及投影回执，未授权跨产品 CI、合并 main、签名或发布。
+
 ## Games · 第十六批（2026-12-24）
 
 补充 G-058，efadae5。宿主通过 `EnvironmentValues.gameRelayProtection` 注入手动交换专用保护。开启后，默认导出 `.gamerelay`，明文 JSON 需再次确认。两端必须用支持此保护的版本才能打开加密交换文件。独立分支没有宿主时沿用旧 JSON。不要为导入或分享生成额外的明文中间文件。
@@ -80,7 +84,7 @@
 用户授权继续，独立 work/ios-recovery 从 d0a4bc0 开始；主线封存记录保留，参考图不入 Git。见 [新路线](NEXT_WORK_PLAN.md) 与 [UI 规范](../architecture/UI_SPEC.md)。首批账号展示源码待原生验证；独立计算断言通过，新增 XCTest 未运行，全仓回归待环境。下一步核对分支、优先处理 N1 AX 与设置返回问题，再完成 N2 视觉和账号验收；不擅自发布。
 
 
-> **2026-12-24 · 项目暂停开发。** 以下为历史进度与未来路线，不构成继续开发或发行授权；以 [封存与交接](FROZEN_STATUS.md) 为准。
+> 以下为历史检查点。Windows Agent 已恢复，当前范围与验证见 [Windows 交接](../../agent/docs/WINDOWS_RC.md)。
 
 ## A8 · Agent ↔ iOS 对接（2026-12-24，独立分支）
 

@@ -2,7 +2,7 @@
 
 返回 [项目首页](../README.md) · [开发协作规则](../AGENTS.md)。
 
-> 当前暂停开发；[封存与恢复开发](development/FROZEN_STATUS.md) 是恢复时的第一入口。
+> Windows 采集器已恢复开发。见 [Agent 候选交接](../agent/docs/WINDOWS_RC.md) 与[历史封存记录](development/FROZEN_STATUS.md)。
 
 ## 用户指南
 
@@ -11,7 +11,7 @@
 - [平台账号与数据来源](mobile/IOS_ACCOUNTS.md)
 - [同步、文件互传与恢复](mobile/MOBILE_SYNC.md)
 - [小程序作者手册](../miniapps/README.md)
-- [Windows Agent 独立项目](../agent/README.md) · [源码使用指南](../agent/docs/USAGE.md) · [开发计划](../agent/PLAN.md) · [交换合同提案](../agent/CONTRACT.md)
+- [Windows Agent 独立项目](../agent/README.md) · [源码使用指南](../agent/docs/USAGE.md) · [开发计划](../agent/PLAN.md) · [交换合同](../agent/CONTRACT.md)
 
 ## 产品与架构
 

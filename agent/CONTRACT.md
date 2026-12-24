@@ -57,4 +57,6 @@ thumbnails/<game_uuid>/<asset_sha256>.jpg  # 原件摘要命名，清单 sha256 
 - 纯 JSON 为 Agent `package-preview --files none` 的 manifest/records envelope；字段可能按 serde_json::Value 排序，消费端还原结构字段序及紧凑 UTF-8，校验 canonical ID、records SHA 和长度。只接受无二进制成员的包，含原件路径的 preview 须改 ZIP。原始 ZIP 与纯 JSON 共享 package ID/来源记录键，分别记录整 ZIP SHA、规范 JSON SHA；相同内容跨传输去重，同 ID 不同 ZIP 字节仍拒绝。没有增加新的 wire schema。
 - 设备+范围游标、全量基线、增量缺口与重复包检查；不同范围按设备及稳定来源 ID 去重。较旧的可变来源资料不覆盖新版，场次/媒体事件/存档版本冲突拒绝本次提交；索引-only 不抹去已存内容。私有 vault 内容按 SHA 去重，先复制并核验，再原子提交 index；存储中断可能留下未引用已校验对象，不写入部分回执或游标。预览后档案改变要求重预览。
 - PC 档案保存所有毫秒级记录，展示每设备/游戏的场次运行之和（可能并发）、前台和独立平台累计历史、媒体事件、原件/缩略图、存档版本及未知关联。手动复制整秒连续、无旧场次重叠的记录进入既有本机库；稳定确定性 ID 与独立投影回执，绝不创建登录账号/所有权/虚构时间。其余场次只在 PC 档案；不在旧版 MobileTransfer、服务器快照内自动传递所有 PC vault 原件。请保留 PC ZIP/JSON 原始包。
-- 共享纯 JS verifier/planner：ios/AgentExchangeCore.js（iOS JavaScriptCore；Node 实际执行同一源码）；Apple Compression 原生 ZIP 适配器、存储/界面和四个 XCTest 尚需 Xcode/iOS 验证。测试脚本见 tests/integration/agent_a8_exchange.py；Windows 原生、Android、真实网盘与端到端实机另验。
+- 共享 JS verifier/planner 在 ios/AgentExchangeCore.js。Windows 真实生产者与 Node 同源验证、Swift Foundation 隔离测试和原生 Apple 验收分开记录，详见 [Windows 交接](docs/WINDOWS_RC.md)。
+- Games 延续 v1。手机端 PC 文件夹备份含聚合索引、接收回执和所引用对象，需在空索引上恢复，已有同一索引仅可修补对象。复制旧式兼容场次的回执单独导出与追加恢复，不能用回执生成游玩时长。两者均不改变原 MobileTransfer。
+- PC 命令 `package-json --destination NEW_JSON` 直接生成相同的无原件 envelope，使用 UTF-8、32 MiB 上限及新文件发布。固定范围的增量可附 `--since`。托盘使用全量 ZIP，包含所有类别的索引。

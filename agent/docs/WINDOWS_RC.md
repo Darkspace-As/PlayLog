@@ -1,0 +1,62 @@
+# Windows x64 便携候选交接 · 0.1.0-rc.1
+
+[下载与入门](../README.md) · [随包说明](START.txt) · [使用与恢复](USAGE.md) · [草稿 PR #17](https://github.com/Darkspace-As/PlayLog/pull/17)
+
+## 基线和隔离
+
+- 2026-12-24 开工，远端 main d0a4bc0 已合入 feat/agent-a1 e6c45da，包括 b2bc5e7。Games bb0eef9 领先 main 46 个提交。integration/multi-app 2d12e58 包含该 Games 快照，相关 iOS Agent、同步与测试路径一致。四线 agent/ 相同。以 Games 为父线，不回拷 iOS；PR 仅贡献本轮变动。
+- 既有工作流没有匹配本分支的 push 或 PR 触发器。新增 agent-windows.yml 用 windows-2025 和只读仓库权限，仅本分支 Agent 路径和显式提交标记 [agent-rc] 触发，也支持工作流注册后的手工调度。未改 main、Tags、Release、签名身份及手机构建。日后合入主线前另查 mobile.yml 对工作流文件路径的匹配。
+- 每次核对 PR 最新 SHA、Actions 的 head_sha、产物 BUILD.txt 与 SHA256。只采用对应成功运行的附件。30 天后附件可能过期，保留自己的下载副本。未签名，不使用身份或证书。依赖清单和第三方声明随包提供，完整发行许可审查待办。
+
+## 证据边界
+
+| 范围 | 可复核证据 |
+| --- | --- |
+| 原始 Windows 基线 | [3c99896](https://github.com/Darkspace-As/PlayLog/actions/runs/51589918173) 原生链接成功，迁移、备份和进程观察共 8 项失败 |
+| 第一次修复 | [67a5365](https://github.com/Darkspace-As/PlayLog/actions/runs/51591392146) Rust 测试通过，实际 Windows ZIP/JSON 通过共用协议逻辑。Python 结束时 SQLite 句柄未关，整个运行失败，后由 2dabe5e 修正 |
+| 便携构建检查点 | [403308c](https://github.com/Darkspace-As/PlayLog/actions/runs/51592108765) Windows MSVC 原生、Clippy、fmt、生产者联调和未签名便携包。下载后在 Windows 11 家庭版 x64 26100 运行。此检查点数据仅作基线 |
+| Windows 11 实跑 | 上述包，隔离 LOCALAPPDATA，无参数启动 Win32 托盘。外部 .lnk 启动合成 Windows 程序，再直接启动同一 EXE，两个进程重叠只生成一场，观察 10052 ms。向测试托盘发 WM_CLOSE，退出后无活动记录，完整备份副本时长一致。未自动点击菜单或修改真实登录自启动 |
+| 资源样本 | 上述 12.01 秒，16 逻辑处理器，GetProcessTimes 与 GetProcessMemoryInfo 每秒采样托盘和记录器，合计 CPU 0.0625 秒，相当于单核 0.521%，合计工作集均值 22.46 MiB、采样峰值 22.47 MiB。可能重复计入共享页，未覆盖大型复制或长时间运行 |
+| 媒体、存档 | 合成图片及录像文件、存档目录、重复观察、对象损坏、只恢复到新目录。另用独立的官方 Ludusavi Windows x64 0.31.0 空清单和单游戏自定义规则，固定禁更新与云同步的 preview/API 及白名单成功。没有验证实际游戏清单、注册表还原、录像解码或其他版本 |
+| 手机协议 | 真实 Windows 进程记录经 ZIP、原生 JSON 进入 iOS 同源 JS，核对 Local、游戏、毫秒、一场、两个媒体事件、一个存档版本。重复导入与序列化备份索引重放不增加场次，篡改游标拒绝。只验证 JS 逻辑，原生备份文件操作需 XCTest |
+| Games 回归 | WSL Swift 6.1.2 的 game_pc_receipts、game_recovery、game_journal 共 21 组隔离断言及 Agent Swift 语法解析。使用合成替身，未运行 Xcode、Apple SDK、JavaScriptCore 或原生 iPhone 文件提供器 |
+| 9a38cfe 本地源码 | Windows 11 x64 build 26100，Rust 1.100.1 GNU、GCC 16.2、默认 bundled SQLite。58 通过，0 失败，1 子进程夹具默认忽略；fmt 和 Clippy -D warnings 通过。包含 v1–v4 迁移、缺库保护、离线退避、JSON 增量、跨安装、强杀重启 |
+| 最新提交 | [Windows 专用运行列表](https://github.com/Darkspace-As/PlayLog/actions/workflows/agent-windows.yml?query=branch%3Afeat%2Fagent-windows-ready)。逐次日志包含原生测试、协议回归、EXE 依赖和外部进程实测。不得沿用旧 SHA 的结果作为新包验收 |
+
+## 复验
+
+在仓库根目录。开发者使用 Rust stable MSVC、VS C++ 工具、Windows SDK、PowerShell 7、Node 和 Python 3.10+。脚本以本机 .NET Framework csc 构造隔离测试程序；用户运行便携包不需要这些开发依赖。
+
+```powershell
+Push-Location agent
+cargo test --locked --all-targets --no-fail-fast
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+# 新工作树中打包，目的目录 target/portable 须不存在
+./scripts/package.ps1
+Pop-Location
+$exe = "agent/target/portable/playlog-agent.exe"
+python tests/integration/agent_a8_exchange.py $exe
+node --test tests/javascript/agent-exchange.test.js
+python agent/scripts/verify_windows.py $exe --tray --seconds 60
+# 在交互式桌面上另行执行长稳，可加 --ludusavi 指向受信任的 0.31.0 程序
+python agent/scripts/verify_windows.py $exe --tray --seconds 86400
+python agent/scripts/verify_windows.py $exe --tray --seconds 259200
+```
+
+脚本对独立目录和合成进程操作。长稳预期机器正常保持唤醒，另测锁屏与休眠。使用秒表、系统进程累计 CPU、采样工作集；导入脚本调用原有 JS 只读协议源码。WSL 可在仓库根执行以下命令。
+
+```sh
+python3 -m tests.integration.game_pc_receipts
+python3 -m tests.integration.game_recovery
+python3 -m tests.integration.game_journal
+swiftc -frontend -parse ios/Agent/*.swift ios-tests/AgentArchiveTests.swift
+```
+
+## 待设备确认
+
+1. 普通权限在目标机器确认实际游戏 EXE，分别用平台、快捷方式、非 Steam 启动，测试暂停、休眠唤醒、拒绝访问、登录自启动及升级。比对状态和最终观察时长。Windows 10、ARM64、实机云盘/凭据、24/72 小时尚未验收。
+2. 在 Apple 环境用包含 Games 接收端的工程运行 AgentArchiveTests。用自己的 iPhone 按使用指南预览、导入同一个新 ZIP 两次，检查来源、时长、截图、录像及存档索引。已有发布包可能早于 PC 档案入口。
+3. 将 PC 档案和兼容回执分别备份，在空测试档案恢复，重导 ZIP，验证不重复；切勿清空原手机。未主动复制不得写入原场次。确认个人账号、手记、旧备份与用户编辑仍保持原状。
+
+Android 接收、通用成就或进度读取、Mod、额外性能面板、安装器与正式签名均留后续。

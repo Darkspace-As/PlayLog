@@ -1,6 +1,6 @@
 # PlayLog · 最终收尾与验收交接（2026-12-22，北京时间）
 
-> **2026-12-24 · 项目暂停开发。** 以下为历史进度与未来路线，不构成继续开发或发行授权；以 [封存与交接](FROZEN_STATUS.md) 为准。
+> 以下为历史检查点。Windows Agent 已恢复，当前范围与验证见 [Windows 交接](../../agent/docs/WINDOWS_RC.md)。
 
 > **最新状态（Build 8）：** 用户要求归并本轮产品修改并重写 README，暂停 Build，不发布。iOS Release 模拟器编译已通过，完整测试与独立设备构建取消；Build 8 IPA、真实账户及真机未验证。接续以 [计划](NEXT_WORK_PLAN.md) 与实际 main 为准。
 

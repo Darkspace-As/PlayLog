@@ -1,6 +1,12 @@
 # PlayLog Agent 独立开发日志 / 接手
 
-## 2026-12-24 · 封存整理
+## 2026-12-24 · Windows 0.1.0-rc.1
+
+- 经用户明确恢复。核实 main d0a4bc0 已含 feat/agent-a1 e6c45da 和 A8 b2bc5e7，Games bb0eef9 另有 PC 备份、空档案恢复、回执和冲突保护。以 Games 为父线创建 feat/agent-windows-ready，[草稿 #17](https://github.com/Darkspace-As/PlayLog/pull/17)，保持现有客户端、签名、发行和其他流水线不变。
+- 3c99896 原生基线发现 7 个备份/迁移访问拒绝和 1 个子进程超时。67a5365 改可写刷新、确认路径与短目录名、重叠计时、当前桌面会话、休眠时钟和前台证据；强杀重启验证。80eb950 接入双击、发现确认、启停、追加 EXE、导出和等待退出；原生 JSON 新文件。2dabe5e 修复 Windows 测试夹具未关闭 SQLite 连接。
+- 403308c 首个便携包；1f9118b、a740c3e 增加离线恢复、实际快捷方式和 JSON/ZIP 跨端去重、资源采样、Ludusavi 0.31 隔离复验。9a38cfe 防止在残缺档案上新建数据库。Windows 11 原生 GNU 58 通过、0 失败、1 个子进程夹具按设计忽略，fmt、Clippy 通过。见 [实测、复跑和剩余验收](docs/WINDOWS_RC.md)。Android、成就、通用进度、Mod 和性能面板后置。
+
+## 2026-12-24 · 历史封存整理
 
 用户批准将 A1–A8 与最新 PlayLog 合并 main，暂停继续开发。Agent Rust 源码、锁文件和交换协议保持原样，README 精简，原完整命令移至 [使用指南](docs/USAGE.md)。本轮复跑实际 Linux Agent→iOS 同源 JS 交换测试通过；原生 Windows/iOS、Android 导入、真实云盘和 A9/A10 暂停，不启动新构建或发行。详见 [封存交接](../docs/development/FROZEN_STATUS.md)。
 

@@ -1,8 +1,26 @@
-> 源码开发预览。封存时的 CLI、协议、使用示例和历史验收记录；当前状态见 [项目首页](../README.md)。以下命令除明确说明外从 agent/ 执行。
+# PlayLog Agent 0.1.0-rc.1 · Windows x64
 
-# PlayLog Agent · Windows 采集器
+## 解压后第一次使用
 
-独立于手机界面的轻量 Windows 游戏活动采集工程，和 PlayLog 手机端共享同一 Git 仓库，但独立开发、测试、构建及发布。当前状态：**A1–A7 核心源码、CLI 与 Win32 托盘原型已实现，A8 已新增 iOS 导入源码（0.1.0-alpha.1 开发分支），Linux 回归与 Windows x64 类型交叉检查通过；仍待 Windows 实机与原生构建验收**。
+1. 将整个 ZIP 解压到固定的本地文件夹。核对 BUILD.txt 中的 EXE 摘要（PowerShell 可运行 `Get-FileHash .\playlog-agent.exe`）。未签名，只使用从可信来源取得的包。无需管理员、编译工具或单独数据库。
+2. 双击 `playlog-agent.exe`，首屏可直接选游戏本体。以后从通知区域右键打开菜单，图标可能折叠在隐藏图标中。新档案默认离线，不启用自启动和云同步；每次打开托盘即启动记录器。暂停仅对本次运行有效。
+3. 本地、非 Steam 和“假入库”游戏均可用「添加本地游戏 EXE」，显示来源 Local。平台标准目录可用「扫描平台并确认游戏」，检查来源、商品和完整路径。拒绝或取消不启用规则。账号目录和 Steam 快捷方式详情需另行明确授权。选实际游戏进程，避开平台客户端、常驻启动器和辅助工具。
+4. 保持日常启动方式。左键查看当前游戏、已结束场次、观测秒数、异常和同步状态。默认约 2.5 秒采样一次。退出游戏后等 3–5 秒，确认场次已结束再导出。强杀后下次启动在最后一次已写入的观察点结束上次记录。短于采样间隔可能漏掉，只观察到一次的场次可为 0 毫秒。
+5. 「管理游戏与追加 EXE」可停用规则或为同一次安装添加另一个本体。两个 EXE 有共同观察边界时连续计时。无重叠、PID 被复用或证据中断时拆开。同作品的多个安装同时出现时沿用仍连续的安装，无法判断则等待。仅观察同一 Windows 会话。锁屏下仍能确认的进程可继续计时，无法读取输入桌面时前台证据未知。休眠时间不计入运行。没有玩家活跃度、成就或通关推断。
+6. 右键「导出 iPhone 档案 ZIP」，选数据目录外的新文件名。默认含全部已结束场次、媒体和存档索引、平台历史，不含原件。未加密，使用自己的文件传输渠道，切勿发送数据库或整个数据目录。
+
+## iPhone 导入和换机
+
+将原 ZIP 保存在 iPhone「文件」，使用带 PC 档案入口的 PlayLog（本分支继承 Games）。进入「我的 → 同步与备份 → PC 游戏档案 → 导入电脑 ZIP 或 JSON」。核对设备、场次和文件预览后点「确认导入」。查看游戏的来源及实际观测时长；跨包、跨格式重复导入按稳定来源去重。若出现缺包，按顺序补齐前包或导出相同范围的全量。摘要冲突时保留两端原文件，核实来源后重导，不改 ready 或数据库。
+
+PC 索引独立于个人资料、账号、日记和 MobileTransfer。兼容整秒记录仅可主动复制到本机，需无重叠且时间无损，其他留在 PC 档案。复制后可在「兼容场次回执」导出 JSON。另从「档案备份与校验」导出到文件夹并校验。换机先恢复正常手机记录，再合并兼容回执，最后在空 PC 档案恢复备份；已有相同索引仅可补缺失对象。保留原 ZIP，勿删除现有索引去测试恢复。
+
+## 退出、升级和故障
+
+- 「暂停记录与自动同步」会结束当前观察，等待正在进行的工作。右键「退出 Agent」后等图标消失。重启记录器会新建场次。若提示已有实例，请先找托盘图标；同一目录只允许一个记录器。
+- 数据在 `%LOCALAPPDATA%\PlayLogAgent`，含 `agent.db`、对象目录和 `logs\events.log`。日志仅记录 UTC 秒和事件类型。process_warning 表示没有可靠进程证据，capture_warning 表示来源或归档出错。遇到权限不足，核对本体、目录、可用空间，不要尝试绕过保护。离线失败保留上次游标，待目标可用后重试。
+- 升级前先关闭登录自启动并完全退出，复制整个数据目录到新位置（含任何 WAL、SHM、backups、games），保留旧程序。也可用下面的 archive-backup 生成校验副本。只替换程序，必要时重新开启自启动。v1–v4 升级到 v5 前在 backups 留数据库快照。错误时停止使用原件，在副本上运行 archive-doctor；回滚用原版和升级前完整目录，勿混用单个数据库和新对象。备份中的同步目标禁用，不可同时跑相同设备身份的两个副本。
+- 清理时先禁用登录自启动和同步，若配置了 WebDAV，先用 webdav-forget 清理凭据。完全退出后删除程序文件夹，个人数据与导出默认保留。确认另有可恢复备份后再决定是否删除数据目录。不要删除原始游戏文件。
 
 ## 产品边界
 
@@ -19,25 +37,23 @@
 - [开发日志与接手](../DEVELOPMENT_LOG.md)
 - [游戏档案数据来源与进度/日记雏形](../ARCHIVE_SOURCES.md)
 
-## A1 · 现有源码的使用方法（开发预览）
+## A1 · 可选命令行
 
-目前为 CLI 与托盘源码原型，不是正式发布的 Windows 安装包；用户使用正式版时不需要安装 Rust。开发者可以在 Windows PowerShell 中执行（已验证工具链为 Rust/Cargo 1.100.1，尚未承诺最低版本；默认内置 SQLite，Windows 原生构建需可用 C/C++ 构建工具）：
+便携版可在解压目录打开 PowerShell。下方示例均使用已编译的程序。运行 `run` 前请先退出托盘。开发者可从 agent/ 执行 `cargo test --locked --all-targets`。
 
 ```powershell
-cd agent
-cargo test --locked --all-targets
-cargo run --locked -- register --title "我的游戏" --exe "D:\Games\MyGame\Game.exe"
-cargo run --locked -- list
-cargo run --locked -- run
+.\playlog-agent.exe register --title "我的游戏" --exe "D:\Games\MyGame\Game.exe"
+.\playlog-agent.exe list
+.\playlog-agent.exe run
 ```
 
 保持 run 运行，从 Steam、桌面或其他地方直接启动登记过的 EXE。在另一终端：
 
 ```powershell
-cargo run --locked -- status
-cargo run --locked -- scan
-cargo run --locked -- stop
-cargo run --locked -- export-preview
+.\playlog-agent.exe status
+.\playlog-agent.exe scan
+.\playlog-agent.exe stop
+.\playlog-agent.exe export-preview
 ```
 
 - A1 默认每 2.5 秒观察一次；可用 `run --poll-ms 500` 至 `10000` 调整。登记精确绝对路径，不监测未知程序；同一游戏可用 `register --game-id UUID --exe PATH` 添加另一个有效的可执行文件。用 `disable UUID` / `enable UUID` 禁用或启用该游戏。
@@ -50,12 +66,12 @@ cargo run --locked -- export-preview
 
 ```powershell
 # 仅发现本机安装清单，默认不读取任何账号目录
-cargo run --locked -- steam-scan --root "D:\Steam"
+.\playlog-agent.exe steam-scan --root "D:\Steam"
 # 用户明确选择读取全部本地 Steam 账号 + 截图目录（不打开图片，不复制）
-cargo run --locked -- steam-scan --root "D:\Steam" --account all --media yes
+.\playlog-agent.exe steam-scan --root "D:\Steam" --account all --media yes
 # 确认预览后导入安装、历史、快捷方式到 Agent DB
-cargo run --locked -- steam-import --root "D:\Steam" --account all
-cargo run --locked -- steam-catalog
+.\playlog-agent.exe steam-import --root "D:\Steam" --account all
+.\playlog-agent.exe steam-catalog
 ```
 
 标准 Windows 安装路径唯一时可以省略 `--root`；自定义路径应明确指定。可用 `--account 数字目录ID` 只读选定本地账号；缺省不读取账号历史。输出不会显示完整路径、真实账号目录标识和快捷方式启动参数；持久化使用本地随机档案 UUID，对账号目录 ID 的映射只留 SQLite。首次打开已识别 A1 数据库先备份原库再事务升级到 schema v5，保留原设备、映射及会话。非 Steam 的 64 位 GameID 按字符串输出，未知值仍是 null。安装清单的 Build ID 不是公开营销版本号或所有权证明。截图分组只数已有图片和字节，未备份原图；没有可靠匹配的组标 unresolved。Steam 历史累计分钟不与 Agent 实测时长相加。目录或文件格式变化时会提示警告；曾导入的数据不会因本轮缺失而删除。这些数据仍在 `steam-catalog`，确认商品后可关联至作品 UUID；A6 的 history 类别导出脱敏快照，A8 iOS 接收端已接入独立 PC 档案。
@@ -64,20 +80,20 @@ cargo run --locked -- steam-catalog
 
 ```powershell
 # 只读预览，不创建 DB；手动给出自定义根目录
-cargo run --locked -- discover --source auto
-cargo run --locked -- discover --source local --root "D:\Games\MyGame" --title "我的游戏"
+.\playlog-agent.exe discover --source auto
+.\playlog-agent.exe discover --source local --root "D:\Games\MyGame" --title "我的游戏"
 # 保存候选并检查随机 UUID，确认才开启精确 EXE 监听
-cargo run --locked -- discover-save --source steam --root "D:\Steam"
-cargo run --locked -- candidates
-cargo run --locked -- confirm --candidate CANDIDATE_UUID
-cargo run --locked -- identities
-cargo run --locked -- profile-add --platform steam --label "我的档案"
-cargo run --locked -- legacy-scan --file "D:\Old\tracker.db"
+.\playlog-agent.exe discover-save --source steam --root "D:\Steam"
+.\playlog-agent.exe candidates
+.\playlog-agent.exe confirm --candidate CANDIDATE_UUID
+.\playlog-agent.exe identities
+.\playlog-agent.exe profile-add --platform steam --label "我的档案"
+.\playlog-agent.exe legacy-scan --file "D:\Old\tracker.db"
 # 确认旧数据后才导入；重复不会增加历史记录
-cargo run --locked -- legacy-import --file "D:\Old\tracker.db"
-cargo run --locked -- legacy-catalog
-cargo run --locked -- steam-details-import --file "D:\Metadata\appdetails.json"
-cargo run --locked -- steam-details
+.\playlog-agent.exe legacy-import --file "D:\Old\tracker.db"
+.\playlog-agent.exe legacy-catalog
+.\playlog-agent.exe steam-details-import --file "D:\Metadata\appdetails.json"
+.\playlog-agent.exe steam-details
 ```
 
 来源支持 steam、epic、gog、heroic、local；auto 只使用已知标准根。平台商品、作品、安装、档案分离。精确 manifest EXE 优先，推断匹配优先最深目录，同级冲突等待确认；不会自动登记安装器/未知进程。可用 confirm --game-id UUID 关联已知作品，rename 保留作品 UUID。换账号时先 stop，再用 confirm --game-id UUID --profile-id UUID --switch-profile yes 明确切换，保留历史场次及原安装。账号不会自动推断。旧 tracker 仅白名单只读完成记录/库快照；平台累计及旧历史绝不充当实测场次。Steam 商店资料只允许显式导入离线 AppDetails JSON（非自动网络爬取，非拥有权或来源真实性证明）。
@@ -86,14 +102,14 @@ cargo run --locked -- steam-details
 
 ```powershell
 # 示例 UUID 需替换为 identities 中实际值
-cargo run --locked -- archive-add --game-id GAME_UUID --kind screenshot --file "D:\Screenshots\example.png"
-cargo run --locked -- archive-add --game-id GAME_UUID --kind save --file "D:\Saves\slot1.sav"
-cargo run --locked -- archive-list
-cargo run --locked -- archive-policy --max-bytes 10737418240 --keep-days 90
-cargo run --locked -- archive-doctor
-cargo run --locked -- stop
-cargo run --locked -- archive-backup --destination "E:\PlayLogAgent-Copy"
-cargo run --locked -- --data-dir "E:\PlayLogAgent-Copy" archive-doctor
+.\playlog-agent.exe archive-add --game-id GAME_UUID --kind screenshot --file "D:\Screenshots\example.png"
+.\playlog-agent.exe archive-add --game-id GAME_UUID --kind save --file "D:\Saves\slot1.sav"
+.\playlog-agent.exe archive-list
+.\playlog-agent.exe archive-policy --max-bytes 10737418240 --keep-days 90
+.\playlog-agent.exe archive-doctor
+.\playlog-agent.exe stop
+.\playlog-agent.exe archive-backup --destination "E:\PlayLogAgent-Copy"
+.\playlog-agent.exe --data-dir "E:\PlayLogAgent-Copy" archive-doctor
 ```
 
 原件保持不动；SQLite 索引关联作品、安装、档案和可选场次；按游戏 UUID / SHA-256 存储内容、支持独立分类和同游戏内容去重。archive-add 是显式单文件归档（按扩展名限制，不是图像解码或多文件存档恢复）；自动采集、缩略图、Ludusavi 预览和多文件版本见 A4/A5 下方。配额限制新增文件，保留天数仅预览过期对象数、**不自动删除**。校验发现损坏/孤立对象只报告，不自动重建或删除。备份必须用全新目录，仅复制一致数据库和已索引文件、校验通过后交付；源目录保留，确认后手动更换 --data-dir，不要同时运行同设备身份的两份数据。数据库 schema 1/2/3/4 自动备份并事务迁移 v5；日志有限轮替。完整本机档案副本仍非脱敏交换包；复制数据库中的同步目标会被禁用，避免重复设备自动发送。真实 Windows 长路径、ACL、物理磁盘满、可移动盘和断电验证仍待验收。
@@ -104,15 +120,15 @@ cargo run --locked -- --data-dir "E:\PlayLogAgent-Copy" archive-doctor
 
 ```powershell
 # Steam 原图：一次选定一个本地账号；先确认 Steam 游戏/快捷方式候选
-cargo run --locked -- capture-steam-add --root "D:\Steam" --account 123456789
+.\playlog-agent.exe capture-steam-add --root "D:\Steam" --account 123456789
 # 独立游戏截图目录（包括从 Game Bar 导出的该游戏截图）
-cargo run --locked -- capture-add --kind screenshot --game-id GAME_UUID --root "D:\GameCaptures\MyGame"
+.\playlog-agent.exe capture-add --kind screenshot --game-id GAME_UUID --root "D:\GameCaptures\MyGame"
 # Steam 已导出 MP4 或其它录像工具的该游戏专用目录
-cargo run --locked -- capture-add --kind recording --game-id GAME_UUID --root "D:\Clips\MyGame"
-cargo run --locked -- capture-list
-cargo run --locked -- capture-preview --source SOURCE_UUID
-cargo run --locked -- capture-scan --source SOURCE_UUID
-cargo run --locked -- run
+.\playlog-agent.exe capture-add --kind recording --game-id GAME_UUID --root "D:\Clips\MyGame"
+.\playlog-agent.exe capture-list
+.\playlog-agent.exe capture-preview --source SOURCE_UUID
+.\playlog-agent.exe capture-scan --source SOURCE_UUID
+.\playlog-agent.exe run
 ```
 
 - 默认每 15 秒由独立后台线程启动/增量补扫，文件大小和修改时间两次观测稳定才复制；手动 capture-scan 间隔约 2 秒。此方案用受限轮询代替原生目录通知，以免漏掉应用关闭时产生的文件；可用 run --capture-poll-ms 2000..60000 调整。非实时零延迟，没有持续屏幕录制、游戏注入或全盘扫描；停止时会等待当前校验复制完成，不会截断归档文件。
@@ -125,21 +141,21 @@ cargo run --locked -- run
 Agent 不捆绑 Ludusavi 二进制或 manifest。用户可从官方项目安装可信版本，先在其配置中选择游戏和存档根。Agent 调用固定的单游戏 preview/API 参数，禁自动 manifest 更新和云同步；不执行备份/恢复命令。
 
 ```powershell
-cargo run --locked -- ludusavi-preview --exe "D:\Tools\ludusavi.exe" --root "D:\MyGameSaves" --title "Game Title"
-cargo run --locked -- ludusavi-add --exe "D:\Tools\ludusavi.exe" --root "D:\MyGameSaves" --title "Game Title" --game-id GAME_UUID --installation-id INSTALL_UUID
+.\playlog-agent.exe ludusavi-preview --exe "D:\Tools\ludusavi.exe" --root "D:\MyGameSaves" --title "Game Title"
+.\playlog-agent.exe ludusavi-add --exe "D:\Tools\ludusavi.exe" --root "D:\MyGameSaves" --title "Game Title" --game-id GAME_UUID --installation-id INSTALL_UUID
 # 或导入已有 ludusavi backup --preview --api 的 UTF-8 JSON
-cargo run --locked -- ludusavi-preview --file "D:\Preview\ludusavi.json" --root "D:\MyGameSaves" --title "Game Title"
-cargo run --locked -- ludusavi-add --file "D:\Preview\ludusavi.json" --root "D:\MyGameSaves" --title "Game Title" --game-id GAME_UUID
+.\playlog-agent.exe ludusavi-preview --file "D:\Preview\ludusavi.json" --root "D:\MyGameSaves" --title "Game Title"
+.\playlog-agent.exe ludusavi-add --file "D:\Preview\ludusavi.json" --root "D:\MyGameSaves" --title "Game Title" --game-id GAME_UUID
 # 独立本地游戏也可直接指定游戏专用目录（常见文件扩展名）
-cargo run --locked -- capture-add --kind save --root "D:\MyGameSaves" --game-id GAME_UUID --installation-id INSTALL_UUID
-cargo run --locked -- capture-list
-cargo run --locked -- capture-scan
-cargo run --locked -- restore-preview --version VERSION_UUID
-cargo run --locked -- restore-copy --version VERSION_UUID --destination "E:\RestoredGame"
-cargo run --locked -- capture-retention --keep-days 90
+.\playlog-agent.exe capture-add --kind save --root "D:\MyGameSaves" --game-id GAME_UUID --installation-id INSTALL_UUID
+.\playlog-agent.exe capture-list
+.\playlog-agent.exe capture-scan
+.\playlog-agent.exe restore-preview --version VERSION_UUID
+.\playlog-agent.exe restore-copy --version VERSION_UUID --destination "E:\RestoredGame"
+.\playlog-agent.exe capture-retention --keep-days 90
 ```
 
-- 用户选择的根目录必须明确而非整个磁盘、个人主目录或系统根；只采集文件白名单或 Ludusavi 明确列出的现存文件，跳过凭据、临时文件、重定向路径等。单源限 2048 存档文件/2 GiB；媒体扫描限 10000 条。Ludusavi ignored、failed、Removed、越界文件均排除，注册表条目只报告数量，不读取内容。多根目录可各设来源。新增规则或精确文件集合变更时重新预览并 ludusavi-add；同一根、同一身份的显式存档文件集合更新而保留旧版本。Ludusavi 文件名与内容解析未在真实 Windows 安装验收，实际 CLI 版本需支持上述参数。
+- 选择游戏专用目录和文件白名单，拒绝系统、凭据、临时和重定向路径。单源最多 2048 存档文件及 2 GiB，媒体扫描上限 10000 条。Ludusavi 仅用用户自备的 Windows 0.31.0 进行隔离检查。只读取单游戏 preview/API，排除 ignored、failed、Removed 和越界文件，注册表只计数。规则变更后重新预览并 ludusavi-add，不承诺其他版本或全清单兼容。
 - 进程检测和已进行的场次表明游戏未运行后，至少两次稳定观测再备份；游戏运行、配置的安装不再匹配、权限失败或文件变动时推迟/报错、保留旧版本。每次成功的版本保存完整相对文件集合，内容对象按 SHA-256 增量复用，未变化不新增版本。已尝试单文件可保存在 A3 索引，但只有 capture_versions 完整事务提交才是可恢复版本；失败不会冒充成功快照。
 - 完整性检查对源与复制后摘要、版本数量/字节/身份关联进行核验，恢复先预览再复制至全新文件夹。**不会覆盖现有游戏存档，不执行原位恢复、注册表恢复或自动删除**。恢复后可由用户核对并另行手动应用。配额适用于底层原件对象（缩略图/数据库额外占用）；版本保留预览自动保护每个来源最新版本，实际删除尚不启用。同一物理存档根不能配置给不同账号，需选独立档案目录，避免把原账号文件误归新账号。
 - SQLite v4 新增来源、媒体事件、待分类、缩略图与完整存档版本表；schema v1/v2/v3 先保全备份再升级，archive-backup 同时携带 v4 数据及对象；绝对/相对源路径仅保留本地副本，标准查询输出脱敏。
@@ -148,18 +164,18 @@ cargo run --locked -- capture-retention --keep-days 90
 
 ```powershell
 # 默认只导出已结束场次及相关游戏/身份索引（没有原始文件）
-cargo run --locked -- package-preview
-cargo run --locked -- package-export --destination "D:\Exports\PlayLog.zip"
+.\playlog-agent.exe package-preview
+.\playlog-agent.exe package-export --destination "D:\Exports\PlayLog.zip"
 # 按游戏、时间和类别选择；--from/--to 为 UTC Unix 秒，起点包含、终点不包含
-cargo run --locked -- package-export --destination "D:\Exports\Selected.zip" --games GAME_UUID --include sessions,media,saves,history --files thumbnails
+.\playlog-agent.exe package-export --destination "D:\Exports\Selected.zip" --games GAME_UUID --include sessions,media,saves,history --files thumbnails
 # 只有明确愿意带上原图、录像及存档内容时才选择 all
-cargo run --locked -- package-export --destination "D:\Exports\Full.zip" --include sessions,media,saves,history --files all
+.\playlog-agent.exe package-export --destination "D:\Exports\Full.zip" --include sessions,media,saves,history --files all
 # 用同一设备、同一范围上次 through_cursor 继续（42 仅示例）
-cargo run --locked -- package-export --destination "D:\Exports\Delta.zip" --since 42 --include sessions,media,saves,history --files all
-cargo run --locked -- package-verify --file "D:\Exports\Full.zip"
-cargo run --locked -- package-ack --file "D:\Exports\Full.zip"
-cargo run --locked -- package-receipts
-cargo run --locked -- legacy-events-preview
+.\playlog-agent.exe package-export --destination "D:\Exports\Delta.zip" --since 42 --include sessions,media,saves,history --files all
+.\playlog-agent.exe package-verify --file "D:\Exports\Full.zip"
+.\playlog-agent.exe package-ack --file "D:\Exports\Full.zip"
+.\playlog-agent.exe package-receipts
+.\playlog-agent.exe legacy-events-preview
 ```
 
 - 版本化 manifest + records；游戏 UUID、安装/账号档案 UUID、实际观测毫秒场次、媒体事件、完整存档版本、Steam 累计/最后游玩/快捷方式/构建及离线商店资料分开；原文件对象按游戏 ID + SHA-256 路径隔离。同一范围同一快照具有稳定 package_id；仅导出已关闭的场次。日期筛选依数据类型使用观测时间、开始时间或可验证时间。
@@ -170,25 +186,25 @@ cargo run --locked -- legacy-events-preview
 ### A7 · Windows 托盘、自启动和文件夹同步
 
 ```powershell
-cargo run --locked -- tray
-cargo run --locked -- autostart-status
-cargo run --locked -- autostart-enable
-cargo run --locked -- autostart-disable
+.\playlog-agent.exe tray
+.\playlog-agent.exe autostart-status
+.\playlog-agent.exe autostart-enable
+.\playlog-agent.exe autostart-disable
 ```
 
-托盘使用原生 Win32 图标和中文菜单，显示当前游戏、场次及同步状态，允许启动/暂停记录器、添加 EXE（确认后登记）、重新发现候选、打开数据目录、立即同步、切换登录自启动和退出。不需从 Agent 启动游戏。登录自启动只写当前用户 HKCU Run、默认关闭；暂停/退出也会停止后台自动同步，安全等待在途工作。详细采集与同步范围、候选身份仍用 CLI，未加入大型设置窗口。原生 Windows 托盘、登录重启及注册表实机待验证。
+托盘使用原生 Win32 中文菜单。登录自启动写当前用户 HKCU Run，默认关闭，程序移动前应先关闭。媒体、存档授权和同步范围仍用可选的命令行。
 
 **同步文件夹方式（优先推荐）**：先由坚果云、OneDrive、iCloud Drive 等桌面客户端同步一个独立文件夹。确保该文件夹存在，且不和 Agent 数据根、授权采集源重叠。
 
 ```powershell
-cargo run --locked -- sync-config --kind folder --destination "D:\Cloud\PlayLog" --interval-sec 300 --include sessions,media --files thumbnails
-cargo run --locked -- sync-list
+.\playlog-agent.exe sync-config --kind folder --destination "D:\Cloud\PlayLog" --interval-sec 300 --include sessions,media --files thumbnails
+.\playlog-agent.exe sync-list
 # 使用返回的实际 TARGET_UUID。配置创建时默认禁用；启用后由 run/tray 后台检测
-cargo run --locked -- sync-enable --target TARGET_UUID
-cargo run --locked -- sync-now --target TARGET_UUID
-cargo run --locked -- sync-disable --target TARGET_UUID
+.\playlog-agent.exe sync-enable --target TARGET_UUID
+.\playlog-agent.exe sync-now --target TARGET_UUID
+.\playlog-agent.exe sync-disable --target TARGET_UUID
 # 单独校验同步客户端已下载到本地的完成标记（须有同目录 ZIP）
-cargo run --locked -- sync-verify-ready --file "D:\Cloud\PlayLog\DEVICE_UUID\PACKAGE_UUID.ready.json"
+.\playlog-agent.exe sync-verify-ready --file "D:\Cloud\PlayLog\DEVICE_UUID\PACKAGE_UUID.ready.json"
 ```
 
 首次全量、之后增量（每个目标独立固定范围和游标，改变范围请重新配置目标）。ZIP 经校验后放入设备 UUID 子目录，再发布 .ready.json；只有两者匹配才推进游标。另一端不能仅凭 ZIP 文件出现就读取，必须一起下载并验证；已存在同名冲突不覆盖，不删除云端文件，不直接同步正在写的 SQLite。后台约每 5 秒检查是否到期，间隔 60–86400 秒，失败退避，数据未变时不生成新包。完成标记只证明本机发布成功，**不证明云盘客户端已上传或手机已同步**。云盘客户端、手机在线下载实测待 A8。
@@ -196,12 +212,12 @@ cargo run --locked -- sync-verify-ready --file "D:\Cloud\PlayLog\DEVICE_UUID\PAC
 **可选 WebDAV**：需要用户已有支持 HTTPS、条件 PUT 的服务及预先创建好的目录。
 
 ```powershell
-cargo run --locked -- sync-config --kind webdav --destination "https://dav.example.com/dav/PlayLog/" --include sessions,media --files thumbnails
-cargo run --locked -- webdav-credential --target TARGET_UUID --username ACCOUNT
+.\playlog-agent.exe sync-config --kind webdav --destination "https://dav.example.com/dav/PlayLog/" --include sessions,media --files thumbnails
+.\playlog-agent.exe webdav-credential --target TARGET_UUID --username ACCOUNT
 # 根据安全终端提示输入密码，不放在命令行，不导出至 ZIP
-cargo run --locked -- sync-enable --target TARGET_UUID
-cargo run --locked -- sync-now --target TARGET_UUID
-cargo run --locked -- webdav-forget --target TARGET_UUID
+.\playlog-agent.exe sync-enable --target TARGET_UUID
+.\playlog-agent.exe sync-now --target TARGET_UUID
+.\playlog-agent.exe webdav-forget --target TARGET_UUID
 ```
 
 Windows Credential Manager 存储按目标隔离的凭据；HTTPS 验证系统证书、TLS 1.2+、不重定向，先 GET 检查、条件 PUT 新建（不覆盖），再 GET 校验 ZIP 和完成标记。WebDAV 使用平铺的 DEVICE_UUID-PACKAGE_UUID.zip 与对应 .ready.json；不自动创建/删除远端目录，不记录密码或将密码写入 DB/交换包。忘记凭据会禁用目标。实测为模拟服务语义和 Windows 类型检查，尚未连接真实 WebDAV 服务器或运行原生凭据界面；非 Windows 不提供真实凭据存储。大文件远端回读消耗流量，超时会保留游标以重试。
@@ -210,32 +226,12 @@ Windows Credential Manager 存储按目标隔离的凭据；HTTPS 验证系统�
 
 用户授权在独立分支直接对接 iOS；保留 Android/Web/原有备份与服务端。手机路径：**我的 → 同步与备份 → PC 游戏档案**。选择 ZIP 或纯 JSON 文件、或选择已同步文件夹并检查 ready；逐包预览确认。iOS 以设备/作品分类展示毫秒观测、原图/缩略图、录像、完整存档版本、平台历史；可校验分享已接收的原件。无需用 PlayLog 启动游戏。支持仅将可无损映射且无重叠的完整整秒场次主动复制到原本机记录，其他保存在独立 PC 档案，不伪造场次或创建平台账号。
 
-纯 JSON（不包含原件）可直接使用 `package-preview --files none` 生成；为了避免 PowerShell 重定向编码/覆盖问题，提供可选 Python 开发助手（需已有 Agent EXE 和明确现有 data dir；运行时核心仍是独立 Rust）。
+仅索引 JSON 可用原生命令写 UTF-8 新文件。`--since` 只用于同一设备、同一选择范围的后续增量，参数为上次输出的 through_cursor。
 
 ```powershell
-python examples/export_mobile_json.py "D:\PlayLog\playlog-agent.exe" "D:\Exports\PlayLog.json" --data-dir "D:\PlayLogAgentData" --include sessions,media,saves,history
+.\playlog-agent.exe package-json --destination "D:\Exports\PlayLog.json" --include sessions,media,saves,history
 ```
 
-iOS 真实导入/Apple Compression/JavaScriptCore/文件提供器验证仍需 Xcode 与实机；已实际运行上轮 A7 Linux 生产者生成全量/增量 ZIP/ready、图片缩略图、存档、纯 JSON，并执行 iOS 采用的同一协议 JS 核心。Android、直接链接/WebDAV 手机登录、背景自动接收未实现。PC vault 暂不包含在旧 MobileTransfer 备份，请保留 PC 原始交换文件。
+## 验证边界
 
-### 测试状态
-
-| 检查 | 结果 |
-|---|---|
-| Linux x64 `cargo test --locked --all-targets` | 57 通过，0 失败，1 个仅供子进程调用的夹具默认忽略（A6/A7 新增 15 个交换包、同步、托盘辅助逻辑及协议夹具测试） |
-| Linux x64 `cargo clippy --locked --all-targets -- -D warnings` | 通过 |
-| `cargo fmt --check` | 通过 |
-| `cargo check --locked --target x86_64-pc-windows-gnu --no-default-features --all-targets` | 通过（不链接 SQLite，不生成 Windows EXE） |
-| Windows 原生带内置 SQLite 的编译、实机、资源占用 | 待验收 |
-| A8 Node 协议回归 | 9 项通过；含实际 Rust 样例及纯 JSON |
-| A8 实际 Agent Linux 生产者 → iOS 同源 JS 验证逻辑 | 全量/增量/ready、缩略图、存档、JSON、去重与缺口验证通过 |
-| 现有根产品回归 | 135 Python 测试、31 Node 脚本通过 |
-| iOS XCTest / 原生编译 / 真机 | 新增 4 测试源码，未运行（本环境无 Swift/Xcode） |
-
-`tests/process_smoke.rs` 使用中文文件名的合成进程、独立工作目录和真实子进程，覆盖启动、两个实例、单实例记录器、结束与预览；可在 Windows 上原生重跑。没有真实账号、游戏或私人数据参与测试。
-
-## 现有代码与后续策略
-
-主仓库已有 `tracker.py`、`tracker_store.py`、`desktop.pyw`、`journal_schema.py`、`steam.py`、`tests/integration/recorder_smoke.py` 及相关测试。它们是现有产品兼容基线，不是新 Agent 的独立实现；先复用经过验证的思路及契约；新 Agent 已采用 Rust + Win32 + SQLite 的独立原型，仍需原生 Windows 测试确认最终交付。不要搬迁、覆盖或删除这些文件。本工程开发只动 `agent/`；共享接口和手机导入器需要单独协调。
-
-运行时数据应放在用户选定的目录或 Windows 本机应用数据目录，不放 Git 工作区。不提交真实游戏列表、截图、存档、设备名字、账号凭据或真实数据库。
+协议 JS 与 Windows 生产者可在开发环境重复验证。Apple Compression、JavaScriptCore、文件提供器、真实 iPhone 与平台游戏需另验。Android 接收、手机直接登录 WebDAV、后台自动接收、通用进度和成就解析未交付。详见仓库 agent/docs/WINDOWS_RC.md。
