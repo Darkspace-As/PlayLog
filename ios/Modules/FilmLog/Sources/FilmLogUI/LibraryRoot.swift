@@ -61,14 +61,14 @@ struct DiagnosticEntry: Identifiable {
     private let directory: URL?
     private var store: FilmStore?
     @Published private(set) var snapshots: [StateSnapshot] = []
-    func previewSnapshots(_ data: Data, source: Source, capturedAt: Date) async throws -> ServerSnapshotReader.Preview {
-        guard ready, let store, source.profile == profile else { throw FilmError.invalid }
-        return try await store.previewServerSnapshots(data, source: source, capturedAt: capturedAt)
+    func previewSnapshots(_ batch: ServerSnapshotReader.Batch) async throws -> ServerSnapshotReader.Preview {
+        guard ready, let store, batch.source.profile == profile else { throw FilmError.invalid }
+        return try await store.previewServerSnapshots(batch)
     }
-    func saveSnapshots(_ data: Data, source: Source, capturedAt: Date, expected: [StateSnapshot]) async throws -> ServerSnapshotReader.Preview {
-        guard ready, !busy, let store, source.profile == profile else { throw FilmError.invalid }
+    func saveSnapshots(_ batch: ServerSnapshotReader.Batch, expected: [StateSnapshot]) async throws -> ServerSnapshotReader.Preview {
+        guard ready, !busy, let store, batch.source.profile == profile else { throw FilmError.invalid }
         busy = true; defer { busy = false }
-        let result = try await store.saveServerSnapshots(data,source:source,capturedAt:capturedAt,expected:expected)
+        let result = try await store.saveServerSnapshots(batch, expected: expected)
         log(.snapshotsSaved)
         do { snapshots = try await store.serverSnapshots(profile: profile) }
         catch { log(.refreshFailed); errorMessage = "状态已保存，请重新读取档案。" }
@@ -665,7 +665,7 @@ private struct FilmHelpPage: View {
         List {
             Section("搜索与入库") { Text("在 TMDB 连接页面保存访问令牌后即可搜索影视。选择想看、在看或已看即可自动保存到本地片库。离线时可手动添加。") }
             Section("观影记录") { Text("已看状态不会自动生成观看时间。电影的每次重看可在作品详情内单独记录。实看时长可选填，不填即为未知。离线添加的动漫按剧集管理。收藏可在片单中查看。") }
-            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 按页确认导入。Jellyfin 与 Emby 只保存匹配的播放状态。其余平台只读预览。当前档案保存在本机。") }
+            Section("同步") { Text("TMDB 季集资料可缓存并离线记录。Trakt 按页确认导入。Jellyfin 与 Emby 每次可读取 1–10 页，预览后只保存匹配的播放状态。续读位置仅在当前页面保留，服务器片库变化后请从头重读。其余平台只读预览。当前档案保存在本机。") }
         }.navigationTitle("帮助与常见问题").toolbar(.hidden, for: .tabBar)
     }
 }

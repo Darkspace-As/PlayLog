@@ -1,5 +1,9 @@
 # 研究记录
 
+## 2026-12-24 · F3-24 多页读取
+
+参照 [Jellyfin BaseItemDtoQueryResult](https://typescript-sdk.jellyfin.org/interfaces/generated-client.BaseItemDtoQueryResult.html) 的可选偏移及总数和 [Emby 用户条目接口](https://dev.emby.media/reference/RestAPI/ItemsService/getUsersByUseridItems.html) 的 StartIndex、Limit 与用户授权要求。文档核对及合成响应不能代替真实授权。服务端不提供稳定快照时，偏移翻页无法证明不存在重排或漏项。
+
 ## v1 接入依据
 
 - [SQLite Online Backup](https://www.sqlite.org/backup.html) 用于一致性导出。恢复从限长副本解码，只把通过校验的业务数据写回本地表。任何触发器、未知表、身份不匹配或事务中途失败均拒绝恢复。

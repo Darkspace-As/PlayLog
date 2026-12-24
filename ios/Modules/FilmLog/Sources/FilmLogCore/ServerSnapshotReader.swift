@@ -17,12 +17,12 @@ public enum ServerSnapshotReader {
         request.setValue("application/json",forHTTPHeaderField:"Accept")
         return request
     }
-    private struct Page: Decodable {
+    fileprivate struct Page: Decodable {
         struct Item: Decodable {
             struct User: Decodable { let Played: Bool?; let PlayCount: Int?; let LastPlayedDate: String?; let PlaybackPositionTicks: Int64? }
             let Id: String; let `Type`: String; let ProviderIds: [String:String]?; let UserData: User?
         }
-        let Items: [Item]; let TotalRecordCount: Int?
+        let Items: [Item]; let TotalRecordCount: Int?; let StartIndex: Int?
     }
     public struct Preview {
         public let snapshots: [StateSnapshot]
@@ -32,14 +32,27 @@ public enum ServerSnapshotReader {
     }
     public static func decode(_ data: Data, source: Source, movies: [Int64:Target], episodes: [Int64:Target], capturedAt: Date) throws -> Preview {
         guard source.provider == .jellyfin || source.provider == .emby, data.count <= 8_000_000 else { throw FilmError.invalid }
-        let page = try JSONDecoder().decode(Page.self,from:data)
-        guard Set(page.Items.map(\.Id)).count == page.Items.count, page.Items.count <= 100, page.TotalRecordCount.map({ $0 >= 0 }) ?? true else { throw FilmError.invalid }
+        let page = try checkedPage(data)
+        return try preview(page, source: source, movies: movies, episodes: episodes, capturedAt: capturedAt)
+    }
+    private static func checkedPage(_ data: Data) throws -> Page {
+        guard data.count <= 8_000_000 else { throw FilmError.invalid }
+        let page = try JSONDecoder().decode(Page.self, from: data)
+        guard page.Items.count <= 100,
+              Set(page.Items.map(\.Id)).count == page.Items.count,
+              page.TotalRecordCount.map({ $0 >= page.Items.count }) ?? true,
+              page.StartIndex.map({ $0 >= 0 }) ?? true else { throw FilmError.invalid }
+        return page
+    }
+    private static func preview(_ page: Page, source: Source, movies: [Int64:Target], episodes: [Int64:Target], capturedAt: Date) throws -> Preview {
         let iso = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
         var snapshots: [StateSnapshot] = [], unmatched = 0
         for item in page.Items {
             guard !item.Id.isEmpty, item.Id.utf8.count <= 1024, !item.Id.contains("\0") else { throw FilmError.invalid }
-            guard let id = item.ProviderIds?["Tmdb"].flatMap(Int64.init), let user = item.UserData else { unmatched += 1; continue }
+            guard let id = item.ProviderIds?["Tmdb"].flatMap(Int64.init), let user = item.UserData,
+                  user.Played != nil || user.PlayCount != nil || user.LastPlayedDate != nil || user.PlaybackPositionTicks != nil
+            else { unmatched += 1; continue }
             let target = item.Type == "Movie" ? movies[id] : item.Type == "Episode" ? episodes[id] : nil
             guard let target, (item.Type == "Episode") == (target.episode != nil) else { unmatched += 1; continue }
             let date = user.LastPlayedDate.flatMap { fractional.date(from:$0) ?? iso.date(from:$0) }
@@ -50,5 +63,74 @@ public enum ServerSnapshotReader {
     }
     public static func fetch(provider: Provider, base: URL, userID: String, token: String, start: Int = 0) async throws -> Data {
         try await SyncTransport.read(request(provider:provider,base:base,userID:userID,token:token,start:start))
+    }
+}
+
+extension ServerSnapshotReader {
+    /// A bounded in-memory selection. No original responses, tokens or URLs
+    /// are carried into the store. The scope cannot change after reading.
+    public struct Batch {
+        public let source: Source
+        public let start: Int
+        public let nextStart: Int?
+        public let total: Int?
+        public var pageCount: Int { pages.count }
+        fileprivate let capturedAt: Date
+        fileprivate let pages: [Page]
+
+        func preview(movies: [Int64:Target], episodes: [Int64:Target]) throws -> Preview {
+            var values: [StateSnapshot] = [], received = 0
+            for page in pages {
+                let result = try ServerSnapshotReader.preview(page, source: source, movies: movies,
+                                                              episodes: episodes, capturedAt: capturedAt)
+                values.append(contentsOf: result.snapshots)
+                received += result.received
+            }
+            return Preview(snapshots: values, unmatched: received - values.count, received: received, total: total)
+        }
+    }
+
+    public static func fetchBatch(source: Source, base: URL, userID: String, token: String,
+                                  start: Int, pageLimit: Int) async throws -> Batch {
+        try await readBatch(source: source, start: start, pageLimit: pageLimit) { offset in
+            try await fetch(provider: source.provider, base: base, userID: userID, token: token, start: offset)
+        }
+    }
+
+    static func readBatch(source: Source, start: Int, pageLimit: Int,
+                          read: (Int) async throws -> Data) async throws -> Batch {
+        guard source.provider == .jellyfin || source.provider == .emby,
+              (0...1_000_000).contains(start), (1...10).contains(pageLimit) else { throw FilmError.invalid }
+        let capturedAt = Date()
+        var pages: [Page] = [], seen = Set<String>(), total: Int?
+        var cursor = start, bytes = 0
+        for _ in 0..<pageLimit {
+            try Task.checkCancellation()
+            let data = try await read(cursor)
+            try Task.checkCancellation()
+            guard data.count <= 16_000_000 - bytes else { throw FilmError.invalid }
+            bytes += data.count
+            let page = try checkedPage(data)
+            if let index = page.StartIndex, index != cursor { throw FilmError.conflict }
+            if let count = page.TotalRecordCount {
+                if let total, total != count { throw FilmError.conflict }
+                total = count
+            }
+            // Advance by response count, not requested limit or matched count.
+            // A short page alone does not prove end-of-list.
+            let next = cursor + page.Items.count
+            if let total, next > total || (page.Items.isEmpty && next < total) {
+                throw FilmError.conflict
+            }
+            for item in page.Items {
+                guard seen.insert(item.Id).inserted else { throw FilmError.conflict }
+            }
+            pages.append(page)
+            cursor = next
+            if page.Items.isEmpty || cursor == total || cursor > 1_000_000 { break }
+        }
+        let end = pages.last?.Items.isEmpty == true || cursor == total
+        return Batch(source: source, start: start, nextStart: end ? nil : cursor, total: total,
+                     capturedAt: capturedAt, pages: pages)
     }
 }
