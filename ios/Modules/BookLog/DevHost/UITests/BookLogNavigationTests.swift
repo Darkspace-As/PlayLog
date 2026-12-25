@@ -81,7 +81,7 @@ final class BookLogNavigationTests:XCTestCase {
         entries.tap()
         enter("Synthetic Reread", in: app)
         XCTAssertTrue(app.navigationBars["记录详情"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["15 分钟"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["时长, 15 分钟"].firstMatch.waitForExistence(timeout: 8))
         back(from: "记录详情", in: app)
         XCTAssertFalse(app.tabBars.firstMatch.isHittable)
     }
@@ -100,7 +100,7 @@ final class BookLogNavigationTests:XCTestCase {
         undo.tap()
         app.buttons["恢复为在读"].firstMatch.tap()
         XCTAssertTrue(app.buttons["补录阅读"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["15 分钟"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["手工时长, 15 分钟"].firstMatch.waitForExistence(timeout: 8))
     }
 
     func testPausedHostAllowsLocalImportAndDiagnosticsWithoutCredentials() {
@@ -267,9 +267,10 @@ final class BookLogNavigationTests:XCTestCase {
         let app=launch();let tab=app.tabBars.buttons["书架"];XCTAssertTrue(tab.waitForExistence(timeout:10));tab.tap();enterButton("自建书籍与版本",in:app)
         let add=app.buttons["新建书籍"];XCTAssertTrue(add.waitForExistence(timeout:8));add.tap()
         let title=app.textFields["书名"];XCTAssertTrue(title.waitForExistence(timeout:8));title.tap();title.typeText("Synthetic UI work")
-        app.buttons["保存"].tap();enter("Synthetic UI work",in:app);enter("编辑作品",in:app)
+        app.buttons["保存"].tap();enter("Synthetic UI work",in:app);enterButton("编辑作品",in:app)
         let editor=app.textFields["书名"];XCTAssertTrue(editor.waitForExistence(timeout:8));editor.tap();editor.typeText(String(repeating:XCUIKeyboardKey.delete.rawValue,count:"Synthetic UI work".count)+"Edited UI work");app.buttons["保存"].tap()
-        XCTAssertTrue(app.staticTexts["Edited UI work"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.staticTexts["作品, Edited UI work"].waitForExistence(timeout:8))
+        XCTAssertFalse(app.staticTexts["作品, Synthetic UI work"].exists)
     }
     func testCreateSmartShelfAndNestedStatisticsFilters() {
         let app=launch(),tabs=app.tabBars.firstMatch
