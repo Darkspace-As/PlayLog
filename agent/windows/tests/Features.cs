@@ -9,6 +9,9 @@ class Features {
     static void Check(bool ok,string label){if(!ok)throw new Exception(label);}
     static void Cli(params string[] args){Agent.Cli(args).GetAwaiter().GetResult();}
     static void Plan(){
+        Check(Dashboard.StartsThisCopy("\""+typeof(Dashboard).Assembly.Location+"\" --background")
+            &&!Dashboard.StartsThisCopy("\"C:\\old\\PlayLog.exe\" --background")
+            &&!Dashboard.StartsThisCopy("\""+typeof(Dashboard).Assembly.Location+"\""),"startup after portable EXE move");
         var old=new Preferences{Paused=true,Hotkey=true,History=false,ReadProgress=false,Palette=2,Online=false};
         old.Roots.Add("test");old.Pins["game"]="skip";
         string before=Preferences.Serializer().Serialize(old);
@@ -41,6 +44,11 @@ class Features {
                 var all=Agent.Albums("media",new DeskBook(),null,null,false,null);
                 Check(all.Count==2&&all.Sum(x=>x.Photos)==23&&all.Sum(x=>x.Videos)==1,"events and same title");
                 var g=all.Single(x=>x.Photos==22).Game;
+                var card=Agent.Read().Library.Single(x=>x.Id==g);
+                var wall=Agent.HistoryPage(new[]{card},null,null,"",0,2);
+                Check(wall.Count==2&&wall[0].Start>wall[1].Start&&Dashboard.LatestSession(card)==wall[1].Id,
+                    "a backwards clock hid the newest closed session from exit backups");
+                Console.WriteLine("PASS newest closed session by receipt order even after wall clock rollback");
                 var rows=Agent.Archive(g,"screenshot",0,1000);
                 var book=new DeskBook();
                 foreach(var x in rows.Take(19))book.Entries[x.Id]=new EntryNote{Star=true};

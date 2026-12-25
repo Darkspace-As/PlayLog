@@ -18,7 +18,7 @@ public static partial class Agent {
     static extern int sqlite3_column_bytes(IntPtr stmt,int index);
     public static BitmapSource Thumbnail(SavedObject entry){
         byte[] data=null;
-        Index(db=>Query(db,"SELECT jpeg FROM capture_thumbnails t JOIN media m ON m.game_id=t.game_id AND t.sha256=m.sha256 WHERE m.game_id='"+Guid.Parse(entry.Game)+"' AND m.sha256='"+(System.Text.RegularExpressions.Regex.IsMatch(entry.Hash,"^[0-9a-f]{64}$")?entry.Hash:"")+"' AND length(jpeg)<=524288",s=>{
+        Index(db=>Query(db,"SELECT jpeg FROM capture_thumbnails t WHERE t.game_id='"+Guid.Parse(entry.Game)+"' AND t.sha256='"+(System.Text.RegularExpressions.Regex.IsMatch(entry.Hash,"^[0-9a-f]{64}$")?entry.Hash:"")+"' AND length(jpeg)<=524288",s=>{
             var ptr=sqlite3_column_blob(s,0);int n=sqlite3_column_bytes(s,0);
             if(n>0&&n<=524288&&ptr!=IntPtr.Zero){data=new byte[n];Marshal.Copy(ptr,data,0,n);}
         }));
@@ -47,6 +47,22 @@ public partial class Dashboard {
     static string Kind(SavedObject entry){return entry.Kind=="save"?"存档版本":entry.Kind=="recording"?"录像":entry.Kind=="artwork"?"图片":"截图";}
     string Attached(SavedObject entry){return entry.Session!=""?entry.Session:book.Note(entry.Id).RoundId;}
     readonly System.Threading.SemaphoreSlim thumbnails=new System.Threading.SemaphoreSlim(2);
+    // Query only visible page covers. A late result must not populate a different page.
+    async void AlbumPreview(Image image,string game,string kind,DeskBook notes,DateTime? from,DateTime? until,bool starred){
+        try{
+            SavedObject sample;
+            await thumbnails.WaitAsync();
+            try{
+                if(!image.IsLoaded)return;
+                sample=await Task.Run(()=>Agent.Archive(game,kind,0,1,"",notes,from,until??DateTime.MaxValue,starred).FirstOrDefault());
+            }finally{thumbnails.Release();}
+            if(!image.IsLoaded||sample==null)return;
+            if(sample.Kind=="recording"&&sample.Bytes>=128*1024*1024){
+                image.ToolTip="录像较大，请打开相册后按需播放。";return;
+            }
+            LoadThumbnail(image,sample,new TextBlock());
+        }catch(Exception){image.ToolTip="暂时无法读取相册预览，请重新打开或检查档案。";}
+    }
     async void LoadThumbnail(Image image,SavedObject entry,TextBlock errorLabel){
         try{
             await thumbnails.WaitAsync();
@@ -144,6 +160,11 @@ public partial class Dashboard {
                     photoKind=kind;photoStar=star;photoTerm=termLocal;photoPage=number;photoFrom=date;photoUntil=until;
                     Label(body,albums.Count+" 个相册    ·    当前筛选 "+albums.Sum(a=>a.Photos)+" 张截图，"+albums.Sum(a=>a.Videos)+" 份录像    ·    未确认游戏的文件请到素材收件箱。",13);
                     var wrap=Pop(body,new WrapPanel());
+                    var filterNotes=new DeskBook();
+                    if(star||kind=="pending"){
+                        foreach(var item in book.Entries.Where(x=>x.Value.Star||x.Value.RoundId!=""))
+                            filterNotes.Entries[item.Key]=new EntryNote{Star=item.Value.Star,RoundId=item.Value.RoundId};
+                    }
                     foreach(var a in albums.Skip(number*12).Take(12)){
                         var target=games[a.Game];
                         var canvas=Pop(wrap,new Canvas{Width=220,Height=209});
@@ -160,8 +181,7 @@ public partial class Dashboard {
                             if(cover.Source!=null)return;
                             var pic=Picture(file);
                             if(pic!=null){cover.Source=pic;return;}
-                            var sample=Agent.Archive(target.Id,a.Photos>0?"screenshot":"recording",0,1,"",book,date,until??DateTime.MaxValue,star).FirstOrDefault();
-                            if(sample!=null)LoadThumbnail(cover,sample,new TextBlock());
+                            AlbumPreview(cover,target.Id,kind=="pending"?"pending":a.Photos>0?"screenshot":"recording",filterNotes,date,until,star);
                         };
                         var name=Pop(inner,Compact(target.Display,15,Ink,true));name.ToolTip=target.Display;
                         Pop(inner,Compact(a.Photos+(target.Shots==a.Photos?"":" / "+target.Shots)+" 张截图   ·   "+a.Videos+(target.Videos==a.Videos?"":" / "+target.Videos)+" 份录像",13,Mint));

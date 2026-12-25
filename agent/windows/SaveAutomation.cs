@@ -97,7 +97,7 @@ public sealed partial class Ludusavi {
         string owner=row.Game==""?"待关联":Settings.Links.ContainsKey(row.Title)?"已手动关联":"已自动关联";
         string automatic=!Settings.OptOut.Contains(row.Title)&&Settings.Automatic.Contains(row.Title)&&(!Settings.Assisted.Contains(row.Title)||assistant)?"自动开启":"自动关闭";
         string history=task!=null&&task.Count>0?"   最近 "+task.Last.ToString("yyyy.MM.dd HH:mm"):"";
-        string extra=task==null?"":task.Result+(task.Retry>0?"   可重试 "+ReadFields.Date(task.Retry):"");
+        string extra=task==null||row.Issue!=""?"":task.Result+(task.Retry>0?"   可重试 "+ReadFields.Date(task.Retry):"");
         return owner+" · "+row.State+" · "+automatic+history+(extra==""?"":"   "+extra);
     }
     public string ProcessOne(List<Item> games,ManagedSave row,bool automate,CancellationToken token,BatchResult result){
@@ -112,12 +112,14 @@ public sealed partial class Ludusavi {
             string scope=Scope(row,row.Game,row.Evidence);
             if(task.Scope!=""&&scope!=task.Scope){result.Blocked++;return task.Result="请复核来源变化";}
             task.Scope=scope;task.Game=game.Id;task.Evidence=row.Evidence;
+            // Never acknowledge a session which closes after this source check began.
+            string session=automate&&game.Installed&&game.Paths.Count>0?Dashboard.LatestSession(game):"";
             Idle(new[]{game});
             int count=Backup(games,new[]{row},token);
             if(count==0)result.Same++;else result.Written++;
             if(automate&&!Settings.OptOut.Contains(row.Title)){
                 Settings.Reserved[row.Title]=row.Files.ToArray();
-                if(game.Installed&&game.Paths.Count>0)Settings.LastSessions[row.Title]=Dashboard.LatestSession(game);
+                if(game.Installed&&game.Paths.Count>0)Settings.LastSessions[row.Title]=session;
                 if(game.Installed&&game.Paths.Count>0&&!Settings.Automatic.Contains(row.Title)){
                     Settings.Automatic.Add(row.Title);Settings.Assisted.Add(row.Title);
                     Settings.AutoOwners[row.Title]=game.Id;

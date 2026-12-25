@@ -265,10 +265,10 @@ public partial class Dashboard : Window {
         try{
             var next=await Task.Run(()=>Agent.Read());
             if(working)return;
-            bool previousLogin=login;
+            bool previousLogin=login,previousMoved=loginMoved;
             if(page==4)login=LoginStatus()||(bool)new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(await Agent.Cli("autostart-status"))["enabled"];
             if(working)return;
-            bool changed=!ready||error!=""||data.Total!=next.Total||data.Library.Count!=next.Library.Count||data.Running!=next.Running||(page==0&&(next.Active.Count>0||data.Active.Count>0))||login!=previousLogin||page==10||page==3||message!=""||
+            bool changed=!ready||error!=""||data.Total!=next.Total||data.Library.Count!=next.Library.Count||data.Running!=next.Running||(page==0&&(next.Active.Count>0||data.Active.Count>0))||login!=previousLogin||loginMoved!=previousMoved||page==10||page==3||message!=""||
                 next.Library.Where((g,i)=>data.Library[i].Title!=g.Title||data.Library[i].Enabled!=g.Enabled||data.Library[i].Shots!=g.Shots||data.Library[i].Saves!=g.Saves||data.Library[i].Videos!=g.Videos||data.Library[i].Protected!=g.Protected||SavesStatus(data.Library[i])!=SavesStatus(g)).Any();
             data=next;ready=true;error="";if(titles.Count>0)Decorate();
             if(page==1)UpdateLiveRows();

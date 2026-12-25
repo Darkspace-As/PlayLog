@@ -12,23 +12,41 @@ public sealed partial class Ludusavi {
         }catch{return true;}
     }
 }
+public static partial class Agent {
+    // The wall clock can move backwards. The v5 change log orders committed exits
+    // independently of the dates shown in the play history.
+    public static Dictionary<string,string> LatestClosed(IEnumerable<string> gameIds){
+        var ids=gameIds.Distinct().ToArray();
+        var result=new Dictionary<string,string>();
+        if(ids.Length==0)return result;
+        string sql="SELECT game_id,id FROM (SELECT s.game_id,s.id,ROW_NUMBER() OVER "+
+            "(PARTITION BY s.game_id ORDER BY c.seq DESC) n FROM sessions s "+
+            "JOIN change_log c ON c.entity='session' AND c.entity_id=s.id "+
+            "WHERE c.operation IN ('baseline','closed') AND s.end_reason IS NOT NULL AND s.game_id IN "+IdSet(ids)+") WHERE n=1";
+        Index(db=>Query(db,sql,s=>result.Add(Text(s,0),Text(s,1))));
+        return result;
+    }
+}
 public partial class Dashboard {
     DateTime vaultNext;
     bool autoExecuting;
     public static string LatestSession(Item g){
-        var round=Agent.HistoryPage(new[]{g},null,null,"",0,1).FirstOrDefault();
-        return round==null?"":round.Id;
+        string last;
+        return Agent.LatestClosed(new[]{g.Id}).TryGetValue(g.Id,out last)?last:"";
     }
     string PendingVault(List<Item> games){
-        foreach(string name in vault.Settings.Automatic.ToList()){
-            if(vault.Settings.OptOut.Contains(name)||vault.Settings.Assisted.Contains(name)&&!prefs.AutoVault)continue;
-            if(vault.TaskFor(name).Retry>ReadFields.Now)continue;
-            string id,previous;
-            if(!vault.Settings.AutoOwners.TryGetValue(name,out id))continue;
-            var game=games.FirstOrDefault(x=>x.Id==id&&x.Enabled);
-            if(game==null)continue;
-            string last=LatestSession(game);
-            if(last!=""&&(!vault.Settings.LastSessions.TryGetValue(name,out previous)||last!=previous))return name;
+        var settings=vault.Settings;
+        if(settings.Automatic.Count==0)return "";
+        var enabled=new HashSet<string>(games.Where(x=>x.Enabled).Select(x=>x.Id));
+        var names=settings.Automatic.Where(name=>!settings.OptOut.Contains(name)
+            &&(!settings.Assisted.Contains(name)||prefs.AutoVault)
+            &&vault.TaskFor(name).Retry<=ReadFields.Now
+            &&settings.AutoOwners.ContainsKey(name)&&enabled.Contains(settings.AutoOwners[name])).ToList();
+        var exits=Agent.LatestClosed(names.Select(name=>settings.AutoOwners[name]));
+        foreach(string name in names){
+            string last,previous;
+            if(exits.TryGetValue(settings.AutoOwners[name],out last)&&
+               (!settings.LastSessions.TryGetValue(name,out previous)||last!=previous))return name;
         }
         return "";
     }

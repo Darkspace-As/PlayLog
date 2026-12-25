@@ -35,5 +35,10 @@ with tempfile.TemporaryDirectory(prefix="PL-Medals-") as base:
                     for j in range(2):
                         db.execute("INSERT INTO capture_entries VALUES(?,?,?,?,?,?,?,?,?)",
                             (str(uuid.uuid4()),src,str(j),game,key,'file',1700000000+j,'file_modified',1700000000+j))
+        # Close two distinct sessions in commit order, with the wall clock moving backwards.
+        for game,install in db.execute("SELECT game_id,id FROM installations").fetchall():
+            for stamp in [200000,100000]:
+                db.execute("INSERT INTO sessions SELECT ?,?,?,id,?,?,1000,0,0,'process_exited' FROM devices LIMIT 1",
+                           (str(uuid.uuid4()),game,install,stamp,stamp+1000))
         db.commit()
     sp.run([d/"Features.exe","albums"],env=dict(os.environ,LOCALAPPDATA=base),check=True,timeout=60)

@@ -21,7 +21,17 @@ public partial class Dashboard {
     const string Startup=@"Software\Microsoft\Windows\CurrentVersion\Run",StartName="PlayLogDesktop";
     const int HotId=0x4C47;
     static string LoginValue{get{return "\""+typeof(Dashboard).Assembly.Location+"\" --background";}}
-    bool LoginStatus(){using(var key=Registry.CurrentUser.OpenSubKey(Startup))return key!=null&&key.GetValue(StartName)!=null;}
+    bool loginMoved;
+    public static bool StartsThisCopy(string value){
+        return string.Equals((value??"").Trim(),LoginValue,StringComparison.OrdinalIgnoreCase);
+    }
+    bool LoginStatus(){
+        using(var key=Registry.CurrentUser.OpenSubKey(Startup)){
+            var entry=key==null?null:key.GetValue(StartName);
+            loginMoved=entry!=null&&!StartsThisCopy(entry as string);
+            return entry!=null;
+        }
+    }
     async Task ChangeLogin(){
         if(login&&!LoginStatus()){await Agent.Cli("autostart-disable");return;}
         using(var k=Registry.CurrentUser.CreateSubKey(Startup)){

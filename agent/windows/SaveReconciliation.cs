@@ -123,7 +123,7 @@ public sealed partial class Ludusavi {
         var legacy=Agent.WatchList();
         var rows=new List<ManagedSave>();
         var missing=new Dictionary<string,string>();
-        foreach(var title in raw.Keys.Concat(previous.Keys).Concat(excluded).Concat(hits.Keys).Concat(Settings.Links.Keys).Distinct()){
+        foreach(var title in raw.Keys.Concat(previous.Keys).Concat(excluded).Concat(hits.Keys).Concat(Settings.Links.Keys).Concat(Settings.Tasks.Where(x=>x.Value.Count>0).Select(x=>x.Key)).Distinct()){
             token.ThrowIfCancellationRequested();
             if(single!=""&&title!=single)continue;
             bool off=excluded.Contains(title);
@@ -136,11 +136,17 @@ public sealed partial class Ludusavi {
                 if(!game.Enabled)Block(row,"作品已停用");
             }else row.Evidence=hits.ContainsKey(title)?"身份冲突":"缺少可信商品身份";
             if(previous.ContainsKey(title))HistoryInto(row,Require(previous,title));
+            SaveTask known;
+            if(row.Versions.Count==0&&Settings.Tasks.TryGetValue(title,out known)&&known.Count>0){
+                row.UnavailableVersions=known.Count;
+                row.Issue="已有备份不可读 · 请检查该作品的目录及 mapping.yaml";
+                row.Notes.Add(row.Issue);
+            }
             CheckScope(row);
             rows.Add(row);
         }
-        if(single=="")Settings.Tasks.Values.ToList().ForEach(x=>x.Count=0);
-        foreach(var r in rows)Remember(r);
+        // A missing or unparseable mapping is not evidence that the user removed history.
+        foreach(var r in rows.Where(x=>x.UnavailableVersions==0))Remember(r);
         Persist();
         if(single==""){
             var covered=new HashSet<string>(rows.Select(r=>r.Game));
@@ -155,7 +161,11 @@ public sealed partial class Ludusavi {
         }
     }
     public Obj HistoryList(string path,CancellationToken token){
-        if(!Directory.Exists(path))return new Obj();
+        if(IC.Equals(path,History))CheckHistory();
+        if(!Directory.Exists(path)){
+            if(IC.Equals(path,History)&&!HistoryExpected)return new Obj();
+            throw new IOException("备份位置离线、缺失或读取受限，无法列出版本。");
+        }
         Guard(path);return Require(Call(Config,token,"backups","--api","--path",path),"games");
     }
     public static void HistoryInto(ManagedSave item,Obj info){

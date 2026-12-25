@@ -33,7 +33,7 @@ public sealed class ManagedSave {
     public List<string> Files=new List<string>(),Keys=new List<string>(),Notes=new List<string>();
     public List<Obj> Versions=new List<Obj>();
     public bool Strong;
-    public int RawFiles,RawKeys,Excluded,Shared;
+    public int RawFiles,RawKeys,Excluded,Shared,UnavailableVersions;
     public long Bytes;
     public int Locations{get{return Files.Select(Path.GetDirectoryName).Distinct(StringComparer.OrdinalIgnoreCase).Count();}}
     public bool Allowed{get{return Game!=""&&Issue==""&&Files.Count+Keys.Count>0;}}
@@ -159,7 +159,7 @@ public sealed partial class Ludusavi {
         var settings=Configuration();
         if(Yes(Require(settings,"cloud"),"synchronize")||Str(Require(settings,"backup"),"path")!=History.Replace('\\','/'))throw new IOException("配置来源异常，已暂停。");
         ValidateConfig(Config,settings,token);
-        Recover();
+        Recover();CheckHistory();
     }
     static void ValidateConfigPath(string path){
         if(Libraries.Clean(path)==""||!File.Exists(path))throw new IOException("请指定存在且可读的本机文件。");

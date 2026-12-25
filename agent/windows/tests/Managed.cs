@@ -39,8 +39,30 @@ class ManagedTests {
             Check(r.Allowed,"game disabled "+r.State);
             Check(engine.Backup(library,new[]{r},token)==1,"first");
             string id=Ludusavi.Str(r.Versions.Single(),"name");
+            bool full=false;
+            try{Ludusavi.CheckSpace(6*1024*1024,5*1024*1024,2*1024*1024);}catch(IOException){full=true;}
+            Check(full,"space must cover staged history and input");
+            Ludusavi.CheckSpace(20*1024*1024,5*1024*1024,2*1024*1024);
+            // Simulate loss of the active tree without deleting any backup.
+            var offline=Path.Combine(root,"history-offline");
+            Directory.Move(engine.History,offline);
+            bool missing=false;
+            try{engine.Scan(library,token);}catch(IOException){missing=true;}
+            finally{Directory.Move(offline,engine.History);}
+            Check(missing&&new Ludusavi().Settings.Tasks["Fixture"].Count==1,"unavailable history incorrectly reset to zero");
+            var rollback=Path.Combine(engine.Home,"last-transaction");
+            Directory.Move(engine.History,rollback);
+            var interrupted=new Ludusavi();interrupted.Ensure(token);
+            Check(Directory.Exists(engine.History)&&!Directory.Exists(rollback)&&interrupted.HistoryList(engine.History,token).Count==1,"interrupted swap");
+            Console.WriteLine("PASS offline history preserves last index, interrupted swap recovers on startup");
 
             Check(engine.Backup(library,new[]{r},token)==0,"unchanged");
+            using(var writer=new FileStream(a,FileMode.Open,FileAccess.Write,FileShare.None)){
+                bool locked=false;
+                try{engine.Backup(library,new[]{r},token);}catch(IOException){locked=true;}
+                Check(locked&&r.Versions.Count==1,"locked input produced a version");
+            }
+            Console.WriteLine("PASS capacity boundary and locked input leave the original history intact");
             File.WriteAllText(a,"after");
             using(var k=Registry.CurrentUser.OpenSubKey(sub,true))k.SetValue("Example","after");
             engine.Scan(library,token,"Fixture");r=engine.Items.Single();
@@ -91,6 +113,16 @@ class ManagedTests {
             Check(engine.HistoryList(engine.History,token).Count==2,"batch history");
             Check(!Ludusavi.RegistryAllowed("HKEY_LOCAL_MACHINE/Software/Other")&&!Ludusavi.RegistryAllowed("HKEY_CURRENT_USER/Software/Microsoft/Windows"),"registry boundary");
             Console.WriteLine("PASS offline rule replace and rollback, multiple games in ordinary directory, registry scope");
+            // Loss of one history folder must not reset the count or stop the other game.
+            string missingPath=engine.Items.Single(x=>x.Title=="Fixture").HistoryPath.Replace('/','\\');
+            var displaced=Path.Combine(root,"one-missing");
+            Directory.Move(missingPath,displaced);
+            try{
+                engine.Scan(library,token);
+                var absent=engine.Items.Single(x=>x.Title=="Fixture");
+                Check(!absent.Allowed&&absent.UnavailableVersions>0&&engine.Items.Single(x=>x.Title=="Fixture Two").Allowed,"isolate missing history");
+            }finally{Directory.Move(displaced,missingPath);}
+            Console.WriteLine("PASS a missing backup folder does not clear receipts or block unrelated games");
             // Simulate an independent task failure with a known, active game process.
             library[0].Paths.Add(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName);
             File.WriteAllText(sample,"next");

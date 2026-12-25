@@ -13,6 +13,45 @@ public sealed partial class Ludusavi {
         Guard(History);Guard(Rollback);
         if(Directory.Exists(Rollback)&&!Directory.Exists(History))Directory.Move(Rollback,History);
     }
+    bool HistoryExpected {get{return Settings.Tasks.Values.Any(v=>v.Count>0)||Settings.LastSuccess!="";}}
+    void CheckHistory(){
+        if(!HistoryExpected)return;
+        try{
+            Guard(History);
+            if(!Directory.EnumerateFileSystemEntries(History).Any())
+                throw new IOException("原有备份目录为空，保留上次统计。请核对磁盘及历史版本。");
+        }catch(DirectoryNotFoundException){
+            throw new IOException("原有备份目录缺失或离线，已暂停写入并保留上次统计。请重新连接或恢复完整目录。");
+        }catch(UnauthorizedAccessException){
+            throw new IOException("无权读取原有备份目录，已保留上次统计。请检查目录权限。");
+        }
+    }
+    static long TreeBytes(string dir,CancellationToken token){
+        long total=0;
+        foreach(var entry in Directory.EnumerateFileSystemEntries(dir)){
+            token.ThrowIfCancellationRequested();
+            Guard(entry);
+            total=checked(total+(Directory.Exists(entry)?TreeBytes(entry,token):new FileInfo(entry).Length));
+        }
+        return total;
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
+    static extern bool GetDiskFreeSpaceEx(string path,out ulong available,IntPtr total,IntPtr free);
+    public static void CheckSpace(ulong available,long history,long input){
+        // Existing versions are staged as a complete tree. Reserve metadata space
+        // before copying. The CLI result and full staged history still need validation.
+        long needed=checked(history+input+4L*1024*1024);
+        if(available<(ulong)needed)throw new IOException("磁盘可用空间不足。临时副本及本次文件预计需要 "+
+            Math.Ceiling(needed/1048576d)+" MiB，当前可用 "+(available/1048576UL)+" MiB。请清理其他文件后重试。");
+    }
+    void Preflight(long input,CancellationToken token){
+        CheckHistory();
+        long history=Directory.Exists(History)?TreeBytes(History,token):0;
+        ulong available;
+        if(!GetDiskFreeSpaceEx(Home,out available,IntPtr.Zero,IntPtr.Zero))
+            throw new IOException("无法核对备份磁盘的剩余空间，请检查位置和权限。");
+        CheckSpace(available,history,input);
+    }
     static void Clone(string from,string to,CancellationToken t){
         Guard(from);Directory.CreateDirectory(to);
         if(!Directory.Exists(from))return;
@@ -23,6 +62,7 @@ public sealed partial class Ludusavi {
         }
     }
     void Commit(string stage){
+        CheckHistory();
         // Only swap a validated, complete native tree. Never mutate imported backups.
         if(Directory.Exists(Rollback))Directory.Delete(Rollback,true);
         if(Directory.Exists(History))Directory.Move(History,Rollback);
@@ -78,6 +118,7 @@ public sealed partial class Ludusavi {
             if(r.Change!="Same")changes.Add(r);
         }
         if(changes.Count==0){foreach(var x in chosen)x.Change="Same";return 0;}
+        Preflight(changes.Sum(x=>x.Bytes),t);
         Phase="备份中   ·   "+changes.Count+" 款";
         using(var tmp=new Scratch(Home)){
             string stage=Path.Combine(tmp.Dir,"backups");
@@ -95,6 +136,10 @@ public sealed partial class Ludusavi {
             }
             Phase="校验版本与文件";
             var catalog=HistoryList(stage,t);
+            foreach(var old in Items.Where(x=>x.Versions.Count>0)){
+                if(!catalog.ContainsKey(old.Title)||ArrayOf(Require(catalog,old.Title),"backups").Length==0)
+                    throw new IOException("暂存区缺少已有备份，已保留原件。请核对 "+old.Title);
+            }
             foreach(var r in changes){
                 var list=ArrayOf(Require(catalog,r.Title),"backups");
                 if(list.Length==0)throw new IOException("备份缺少版本记录。");
@@ -113,7 +158,7 @@ public sealed partial class Ludusavi {
         return changes.Count;
     }
     public void EditVersion(ManagedSave r,string id,string comment,bool locked,CancellationToken t){
-        Ensure(t);
+        Ensure(t);Preflight(0,t);
         using(var tmp=new Scratch(Home)){
             string stage=Path.Combine(tmp.Dir,"backups");
             Clone(History,stage,t);

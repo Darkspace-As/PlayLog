@@ -247,7 +247,7 @@ public partial class Dashboard {
     }
     void PreferencesPage(){
         var root=new StackPanel();
-        PageHeader(root,"PlayLog  0.7.0   ·   x64   /   "+BuildIdentity.Revision,Act("采集状态",Tasks),Act("完全退出",ExitAll));
+        PageHeader(root,"PlayLog  0.7.1   ·   x64   /   "+BuildIdentity.Revision,Act("采集状态",Tasks),Act("完全退出",ExitAll));
         var tabs=Pop(root,new WrapPanel{Margin=new Thickness(0,0,0,12)});
         int idx=0;
         foreach(string title in new[]{"常规与记录","扫描与存档","外观与主题","数据与备份","帮助与关于"}){
@@ -256,7 +256,7 @@ public partial class Dashboard {
         }
         if(section==0){
             Actions(Section(root,"后台计时",data.Running?"正在观察已确认的游戏进程。关闭窗口会留在托盘。":"计时暂停时，存档保护仍会检查已授权的位置。"),Act(data.Running?"暂停记录":"开始记录",Toggle),Act("整库存档检查",AuditList));
-            Actions(Section(root,"随 Windows 启动","仅当前账户。移动程序前请关闭自启动。保留上次暂停状态。"),Act(login?"关闭自启动":"开启自启动",Login));
+            Actions(Section(root,"随 Windows 启动",loginMoved?"启动项指向其他路径或参数已变化。要改用当前版本，请关闭自启动后在本窗口重新开启。":"仅当前账户。移动程序前请关闭自启动。保留上次暂停状态。"),Act(login?"关闭自启动":"开启自启动",Login));
             Actions(Section(root,"窗口与退出","关闭窗口收至托盘。完全退出时可完成存档检查或停止本次任务。"),Act("恢复默认位置",ResetWindow));
         }else if(section==1){
             var scan=Section(root,"存档保护    /    "+SaveSurvey.Revision,"关闭任一范围前先暂停计时。已保存的备份继续保留。");
@@ -271,7 +271,7 @@ public partial class Dashboard {
             Actions(Section(root,"备份、恢复与迁移","先完全退出其他记录器。恢复到新目录，始终保留原档案及备份。"),Act("备份与迁移",BackupArchive),Act("导出到手机",()=>Go(3)));
         }else{
             QuickEntry(root);
-            Actions(Section(root,"PlayLog Agent 0.7.0","Windows x64    /    "+BuildIdentity.Revision+"    ·    未签名候选"),Act("使用说明",()=>Go(7)),Act("日志目录",()=>OpenFile(System.IO.Path.Combine(Agent.Root,"logs"))),Act("脱敏诊断",()=>SaveDigest(this)));
+            Actions(Section(root,"PlayLog Agent 0.7.1","Windows x64    /    "+BuildIdentity.Revision+"    ·    未签名候选"),Act("使用说明",()=>Go(7)),Act("日志目录",()=>OpenFile(System.IO.Path.Combine(Agent.Root,"logs"))),Act("脱敏诊断",()=>SaveDigest(this)));
             Actions(Section(root,"数据来源与声明","内置 Ludusavi 0.31.0、离线清单及原采集器。来源、排除和版本策略在存档的规则与设置中管理。"),Act("第三方声明",()=>OpenFile(System.IO.Path.Combine(Agent.Bin,"THIRD-PARTY.txt"))),Act("规则许可",()=>OpenFile(System.IO.Path.Combine(Agent.Bin,"Manifest-LICENSE.txt"))));
         }
         StackView(root);

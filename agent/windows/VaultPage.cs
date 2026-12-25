@@ -118,7 +118,7 @@ public partial class Dashboard {
             box.SelectedItem=match.FirstOrDefault(x=>x.Key==vaultSelected);
         };
         foreach(var r in vault.Items){
-            views.Add(new VaultEntry{Key=r.Title,Row=r,Text=WorkName(r)+"   ·   "+r.Versions.Count+" 版   "+r.RawFiles+" 文件   "+r.RawKeys+" 键\n"+vault.Summary(r,prefs.AutoVault)});
+            views.Add(new VaultEntry{Key=r.Title,Row=r,Text=WorkName(r)+"   ·   "+(r.UnavailableVersions>0?"上次 "+r.UnavailableVersions:r.Versions.Count.ToString())+" 版   "+r.RawFiles+" 文件   "+r.RawKeys+" 键\n"+vault.Summary(r,prefs.AutoVault)});
         }
         foreach(var g in data.Library.Where(x=>!vault.Items.Any(i=>i.Game==x.Id))){
             string label;
