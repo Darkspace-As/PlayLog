@@ -157,6 +157,13 @@ portable!(SteamBuild{game_id:Option<String>,app_id:u32,build_id:Option<u64>,last
 portable!(SteamShortcut{game_id:Option<String>,profile_id:String,shortcut_id:u32,shortcut_game_id:String,title:String,last_played_unix:Option<i64>,observed_at:i64});
 portable!(SteamDetails{game_id:Option<String>,app_id:u32,title:String,developers:Vec<String>,publishers:Vec<String>,genres:Vec<String>,release_date:Option<String>,header_image:Option<String>,store_page:String,source:String,observed_at:i64});
 portable!(Legacy{id:String,game_id:Option<String>,kind:String,title:String,platform:String,product_id:Option<String>,profile_id:Option<String>,start_unix:Option<i64>,end_unix:Option<i64>,cumulative_minutes:Option<u64>,revision:i64,imported_at:i64});
+portable!(Medal{id:String,name:String,description:String,hidden:bool,state:String,unlocked_at:Option<i64>,progress:String,observed_at:i64});
+portable!(Sheet{game_id:String,product_id:String,profile_id:String,source:String,observed_at:i64,read_at:i64,earned:u32,total:u32,complete:bool,entries:Vec<Medal>});
+fn present_sheets<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<Sheet>>, D::Error> {
+    Vec::<Sheet>::deserialize(d).map(Some)
+}
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Records {
@@ -173,6 +180,12 @@ pub struct Records {
     pub steam_shortcuts: Vec<SteamShortcut>,
     pub steam_details: Vec<SteamDetails>,
     pub legacy: Vec<Legacy>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_sheets"
+    )]
+    pub achievements: Option<Vec<Sheet>>,
 }
 portable!(Entry {
     path: String,
@@ -224,7 +237,24 @@ fn changed(map: &BTreeMap<(String, String), i64>, k: &str, id: &str, since: Opti
 fn filter_game(s: &Selection, g: Option<&str>) -> bool {
     g.map_or(s.game_ids.is_empty(), |g| s.game(g))
 }
-fn collect(db: &Database, root: &Path, mut sel: Selection, since: Option<i64>) -> Result<Prepared> {
+fn collect(db: &Database, root: &Path, sel: Selection, since: Option<i64>) -> Result<Prepared> {
+    collect_with(db, root, sel, since, None)
+}
+fn scope_for(selection: &Selection, version: u32) -> Result<String> {
+    let scope = selection.scope()?;
+    Ok(if version == 2 {
+        digest(format!("v2:{scope}").as_bytes())
+    } else {
+        scope
+    })
+}
+fn collect_with(
+    db: &Database,
+    root: &Path,
+    mut sel: Selection,
+    since: Option<i64>,
+    source: Option<&Path>,
+) -> Result<Prepared> {
     sel.normalize()?;
     let conn = db.connection().unchecked_transaction()?;
     let (cursor,at):(i64,i64)=conn.query_row("SELECT COALESCE(MAX(seq),0),COALESCE(MAX(changed_at),0) FROM change_log WHERE entity!='transfer_receipt'",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
@@ -375,6 +405,28 @@ fn collect(db: &Database, root: &Path, mut sel: Selection, since: Option<i64>) -
     .filter(|x| profiles.contains(&x.id))
     .collect();
     conn.commit()?;
+    // The optional file contains only export-safe snapshots prepared by the desktop.
+    // Achievements use source revisions, independent from the SQLite event cursor.
+    let mut version = VERSION;
+    let mut stamp = at;
+    if let Some(path) = source {
+        let mut rows: Vec<Sheet> =
+            serde_json::from_slice(&read_limit(File::open(path)?, MAX_JSON)?)?;
+        rows.retain(|sheet| sel.game(&sheet.game_id) && sel.date(sheet.read_at));
+        rows.sort_by(|a, b| {
+            (&a.game_id, &a.product_id, &a.profile_id).cmp(&(
+                &b.game_id,
+                &b.product_id,
+                &b.profile_id,
+            ))
+        });
+        for sheet in &mut rows {
+            sheet.entries.sort_by(|a, b| a.id.cmp(&b.id));
+            stamp = stamp.max(sheet.read_at);
+        }
+        data.achievements = Some(rows);
+        version = 2;
+    }
     content.insert("records.json".into(), Payload::Bytes(json(&data)?));
     let mut files = Vec::new();
     let mut total = 0u64;
@@ -397,16 +449,16 @@ fn collect(db: &Database, root: &Path, mut sel: Selection, since: Option<i64>) -
     );
     let mut manifest = Manifest {
         format: FORMAT.into(),
-        schema_version: VERSION,
+        schema_version: version,
         package_id: String::new(),
         device_id: db.device_id().into(),
-        snapshot_at_unix: at,
+        snapshot_at_unix: stamp,
         kind: if since.is_some() {
             "delta".into()
         } else {
             "full".into()
         },
-        scope_sha256: sel.scope()?,
+        scope_sha256: scope_for(&sel, version)?,
         selection: sel,
         from_cursor: since,
         through_cursor: cursor,
@@ -446,14 +498,14 @@ fn allowed_entry(s: &str) -> bool {
 }
 fn validate_manifest(m: &Manifest) -> Result<()> {
     ensure!(
-        m.format == FORMAT && m.schema_version == VERSION,
+        m.format == FORMAT && matches!(m.schema_version, VERSION | 2),
         "unsupported exchange format/version"
     );
     let mut sel = m.selection.clone();
     sel.normalize()?;
     ensure!(
         m.selection == sel
-            && m.scope_sha256 == sel.scope()?
+            && m.scope_sha256 == scope_for(&sel, m.schema_version)?
             && uuid(&m.device_id)
             && uuid(&m.package_id)
             && m.package_id == manifest_id(m)?,
@@ -501,7 +553,17 @@ fn validate_manifest(m: &Manifest) -> Result<()> {
 }
 fn validate_records(m: &Manifest, d: &Records) -> Result<()> {
     validate_manifest(m)?;
-    let count = d.games.len()
+    ensure!(
+        (m.schema_version == 2) == d.achievements.is_some(),
+        "achievement version mismatch"
+    );
+    let count = d
+        .achievements
+        .iter()
+        .flatten()
+        .map(|r| 1 + r.entries.len())
+        .sum::<usize>()
+        + d.games.len()
         + d.installations.len()
         + d.profiles.len()
         + d.products.len()
@@ -575,6 +637,66 @@ fn validate_records(m: &Manifest, d: &Records) -> Result<()> {
                 && products.insert((&p.provider, &p.product_id, &p.profile_id)),
             "invalid product"
         )
+    }
+    let mut sheets = BTreeSet::new();
+    let official: BTreeSet<_> = d
+        .products
+        .iter()
+        .filter(|p| p.provider == "Steam")
+        .map(|p| (&p.game_id, &p.product_id))
+        .collect();
+    for row in d.achievements.iter().flatten() {
+        ensure!(
+            official.contains(&(&row.game_id, &row.product_id))
+                && row
+                    .product_id
+                    .parse::<u32>()
+                    .is_ok_and(|x| x > 0 && x.to_string() == row.product_id)
+                && uuid(&row.profile_id)
+                && sheets.insert((&row.game_id, &row.product_id, &row.profile_id))
+                && matches!(row.source.as_str(), "cache" | "server")
+                && (1..=253402300799).contains(&row.read_at)
+                && row.read_at <= m.snapshot_at_unix
+                && m.selection.date(row.read_at)
+                && (0..=row.read_at + 86400).contains(&row.observed_at)
+                && row.earned <= row.total
+                && row.total <= 100000
+                && row.entries.len() <= 20000,
+            "invalid achievement sheet"
+        );
+        let mut ids = BTreeSet::new();
+        for e in &row.entries {
+            let safe = |text: &str, limit| {
+                label(text, limit) && !text.contains('\\') && !text.contains("://")
+            };
+            ensure!(
+                safe(&e.id, 160)
+                    && !e.id.contains(['/', ';', ':', '<', '>', '"'])
+                    && !(e.id.len() >= 15 && e.id.bytes().all(|v| v.is_ascii_digit()))
+                    && ids.insert(&e.id)
+                    && safe(&e.name, 640)
+                    && (e.description.is_empty() || safe(&e.description, 4096))
+                    && matches!(e.state.as_str(), "unknown" | "locked" | "unlocked")
+                    && (0..=row.read_at + 86400).contains(&e.observed_at)
+                    && e.unlocked_at
+                        .is_none_or(|v| e.state == "unlocked" && v > 0 && v <= row.read_at + 86400)
+                    && (e.progress.is_empty()
+                        || e.state == "locked"
+                            && e.progress.len() <= 64
+                            && e.progress
+                                .bytes()
+                                .all(|v| v.is_ascii_digit() || b"., /".contains(&v))),
+                "invalid achievement"
+            );
+        }
+        ensure!(
+            !row.complete
+                || (row.entries.len() == row.total as usize
+                    && row.entries.iter().all(|x| x.state != "unknown")
+                    && row.entries.iter().filter(|x| x.state == "unlocked").count()
+                        == row.earned as usize),
+            "unsupported completeness claim"
+        );
     }
     for s in &d.sessions {
         ensure!(
@@ -1098,11 +1220,21 @@ pub fn export_json(
     selection: Selection,
     since: Option<i64>,
 ) -> Result<PackageReport> {
+    export_json_with(db, root, destination, selection, since, None)
+}
+pub fn export_json_with(
+    db: &Database,
+    root: &Path,
+    destination: &Path,
+    selection: Selection,
+    since: Option<i64>,
+    scores: Option<&Path>,
+) -> Result<PackageReport> {
     ensure!(
         !selection.thumbnails && !selection.media_files && !selection.save_files,
         "JSON supports indexes only; omit --files or use ZIP"
     );
-    let p = collect(db, root, selection, since)?;
+    let p = collect_with(db, root, selection, since, scores)?;
     let bytes = json(&serde_json::json!({"manifest": &p.manifest, "records": &p.records}))?;
     let parent = destination
         .parent()
@@ -1148,7 +1280,17 @@ pub fn export(
     selection: Selection,
     since: Option<i64>,
 ) -> Result<PackageReport> {
-    let prepared = collect(db, root, selection, since)?;
+    export_with(db, root, destination, selection, since, None)
+}
+pub fn export_with(
+    db: &Database,
+    root: &Path,
+    destination: &Path,
+    selection: Selection,
+    since: Option<i64>,
+    scores: Option<&Path>,
+) -> Result<PackageReport> {
+    let prepared = collect_with(db, root, selection, since, scores)?;
     export_prepared(&prepared, root, destination, false)
 }
 fn export_prepared(p: &Prepared, root: &Path, dest: &Path, spool: bool) -> Result<PackageReport> {

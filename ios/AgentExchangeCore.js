@@ -40,14 +40,16 @@
   };
   function manifest(raw, sha) {
     const m=compact(raw), s=m.selection;
-    check(keys(m,manifestKeys) && m.format==="playlog.agent.exchange" && m.schema_version===1 &&
+    check([1,2].includes(m.schema_version),"请升级 PlayLog 或改用 PC 导出的 v1 兼容包");
+    check(keys(m,manifestKeys) && m.format==="playlog.agent.exchange" && [1,2].includes(m.schema_version) &&
       uuid(m.device_id) && uuid(m.package_id) && num(m.snapshot_at_unix) && num(m.through_cursor) &&
       opt(m.from_cursor,v=>num(v,m.through_cursor)) && m.kind===(m.from_cursor===null?"full":"delta"),"不支持的包格式、身份或游标");
     check(keys(s,selKeys) && arr(s.game_ids,1024) && s.game_ids.every((v,i,a)=>uuid(v) && (!i || a[i-1]<v)) &&
       opt(s.from_unix,num) && opt(s.to_unix,num) && (s.from_unix===null || s.to_unix===null || s.from_unix<s.to_unix) &&
       selKeys.slice(3).every(k=>typeof s[k]==="boolean") &&
       ((!s.thumbnails&&!s.media_files)||s.media) && (!s.save_files||s.saves),"导出选择范围不合法");
-    check(sha(canonical(s,selKeys))===m.scope_sha256,"范围摘要不匹配");
+    const scope=sha(canonical(s,selKeys));
+    check((m.schema_version===2?sha("v2:"+scope):scope)===m.scope_sha256,"范围摘要不匹配");
     check(arr(m.files,19999) && m.files.length>0 && m.files.every((f,i,a)=>keys(f,fileKeys)&&allowedPath(f.path)&&hash(f.sha256)&&num(f.size,1073741824)&&f.size>0&&(!i||a[i-1].path<f.path)) &&
       m.files.reduce((n,x)=>n+x.size,0)<=LIM-2*JSON_LIMIT && m.files.some(f=>f.path==="records.json"&&f.size<=JSON_LIMIT),"文件清单无效");
     const v={...m,package_id:"",selection:Object.fromEntries(selKeys.map(k=>[k,s[k]])),files:m.files.map(f=>Object.fromEntries(fileKeys.map(k=>[k,f[k]])))};
@@ -72,18 +74,51 @@
     steam_details:["game_id","app_id","title","developers","publishers","genres","release_date","header_image","store_page","source","observed_at"],
     legacy:["id","game_id","kind","title","platform","product_id","profile_id","start_unix","end_unix","cumulative_minutes","revision","imported_at"]
   };
-  const categories=Object.keys(fields);
-  const keyOf=(k,r)=>JSON.stringify(k==="products"?[r.provider,r.profile_id,r.product_id]:
+  const baseCategories=Object.keys(fields);
+  fields.achievements=["game_id","product_id","profile_id","source","observed_at","read_at","earned","total","complete","entries"];
+  const medalFields=["id","name","description","hidden","state","unlocked_at","progress","observed_at"];
+  const groups=v=>v===2?[...baseCategories,"achievements"]:baseCategories;
+  const stored=v=>groups(Object.prototype.hasOwnProperty.call(v,"achievements")?2:1);
+  const entriesCount=d=>(d.achievements??[]).reduce((n,r)=>n+r.entries.length,0);
+  function validateMedals(m,d){
+    const products=new Set(d.products.filter(x=>x.provider==="Steam").map(x=>x.game_id+":"+x.product_id));
+    for(const r of d.achievements??[]){
+      check(uuid(r.game_id)&&uuid(r.profile_id)&&str(r.product_id,10)&&/^[1-9][0-9]*$/.test(r.product_id)&&Number(r.product_id)<=4294967295&&
+        products.has(r.game_id+":"+r.product_id)&&["cache","server"].includes(r.source)&&num(r.read_at,253402300799)&&r.read_at>0&&
+        r.read_at<=(m.snapshot_at_unix??253402300799)&&date(m.selection,r.read_at)&&num(r.observed_at,r.read_at+86400)&&
+        num(r.total,100000)&&num(r.earned,r.total)&&typeof r.complete==="boolean"&&arr(r.entries,20000),"成就档案身份、范围或时间无效");
+      const ids=new Set(),safe=(v,n)=>str(v,n)&&!v.includes("\\")&&!v.includes("://");
+      for(const e of r.entries){
+        check(keys(e,medalFields)&&safe(e.id,160)&&!/[\/;:<>"\u200b-\u200f]/.test(e.id)&&!/^\d{15,}$/.test(e.id)&&!ids.has(e.id)&&safe(e.name,640)&&
+          (e.description===""||safe(e.description,4096))&&typeof e.hidden==="boolean"&&["unknown","locked","unlocked"].includes(e.state)&&
+          num(e.observed_at,r.read_at+86400)&&opt(e.unlocked_at,x=>e.state==="unlocked"&&num(x,r.read_at+86400)&&x>0)&&
+          (e.progress===""||e.state==="locked"&&typeof e.progress==="string"&&/^[0-9., /]{1,64}$/.test(e.progress)),"成就定义或个人状态无效");
+        ids.add(e.id);
+      }
+      check(!r.complete||(r.entries.length===r.total&&r.entries.every(e=>e.state!=="unknown")&&r.entries.filter(e=>e.state==="unlocked").length===r.earned),"成就完整度与明细不符");
+    }
+  }
+  function mergeSheet(old,next){
+    const byId=new Map(old.entries.map(e=>[e.id,e]));
+    for(const e of next.entries){
+      const prior=byId.get(e.id);
+      if(!prior||prior.state==="unknown"||e.state!=="unknown"&&e.observed_at>=prior.observed_at)byId.set(e.id,e);
+    }
+    const entries=[...byId.values()];
+    const complete=next.complete&&entries.length===next.total&&entries.filter(e=>e.state==="unlocked").length===next.earned;
+    return {...next,complete,entries};
+  }
+  const keyOf=(k,r)=>JSON.stringify(k==="achievements"?[r.game_id,r.product_id,r.profile_id]:k==="products"?[r.provider,r.profile_id,r.product_id]:
     k==="steam_history"?[r.profile_id,r.app_id]:k==="steam_shortcuts"?[r.profile_id,r.shortcut_id]:
     k==="steam_builds"||k==="steam_details"?[r.app_id]:[r.id]);
   const media = a => ["screenshot","recording","artwork"].includes(a.kind);
   const saves = a => ["save","config"].includes(a.kind);
   function records(m, raw, sha) {
-    const d=compact(raw),s=m.selection;
+    const d=compact(raw),s=m.selection,categories=groups(m.schema_version);
     check(sha(raw)===m.files.find(f=>f.path==="records.json").sha256,"记录摘要不匹配");
     check(keys(d,categories) && categories.every(k=>arr(d[k])&&d[k].every(r=>keys(r,fields[k]))) &&
-      d.save_versions.every(v=>arr(v.files,2048)) &&
-      categories.reduce((n,k)=>n+d[k].length,0)+d.save_versions.reduce((n,v)=>n+v.files.length,0)<=MAX,"记录结构或数量不合法");
+      d.save_versions.every(v=>arr(v.files,2048)) && (d.achievements??[]).every(r=>arr(r.entries,20000)) &&
+      entriesCount(d)+categories.reduce((n,k)=>n+d[k].length,0)+d.save_versions.reduce((n,v)=>n+v.files.length,0)<=MAX,"记录结构或数量不合法");
     for(const k of categories) check(new Set(d[k].map(r=>keyOf(k,r))).size===d[k].length,"重复记录 "+k);
     const map=k=>new Map(d[k].map(r=>[r.id,r]));
     const g=map("games"),i=map("installations"),p=map("profiles"),se=map("sessions"),a=map("assets"),f=new Map(m.files.map(x=>[x.path,x]));
@@ -96,6 +131,7 @@
     for(const r of d.profiles) check(uuid(r.id)&&str(r.provider),"档案身份无效");
     for(const r of d.installations) check(uuid(r.id)&&game(r.game_id)&&profile(r.profile_id),"安装身份无效");
     for(const r of d.products) check(game(r.game_id)&&str(r.provider)&&str(r.product_id,256)&&profile(r.profile_id),"商品身份无效");
+    validateMedals(m,d);
     for(const r of d.sessions) check(s.sessions&&uuid(r.id)&&game(r.game_id)&&i.get(r.installation_id)?.game_id===r.game_id &&
       num(r.start_ms)&&num(r.end_ms)&&r.end_ms>=r.start_ms&&num(r.observed_run_ms)&&num(r.foreground_known_ms,r.observed_run_ms)&&
       num(r.foreground_observed_ms,r.foreground_known_ms)&&str(r.end_reason,128)&&dateOK(Math.floor(r.start_ms/1000)),"场次无效");
@@ -162,12 +198,16 @@
     compressed+=raw.slice(start);
     const envelope=compact(compressed);
     check(keys(envelope,["manifest","records"]),"不是 Agent JSON 预览");
-    const m=envelope.manifest,d=envelope.records;
+    const m=envelope.manifest,d=envelope.records,categories=groups(m?.schema_version);
     check(keys(m,manifestKeys)&&keys(m.selection,selKeys)&&arr(m.files,19999)&&m.files.length===1&&keys(m.files[0],fileKeys)&&m.files[0].path==="records.json","包含原文件的 Agent 预览必须导出 ZIP");
     check(keys(d,categories)&&categories.every(k=>arr(d[k])&&d[k].every(x=>keys(x,fields[k]))),"Agent JSON 记录结构异常");
     const canonicalRecord={};
     for(const k of categories) canonicalRecord[k]=d[k].map(x=>{
       const r=Object.fromEntries(fields[k].map(f=>[f,x[f]]));
+      if(k==="achievements"){
+        check(arr(r.entries,20000)&&r.entries.every(e=>keys(e,medalFields)),"成就明细结构异常");
+        r.entries=r.entries.map(e=>Object.fromEntries(medalFields.map(key=>[key,e[key]])));
+      }
       if(k==="save_versions"){
         check(arr(r.files,2048)&&r.files.every(f=>keys(f,["id","asset_id"])),"存档文件结构异常");
         r.files=r.files.map(f=>({id:f.id,asset_id:f.asset_id}));
@@ -187,16 +227,18 @@
     const l=ledgerRaw?JSON.parse(ledgerRaw):empty(),m=manifest(mRaw,sha),d=records(m,rRaw,sha);
     check(l.version===1&&hash(digest)&&["zip","json"].includes(transport),"本地 Agent 索引或包摘要无效");
     check(transport!=="json"||(m.files.length===1&&digest===sha(mRaw+"\n"+rRaw)),"纯 JSON 包必须为已验证的索引");
+    const categories=groups(m.schema_version);
     const receiptKey=transport==="zip"?"sha256":"json_sha256";
     const pk=m.device_id+":"+m.package_id, sk=m.device_id+":"+m.scope_sha256, previous=l.cursors[sk];
     const existing=l.receipts[pk];
     if(existing) {
       check(!existing[receiptKey]||existing[receiptKey]===digest,"同一包 ID 的 ZIP 内容不同，已保留原件");
       existing[receiptKey]=digest;
-      return {ledger:l,preview:{duplicate:true,added:0,updated:0,older:0,games:d.games.length,sessions:d.sessions.length,media:d.assets.filter(media).length,saves:d.save_versions.length,history:categories.slice(8).reduce((n,k)=>n+d[k].length,0),files:m.files.length-1}};
+      return {ledger:l,preview:{duplicate:true,added:0,updated:0,older:0,games:d.games.length,sessions:d.sessions.length,media:d.assets.filter(media).length,saves:d.save_versions.length,achievements:entriesCount(d),history:baseCategories.slice(8).reduce((n,k)=>n+d[k].length,0),files:m.files.length-1}};
     }
     check(m.kind==="full"||(previous!==undefined&&m.from_cursor<=previous),"增量包缺少前序，请先导入此前的包或全量包");
     const dev=l.devices[m.device_id]??Object.fromEntries(categories.map(k=>[k,{}]));
+    if(m.schema_version===2&&!dev.achievements)dev.achievements={};
     const immutable=new Set(["sessions","media_events","save_versions"]);
     let added=0,updated=0,older=0;
     const refs=new Map(m.files.map(x=>[x.path,x]));
@@ -205,7 +247,13 @@
       const value=k==="assets"?{...row,object:row.object?refs.get(row.object).sha256:null,thumbnail:row.thumbnail?refs.get(row.thumbnail).sha256:null}:row;
       let next=value;
       if(old) {
-        if(k==="assets") {
+        if(k==="achievements"){
+          const prior=old.row;
+          if(prior.observed_at>row.observed_at||prior.observed_at===row.observed_at&&prior.read_at>row.read_at){older++;continue;}
+          if(prior.observed_at===row.observed_at&&prior.read_at===row.read_at)
+            check(JSON.stringify(prior)===JSON.stringify(row),"同一成就快照发生冲突");
+          next=mergeSheet(prior,row);
+        } else if(k==="assets") {
           const plain=x=>{const q={...x};delete q.object;delete q.thumbnail;return q;};
           check(JSON.stringify(plain(old.row))===JSON.stringify(plain(value)),"资源索引冲突，保留已接收版本");
           check(!old.row.object||!value.object||old.row.object===value.object,"原件冲突");
@@ -222,8 +270,8 @@
     }
     l.devices[m.device_id]=dev;l.cursors[sk]=Math.max(previous??0,m.through_cursor);
     l.receipts[pk]={[receiptKey]:digest,cursor:m.through_cursor,scope:m.scope_sha256};
-    check(Object.keys(l.receipts).length<=10000&&Object.values(l.devices).reduce((n,v)=>n+categories.reduce((s,k)=>s+Object.keys(v[k]).length,0),0)<=MAX,"本地 Agent 档案已达记录上限");
-    return {ledger:l,preview:{duplicate:false,added,updated,older,games:d.games.length,sessions:d.sessions.length,media:d.assets.filter(media).length,saves:d.save_versions.length,history:categories.slice(8).reduce((n,k)=>n+d[k].length,0),files:m.files.length-1}};
+    check(Object.keys(l.receipts).length<=10000&&Object.values(l.devices).reduce((n,v)=>n+stored(v).reduce((s,k)=>s+Object.keys(v[k]).length,0)+Object.values(v.achievements??{}).reduce((s,i)=>s+i.row.entries.length,0),0)<=MAX,"本地 Agent 档案已达记录上限");
+    return {ledger:l,preview:{duplicate:false,added,updated,older,games:d.games.length,sessions:d.sessions.length,media:d.assets.filter(media).length,saves:d.save_versions.length,achievements:entriesCount(d),history:baseCategories.slice(8).reduce((n,k)=>n+d[k].length,0),files:m.files.length-1}};
   }
   // A vault backup is an aggregate ledger, not a producer exchange package.
   // Validate its complete structure and references before empty-vault restore.
@@ -259,6 +307,7 @@
     const used=new Set();
     let count=0;
     for(const [id,dev] of Object.entries(l.devices)) {
+      const categories=stored(dev);
       check(uuid(id)&&revisions.has(id)&&keys(dev,categories)&&categories.every(k=>dict(dev[k])),"备份设备索引无效");
       const d={};
       for(const k of categories) {
@@ -267,6 +316,7 @@
           check(++count<=MAX&&keys(item,["cursor","row"])&&num(item.cursor)&&revisions.get(id).has(item.cursor)&&
             keys(item.row,fields[k])&&key===keyOf(k,item.row),"备份记录身份或游标无效");
           const row={...item.row};
+          if(k==="achievements")check(arr(row.entries,20000)&&(count+=row.entries.length)<=MAX,"备份成就过多");
           if(k==="assets") {
             if(row.object!==null) {
               check(hash(row.object)&&row.object===row.sha256&&sizes.get(row.object)===row.bytes,"备份原件引用无效");
@@ -285,7 +335,7 @@
         }
       }
       const recordRaw=JSON.stringify(d);
-      records({selection:{game_ids:[],from_unix:null,to_unix:null,sessions:true,media:true,saves:true,history:true,
+      records({schema_version:dev.achievements?2:1,selection:{game_ids:[],from_unix:null,to_unix:null,sessions:true,media:true,saves:true,history:true,
         thumbnails:false,media_files:false,save_files:false},files:[{path:"records.json",sha256:sha(recordRaw)}]},recordRaw,sha);
     }
     check(used.size===sizes.size,"备份含未引用对象");

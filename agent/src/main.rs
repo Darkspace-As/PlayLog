@@ -55,7 +55,7 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   archive-backup --destination NEW_DIRECTORY
   archive-policy [--max-bytes N] [--keep-days N] | changes [--since N]
   package-preview [--include sessions,media,saves,history] [--files none|thumbnails|media|saves|all] [--games UUID,UUID] [--from UNIX] [--to UNIX] [--since N]
-  package-export --destination NEW_ZIP [same selection flags]
+  package-export --destination NEW_ZIP [same selection flags] [--achievements-json SNAPSHOTS_V2]
   package-json --destination NEW_JSON [same selection flags, --files none]
   package-verify --file ZIP | package-ack --file ZIP | package-receipts
   legacy-events-preview [--games UUID,UUID] [--from UNIX] [--to UNIX]
@@ -957,6 +957,7 @@ fn main_impl() -> Result<()> {
                 &args,
                 if command != "package-preview" {
                     &[
+                        "--achievements-json",
                         "--destination",
                         "--include",
                         "--files",
@@ -983,11 +984,18 @@ fn main_impl() -> Result<()> {
             } else {
                 let dest = flag(&args, "--destination").context("--destination required")?;
                 let export = if command == "package-json" {
-                    exchange::export_json
+                    exchange::export_json_with
                 } else {
-                    exchange::export
+                    exchange::export_with
                 };
-                print_json(&export(&db, &dir, Path::new(&dest), selection, since)?)
+                print_json(&export(
+                    &db,
+                    &dir,
+                    Path::new(&dest),
+                    selection,
+                    since,
+                    flag(&args, "--achievements-json").as_deref().map(Path::new),
+                )?)
             }
         }
         "package-ack" => {
