@@ -217,6 +217,18 @@ jobs:
             "${tests[@]}" -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 720 \
             -resultBundlePath "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
+      - name: Check persisted module ID in the isolated simulator
+        if: always() && (matrix.suite == 'delivery-journey' || matrix.suite == 'navigation-roots')
+        run: |
+          set -euo pipefail
+          container=$(xcrun simctl get_app_container "$PLAYLOG_SIM_DEVICE" app.darkspace.playlog data)
+          python3 - "$container/Library/Preferences/app.darkspace.playlog.plist" <<'PY'
+          import json, pathlib, plistlib, sys
+          prefs = plistlib.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          selection = json.loads(prefs["app.darkspace.shell.preferences.v1"])["last"]
+          assert selection in {"games", "books", "film"}
+          print("Persisted module:", selection)
+          PY
       - name: Export native screenshot attachments
         if: always() && matrix.suite != 'unit'
         run: |

@@ -50,6 +50,7 @@ import UIKit
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(ShellPreferences.storageKey) private var stored = Data()
     @SceneStorage("app.darkspace.shell.window.v1") private var windowSelection = ""
+    @State private var phoneSelection = ""
     @State private var mounted = Set<ModuleID>()
     @State private var presenting = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -65,7 +66,13 @@ import UIKit
         self.root = root
     }
 
-    private var preferences: ShellPreferences { ShellPreferences.restore(stored).forWindow(windowSelection) }
+    // Scene restoration is per-window on iPad. An iPhone has one root, so a
+    // stale scene snapshot must not supersede its persisted last selection
+    // on a cold launch. A pinned startup still applies only at launch.
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    private var preferences: ShellPreferences {
+        ShellPreferences.restore(stored).forWindow(isPhone ? phoneSelection : windowSelection)
+    }
 
     var body: some View {
         let window = preferences
@@ -95,7 +102,7 @@ import UIKit
         .onChange(of: stored) { _, _ in BookWakeBridge.shared.refresh() }
         .onChange(of: current, initial: true) { _, next in
             mounted.insert(next)
-            windowSelection = next.rawValue
+            if !isPhone { windowSelection = next.rawValue }
         }
         .alert("另一窗口已更新应用设置", isPresented: $settingsChanged) {
             Button("知道了", role: .cancel) {}
@@ -112,7 +119,9 @@ import UIKit
                 return
             }
             stored = data
-            windowSelection = shared.forWindow(pending.last).last
+            let selected = shared.forWindow(pending.last).last
+            if isPhone { phoneSelection = selected }
+            else { windowSelection = selected }
         }) {
             ModuleSwitcher(draft: editingBase ?? preferences, automatic: automatic) { updated, target in
                 pending = updated
