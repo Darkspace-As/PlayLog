@@ -16,7 +16,7 @@ jobs:
   iphone:
     if: github.ref == 'refs/heads/fix/ios-unified-experience' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation' || github.ref == 'refs/heads/integration/multi-app') && inputs.simulator_validated == true)
     runs-on: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation' || github.ref == 'refs/heads/integration/multi-app') && 'macos-26-intel' || 'macos-15-intel' }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -60,7 +60,7 @@ jobs:
           cat ios/StoreSearch.swift ios-search-contract.swift | swift -
           cat ios/Session.swift ios/AccountLedger.swift ios-ledger-contract.swift | swift -
       - name: Build arm64 device IPA
-        timeout-minutes: 15
+        timeout-minutes: 30
         working-directory: ios
         env:
           SIMULATOR_VALIDATED: ${{ inputs.simulator_validated }}

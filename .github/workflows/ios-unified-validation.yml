@@ -133,12 +133,12 @@ jobs:
       max-parallel: 5
       matrix: ${{ fromJSON(needs.shared-source.outputs.matrix) }}
     # Split the queue across standard Macs. Prefer Apple silicon for the
-    # long journeys and lanes with previous AX timeouts. The three-library
-    # test opens every root twice in one process lifecycle and repeatedly
-    # stalled on Intel. Keep its original time budget on native ARM runners.
+    # lanes which traverse every module. Intel CoreSimulator repeatedly
+    # stalled on accessibility snapshots while loading another module.
+    # Keep both multi-module lanes on ARM even on a workflow retry.
     runs-on: >-
-      ${{ (matrix.suite == 'delivery-journey' ||
-          (github.run_attempt == 1 && contains(fromJSON('["navigation-roots","navigation-resilience","visual-roots","BookLogDev","FilmLogDev"]'), matrix.suite)))
+      ${{ (matrix.suite == 'delivery-journey' || matrix.suite == 'navigation-roots' ||
+          (github.run_attempt == 1 && contains(fromJSON('["navigation-resilience","visual-roots","BookLogDev","FilmLogDev"]'), matrix.suite)))
           && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 115
     env:
