@@ -133,10 +133,12 @@ jobs:
       max-parallel: 5
       matrix: ${{ fromJSON(needs.shared-source.outputs.matrix) }}
     # Split the queue across standard Macs. Prefer Apple silicon for the
-    # long journeys and lanes with previous AX timeouts. A job that failed to
-    # acquire an ARM runner can be rerun on Intel on this same commit.
+    # long journeys and lanes with previous AX timeouts. The three-library
+    # test opens every root twice in one process lifecycle and repeatedly
+    # stalled on Intel. Keep its original time budget on native ARM runners.
     runs-on: >-
-      ${{ github.run_attempt == 1 && contains(fromJSON('["delivery-journey","navigation-roots","navigation-resilience","visual-roots","BookLogDev","FilmLogDev"]'), matrix.suite)
+      ${{ (matrix.suite == 'delivery-journey' ||
+          (github.run_attempt == 1 && contains(fromJSON('["navigation-roots","navigation-resilience","visual-roots","BookLogDev","FilmLogDev"]'), matrix.suite)))
           && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 115
     env:
@@ -218,6 +220,7 @@ jobs:
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 720 \
             -resultBundlePath "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.xcresult" test-without-building 2>&1 | tee "$RUNNER_TEMP/P4-${PLAYLOG_SUITE}.log"
       - name: Check persisted module ID in the isolated simulator
+        timeout-minutes: 4
         if: always() && (matrix.suite == 'delivery-journey' || matrix.suite == 'navigation-roots')
         run: |
           set -euo pipefail
