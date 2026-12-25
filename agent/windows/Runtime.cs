@@ -153,7 +153,7 @@ public static partial class Agent {
         Query(db,"SELECT i.game_id,s.cumulative_minutes,s.profile_id,p.label,s.app_id,s.minutes_observed_at_unix FROM steam_history s LEFT JOIN profiles p ON p.id=s.profile_id JOIN identities i ON i.product_id=CAST(s.app_id AS TEXT) AND i.provider='Steam' AND i.scope='' WHERE s.cumulative_minutes IS NOT NULL ORDER BY s.profile_id",q=>apply(Text(q,0),g=>{g.HistoryKeys.Add(Text(q,2)+"/"+Text(q,4));g.History.Add(Number(q,1));var label=Text(q,3);g.Accounts.Add((label==""||label=="Steam local profile"?"Steam 本地档案":label)+" · "+Text(q,2).Substring(0,8)+" · "+Text(q,4)+" · "+ReadFields.Date(Number(q,5)));}));
         // A work may represent multiple editions. A single AppID must never stand in for all of them.
         Query(db,"SELECT game_id FROM identities WHERE provider='Steam' AND scope='' GROUP BY game_id HAVING count(DISTINCT product_id)>1",q=>apply(Text(q,0),g=>g.SteamId=""));
-        Query(db,"SELECT game_id,kind,count(*) FROM media GROUP BY game_id,kind",q=>apply(Text(q,0),g=>{if(Text(q,1)=="screenshot")g.Shots=(int)sqlite3_column_int64(q,2);if(Text(q,1)=="recording")g.Videos=(int)sqlite3_column_int64(q,2);}));
+        Query(db,"SELECT m.game_id,m.kind,count(*) FROM media m LEFT JOIN capture_entries e ON e.asset_id=m.id GROUP BY m.game_id,m.kind",q=>apply(Text(q,0),g=>{if(Text(q,1)=="screenshot")g.Shots=(int)sqlite3_column_int64(q,2);if(Text(q,1)=="recording")g.Videos=(int)sqlite3_column_int64(q,2);}));
         Query(db,"SELECT game_id,count(*),MAX(created_at) FROM capture_versions GROUP BY game_id",q=>apply(Text(q,0),g=>{g.Saves=(int)Number(q,1);g.LastSave=LocalTime(Number(q,2));}));
         Query(db,"SELECT game_id,count(*) FROM capture_sources WHERE enabled=1 AND kind='save' GROUP BY game_id",q=>apply(Text(q,0),g=>g.Protected=(int)Number(q,1)));
         Query(db,"SELECT id,game_id,root,enabled,selection_json,(SELECT value FROM meta WHERE key='desktop.scan.'||capture_sources.id) FROM capture_sources WHERE kind='save'",q=>apply(Text(q,1),g=>g.Watches.Add(new Watch{Kind="save",Id=Text(q,0),Game=g.Id,Root=Normal(Text(q,2)),Enabled=Number(q,3)!=0,Selection=Text(q,4),Status=Text(q,5)})));
@@ -165,12 +165,23 @@ public static partial class Agent {
     static string IdSet(IEnumerable<string> ids){
         return "('"+string.Join("','",ids.Select(x=>Guid.Parse(x).ToString()))+"')";
     }
-    public static List<SavedObject> Archive(string game,string kind="",int offset=0,int count=300,string session="",DeskBook personal=null,DateTime? day=null,DateTime? until=null,bool starred=false,IEnumerable<string> allowed=null){
-        string id=game==""?"":Guid.Parse(game).ToString();var rows=new List<SavedObject>();
+    public sealed class Album {
+        public string Game;public int Photos,Videos;
+        public DateTime? Recent;public DateTime Added;
+    }
+    public static List<Album> Albums(string kind,DeskBook book,DateTime? from,DateTime? until,bool star,IEnumerable<string> ids){
+        var result=new List<Album>();
+        string sql="SELECT game_id,SUM(kind='screenshot'),SUM(kind='recording'),MAX(CASE WHEN kind='screenshot' THEN evidence_at END),MAX(added) FROM ("+
+            ArchiveSQL("",kind,"",book,from,until??DateTime.MaxValue,star,ids)+") WHERE kind IN ('screenshot','recording') GROUP BY game_id";
+        Index(db=>Query(db,sql,q=>result.Add(new Album{Game=Text(q,0),Photos=(int)Number(q,1),Videos=(int)Number(q,2),Recent=Number(q,1)==0?(DateTime?)null:LocalTime(Number(q,3)),Added=LocalTime(Number(q,4))})));
+        return result;
+    }
+    static string ArchiveSQL(string game,string kind,string session,DeskBook personal,DateTime? day,DateTime? until,bool starred,IEnumerable<string> allowed){
+        string id=game==""?"":Guid.Parse(game).ToString();
         var book=personal??new DeskBook();
         string condition=" WHERE 1=1";
         if(kind=="save")condition+=" AND kind='save'";
-        if(kind=="media")condition+=" AND kind!='save'";
+        if(kind=="media"||kind=="pending")condition+=" AND kind IN ('screenshot','recording')";
         if(kind=="screenshot"||kind=="recording")condition+=" AND kind='"+kind+"'";
         if(allowed!=null)condition+=" AND game_id IN "+IdSet(allowed);
         if(kind=="star"||starred)condition+=" AND id IN "+IdSet(book.Entries.Where(x=>x.Value.Star).Select(x=>x.Key));
@@ -183,7 +194,13 @@ public static partial class Agent {
         if(day.HasValue&&!until.HasValue)until=day.Value.Date.AddDays(1);
         if(until.HasValue&&until!=DateTime.MaxValue)condition+=" AND evidence_at<"+(long)(until.Value.Date.ToUniversalTime()-Epoch).TotalSeconds;
         string one=id==""?"":" WHERE game_id='"+id+"'";
-        string sql="SELECT * FROM (SELECT m.id,m.kind,m.sha256,m.file_ext,COALESCE(e.captured_at,m.created_at) AS evidence_at,o.bytes,1,m.session_id,m.installation_id,NULL,m.created_at,e.time_source,m.game_id AS game_id FROM media m JOIN objects o ON m.game_id=o.game_id AND m.sha256=o.sha256 LEFT JOIN (SELECT asset_id,MIN(captured_at) captured_at,time_source FROM capture_entries"+one+" GROUP BY asset_id) e ON e.asset_id=m.id "+one.Replace(" WHERE game_id"," WHERE m.game_id")+" UNION ALL SELECT id,'save','','',created_at,total_bytes,file_count,'',installation_id,source_id,created_at,NULL,game_id FROM capture_versions"+one+")"+condition+" ORDER BY evidence_at DESC,id LIMIT "+Math.Max(1,count)+" OFFSET "+Math.Max(0,offset);
+        // Keep legacy asset notes on the first event. Further captures share bytes, not identity.
+        string media="SELECT CASE WHEN e.seq>1 THEN e.id ELSE m.id END AS id,m.kind,m.sha256,m.file_ext,COALESCE(e.captured_at,m.created_at) AS evidence_at,o.bytes,1,m.session_id,m.installation_id,NULL,COALESCE(e.observed_at,m.created_at) AS added,e.time_source,m.game_id AS game_id FROM media m JOIN objects o ON m.game_id=o.game_id AND m.sha256=o.sha256 LEFT JOIN (SELECT id,asset_id,captured_at,time_source,observed_at,ROW_NUMBER() OVER (PARTITION BY asset_id ORDER BY rowid) seq FROM capture_entries"+one+") e ON e.asset_id=m.id "+one.Replace(" WHERE game_id"," WHERE m.game_id");
+        return "SELECT * FROM ("+media+" UNION ALL SELECT id,'save','','',created_at,total_bytes,file_count,'',installation_id,source_id,created_at,NULL,game_id FROM capture_versions"+one+")"+condition;
+    }
+    public static List<SavedObject> Archive(string game,string kind="",int offset=0,int count=300,string session="",DeskBook personal=null,DateTime? day=null,DateTime? until=null,bool starred=false,IEnumerable<string> allowed=null){
+        var rows=new List<SavedObject>();
+        string sql=ArchiveSQL(game,kind,session,personal,day,until,starred,allowed)+" ORDER BY evidence_at DESC,id LIMIT "+Math.Max(1,count)+" OFFSET "+Math.Max(0,offset);
         Index(db=>Query(db,sql,q=>rows.Add(new SavedObject{Id=Text(q,0),Kind=Text(q,1),Game=Text(q,12),Hash=Text(q,2),Ext=Text(q,3),When=LocalTime(Number(q,4)),Bytes=Number(q,5),Count=(int)Number(q,6),Session=Text(q,7),Installation=Text(q,8),Source=Text(q,9),Archived=LocalTime(Number(q,10)),Evidence=Text(q,11)})));
         return rows;
     }

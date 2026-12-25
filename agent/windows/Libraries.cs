@@ -35,6 +35,11 @@ public class Preferences{
     public int Mode,Palette,Backdrop,FocusX=50,FocusY=50,Shade=25;
     public bool Dense,Mica,ReduceMotion;
     public string Wallpaper="";
+    public bool ByApp,AutoVault;
+    public string LastQuickResult="";
+    // Store only reversible edits made by the optional assistant, never a second configuration.
+    public Dictionary<string,bool> QuickBefore=new Dictionary<string,bool>(),QuickSet=new Dictionary<string,bool>();
+    public int AlbumOrder;
     public bool ExtendedSaves;
     public List<string> GroupSources=new List<string>();
     public bool Residual,Inbox,StoreApps;
@@ -56,6 +61,7 @@ public class Preferences{
         return val;
     }
     public void Save(){
+        QuickPlan.ForgetOverrides(this);
         string tmp=FileName+"."+Guid.NewGuid().ToString("N")+".tmp";
         File.WriteAllText(tmp,Serializer().Serialize(this),new UTF8Encoding(false));
         if(File.Exists(FileName))File.Replace(tmp,FileName,null);else File.Move(tmp,FileName);

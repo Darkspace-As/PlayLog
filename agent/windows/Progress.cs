@@ -9,12 +9,16 @@ using System.Text.RegularExpressions;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 public sealed class Medal {
-    public string Name="",Goal="";
+    public string Id="",Name="",Goal="",Description="",Icon="";
+    public bool Unknown,Hidden;
+    public long Observed;
     public bool Unlocked;
     public long When;
 }
 public sealed class Score {
-    public string Account="";
+    public string Account="",Profile="",Product="",Source="cache";
+    public long ReadAt;
+    public bool Complete {get{return Details.Count==Total&&Details.All(x=>!x.Unknown)&&Details.Count(x=>x.Unlocked)==Earned;}}
     public long Seen;
     public int Earned,Total;
     public List<Medal> Details=new List<Medal>();
@@ -29,7 +33,7 @@ public static class ProgressReader {
     static void AddSummary(Dictionary<string,Score> all,string id,object row){
         if(ReadFields.Int(row,"appid")!=IdNumber(id))return;
         long value=ReadFields.Int(row,"unlocked"),max=ReadFields.Int(row,"total"),time=ReadFields.Int(row,"cache_time",0);
-        if(value<0||max<=0||max>100000||value>max||time>ReadFields.Now+86400)return;
+        if(value<0||max<0||max>100000||value>max||time>ReadFields.Now+86400)return;
         Score previous;
         if(all.TryGetValue(id,out previous)&&previous.Seen>=time)return;
         all[id]=new Score{Earned=(int)value,Total=(int)max,Seen=time};
@@ -60,25 +64,28 @@ public static class ProgressReader {
         }
         var body=ReadFields.Field(section,"data")??section;
         long value=ReadFields.Int(body,"nAchieved"),total=ReadFields.Int(body,"nTotal");
-        if(value<0||total<1||value>total||total>100000)return summary;
+        if(value<0||total<0||value>total||total>100000)return summary;
         if(summary!=null&&summary.Seen>modified&&(summary.Earned!=value||summary.Total!=total))return summary;
         var score=new Score{Earned=(int)value,Total=(int)total,Seen=Math.Max(modified,summary==null?0:summary.Seen)};
         var ids=new HashSet<string>();
         foreach(var field in new[]{"vecHighlight","vecAchievedHidden","vecUnachieved","vecAchieved"}){
             foreach(var item in ReadFields.ArrayOf(ReadFields.Field(body,field))){
-                string name=ReadFields.Str(item,"strName"),id=ReadFields.Str(item,"strID");
+                string name=ReadFields.Str(item,"strName");
                 object unlocked=ReadFields.Field(item,"bAchieved");
-                if(name==""||id==""||!(unlocked is bool)||!ids.Add(id))continue;
-                var m=new Medal{Name=name,Unlocked=(bool)unlocked};
+                string id=ReadFields.Field(item,"strID") as string;
+                if(!AchievementIndex.ValidId(id)||!ids.Add(id))continue;
+                var m=new Medal{Id=id,Name=name==""?id:name,Unlocked=unlocked is bool&&(bool)unlocked,
+                    Unknown=!(unlocked is bool),Hidden=field=="vecAchievedHidden"||true.Equals(ReadFields.Field(item,"bHidden")),
+                    Description=ReadFields.Str(item,"strDescription",1024),Icon=AchievementIndex.Icon(ReadFields.Str(item,"strIcon",512)),Observed=modified};
                 long ts=ReadFields.Int(item,"rtUnlocked");
                 if(m.Unlocked&&ts>0&&ts<=ReadFields.Now+86400)m.When=ts;
                 double cur=Numeric(ReadFields.Field(item,"flCurrentProgress")),max=Numeric(ReadFields.Field(item,"flMaxProgress"));
-                if(!m.Unlocked&&cur>=0&&max>0&&cur<=max)m.Goal=cur.ToString("0.##")+" / "+max.ToString("0.##");
-                if(m.Unlocked||m.Goal!="")score.Details.Add(m);
+                if(!m.Unknown&&!m.Unlocked&&cur>=0&&max>0&&cur<=max)m.Goal=cur.ToString("0.##")+" / "+max.ToString("0.##");
+                score.Details.Add(m);
 
             }
         }
-        if(score.Details.Count(x=>x.Unlocked)>score.Earned||score.Details.Count(x=>!x.Unlocked)>score.Total-score.Earned)score.Details.Clear();
+        if(score.Details.Count>score.Total||score.Details.Count(x=>x.Unlocked)>score.Earned||score.Details.Count(x=>!x.Unlocked&&!x.Unknown)>score.Total-score.Earned)return summary;
         score.Details=score.Details.OrderByDescending(x=>x.When).ToList();
         return score;
     }
@@ -114,7 +121,11 @@ public static class ProgressReader {
                         if(stamp==File.GetLastWriteTimeUtc(file))stats=Details(data,stats,(long)(stamp-Agent.Epoch).TotalSeconds);
                     }
                 }catch{bad=true;}
-                if(stats!=null)stats.Account=tag+"    ·    商品 "+pair.Key;
+                if(stats!=null){
+                    stats.Account=tag+"    ·    商品 "+pair.Key;
+                    stats.Profile=account.ToString(CultureInfo.InvariantCulture);
+                    stats.Product=pair.Key;stats.ReadAt=ReadFields.Now;
+                }
                 foreach(var g in pair.Value){
                     if(stats!=null)results[g.Id].Accounts.Add(stats);
                     if(bad)results[g.Id].Note="部分 Steam 缓存损坏、过大或正被占用。";

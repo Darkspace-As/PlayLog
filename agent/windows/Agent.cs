@@ -26,7 +26,10 @@ public sealed class Item {
     public DateTime? LastSave;
     public int Protected;
     public List<Watch> Watches=new List<Watch>();
-    public int Shots,Videos,Saves;
+    public int Shots,Videos,Saves,NativeVersions;
+    public DateTime? NativeLast;
+    public DateTime? LastBackup {get{return NativeLast.HasValue&&(!LastSave.HasValue||NativeLast>LastSave)?NativeLast:LastSave;}}
+    public int BackupCount {get{return Saves+NativeVersions;}}
     public int Count;
     public long Total;
 }
@@ -160,6 +163,7 @@ public static partial class Agent {
             Query(db,RoundColumns+"WHERE end_reason IS NOT NULL AND start_ms>="+weekStart+" ORDER BY start_ms DESC,id",add);
             if(data.Recent.Count<250) Query(db,RoundColumns+"WHERE end_reason IS NOT NULL AND start_ms<"+weekStart+" ORDER BY start_ms DESC,id LIMIT "+(250-data.Recent.Count),add);
             Query(db,"COMMIT",delegate{});
+            Ludusavi.ApplyTotals(data.Library);
             return data;
         } finally {if(db!=IntPtr.Zero)sqlite3_close(db);}
     }

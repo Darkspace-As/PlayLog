@@ -108,6 +108,7 @@ public sealed partial class Ludusavi {
                 r.HistoryPath=Path.Combine(History,Path.GetFileName(Local(r.HistoryPath)));
             }
         }
+        foreach(var row in chosen)Remember(row);
         Settings.LastSuccess=DateTime.Now.ToString("yyyy.MM.dd HH:mm:ss");Persist();
         return changes.Count;
     }

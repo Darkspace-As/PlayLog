@@ -115,6 +115,25 @@ class Controls{
             if(win.WindowState!=WindowState.Maximized||win.ActualHeight>SystemParameters.WorkArea.Height+18)throw new Exception("max size "+win.ActualHeight);
             win.WindowState=WindowState.Normal;await Task.Delay(400);
             Console.WriteLine("PASS native maximize and restore "+win.ActualWidth+" x "+win.ActualHeight);
+            Press("游戏库");Press("资料与进度");Press("立即检查");win.UpdateLayout();
+            if(!Find(win).OfType<TextBlock>().Any(b=>b.Text.Contains("请在资料设置开启")))throw new Exception("no local check feedback");
+            Press("设置");Press("帮助与关于");
+            var before=File.ReadAllText(Preferences.FileName);
+            WhenDialog("快捷设置",d=>Select(d,"保持当前设置"));
+            Press("使用快捷设置");
+            if(before!=File.ReadAllText(Preferences.FileName))throw new Exception("opened wizard changed preferences");
+            WhenDialog("快捷设置",d=>{
+                var box=Find(d).OfType<CheckBox>().Single(c=>c.Content is TextBlock&&((TextBlock)c.Content).Text.Contains("本机成就"));
+                box.IsChecked=true;
+                WhenDialog("确认设置变化",review=>Select(review,"应用所选方案"));
+                Select(d,"预览变化");
+            });
+            Press("使用快捷设置");
+            await Until(()=>Preferences.Load().ReadProgress&&Idle());
+            if(Preferences.Load().Auto||Preferences.Load().Online||Preferences.Load().AutoVault)throw new Exception("unselected scope");
+            Press("游戏库");Press("资料与进度");Press("立即检查");Press("立即检查");
+            await Until(()=>((string)Field("checkResult")).Contains("快照")&&!(bool)Field("localBusy"));
+            Console.WriteLine("PASS disabled state, optional wizard, custom selection, manual local refresh completed");
             Press("平台");if((int)Field("page")!=9||Application.Current.Windows.Count!=1)throw new Exception("platform dialog");
             Press("设置");Press("帮助与关于");Press("使用说明");Press("游戏库");Press("截图");Press("存档");Press("采集");
             WhenDialog("扫描位置与提示",d=>{if(d.Owner!=win)throw new Exception("collection parent");d.Close();});

@@ -247,7 +247,7 @@ public partial class Dashboard {
     }
     void PreferencesPage(){
         var root=new StackPanel();
-        PageHeader(root,"PlayLog  0.6.0   ·   x64   /   "+BuildIdentity.Revision,Act("采集状态",Tasks),Act("完全退出",ExitAll));
+        PageHeader(root,"PlayLog  0.7.0   ·   x64   /   "+BuildIdentity.Revision,Act("采集状态",Tasks),Act("完全退出",ExitAll));
         var tabs=Pop(root,new WrapPanel{Margin=new Thickness(0,0,0,12)});
         int idx=0;
         foreach(string title in new[]{"常规与记录","扫描与存档","外观与主题","数据与备份","帮助与关于"}){
@@ -270,8 +270,9 @@ public partial class Dashboard {
             Actions(Section(root,"本地档案   ·   "+SizeText(data.Library.Sum(g=>g.Space))+" 已归档对象",Agent.Root),Act("打开数据目录",Folder),Act("开始检查",Doctor));
             Actions(Section(root,"备份、恢复与迁移","先完全退出其他记录器。恢复到新目录，始终保留原档案及备份。"),Act("备份与迁移",BackupArchive),Act("导出到手机",()=>Go(3)));
         }else{
-            Actions(Section(root,"PlayLog Agent 0.6.0","Windows x64    /    "+BuildIdentity.Revision+"    ·    未签名候选"),Act("使用说明",()=>Go(7)),Act("日志目录",()=>OpenFile(System.IO.Path.Combine(Agent.Root,"logs"))),Act("脱敏诊断",()=>SaveDigest(this)));
-            Actions(Section(root,"数据来源与声明","存档位置使用随包固定版 Ludusavi Manifest 的 Windows 文件路径子集。注册表、特殊变量和多数复杂模式需要手动确认。"),Act("第三方声明",()=>OpenFile(System.IO.Path.Combine(Agent.Bin,"THIRD-PARTY.txt"))),Act("规则许可",()=>OpenFile(System.IO.Path.Combine(Agent.Bin,"Manifest-LICENSE.txt"))));
+            QuickEntry(root);
+            Actions(Section(root,"PlayLog Agent 0.7.0","Windows x64    /    "+BuildIdentity.Revision+"    ·    未签名候选"),Act("使用说明",()=>Go(7)),Act("日志目录",()=>OpenFile(System.IO.Path.Combine(Agent.Root,"logs"))),Act("脱敏诊断",()=>SaveDigest(this)));
+            Actions(Section(root,"数据来源与声明","内置 Ludusavi 0.31.0、离线清单及原采集器。来源、排除和版本策略在存档的规则与设置中管理。"),Act("第三方声明",()=>OpenFile(System.IO.Path.Combine(Agent.Bin,"THIRD-PARTY.txt"))),Act("规则许可",()=>OpenFile(System.IO.Path.Combine(Agent.Bin,"Manifest-LICENSE.txt"))));
         }
         StackView(root);
     }

@@ -31,7 +31,7 @@ public partial class Dashboard {
             "作品 "+data.Library.Count+" · 无可用程序 "+data.Library.Count(x=>!x.Installed)+" · 场次 "+data.Total+" · 待登记 "+catalog.Games.Count(x=>!x.Bound)+" · 来源提示 "+catalog.Issues.Count+"\r\n"+
             "存档规则 "+SaveSurvey.Revision+" · 已检查 "+catalog.Saves.Count+" · 有候选 "+catalog.Saves.Values.Count(a=>a.Files>0)+" · 冲突 "+catalog.Saves.Values.Count(a=>a.Hits.Any(h=>h.Issue.Contains("归属")))+"\r\n"+
             (vault==null?"":"Ludusavi "+Ludusavi.Release+" · 清单 "+vault.Revision+" · 命中 "+vault.RawCount+" · 文件 "+vault.RawFiles+" · 注册表 "+vault.RawKeys+" · 关联 "+vault.Items.Count(r=>r.Decision!=""&&r.Game!="")+" · 可备份 "+vault.Items.Count(r=>r.Allowed)+" · 版本 "+vault.Items.Sum(r=>r.Versions.Count)+"\r\n")+
-            "商店已补全 "+data.Library.Count(x=>Store(x).At>0)+" · 检测到个人进度 "+data.Library.Count(x=>Facts(x).HasFacts)+" · 存档版本 "+data.Library.Sum(x=>x.Saves);
+            "商店已补全 "+data.Library.Count(x=>Store(x).At>0)+" · 检测到个人进度 "+data.Library.Count(x=>Facts(x).HasFacts)+" · 存档版本 "+data.Library.Sum(x=>x.BackupCount);
     }
     void SaveDigest(Window w){
         var dlg=new SaveFileDialog{FileName="PlayLog-status.txt",Filter="文本|*.txt",OverwritePrompt=true};
@@ -57,7 +57,7 @@ public partial class Dashboard {
             LineItem(media,"待整理",SwitchState(prefs.Inbox)+"    "+catalog.Inbox.Count(x=>x.Game=="")+" 份待确认"+(catalog.MoreMedia?"   继续扫描中":""));
             Actions(media,Act("归档来源",Sources),Act("素材收件箱",Inbox),Act("浏览截图",()=>Go(6)));
             var saves=Section(root,"存档保护",lastProtection);
-            LineItem(saves,"本机规则",catalog.Saves.Count+" 款已查    "+data.Library.Sum(x=>x.Saves)+" 个备份版本");
+            LineItem(saves,"本机规则",catalog.Saves.Count+" 款已查    "+data.Library.Sum(x=>x.BackupCount)+" 个备份版本");
             LineItem(saves,"Ludusavi",VaultStatus());
             Actions(saves,Act("存档管理",()=>Go(11)),Act("整库存档检查",AuditList),Act("任务详情",()=>{collectTab=1;positions[10]=0;Draw();}));
         }else if(collectTab==1){
@@ -86,7 +86,7 @@ public partial class Dashboard {
         LineItem(p,"本体",g.Apps.Count>0&&g.Paths.Count==0?"已登记包入口 · 未绑定进程":g.Installed?"登记的程序可用":g.Paths.Count>0?"原程序已移动或离线，档案保留":"仅有历史痕迹，未登记程序");
         LineItem(p,"商店资料",row.Warning!=""?row.Warning:row.At>0?"已缓存    "+ReadFields.Date(row.At):!prefs.Online?"未启用联网":!Allowed(g)?"需要名称查询或明确的商品编号":"等待查询");
         LineItem(p,"成就",!prefs.ReadProgress?"未启用本机读取":progress.Accounts.Count>0?"已读取 "+progress.Accounts.Count+" 份账号与商品缓存":g.SteamIds.Count==0?"无已确认 Steam 商品身份":"未读取到可用的个人缓存");
-        LineItem(p,"存档版本",g.Saves>0?"已备份 "+g.Saves+" 版":g.Protected>0?(data.Running?"已登记来源，等待游戏退出和文件稳定":"已登记来源，暂停时仍检查存档"):!prefs.Media?"未启用自动备份，可添加专属来源":"未找到匹配的存档来源");
+        LineItem(p,"存档版本",g.BackupCount>0?"已备份 "+g.BackupCount+" 版":g.Protected>0?(data.Running?"已登记来源，等待游戏退出和文件稳定":"已登记来源，暂停时仍检查存档"):!prefs.Media?"未启用自动备份，可添加专属来源":"未找到匹配的存档来源");
         LineItem(p,"存档内容",!prefs.ReadProgress?"未启用进度读取":progress.Saves.Count>0?"已解析 "+progress.Saves.Count+" 个槽位":"无支持的可读内容，仍可备份与恢复");
         if(progress.Note!="")Label(p,progress.Note);
     }

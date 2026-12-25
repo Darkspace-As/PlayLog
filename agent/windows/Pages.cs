@@ -59,7 +59,8 @@ public partial class Dashboard {
         var metrics=Pop(root,new UniformGrid{Columns=narrow?2:4});
         Metric(metrics,"游戏库",data.Library.Count+" 款","可用本体  "+data.Library.Count(g=>g.Installed));
         Metric(metrics,"本机已结束",data.Total+" 场",data.Total==0?"尚无已结束场次":TimeCode(data.Library.Sum(g=>g.Total)));
-        Metric(metrics,"存档保护",data.Library.Count(g=>g.Saves>0)+" 款已有备份",catalog.Saves.Count==0?"未进行整库检查":catalog.Saves.Count+" 款已检查");
+        var latest=data.Library.Select(g=>g.LastBackup).Max();
+        Metric(metrics,"存档保护",data.Library.Count(g=>g.BackupCount>0)+" 款已有备份",data.Library.Sum(g=>g.BackupCount)+" 版   ·   "+(latest.HasValue?latest.Value.ToString("MM.dd HH:mm"):catalog.Saves.Count+" 款已检查"));
         Metric(metrics,"截图与录像",data.Library.Sum(g=>g.Shots+g.Videos)+" 项",catalog.Inbox.Count(x=>x.Game=="")+" 项待匹配");
         var detail=Pop(root,new UniformGrid{Columns=narrow?1:2});
         var recent=Section(detail,"最近游玩");
@@ -148,7 +149,7 @@ public partial class Dashboard {
             case 1:return x.Installed;
             case 2:return !x.Installed;
             case 3:return !x.Installed&&x.Paths.Count==0&&x.History.Count>0;
-            case 4:return !x.Installed&&x.History.Count==0&&(x.Saves>0||x.Protected>0);
+            case 4:return !x.Installed&&x.History.Count==0&&(x.BackupCount>0||x.Protected>0);
             case 5:return !x.Installed&&x.Paths.Count>0;
             default:return true;
         }

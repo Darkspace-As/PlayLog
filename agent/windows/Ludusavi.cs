@@ -20,6 +20,10 @@ public sealed class SaveOptions {
     public Dictionary<string,string> AutoOwners=new Dictionary<string,string>();
     public Dictionary<string,string> LastSessions=new Dictionary<string,string>();
     public Dictionary<string,string[]> Reserved=new Dictionary<string,string[]>();
+    public Dictionary<string,SaveTask> Tasks=new Dictionary<string,SaveTask>();
+    public List<string> OptOut=new List<string>();
+    public List<string> Assisted=new List<string>();
+    public long NextReview;
     public string External="",LastSuccess="";
     public int Full=3,Diff=4;
     public string Format="zip",Compression="deflate";
@@ -28,6 +32,7 @@ public sealed class ManagedSave {
     public string Title="",Game="",Evidence="",Change="",Issue="",Decision="",HistoryPath="";
     public List<string> Files=new List<string>(),Keys=new List<string>(),Notes=new List<string>();
     public List<Obj> Versions=new List<Obj>();
+    public bool Strong;
     public int RawFiles,RawKeys,Excluded,Shared;
     public long Bytes;
     public int Locations{get{return Files.Select(Path.GetDirectoryName).Distinct(StringComparer.OrdinalIgnoreCase).Count();}}
@@ -80,7 +85,7 @@ public sealed partial class Ludusavi {
         Guard(Config);
         string file=Path.Combine(Home,"settings.json");Guard(file);
         Settings=File.Exists(file)?Json().Deserialize<SaveOptions>(File.ReadAllText(file)):new SaveOptions();
-        if(Settings==null||Settings.Links==null||Settings.Reviewed==null||Settings.Automatic==null)throw new InvalidDataException("存档设置损坏。请保留原档案并检查备份。");
+        if(Settings==null||Settings.Links==null||Settings.Reviewed==null||Settings.Automatic==null||Settings.Tasks==null||Settings.Assisted==null||Settings.OptOut==null)throw new InvalidDataException("存档设置损坏。请保留原档案并检查备份。");
     }
     public void Persist(){Directory.CreateDirectory(Home);Save(Path.Combine(Home,"settings.json"),Json().Serialize(Settings));}
     public string History{get{return Path.Combine(Home,"backups");}}
@@ -178,7 +183,7 @@ public sealed partial class Ludusavi {
             ValidateConfig(temp.Dir,config,token);
             Save(Path.Combine(Config,"config.yaml"),Json().Serialize(config));
         }
-        Items.Clear();Checked="";Settings.Automatic.Clear();Settings.Reserved.Clear();Settings.Reviewed.Clear();Persist();
+        Items.Clear();Checked="";Settings.NextReview=0;Persist();
     }
     public void ImportProfile(string file,CancellationToken token){
         Warning="";ValidateConfigPath(file);
@@ -206,7 +211,7 @@ public sealed partial class Ludusavi {
             string candidate=main+".next";Guard(candidate);File.Copy(copy,candidate,true);
             File.Replace(candidate,main,prev);
         }
-        Revision=Sha(main).Substring(0,12);Items.Clear();Checked="";Settings.Automatic.Clear();Settings.Reserved.Clear();Settings.Reviewed.Clear();Persist();
+        Revision=Sha(main).Substring(0,12);Items.Clear();Checked="";Settings.NextReview=0;Persist();
     }
     Obj RequireManifest(string dir,CancellationToken token){
         var manifest=Call(dir,token,"manifest","show","--api");

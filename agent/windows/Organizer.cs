@@ -28,7 +28,7 @@ public static partial class Organizer {
         }
         if(prefs.History)await TraceSteam(c,prefs).ConfigureAwait(false);
         if(prefs.Media)await Media(c,prefs,system).ConfigureAwait(false);
-        if(system&&prefs.ExtendedSaves)await new SaveSurvey(c,prefs).Scan(Agent.Read().Library,prefs.Media).ConfigureAwait(false);
+        if(system&&prefs.ExtendedSaves)await new SaveSurvey(c,prefs).Scan(Agent.Read().Library,prefs.Media&&!prefs.AutoVault).ConfigureAwait(false);
         return c;
     }
     static async Task Attach(Catalog cat,Preferences prefs,List<Watch> watches,string kind,string dir,string game,string account="",string file=""){
@@ -99,6 +99,7 @@ public static partial class Organizer {
         foreach(var group in plans.GroupBy(x=>x.Item2+"|"+x.Item1,IC)){
             if(group.Select(x=>x.Item3).Distinct().Count()!=1){cat.Warn("目录同时匹配多款游戏，请手动核实 · "+group.First().Item2);continue;}
             var plan=group.First();
+            if(prefs.AutoVault&&plan.Item1=="save")continue;
             await Attach(cat,prefs,watches,plan.Item1,plan.Item2,plan.Item3).ConfigureAwait(false);
         }
         if(prefs.Inbox){

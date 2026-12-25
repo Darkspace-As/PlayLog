@@ -62,7 +62,8 @@ public sealed partial class Ludusavi {
                 try{File.GetAttributes(src);Block(x,"路径边界或重解析限制");}
                 catch(Exception ex){Block(x,Reason(ex));}
             }
-            if(legacy.Any(w=>w.Kind=="save"&&w.Enabled&&Libraries.Under(src,w.Root)))Block(x,"已由旧来源管理 · 请先核对重叠来源");
+            var prior=legacy.FirstOrDefault(w=>w.Kind=="save"&&Libraries.Under(src,w.Root));
+            if(prior!=null)Block(x,prior.Enabled?"已由旧来源管理 · 请先核对重叠来源":"旧来源已禁用 · 请先核对授权范围");
         }
         if(x.Files.Count+x.Keys.Count==0)Block(x,x.Excluded>0?"已全部排除":"位置不存在或无当前文件");
         if(x.Shared>0&&!Settings.Reviewed.Contains(title))Block(x,"存在共享引用 · 请确认");
@@ -77,7 +78,11 @@ public sealed partial class Ludusavi {
     }
     public void Bind(string name,string game){
         if(game=="")Settings.Links.Remove(name);else Settings.Links[name]=game;
-        Settings.Automatic.Remove(name);Settings.Reserved.Remove(name);Persist();
+        Settings.Automatic.Remove(name);Settings.Assisted.Remove(name);Settings.AutoOwners.Remove(name);Settings.Reserved.Remove(name);
+        var task=TaskFor(name);task.Scope="";task.Retry=0;
+        var row=Items.FirstOrDefault(x=>x.Title==name);
+        if(row!=null&&game!=""&&row.Decision!="")task.Scope=Scope(row,game,"手动确认");
+        Settings.Reviewed.Remove(name);Persist();
     }
     public void Scan(List<Item> library,CancellationToken token,string single=""){
         Ensure(token);Warning="";
@@ -127,11 +132,16 @@ public sealed partial class Ludusavi {
             if(hits.ContainsKey(title)&&hits[title].Count==1){
                 var game=hits[title][0];row.Game=game.Id;
                 row.Evidence=Settings.Links.ContainsKey(title)?"手动确认":string.Join(", ",Identities(Map(manifest,title)).Where(x=>game.Products.Contains(x)));
+                row.Strong=Settings.Links.ContainsKey(title)||Identities(Map(manifest,title),true).Any(game.Products.Contains);
                 if(!game.Enabled)Block(row,"作品已停用");
             }else row.Evidence=hits.ContainsKey(title)?"身份冲突":"缺少可信商品身份";
             if(previous.ContainsKey(title))HistoryInto(row,Require(previous,title));
+            CheckScope(row);
             rows.Add(row);
         }
+        if(single=="")Settings.Tasks.Values.ToList().ForEach(x=>x.Count=0);
+        foreach(var r in rows)Remember(r);
+        Persist();
         if(single==""){
             var covered=new HashSet<string>(rows.Select(r=>r.Game));
             foreach(var g in library.Where(g=>!covered.Contains(g.Id)))

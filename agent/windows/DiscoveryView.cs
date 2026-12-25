@@ -39,7 +39,7 @@ public partial class Dashboard {
                 data=await Task.Run(()=>Agent.Read());
             }
         }catch(Exception ex){error="扫描失败 · "+ex.Message;}
-        finally{scanning=false;nextScan=DateTime.UtcNow.AddSeconds(catalog.MoreMedia?30:600);checkFacts=0;Remember();Draw();Pump();}
+        finally{scanning=false;nextScan=DateTime.UtcNow.AddSeconds(catalog.MoreMedia?30:600);checkFacts=0;Remember();Draw();Pump();if(prefs.AutoVault)PollVault();}
     }
     Window DialogOwner(){
         Window owner=this;
@@ -159,6 +159,7 @@ public partial class Dashboard {
         Label(p,"归档只复制原件。Steam 截图需要同时打开上面两项。包括已登记游戏的专属目录。Game Bar 素材由你在收件箱确认归属。停用自动归档时请先暂停记录。",13);
         var storeApps=Option(p,"枚举当前用户 Microsoft Store 应用入口，在设置中确认游戏",prefs.StoreApps);
         Label(p,"存档保护",17,Mint,true);
+        var native=Option(p,"Ludusavi 自动整理 · 首次、每 6 小时与退出后备份（按受管配置）",prefs.AutoVault);
         var library=Option(p,"整库检查 · 商品规则、系统文档、Saved Games、LocalLow、ProgramData 及专属存档目录",prefs.ExtendedSaves);
         Label(p,"开启后按作品查找。允许历史时同时检查各 Steam 用户的商品 remote。开启自动归档后保护可信文件组，暂停计时仍会收尾。关闭前请先暂停。",13);
         var residual=Option(p,"在文档及应用数据内按专属规则查找卸载游戏的存档并备份",prefs.Residual);
@@ -178,6 +179,7 @@ public partial class Dashboard {
             var changed=prefs.Copy();
             changed.Online=online.IsChecked==true;changed.NameLookup=names.IsChecked==true;changed.ReadProgress=progress.IsChecked==true;
             if((residual.IsChecked==true||inbox.IsChecked==true)&&media.IsChecked!=true){MessageBox.Show(w,"查找残留存档或索引收件箱需要自动归档。关闭归档时请同时取消这两项。");return;}
+            changed.AutoVault=native.IsChecked==true;
             changed.ExtendedSaves=library.IsChecked==true;changed.StoreApps=storeApps.IsChecked==true;changed.Residual=residual.IsChecked==true;changed.Inbox=inbox.IsChecked==true;
             changed.ScopeVersion=4;changed.Configured=true;changed.Approved=approve.IsChecked==true;changed.History=history.IsChecked==true;
             changed.Auto=auto.IsChecked==true;changed.Media=media.IsChecked==true;changed.Hotkey=hot.IsChecked==true;
@@ -186,11 +188,17 @@ public partial class Dashboard {
             w.Close();ApplyOptions(changed,begin);
         }),Act("取消",()=>w.Close()));w.ShowDialog();
     }
-    async void ApplyOptions(Preferences next,bool begin){
+    async void ApplyOptions(Preferences next,bool begin,string summary=null){
         if(working||scanning)return;
         working=true;Draw();
+        var switched=new List<Watch>();bool committed=false,stopped=false;
         try{
             await WaitProtection();
+            if(next.AutoVault&&!prefs.AutoVault){
+                if(!VaultReady())throw new IOException(vaultNote);
+                vault.Settings.NextReview=0;vault.Persist();vaultNext=DateTime.MinValue;
+            }
+            if(summary!=null&&!begin&&Agent.Recording&&(next.Paused||prefs.Resume&&!next.Resume||prefs.Approved&&!next.Approved)){await Agent.SetRecording(false);stopped=true;}
             if(prefs.ExtendedSaves!=next.ExtendedSaves||prefs.Media!=next.Media||prefs.History!=next.History||prefs.Residual!=next.Residual){
                 var sources=Agent.WatchList().Where(src=>prefs.Managed.Contains(src.Id)).ToList();
                 foreach(var source in sources){
@@ -199,11 +207,30 @@ public partial class Dashboard {
                     if(enable==source.Enabled)continue;
                     if(Agent.Recording)throw new Exception("请先暂停，再重新启用或关闭已管理的来源。");
                     await Agent.Cli(enable?"capture-enable":"capture-disable","--source",source.Id);
+                    switched.Add(source);
                 }
             }
-            next.Save();prefs=next;nextProtection=DateTime.MinValue;if(!next.Inbox)catalog.Inbox.Clear();RestartExtras();SetHotkey();
-        }catch(Exception e){Fail(e);working=false;Draw();return;}
-        working=false;Remember();ScanNow(begin);
+            if(summary!=null)next.LastQuickResult=DateTime.Now.ToString("yyyy.MM.dd HH:mm")+" 已应用 "+summary.Split('\n').Length+" 项设置   ·   任务进度见采集";
+            next.Save();prefs=next;committed=true;nextProtection=DateTime.MinValue;if(!next.Inbox)catalog.Inbox.Clear();RestartExtras();SetHotkey();
+        }catch(Exception e){
+            var report=new List<string>();
+            if(!committed){
+                foreach(var src in switched)try{Agent.Cli(src.Enabled?"capture-enable":"capture-disable","--source",src.Id).GetAwaiter().GetResult();}
+                catch{report.Add("请复核来源 "+src.Root);}
+                if(stopped)report.Add("记录器已暂停，请从概览手动恢复。");
+            }
+            working=false;Draw();
+            MessageBox.Show(this,(committed?"设置已保存，部分任务未启动。":"本次设置未保存，修正后可重新应用。")+"\n"+e.Message+"\n"+string.Join("\n",report));return;
+        }
+        working=false;Remember();
+        if(summary!=null){
+            Tell("选择已保存，任务结果请查看采集。");
+            if(!next.Auto&&!next.History&&!next.Media&&!next.ExtendedSaves){
+                if(begin&&!Agent.Recording&&data.Library.Any(g=>g.Enabled))Toggle();
+                Draw();Pump();if(next.AutoVault)PollVault();return;
+            }
+        }
+        ScanNow(begin);
     }
     void BindChoice(Detection game) {
         if(working||scanning)return;

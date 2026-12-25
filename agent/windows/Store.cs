@@ -93,7 +93,7 @@ public static class LocalExtras {
         Atomic(path,bytes,true);
         return token;
     }
-    static void Atomic(string path,byte[] bytes,bool image){
+    public static void Atomic(string path,byte[] bytes,bool image){
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
             using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}
@@ -122,7 +122,7 @@ public sealed class StoreClient {
         return Regex.IsMatch(u.AbsolutePath,@"^/(store_item_assets/)?steam/apps/"+id+@"/([0-9a-fA-F]{20,80}/)?(header|library_600x900)(_[a-zA-Z0-9-]+)?\.jpg$");
     }
     static long blocked;
-    static async Task<byte[]> Download(string url,int max,CancellationToken token){
+    internal static async Task<byte[]> Download(string url,int max,CancellationToken token){
         if(Interlocked.Read(ref blocked)>ReadFields.Now)throw new IOException("服务限流，请稍后重试。");
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
             timeout.CancelAfter(14000);

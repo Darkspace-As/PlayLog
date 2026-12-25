@@ -91,8 +91,25 @@ class ManagedTests {
             Check(engine.HistoryList(engine.History,token).Count==2,"batch history");
             Check(!Ludusavi.RegistryAllowed("HKEY_LOCAL_MACHINE/Software/Other")&&!Ludusavi.RegistryAllowed("HKEY_CURRENT_USER/Software/Microsoft/Windows"),"registry boundary");
             Console.WriteLine("PASS offline rule replace and rollback, multiple games in ordinary directory, registry scope");
+            // Simulate an independent task failure with a known, active game process.
+            library[0].Paths.Add(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName);
+            File.WriteAllText(sample,"next");
+            var results=engine.Organize(library,token,true);
+            Check(results.Waiting==1&&results.Written==1&&engine.Settings.Tasks["Fixture"].Retry>0,"blocked game must not block next");
+            library[0].Paths.RemoveAt(1);
+            var resumed=new Ludusavi();
+            Check(resumed.Settings.Tasks["Fixture"].Retry>0&&resumed.Settings.Links.Count==2,"persistent status");
+            var again=resumed.Organize(library,token,false);
+            Check(again.Same==2&&again.Written==0,"no redundant versions");
+            var current=resumed.Items.Single(x=>x.Title=="Fixture Two");
+            current.Files.Add(Path.Combine(root,"new-account","save"));
+            Check(Ludusavi.Scope(current,current.Game,current.Evidence)!=resumed.Settings.Tasks[current.Title].Scope,"scope change");
+            engine=resumed;
+            engine.Settings.Automatic.Add("Fixture Two");engine.Persist();
+            Console.WriteLine("PASS per-game queue, stable no-op, restart, scope change and unrelated edit isolation");
             var excluded=engine.Configuration();Ludusavi.Map(excluded,"backup")["ignoredGames"]=new[]{"Fixture"};
             engine.WriteConfig(excluded,token);engine.Scan(library,token);Check(!engine.Items.Single(x=>x.Title=="Fixture").Allowed,"excluded");
+            Check(engine.Settings.Automatic.Contains("Fixture Two"),"configuration edits preserve automation");
             bool cancelled=false;
             try{engine.Scan(library,new CancellationToken(true));}catch(OperationCanceledException){cancelled=true;}
             Check(cancelled,"cancel");

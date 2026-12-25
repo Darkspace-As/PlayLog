@@ -35,10 +35,10 @@ public partial class Dashboard {
         try{
             await WaitProtection();
             vaultNote=await Task.Run(()=>action(token));ok=true;
-        }catch(OperationCanceledException){vaultNote="已取消 · 未提交新版本";}
+        }catch(OperationCanceledException){vaultNote="已取消 · 已经校验并提交的独立版本保留";}
         catch(Exception e){vaultNote="任务失败   ·   "+e.GetBaseException().Message;}
         finally{
-            vaultStop.Dispose();vaultStop=null;scanning=false;Remember();Draw();
+            vaultStop.Dispose();vaultStop=null;scanning=false;Ludusavi.ApplyTotals(data.Library);Remember();Draw();
         }
         if(ok&&success!=null)success();
         if(!ok&&!token.IsCancellationRequested&&IsVisible&&!autoExecuting)MessageBox.Show(DialogOwner(),vaultNote,"存档任务");
@@ -90,12 +90,16 @@ public partial class Dashboard {
         var bar=Pop(root,new WrapPanel());
         var views=new List<VaultEntry>();
         Func<List<ManagedSave>> chosen=()=>box.SelectedItems.OfType<VaultEntry>().Select(x=>x.Row).Where(x=>x!=null).ToList();
+        Tab(bar,"一键整理并备份",false,()=>Organize(false));
         Tab(bar,"扫描存档",false,()=>StartVault());
         Tab(bar,"立即备份",false,()=>BackupSelected(chosen()));
         Tab(bar,"版本与恢复",false,()=>Versions(chosen().FirstOrDefault(),false));
+        var batchBar=Pop(root,new WrapPanel());
+        Tab(batchBar,"备份全部可处理项",false,()=>Organize(true));
+        Tab(batchBar,"处理待确认项",false,()=>{vaultSearch="";vaultTab=6;Draw();});
         Tab(bar,"旧版来源",false,Sources);
         Tab(bar,"旧版存档",false,()=>{var g=ChooseWork();if(g!=null)Gallery(g,"save");});
-        var body=Section(root,"",(vault.Checked==""?"整库尚未扫描":"上次整库命中 "+vault.RawCount+" 款    ·    "+vault.RawFiles+" 文件    ·    "+vault.RawKeys+" 注册表项")+"    ·    "+vault.Items.Sum(x=>x.Versions.Count)+" 版    /    原采集器 "+data.Library.Sum(x=>x.Saves)+" 版");
+        var body=Section(root,"",(vault.Checked==""?"整库尚未扫描":"上次整库命中 "+vault.RawCount+" 款    ·    "+vault.RawFiles+" 文件    ·    "+vault.RawKeys+" 注册表项")+"    ·    "+vault.Settings.Tasks.Values.Sum(x=>x.Count)+" 版    /    原采集器 "+data.Library.Sum(x=>x.Saves)+" 版");
         var tabBar=Pop(body,new WrapPanel());
         var query=SearchBox(tabBar,vaultSearch,"名称、编号或状态",213);
         var count=Label(body,"",13);
@@ -103,7 +107,7 @@ public partial class Dashboard {
         tabBar.Children.Add(filters);
         Action filterRows=()=>{
             filters.Children.Clear();
-            string[] filtersText={"全部","已发现","待关联","可备份","有版本","需检查"};
+            string[] filtersText={"全部","已发现","待关联","可备份","有版本","需检查","待确认"};
             for(int i=0;i<filtersText.Length;i++){
                 int active=i;
                 Tab(filters,filtersText[i],i==vaultTab,()=>{vaultTab=active;Draw();});
@@ -114,7 +118,7 @@ public partial class Dashboard {
             box.SelectedItem=match.FirstOrDefault(x=>x.Key==vaultSelected);
         };
         foreach(var r in vault.Items){
-            views.Add(new VaultEntry{Key=r.Title,Row=r,Text=WorkName(r)+"   ·   "+r.State+"     "+r.Locations+" 位置   "+r.RawFiles+" 文件   "+r.RawKeys+" 键   "+r.Versions.Count+" 版   "+r.Evidence});
+            views.Add(new VaultEntry{Key=r.Title,Row=r,Text=WorkName(r)+"   ·   "+r.Versions.Count+" 版   "+r.RawFiles+" 文件   "+r.RawKeys+" 键\n"+vault.Summary(r,prefs.AutoVault)});
         }
         foreach(var g in data.Library.Where(x=>!vault.Items.Any(i=>i.Game==x.Id))){
             string label;
@@ -148,6 +152,7 @@ public partial class Dashboard {
                 case 3:return Row!=null&&Row.Allowed;
                 case 4:return Row!=null&&Row.Versions.Count>0;
                 case 5:return Row==null||Row.Issue!="";
+                case 6:return Row!=null&&Row.Decision!=""&&!Row.Allowed;
                 default:return true;
             }
         }
@@ -164,19 +169,31 @@ public partial class Dashboard {
             vault.Bind(r.Title,game.Id);w.Close();StartVault(r.Title);
         }),Act("版本与恢复",()=>Versions(r,false)));
         if(r.Game!="")Actions(p,Act("取消手动关联",()=>{vault.Bind(r.Title,"");w.Close();StartVault(r.Title);}));
-        if(r.Shared>0)Actions(p,Act("核对共享引用",()=>{
-            if(!Ask("确认下方列出的共享引用确实属于本作？共享内容可能在多个游戏版本中分别保存。"))return;
-            vault.Settings.Reviewed.Add(r.Title);vault.Persist();w.Close();StartVault(r.Title);
+        Label(p,vault.Summary(r,prefs.AutoVault),14);
+        if(r.Game!=""&&(r.Shared>0||r.Issue.Contains("复核")||r.Issue.Contains("账号")||r.Issue.Contains("附加编号")))Actions(p,Act("确认来源组与共享范围",()=>{
+            if(!Ask("确认下方列出的文件位置、账号目录及注册表范围均属于本作？共享内容可能在多个游戏版本中分别保存。"))return;
+            vault.Approve(r);w.Close();StartVault(r.Title);
         }));
         if(r.Allowed){
-            bool auto=vault.Settings.Automatic.Contains(r.Title);
+            bool auto=!vault.Settings.OptOut.Contains(r.Title)&&vault.Settings.Automatic.Contains(r.Title)&&(!vault.Settings.Assisted.Contains(r.Title)||prefs.AutoVault);
+            bool skip=vault.Settings.OptOut.Contains(r.Title);
+            Actions(p,Act(skip?"允许助手处理本作":"从自动整理中排除",()=>{
+                if(skip)vault.Settings.OptOut.Remove(r.Title);
+                else{
+                    vault.Settings.OptOut.Add(r.Title);
+                    if(vault.Settings.Assisted.Remove(r.Title)){vault.Settings.Automatic.Remove(r.Title);vault.Settings.Reserved.Remove(r.Title);}
+                }
+                vault.Persist();w.Close();
+            }));
             Actions(p,Act("立即备份",()=>{w.Close();BackupSelected(new List<ManagedSave>{r});}),Act(auto?"关闭退出后备份":"退出游戏后备份",()=>{
                 var g=data.Library.FirstOrDefault(x=>x.Id==r.Game);
                 if(!auto&&(g==null||!g.Installed||!g.Enabled||g.Paths.Count==0)){MessageBox.Show(w,"请先关联可计时的游戏程序。");return;}
                 if(!auto&&!Ask("观察到本作进程退出后检查文件稳定性，再备份当前规则中的文件与注册表项？"))return;
-                if(auto){vault.Settings.Automatic.Remove(r.Title);vault.Settings.Reserved.Remove(r.Title);}
+                vault.Settings.Assisted.Remove(r.Title);
+                if(auto){vault.Settings.Automatic.Remove(r.Title);vault.Settings.Reserved.Remove(r.Title);if(!vault.Settings.OptOut.Contains(r.Title))vault.Settings.OptOut.Add(r.Title);}
                 else{
-                    vault.Settings.Automatic.Add(r.Title);
+                    vault.Approve(r);vault.Settings.OptOut.Remove(r.Title);
+                    if(!vault.Settings.Automatic.Contains(r.Title))vault.Settings.Automatic.Add(r.Title);
                     vault.Settings.LastSessions[r.Title]=LatestSession(g);
                     vault.Settings.AutoOwners[r.Title]=g.Id;
                     vault.Settings.Reserved[r.Title]=r.Files.ToArray();
@@ -188,11 +205,18 @@ public partial class Dashboard {
         p.Children.Add(lines);
         Actions(p,Act("返回",w.Close));w.ShowDialog();
     }
+    void Organize(bool eligibleOnly){
+        if(!Ask("按当前 Ludusavi 受管范围重新扫描文件及注册表，自动关联可靠编号，备份新内容和变化。共享、归属不明、超出范围及旧来源重叠会跳过。没有程序信息的历史游戏只核对文件稳定性。不会覆盖原件或开启自动任务。\n"+vault.History))return;
+        var games=data.Library.ToList();
+        var names=eligibleOnly&&vault.Checked!=""?vault.Items.Where(x=>x.Allowed).Select(x=>x.Title).ToArray():null;
+        VaultJob("整理并备份",t=>vault.Organize(games,t,false,names).ToString());
+    }
     void BackupSelected(List<ManagedSave> selection){
         if(selection.Count==0){Tell("请选中一款或多款游戏。");Draw();return;}
         if(selection.Any(x=>!x.Allowed)){MessageBox.Show(DialogOwner(),"所选条目中有未关联、未确认或与旧来源重叠的项目，请先查看详情。");return;}
         if(!Ask("备份选中的 "+selection.Count+" 款游戏？\n"+selection.Sum(x=>x.Files.Count)+" 个文件，"+selection.Sum(x=>x.Keys.Count)+" 项游戏注册表。请先退出游戏。\n"+vault.History))return;
         var library=data.Library.ToList();
-        VaultJob("检查来源",t=>{int n=vault.Backup(library,selection,t);return n==0?"没有变化，未创建版本":"成功提交 "+n+" 个游戏版本";});
+        var names=selection.Select(x=>x.Title).ToArray();
+        VaultJob("检查来源",t=>vault.Organize(library,t,false,names).ToString());
     }
 }

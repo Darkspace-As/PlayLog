@@ -35,7 +35,7 @@ public partial class Dashboard {
         var total=Metric(metrics,"本机已结束",g.Count>0?TimeCode(g.Total):"未知");
         var platform=Metric(metrics,"平台历史",PlatformTime(g));
         platform.ToolTip=string.Join("\n",g.Accounts);
-        var protectedLabel=Metric(metrics,"存档备份",g.Saves+" 版 · "+SavesStatus(g));
+        var protectedLabel=Metric(metrics,"存档备份",g.BackupCount+" 版 · "+SavesStatus(g));
         var tabs=Pop(p,new WrapPanel{Margin=new Thickness(0,1,0,6)});
         var content=Pop(p,new StackPanel());
         w.SizeChanged+=(o,e)=>{
@@ -64,12 +64,13 @@ public partial class Dashboard {
                 }
                 Actions(panel,Act("游玩回顾",()=>{w.Close();ResetHistory(g.Id);Go(2);}));
             }else if(tab==2){
-                Scores(panel,g,Facts(g));Actions(panel,Act("资料与匹配",()=>{ShowFacts(g);}));
+                Medals(panel,g);
             }else if(tab==3){
                 MediaStrip(panel,Agent.Archive(g.Id,"media",0,12),g,w);
-                Actions(panel,Act("查看全部素材",()=>{Gallery(g,"media");}),Act("待整理",()=>{Gallery(g,"pending");}),Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
+                Actions(panel,Act("查看全部素材",()=>{Gallery(g,"media");}),Act("未关联场次",()=>{Gallery(g,"pending");}),Act("截图目录",()=>{w.Close();AddWatch(g,"screenshot");}),Act("录像目录",()=>{w.Close();AddWatch(g,"recording");}),Act("选已有文件",()=>{w.Close();AddWatch(g,"file");}));
             }else if(tab==4){
                 Actions(panel,Act("Ludusavi 检查本作",()=>{w.Close();CheckGameVault(g);}),Act("Ludusavi 存档",()=>{w.Close();vaultSearch=g.Display;vaultTab=0;Go(11);}));
+                if(g.NativeLast.HasValue)LineItem(panel,"最近受管备份",DateFor(g.NativeLast.Value)+"   /   "+g.NativeVersions+" 版");
                 AuditRows(panel,w,g);AddWgs(panel,w,g);
                 Label(panel,"最近版本",16,Ink,true);
                 foreach(var version in Agent.Archive(g.Id,"save",0,8)){
@@ -96,7 +97,7 @@ public partial class Dashboard {
                 data=next;Decorate();UpdateLiveRows();
                 live.Text=Timing(fresh);live.ToolTip=live.Text;
                 total.Text=fresh.Count>0?TimeCode(fresh.Total):"未知";
-                protectedLabel.Text=fresh.Saves+" 版 · "+SavesStatus(fresh);protectedLabel.ToolTip=protectedLabel.Text;
+                protectedLabel.Text=fresh.BackupCount+" 版 · "+SavesStatus(fresh);protectedLabel.ToolTip=protectedLabel.Text;
             }catch{live.Text="读取受限";}
             finally{pending=false;}
         };

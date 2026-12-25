@@ -18,7 +18,7 @@ public static partial class Agent {
     static extern int sqlite3_column_bytes(IntPtr stmt,int index);
     public static BitmapSource Thumbnail(SavedObject entry){
         byte[] data=null;
-        Index(db=>Query(db,"SELECT jpeg FROM capture_thumbnails t JOIN media m ON m.game_id=t.game_id AND t.sha256=m.sha256 WHERE m.id='"+Guid.Parse(entry.Id)+"' AND length(jpeg)<=524288",s=>{
+        Index(db=>Query(db,"SELECT jpeg FROM capture_thumbnails t JOIN media m ON m.game_id=t.game_id AND t.sha256=m.sha256 WHERE m.game_id='"+Guid.Parse(entry.Game)+"' AND m.sha256='"+(System.Text.RegularExpressions.Regex.IsMatch(entry.Hash,"^[0-9a-f]{64}$")?entry.Hash:"")+"' AND length(jpeg)<=524288",s=>{
             var ptr=sqlite3_column_blob(s,0);int n=sqlite3_column_bytes(s,0);
             if(n>0&&n<=524288&&ptr!=IntPtr.Zero){data=new byte[n];Marshal.Copy(ptr,data,0,n);}
         }));
@@ -42,7 +42,7 @@ public static partial class Agent {
 
 public partial class Dashboard {
     static string Protection(Item g){
-        return (g.Protected>0?"已启用 "+g.Protected+" 个存档来源":"未启用存档来源")+"    ·    "+(g.LastSave.HasValue?"最近成功备份 "+g.LastSave.Value.ToString("yyyy-MM-dd HH:mm"):"暂无备份，需游戏退出且文件稳定");
+        return (g.Protected>0?"已启用 "+g.Protected+" 个存档来源":"未启用存档来源")+"    ·    "+(g.LastBackup.HasValue?"最近成功备份 "+g.LastBackup.Value.ToString("yyyy-MM-dd HH:mm"):"暂无备份，需游戏退出且文件稳定");
     }
     static string Kind(SavedObject entry){return entry.Kind=="save"?"存档版本":entry.Kind=="recording"?"录像":entry.Kind=="artwork"?"图片":"截图";}
     string Attached(SavedObject entry){return entry.Session!=""?entry.Session:book.Note(entry.Id).RoundId;}
@@ -102,12 +102,13 @@ public partial class Dashboard {
     int photoPage;
     bool photoStar;
     DateTime? photoFrom,photoUntil;
-    void MediaBrowser(Panel p,Window host,Item game,string kind,int number,string session,DateTime? date){
+    void MediaBrowser(Panel p,Window host,Item game,string kind,int number,string session,DateTime? date,bool initialStar=false,DateTime? end=null,bool album=false){
         bool global=game==null;
-        bool star=global?photoStar:kind=="star";
+        bool star=global?photoStar:initialStar||kind=="star";
         string termLocal=global?photoTerm:"";
-        DateTime? until=global?photoUntil:date.HasValue?date.Value.AddDays(1):(DateTime?)null;
+        DateTime? until=global?photoUntil:album?end:date.HasValue?date.Value.AddDays(1):(DateTime?)null;
         if(kind=="star")kind="media";
+        var chooser=Pop(p,new WrapPanel());
         var tabs=Pop(p,new WrapPanel());
         var filters=Pop(p,new WrapPanel());
         var first=DateControl(filters,"开始日期",date);
@@ -118,13 +119,57 @@ public partial class Dashboard {
         Action render=null;
         render=()=>{
             try{
-                tabs.Children.Clear();body.Children.Clear();
+                tabs.Children.Clear();body.Children.Clear();chooser.Children.Clear();
+                if(global){
+                    Action<bool,int> change=(mode,sort)=>{
+                        if(scanning||working){MessageBox.Show(host,"请在本次扫描结束后切换。");return;}
+                        var next=prefs.Copy();next.ByApp=mode;next.AlbumOrder=sort;
+                        try{if(!preview)next.Save();prefs=next;number=0;render();}catch(Exception e){Fail(e);}
+                    };
+                    Tab(chooser,"按时间",!prefs.ByApp,()=>change(false,prefs.AlbumOrder));
+                    Tab(chooser,"按应用",prefs.ByApp,()=>change(true,prefs.AlbumOrder));
+                    if(prefs.ByApp)Choices(chooser,new[]{"最近新增","截图最多","名称"},prefs.AlbumOrder,i=>change(true,i));
+                }
                 foreach(var k in (global?new[]{"media","screenshot","recording","pending"}:new[]{"","media","screenshot","recording","save","pending"})){
                     var key=k;
-                    Tab(tabs,key=="media"?"素材":key=="screenshot"?"截图":key=="recording"?"录像":key=="save"?"存档":key=="pending"?"待整理":"全部",key==kind,()=>{kind=key;number=0;render();});
+                    Tab(tabs,key=="media"?"素材":key=="screenshot"?"截图":key=="recording"?"录像":key=="save"?"存档":key=="pending"?"未关联场次":"全部",key==kind,()=>{kind=key;number=0;render();});
                 }
                 Tab(tabs,star?"✓ 仅收藏":"仅收藏",star,()=>{star=!star;number=0;render();});
                 var ids=global&&termLocal!=""?data.Library.Where(x=>book.Match(x,termLocal)).Select(g=>g.Id):null;
+                if(global&&prefs.ByApp){
+                    var games=data.Library.ToDictionary(g=>g.Id);
+                    var groups=Agent.Albums(kind,book,date,until,star,ids).Where(a=>games.ContainsKey(a.Game));
+                    var albums=(prefs.AlbumOrder==2?groups.OrderBy(a=>games[a.Game].Display):prefs.AlbumOrder==1?groups.OrderByDescending(a=>a.Photos):groups.OrderByDescending(a=>a.Added)).ThenBy(a=>a.Game).ToList();
+                    number=Math.Min(number,Math.Max(0,(albums.Count-1)/12));
+                    photoKind=kind;photoStar=star;photoTerm=termLocal;photoPage=number;photoFrom=date;photoUntil=until;
+                    Label(body,albums.Count+" 个相册    ·    当前筛选 "+albums.Sum(a=>a.Photos)+" 张截图，"+albums.Sum(a=>a.Videos)+" 份录像    ·    未确认游戏的文件请到素材收件箱。",13);
+                    var wrap=Pop(body,new WrapPanel());
+                    foreach(var a in albums.Skip(number*12).Take(12)){
+                        var target=games[a.Game];
+                        var canvas=Pop(wrap,new Canvas{Width=220,Height=209});
+                        Action open=()=>{
+                            StackPanel parent;var dialog=Popup(target.Display+"   ·   应用相册",884,780,out parent);
+                            MediaBrowser(parent,dialog,target,kind,0,"",date,star,until,true);
+                            dialog.ShowDialog();
+                        };
+                        var button=Click(canvas,0,0,207,196,"打开相册 "+target.Display,Card,"#213542",open,12,Line);
+                        var inner=new StackPanel{Margin=new Thickness(9)};button.Child=inner;
+                        var cover=Pop(inner,new Image{Height=91,Stretch=Stretch.UniformToFill,ClipToBounds=true});
+                        var file=CoverFor(target);
+                        cover.Loaded+=delegate{
+                            if(cover.Source!=null)return;
+                            var pic=Picture(file);
+                            if(pic!=null){cover.Source=pic;return;}
+                            var sample=Agent.Archive(target.Id,a.Photos>0?"screenshot":"recording",0,1,"",book,date,until??DateTime.MaxValue,star).FirstOrDefault();
+                            if(sample!=null)LoadThumbnail(cover,sample,new TextBlock());
+                        };
+                        var name=Pop(inner,Compact(target.Display,15,Ink,true));name.ToolTip=target.Display;
+                        Pop(inner,Compact(a.Photos+(target.Shots==a.Photos?"":" / "+target.Shots)+" 张截图   ·   "+a.Videos+(target.Videos==a.Videos?"":" / "+target.Videos)+" 份录像",13,Mint));
+                        Pop(inner,Compact((a.Recent.HasValue?a.Recent.Value.ToString("yyyy.MM.dd HH:mm"):"暂无截图")+"  ·  "+ShortId(target.Id),12,Dim));
+                    }
+                    if(albums.Count>12)Pager(body,number,number*12+12<albums.Count,n=>{number=n;render();if(scrolling!=null)scrolling.ScrollToTop();});
+                    return;
+                }
                 List<SavedObject> items;
                 do{
                     items=Agent.Archive(global?"":game.Id,kind,number*16,17,session,book,date,until??DateTime.MaxValue,star,ids);

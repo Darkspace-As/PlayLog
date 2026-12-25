@@ -132,7 +132,7 @@ public partial class Dashboard {
         Label(p,"作品当前状态    ·    "+Protection(game),14,Dim);
         var sync=Agent.Transfers().Where(s=>s.On).ToList();
         Label(p,"本地已保存    ·    "+(sync.Count==0?"未启用增量交换":sync.Count+" 个目标已启用，发布进度见「导出到手机」")+"    ·    手机接收未知",13);
-        Actions(p,Act("本场素材",()=>{Gallery(game,"",0,row.Id);}),Act("待整理",()=>{Gallery(game,"pending",0,row.Id);}),Act("查看存档",()=>{Gallery(game,"save");}));
+        Actions(p,Act("本场素材",()=>{Gallery(game,"",0,row.Id);}),Act("未关联场次",()=>{Gallery(game,"pending",0,row.Id);}),Act("查看存档",()=>{Gallery(game,"save");}));
         var memo=Input(p,"本机备注 · 可写下感想、目标或里程碑",note.Text,1600,true);
         var excluded=Option(p,"启动失败或测试运行，不计入本机七日趋势。原始场次与导出照常保留。",note.Excluded);
         Actions(p,Act("保存回顾",()=>{w.Close();StoreEdits(()=>book.Entries[row.Id]=new EntryNote{Text=memo.Text.Trim(),Excluded=excluded.IsChecked==true});Refresh();}),Act("关闭",()=>w.Close()));

@@ -33,7 +33,7 @@ $versionFile=Join-Path $dest ("revision-"+[Guid]::NewGuid().ToString("N")+".cs")
 $revision=(git -C $PSScriptRoot rev-parse --short=10 HEAD)
 if(!$revision -or $revision -notmatch '^[a-f0-9]{10,40}$'){throw 'Unable to read commit'}
 if(git -C $PSScriptRoot status --porcelain -- ..){ $revision+="-dev" }
-('[assembly:System.Reflection.AssemblyVersion("0.6.0.0")] [assembly:System.Reflection.AssemblyProduct("PlayLog")] internal static class BuildIdentity { internal const string Revision="'+$revision+'"; }')| Set-Content -LiteralPath $versionFile -Encoding ascii
+('[assembly:System.Reflection.AssemblyVersion("0.7.0.0")] [assembly:System.Reflection.AssemblyProduct("PlayLog")] internal static class BuildIdentity { internal const string Revision="'+$revision+'"; }')| Set-Content -LiteralPath $versionFile -Encoding ascii
 Push-Location $PSScriptRoot
 try {
     $refs=@("$fx\WPF\PresentationFramework.dll","$fx\WPF\WindowsBase.dll","$fx\WPF\PresentationCore.dll","$fx\System.Xaml.dll","$fx\System.IO.Compression.dll","$fx\System.Web.Extensions.dll","$fx\System.Net.Http.dll","$fx\System.Windows.Forms.dll","$fx\System.Xml.Linq.dll","$fx\System.Drawing.dll")|ForEach-Object {"/r:$_"}

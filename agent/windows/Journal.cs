@@ -145,7 +145,7 @@ public static partial class Agent {
         string stage=dest+"-未完成-"+Guid.NewGuid().ToString("N");
         var result=Preferences.Serializer().Deserialize<Dictionary<string,object>>(await Cli("archive-backup","--destination",stage).ConfigureAwait(false));
         if(!(bool)result["verified"])throw new IOException("本地档案副本未通过校验。");
-        foreach(string p in new[]{DeskBook.FileName,Preferences.FileName})if(File.Exists(p))VerifiedCopy(p,Path.Combine(stage,Path.GetFileName(p)));
+        foreach(string p in new[]{DeskBook.FileName,Preferences.FileName,AchievementIndex.PathName})if(File.Exists(p))VerifiedCopy(p,Path.Combine(stage,Path.GetFileName(p)));
         if(Directory.Exists(DeskBook.Artwork)){
             if((File.GetAttributes(DeskBook.Artwork)&FileAttributes.ReparsePoint)!=0)throw new IOException("封面目录被重定向。");
             var folder=Directory.CreateDirectory(Path.Combine(stage,"desktop-covers"));

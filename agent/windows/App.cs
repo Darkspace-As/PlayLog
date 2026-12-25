@@ -168,6 +168,7 @@ public partial class Dashboard : Window {
         Btn(surface,X+31,315,158,44,"导出档案 ZIP","out",()=>Export("none"),true);
         Btn(surface,X+205,315,199,44,"附带媒体与存档原件",null,()=>Export("all"));
         Btn(surface,X+421,315,173,44,"带截图缩略图",null,()=>Export("thumbnails"));
+        Btn(surface,X+613,315,172,44,"含成就 · v2",null,ExportScores);
         try{ExchangePanel();}catch(Exception e){Txt(surface,"无法读取交换状态 · "+e.Message,X,438,15,Dim,false,CW);}
     }
     void ToggleSize(){WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;}
@@ -248,6 +249,10 @@ public partial class Dashboard : Window {
             try{book=DeskBook.Load();}
             catch(Exception){MessageBox.Show(this,"个人备注文件无法读取。原文件会保留，自动记录仍可用。请先退出并备份数据目录，检查 desktop-journal.json 和 .previous 副本。","PlayLog");}
             data=await Task.Run(()=>Agent.Read());ready=true;
+            if(VaultReady()&&vault.Settings.Tasks.Count==0&&Directory.Exists(vault.History)){
+                try{await Task.Run(()=>vault.IndexHistory(data.Library));Ludusavi.ApplyTotals(data.Library);}
+                catch(Exception e){vaultNote="旧版本统计待复核，请重新扫描   ·   "+e.GetBaseException().Message;}
+            }
             if(data.Library.Count==0||(!prefs.Approved&&!prefs.Resume&&prefs.Auto))page=5;
             Hook();initialized=true;
             if(!prefs.Auto&&(prefs.Approved||prefs.Resume)&&!prefs.Paused&&data.Library.Any(g=>g.Enabled)&&!Agent.Recording&&!Agent.Held("tray.lock"))await Agent.SetRecording(true);
@@ -293,7 +298,7 @@ public partial class Dashboard : Window {
         using(var f=typeof(Dashboard).Assembly.GetManifestResourceStream("twilight.png")){
             scene.BeginInit();scene.CacheOption=BitmapCacheOption.OnLoad;scene.StreamSource=f;scene.EndInit();scene.Freeze();
         }
-        Closing+=(o,e)=>{if(working||scanning||taking){e.Cancel=true;HideToTray();return;}if(!quitting&&tray!=null&&ready&&(Agent.Recording||prefs.Approved||data.Library.Any(g=>g.Protected>0)||VaultReady()&&vault.Settings.Automatic.Count>0)){e.Cancel=true;HideToTray();}};
+        Closing+=(o,e)=>{if(working||scanning||taking){e.Cancel=true;HideToTray();return;}if(!quitting&&tray!=null&&ready&&(Agent.Recording||prefs.Approved||prefs.AutoVault||data.Library.Any(g=>g.Protected>0)||VaultReady()&&vault.Settings.Automatic.Count>0)){e.Cancel=true;HideToTray();}};
         Closed+=(o,e)=>{timer.Stop();layoutDelay.Stop();if(!preview)SaveBoundsSafe();quitting=true;RestartExtras();Unhook();};
         timer.Tick+=(o,e)=>{PollVault();RunProtection();if(ready&&prefs.Auto&&!scanning&&!working&&DateTime.UtcNow>nextScan)ScanNow(false);Pump();if(IsVisible&&WindowState!=WindowState.Minimized)Refresh();};
         StateChanged+=(o,e)=>{if(WindowState!=WindowState.Minimized)Refresh();};

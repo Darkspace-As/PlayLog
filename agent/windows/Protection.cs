@@ -20,15 +20,16 @@ public partial class Dashboard {
         return !data.Running||!g.Enabled?"已暂停":"等待启动";
     }
     static string SavesStatus(Item g){
+        if(g.NativeVersions>0)return "含受管备份 "+g.NativeVersions+" 版";
         var sources=g.Watches.Where(w=>w.Enabled).ToList();
-        if(sources.Count==0)return g.Saves>0?"有备份 · 未启用保护":"未启用保护";
+        if(sources.Count==0)return g.BackupCount>0?"有备份 · 未启用保护":"未启用保护";
         foreach(string code in new[]{"denied","limit","unavailable","unsupported","offline","unstable","busy","waiting","ready","empty"}){
             if(sources.Any(x=>(x.Status??"").StartsWith(code+":"))){
                 switch(code){
                     case "busy":return "等待退出或核实程序";
                     case "waiting":return "等待稳定";
                     case "empty":return "位置已登记 · 未匹配文件";
-                    case "ready":return g.Saves>0?"已有保护版本":"等待备份";
+                    case "ready":return g.BackupCount>0?"已有保护版本":"等待备份";
                     case "limit":return "超过安全上限";
                     case "unsupported":return "文件组不完整或受限";
                     case "offline":return "位置离线";
@@ -42,13 +43,13 @@ public partial class Dashboard {
     string SaveSummary(Item g){
         SaveAudit a;
         if(catalog.Saves.TryGetValue(g.Id,out a))
-            return a.Locations+" 位置  ·  "+a.Files+" 文件  ·  "+g.Saves+" 版";
+            return a.Locations+" 位置  ·  "+a.Files+" 文件  ·  "+g.BackupCount+" 版";
         int n=0;bool seen=false;
         foreach(var w in g.Watches){
             int k;var parts=(w.Status??"").Split(':');
             if(parts.Length==2&&int.TryParse(parts[1],out k)){seen=true;n+=k;}
         }
-        return (g.Watches.Count==0?"未整库检查":g.Watches.Count+" 来源 · "+(seen?n.ToString():"待查")+" 文件")+"  ·  "+g.Saves+" 版";
+        return (g.Watches.Count==0?"未整库检查":g.Watches.Count+" 来源 · "+(seen?n.ToString():"待查")+" 文件")+"  ·  "+g.BackupCount+" 版";
     }
     string SaveReason(Item g){
         SaveAudit a;
@@ -99,7 +100,7 @@ public partial class Dashboard {
             var c=new Catalog();c.SteamRoots.UnionWith(catalog.SteamRoots);
             if(local.History)c.SteamRoots.UnionWith(Libraries.RegisteredSteamRoots());
             c.Games.AddRange(catalog.Games);
-            await Task.Run(()=>new SaveSurvey(c,local).Scan(data.Library,local.ExtendedSaves&&local.Media,only));
+            await Task.Run(()=>new SaveSurvey(c,local).Scan(data.Library,local.ExtendedSaves&&local.Media&&(!local.AutoVault||only!=""),only));
             catalog.Saves=c.Saves;
             prefs=local;prefs.Save();nextProtection=DateTime.MinValue;
             data=await Task.Run(()=>Agent.Read());
@@ -119,7 +120,7 @@ public partial class Dashboard {
     void AuditRows(Panel p,Window w,Item g){
         SaveAudit a;
         Label(p,SaveSummary(g)+"     "+SaveReason(g),16,Mint,true);
-        Label(p,"规则 "+SaveSurvey.Revision+"    ·    最近成功 "+(g.LastSave.HasValue?g.LastSave.Value.ToString("g"):"暂无版本")+"    ·    "+lastProtection,13);
+        Label(p,"规则 "+SaveSurvey.Revision+"    ·    最近成功 "+(g.LastBackup.HasValue?g.LastBackup.Value.ToString("g"):"暂无版本")+"    ·    "+lastProtection,13);
         Actions(p,Act("重新检查本作",()=>{w.Close();InspectLibrary(g.Id);}),Act("指定存档目录",()=>{w.Close();AddWatch(g,"save");}),Act("指定存档文件",()=>{w.Close();AddWatch(g,"exact");}),Act("版本与恢复",()=>{Gallery(g,"save");}));
         foreach(var s in g.Watches){
             Label(p,SourceState(s)+"    ·    "+s.Root,13,Ink);
@@ -141,7 +142,7 @@ public partial class Dashboard {
     }
     void AuditList(){
         StackPanel p;var w=Popup("整库存档检查",920,790,out p);
-        Label(p,"已检查 "+catalog.Saves.Count+" / "+data.Library.Count+" 款    ·    "+catalog.Saves.Values.Count(a=>a.Files>0)+" 款有候选文件    ·    "+data.Library.Count(g=>g.Saves>0)+" 款已有备份",15,Mint);
+        Label(p,"已检查 "+catalog.Saves.Count+" / "+data.Library.Count+" 款    ·    "+catalog.Saves.Values.Count(a=>a.Files>0)+" 款有候选文件    ·    "+data.Library.Count(g=>g.BackupCount>0)+" 款已有备份",15,Mint);
         Label(p,"检查位置与文件数为最近扫描的候选值，包含待确认项。备份版本按校验通过的记录计数。"+lastProtection,13);
         Actions(p,Act("检查整库",()=>{w.Close();InspectLibrary();}),Act("存档保护设置",()=>{Configure();}),Act("归档来源",()=>{Sources();}),Act("脱敏诊断",()=>SaveDigest(w)));
         if(!prefs.ExtendedSaves||!prefs.Media)Actions(p,Act("启用整库保护",()=>{
