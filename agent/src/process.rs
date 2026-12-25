@@ -1,5 +1,5 @@
 //! Read-only adapters. No injection, memory reads, key logging or credentials.
-use crate::core::{ObservedProcess, ProcessKey, Snapshot};
+use crate::core::{ObservedProcess, ProcessKey, Rules, Snapshot};
 use std::path::Path;
 
 /// Normalize the same absolute Windows native path spelling returned by
@@ -28,6 +28,11 @@ pub fn executable_key(path: &Path) -> Option<String> {
 pub fn registered_executable(path: &Path) -> anyhow::Result<String> {
     let canonical = path.canonicalize()?;
     anyhow::ensure!(canonical.is_file(), "selected executable is not a file");
+    #[cfg(windows)]
+    anyhow::ensure!(
+        crate::discovery::catalog::allowed_exe(&canonical),
+        "choose the game EXE, not a launcher, installer or helper"
+    );
     executable_key(&canonical)
         .ok_or_else(|| anyhow::anyhow!("unsupported executable path encoding"))
 }
@@ -94,7 +99,16 @@ mod native {
         })
     }
 
-    pub fn snapshot() -> Snapshot {
+    pub fn snapshot(rules: &Rules) -> Snapshot {
+        let names: std::collections::BTreeSet<_> = rules
+            .keys()
+            .filter_map(|s| Path::new(s).file_name()?.to_str())
+            .collect();
+        use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+        let mut current = 0;
+        if unsafe { ProcessIdToSessionId(std::process::id(), &mut current) } == 0 {
+            return Snapshot::default();
+        }
         let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if raw.is_null() || raw == INVALID_HANDLE_VALUE {
             return Snapshot::default();
@@ -108,10 +122,34 @@ mod native {
         let mut result = Snapshot::default();
         loop {
             let pid = entry.th32ProcessID;
-            if let Some(p) = query(pid) {
-                result.processes.push(p);
-            } else {
-                result.unresolved_pids.insert(pid);
+            // ToolHelp basenames only prefilter. Never open unrelated
+            // processes to read their paths. Only full path matches count.
+            let n = entry
+                .szExeFile
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..n]).to_lowercase();
+            if names.contains(name.as_str()) {
+                let mut session = 0;
+                if unsafe { ProcessIdToSessionId(pid, &mut session) } == 0 {
+                    result.unresolved_pids.insert(pid);
+                } else if session == current {
+                    if let Some(mut p) = query(pid) {
+                        // A shortcut may refer to a short DOS directory name.
+                        if !rules.contains_key(&p.executable_key) {
+                            if let Ok(actual) = registered_executable(Path::new(&p.executable_key))
+                            {
+                                p.executable_key = actual;
+                            }
+                        }
+                        if rules.contains_key(&p.executable_key) {
+                            result.processes.push(p);
+                        }
+                    } else {
+                        result.unresolved_pids.insert(pid);
+                    }
+                }
             }
             if unsafe { Process32NextW(h.0, &mut entry) } == 0 {
                 // Check failure immediately, before another OS call changes the error.
@@ -119,12 +157,25 @@ mod native {
                 break;
             }
         }
+        // Lock screen / secure desktop: process identity is still observable,
+        // but the foreground must not be credited to the last game window.
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            CloseDesktop, OpenInputDesktop, DESKTOP_READOBJECTS,
+        };
+        let desktop = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+        if desktop.is_null() {
+            return result;
+        }
+        unsafe {
+            CloseDesktop(desktop);
+        }
         let hwnd = unsafe { GetForegroundWindow() };
         let mut foreground = 0u32;
-        if !hwnd.is_null() && unsafe { GetWindowThreadProcessId(hwnd, &mut foreground) } != 0 {
-            if foreground != 0 {
-                result.foreground_pid = Some(foreground);
-            }
+        if !hwnd.is_null()
+            && unsafe { GetWindowThreadProcessId(hwnd, &mut foreground) } != 0
+            && foreground != 0
+        {
+            result.foreground_pid = Some(foreground);
         }
         result
     }
@@ -210,10 +261,17 @@ mod native {
     }
 }
 
-pub fn snapshot() -> Snapshot {
-    #[cfg(any(windows, target_os = "linux"))]
+pub fn snapshot_for(rules: &Rules) -> Snapshot {
+    #[cfg(windows)]
     {
-        native::snapshot()
+        native::snapshot(rules)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut s = native::snapshot();
+        s.processes
+            .retain(|p| rules.contains_key(&p.executable_key));
+        s
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {

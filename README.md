@@ -15,7 +15,7 @@
 
 PlayLog 是一个以个人数据为中心的跨平台游戏档案项目。它将游戏库、游玩历史、个人进度、游戏日记与回顾整理到统一的私人档案中，并通过独立的 Windows 采集器记录电脑游戏活动。
 
-> **项目状态：暂停开发。** 当前主线为开发预览源码，尚未完成原生设备及正式发行验收。恢复开发请从 [封存与交接](docs/development/FROZEN_STATUS.md) 开始。
+> [Windows Agent 测试候选版](agent/README.md) 已恢复开发。接收端使用 Games 分支的 PC 档案功能。现有手机发行包可能不含该入口，真实双端仍待验收。
 
 ## 项目组成
 
@@ -31,7 +31,7 @@ Agent 无需作为游戏启动器。电脑采集与手机展示相互独立；�
 - [历史预发行版本](https://github.com/Darkspace-As/PlayLog/releases)：下载已有产物并查看对应的发行说明。未签名 iOS IPA 需自行完成适用签名；源码状态不等于已发行的安装包。
 - [iOS / Android 安装与使用](docs/mobile/MOBILE.md)
 - [Web、自托管及旧桌面入口](docs/QUICK_START.md)
-- [Windows Agent 源码使用说明](agent/docs/USAGE.md)
+- [Windows Agent 便携版使用说明](agent/docs/USAGE.md)
 - [文件互传、同步与恢复](docs/mobile/MOBILE_SYNC.md)
 
 平台资料依赖实际授权与来源覆盖；未知数据不会当作零或伪造历史。详见 [数据来源与边界](docs/architecture/PLATFORM_LIMITS.md)。

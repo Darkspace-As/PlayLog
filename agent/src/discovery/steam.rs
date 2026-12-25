@@ -78,6 +78,31 @@ pub enum Accounts {
     One(u32),
 }
 
+/// Local IPC only. Unlike public previews the desktop needs directory names
+/// for bounded executable discovery. Never include these in exchange output.
+pub fn desktop_installations(scan: &Inventory) -> serde_json::Value {
+    let mut rows = vec![];
+    for app in &scan.installed {
+        if app.directory_present {
+            rows.push(
+                serde_json::json!({"title":app.title,"product":app.app_id.to_string(),
+                "root":app.install_key,"build":app.build_id.map(|n|n.to_string())}),
+            );
+        }
+    }
+    for account in &scan.accounts {
+        for shortcut in &account.shortcuts {
+            if let Some(target) = &shortcut.target {
+                rows.push(
+                    serde_json::json!({"title":shortcut.title, "product":shortcut.shortcut_game_id,
+                    "target":target, "account":account.account_id.to_string()}),
+                );
+            }
+        }
+    }
+    serde_json::json!({"games":rows,"warnings":scan.warnings})
+}
+
 /// Explicit root always wins. Standard Windows installations are a convenience,
 /// not a full-disk search; custom installations must be selected by the user.
 pub fn resolve_root(explicit: Option<&Path>) -> Result<PathBuf> {

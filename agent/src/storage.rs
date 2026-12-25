@@ -52,11 +52,31 @@ fn validate_label(s: &str, field: &str, max: usize) -> Result<()> {
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
-        if let Ok(m) = std::fs::symlink_metadata(path) {
-            ensure!(
+        match std::fs::symlink_metadata(path) {
+            Ok(m) => ensure!(
                 m.is_file() && !m.file_type().is_symlink() && m.len() > 0,
                 "database is not a nonempty normal file"
-            );
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Do not let SQLite create a fresh device over a partially
+                // copied archive or attach an orphaned WAL to an empty DB.
+                if path.file_name().is_some_and(|n| n == "agent.db") {
+                    let parent = path.parent().context("invalid archive location")?;
+                    for item in [
+                        "agent.db-wal",
+                        "agent.db-shm",
+                        "agent.db-journal",
+                        "games",
+                        "backups",
+                        "logs/events.log",
+                    ] {
+                        ensure!(std::fs::symlink_metadata(parent.join(item))
+                            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound),
+                            "agent.db missing from an existing archive; restore a complete backup in a separate directory");
+                    }
+                }
+            }
+            Err(e) => return Err(e).context("inspect local database"),
         }
         let mut conn = Connection::open(path).context("open local database")?;
         conn.busy_timeout(Duration::from_secs(4))?;
@@ -195,6 +215,198 @@ impl Database {
 
     pub fn steam_catalog(&self) -> Result<crate::steam_store::Catalog> {
         crate::steam_store::catalog(&self.conn)
+    }
+
+    /// Ingest and bind one desktop selection atomically. Existing identities,
+    /// profile choices, user edits and disabled rules remain authoritative.
+    pub fn bind_desktop(
+        &mut self,
+        scan: &crate::discovery::catalog::Discovery,
+        now: i64,
+        existing: Option<&str>,
+    ) -> Result<GameKey> {
+        self.edit_desktop_binding(scan, now, existing, None)
+    }
+
+    /// Only an explicit desktop correction may retire one rule. Preserve both
+    /// installation rows and historical facts. No path enters the exchange log.
+    pub fn edit_desktop_binding(
+        &mut self,
+        scan: &crate::discovery::catalog::Discovery,
+        now: i64,
+        existing: Option<&str>,
+        replace: Option<(&str, &str)>,
+    ) -> Result<GameKey> {
+        ensure!(scan.candidates.len() == 1, "select exactly one executable");
+        let c = &scan.candidates[0];
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some((owner, path)) = replace {
+            ensure!(
+                c.provider == "Local" && existing.is_some(),
+                "choose a destination work for this rule"
+            );
+            let key =
+                crate::process::executable_key(Path::new(path)).context("invalid old path")?;
+            let install:String=tx.query_row("SELECT i.id FROM installations i JOIN rules r ON r.installation_id=i.id WHERE i.game_id=?1 AND r.executable_key=?2",params![owner,key],|r|r.get(0)).context("previous binding changed")?;
+            ensure!(
+                existing == Some(owner) || key == c.exe,
+                "move a path or correct ownership separately"
+            );
+            ensure!(
+                existing != Some(owner) || key != c.exe,
+                "same executable path"
+            );
+            ensure!(
+                tx.execute(
+                    "DELETE FROM rules WHERE executable_key=?1 AND installation_id=?2",
+                    params![key, install]
+                )? == 1,
+                "rule missing"
+            );
+            tx.execute("UPDATE candidates SET confirmed_installation=NULL WHERE confirmed_installation=?1 AND exe_key=?2",params![install,key])?;
+            let correction = serde_json::json!({"date":now,"game":owner,"installation":install,"old":key,"new":c.exe,"target":existing});
+            tx.execute(
+                "INSERT INTO meta(key,value) VALUES(?1,?2)",
+                params![
+                    format!("desktop.edit.{}", Uuid::new_v4()),
+                    correction.to_string()
+                ],
+            )?;
+        }
+        crate::identity::ingest(&tx, scan, now)?;
+        let id:String=tx.query_row("SELECT id FROM candidates WHERE provider=?1 AND product_id=?2 AND scope=?3 AND root_key=?4 AND exe_key=?5",params![c.provider,c.product_id.as_deref().unwrap_or(""),c.scope,c.root,c.exe],|r|r.get(0))?;
+        let result = crate::identity::confirm(&tx, &id, existing, None, false)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// A user-confirmed package entry is not an executable rule.
+    pub fn desktop_package(&mut self, product: &str, title: &str) -> Result<String> {
+        validate_label(title, "title", 512)?;
+        validate_label(product, "package", 240)?;
+        let (family, app) = product.split_once('!').context("missing entry")?;
+        let (name, publisher) = family.rsplit_once('_').context("missing publisher")?;
+        ensure!(
+            !name.is_empty()
+                && !app.is_empty()
+                && publisher.len() == 13
+                && family
+                    .bytes()
+                    .chain(app.bytes())
+                    .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)),
+            "invalid AUMID"
+        );
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Option<String>=tx.query_row("SELECT game_id FROM identities WHERE scope='' AND provider='MicrosoftStore' AND product_id=?1",[product],|r|r.get(0)).optional()?;
+        if let Some(id) = existing {
+            return Ok(id);
+        }
+        let xbox: Option<String>=tx.query_row("SELECT game_id FROM identities WHERE scope='' AND provider='Xbox' AND product_id=?1",[name],|r|r.get(0)).optional()?;
+        let game = if let Some(id) = xbox {
+            id
+        } else {
+            let id = Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO games(id,title,platform) VALUES(?1,?2,'MicrosoftStore')",
+                params![id, title],
+            )?;
+            id
+        };
+        tx.execute(
+            "INSERT INTO identities VALUES('MicrosoftStore',?1,'',?2)",
+            params![product, game],
+        )?;
+        tx.commit()?;
+        Ok(game)
+    }
+
+    /// Confirmed local traces can create a work without granting it a process rule,
+    /// session, entitlement or play time. Save signatures are not Steam identities.
+    pub fn desktop_traces(
+        &mut self,
+        source: &str,
+        ids: &str,
+        titles: &std::collections::BTreeMap<String, String>,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        ensure!(
+            matches!(source, "Steam" | "SaveRule") && ids.len() <= 8192,
+            "invalid source"
+        );
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut found = std::collections::BTreeMap::new();
+        for id in ids.split(',') {
+            let n = id.parse::<i32>()?;
+            ensure!(n > 0 && n.to_string() == id, "bad product number");
+            let known = match n {
+                1245620 => "ELDEN RING",
+                489830 => "Skyrim Special Edition",
+                377160 => "Fallout 4",
+                1086940 => "Baldur's Gate 3",
+                413150 => "Stardew Valley",
+                504230 => "Celeste",
+                2358720 => "Black Myth: Wukong",
+                _ => "",
+            };
+            ensure!(source == "Steam" || !known.is_empty(), "unknown save rule");
+            let existing:Option<String>=tx.query_row("SELECT game_id FROM identities WHERE provider='Steam' AND product_id=?1 AND scope=''",[id],|r|r.get(0)).optional()?;
+            let alias = format!("desktop.trace.{id}");
+            let local: Option<String> = tx
+                .query_row(
+                    "SELECT g.id FROM meta m JOIN games g ON g.id=m.value WHERE m.key=?1",
+                    [&alias],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let game = if let Some(game) = existing.or(local) {
+                game
+            } else {
+                let game = Uuid::new_v4().to_string();
+                let title:Option<String>=tx.query_row("SELECT title FROM steam_installations WHERE app_id=?1 AND title!='' ORDER BY observed_at_unix DESC LIMIT 1",[n],|r|r.get(0)).optional()?;
+                let title = title
+                    .or_else(|| {
+                        titles
+                            .get(id)
+                            .filter(|s| validate_label(s, "title", 512).is_ok())
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| {
+                        if known.is_empty() {
+                            format!("Steam #{id}")
+                        } else {
+                            known.to_owned()
+                        }
+                    });
+                validate_label(&title, "title", 512)?;
+                tx.execute(
+                    "INSERT INTO games(id,title,platform) VALUES(?1,?2,?3)",
+                    params![
+                        game,
+                        title,
+                        if source == "Steam" { "Steam" } else { "Local" }
+                    ],
+                )?;
+                tx.execute(
+                    "INSERT INTO meta(key,value) VALUES(?1,?2)",
+                    params![alias, game],
+                )?;
+                game
+            };
+            if source == "Steam" {
+                tx.execute(
+                    "INSERT OR IGNORE INTO identities VALUES('Steam',?1,'',?2)",
+                    params![id, game],
+                )?;
+            }
+            found.insert(id.to_string(), game);
+        }
+        tx.commit()?;
+        Ok(found)
     }
 
     pub fn import_candidates(
@@ -496,6 +708,11 @@ impl Database {
                 && item.foreground_known_ms <= item.observed_run_ms,
             "invalid counters"
         );
+        let first: bool = tx.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sessions WHERE id=?1)",
+            [&item.id],
+            |r| r.get(0),
+        )?;
         let changed = tx.execute(
             "INSERT INTO sessions(id,game_id,installation_id,device_id,start_ms,end_ms,run_ms,foreground_ms,foreground_known_ms,end_reason)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
@@ -515,6 +732,25 @@ impl Database {
             changed == 1,
             "conflicting or already finalized session; transaction rolled back"
         );
+        if first {
+            // A cached Steam build is only evidence for this exact installation.
+            // Do not substitute the current game-level value when reading old sessions.
+            let mut q=tx.prepare("SELECT d.root_key,s.install_key,s.build_id,s.observed_at_unix FROM install_details d JOIN identities i ON i.game_id=d.game_id AND i.provider='Steam' AND i.scope='' JOIN steam_installations s ON CAST(s.app_id AS TEXT)=i.product_id WHERE d.installation_id=?1 AND s.directory_present=1 AND s.build_id IS NOT NULL ORDER BY s.observed_at_unix DESC")?;
+            let mut rows = q.query([&item.game.installation_id])?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(1)?;
+                if crate::process::executable_key(Path::new(&path)).as_deref()
+                    == Some(row.get::<_, String>(0)?.as_str())
+                {
+                    let value = format!("{}@{}", row.get::<_, i64>(2)?, row.get::<_, i64>(3)?);
+                    tx.execute(
+                        "INSERT OR IGNORE INTO meta VALUES(?1,?2)",
+                        params![format!("desktop.build.{}", item.id), value],
+                    )?;
+                    break;
+                }
+            }
+        }
         Ok(())
     }
 

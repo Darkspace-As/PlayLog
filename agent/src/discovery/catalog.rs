@@ -351,6 +351,60 @@ fn add_game(
     }
     Ok(())
 }
+/// Validate an exact target selected in the desktop discovery UI. This
+/// confirms a local observation rule only, never account or license ownership.
+pub fn desktop_target(
+    provider: &str,
+    product: &str,
+    title: &str,
+    root: &Path,
+    exe: &Path,
+    scope: &str,
+) -> Result<Discovery> {
+    ensure!(
+        matches!(
+            provider,
+            "Steam" | "SteamShortcut" | "Epic" | "GOG" | "Amazon" | "Xbox" | "Local"
+        ),
+        "unknown desktop provider"
+    );
+    ensure!(
+        label(product, 256) && local_absolute(root) && local_absolute(exe),
+        "invalid product or path"
+    );
+    if provider == "SteamShortcut" {
+        ensure!(
+            scope.parse::<u32>().is_ok_and(|v| v > 0) && product.parse::<u64>().is_ok(),
+            "invalid shortcut scope"
+        );
+    } else {
+        ensure!(scope.is_empty(), "unexpected account");
+    }
+    if provider == "Steam" {
+        ensure!(
+            product.parse::<u32>().is_ok_and(|v| v > 0),
+            "invalid Steam AppID"
+        );
+    }
+    let mut result = Discovery::default();
+    add_game(
+        &mut result,
+        Game {
+            provider,
+            product: (provider != "Local").then(|| product.into()),
+            title: title.into(),
+            source: "desktop_library",
+            scope: scope.into(),
+        },
+        root,
+        Some(exe),
+    )?;
+    ensure!(
+        result.candidates.len() == 1,
+        "unavailable or excluded executable"
+    );
+    Ok(result)
+}
 fn epic(root: &Path) -> Result<Discovery> {
     let root = chosen_dir(root)?;
     let mut result = Discovery::default();
@@ -482,7 +536,7 @@ fn gog_registry() -> Discovery {
                 &mut n,
             )
         };
-        if res != 0 || kind != REG_SZ || n % 2 != 0 || n as usize > data.len() * 2 {
+        if res != 0 || kind != REG_SZ || !n.is_multiple_of(2) || n as usize > data.len() * 2 {
             return None;
         }
         let n = n as usize / 2;

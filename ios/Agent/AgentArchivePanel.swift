@@ -14,13 +14,85 @@ private func agentTime(_ ms:Int64)->String {
     if ms==Int64.max{return "超过统计上限"}
     let seconds=ms/1000
     if seconds<60 {return String(format:"%.3f 秒",Double(ms)/1000)}
-    return "\(seconds/3600) 小时 \(seconds%3600/60) 分 \(seconds%60) 秒"
+    let tail=String(format:"%02d.%03d",Int(seconds%60),Int(ms%1000))
+    return "\(seconds/3600) 小时 \(seconds%3600/60) 分 \(tail) 秒"
 }
 private func agentDate(_ seconds:Int64)->String {
     guard seconds>=0,seconds<253402300800 else {return "未知日期"}
     return Date(timeIntervalSince1970:Double(seconds)).formatted(date:.abbreviated,time:.shortened)
 }
 private func agentBytes(_ n:Int64)->String {ByteCountFormatter.string(fromByteCount:n,countStyle:.file)}
+
+private struct AgentShelfRow:Identifiable {
+    let device:String,game:AgentGame,archive:AgentDeviceArchive
+    let latest:Int64?,total:Int64,count:Int,present:Int,receiptOnly:Int
+    var id:String {device+":"+game.id}
+}
+
+private extension AgentVault {
+    func shelf(_ identity:AgentShelfIdentity,receipts:Set<String>) throws -> [AgentShelfRow] {
+        let index=try read()
+        var result=[AgentShelfRow]()
+        for (device,archive) in index.devices {
+            try Task.checkCancellation()
+            let matched=Set(archive.products.values.map(\.row).filter {
+                identity.matches(provider:$0.provider,product:$0.product_id,profile:$0.profile_id)
+            }.map(\.game_id))
+            let games=archive.gameList.filter{matched.contains($0.id) || identity.matches(device:device,game:$0.id)}
+            guard !games.isEmpty else{continue}
+            let sessions=Dictionary(grouping:archive.sessions.values.map(\.row),by:\.game_id)
+            for game in games {
+                let rows=sessions[game.id] ?? []
+                let copies=identity.copyCounts(Set(rows.map{agentProjectionID(device,$0.id)}),receipts:receipts)
+                result.append(AgentShelfRow(device:device,game:game,archive:archive,
+                    latest:rows.map(\.start_ms).max(),total:agentTotal(rows,\.observed_run_ms),
+                    count:rows.count,present:copies.present,receiptOnly:copies.receiptOnly))
+            }
+        }
+        return result.sorted{($0.latest ?? -1) > ($1.latest ?? -1)}
+    }
+}
+
+struct AgentShelfHistory:View {
+    let entries:[Session]
+    @State private var matches=[AgentShelfRow]()
+    @State private var warning=""
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            if !matches.isEmpty {
+                Label("PC 原始记录",systemImage:"desktopcomputer").font(.headline)
+                Text("按设备单列，包含兼容副本的原始场次。这里的时长不会再加到上方统计。")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(matches){row in
+                    NavigationLink {
+                        AgentGamePage(device:row.device,game:row.game,archive:row.archive,allowProjection:false,onProject:{})
+                    } label:{
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(row.game.title+" · "+row.game.platform).font(.headline)
+                            Text("设备 "+String(row.device.prefix(8))+" · \(row.count) 场 · "+agentTime(row.total))
+                            if let ms=row.latest {Text("最近 "+agentDate(ms/1000)+"  ›  场次、素材与存档").font(.subheadline)}
+                            if row.present+row.receiptOnly>0 {
+                                Text("本页已有 \(row.present) 场兼容记录，另有 \(row.receiptOnly) 场仅匹配到历史回执。").font(.caption)
+                            }
+                        }.multilineTextAlignment(.leading)
+                    }
+                    AgentMedalLinks(sheets:row.archive.medals(for:row.game.id))
+                }
+            }
+            if !warning.isEmpty {Text(warning).font(.footnote).foregroundStyle(.secondary)}
+        }
+        .task(id:entries) {
+            matches=[];warning=""
+            do {
+                let receipts=try? ProjectionReceiptStore.local.read()
+                let found=try await AgentVault.shared.shelf(AgentShelfIdentity(entries),receipts:receipts ?? [])
+                try Task.checkCancellation()
+                matches=found
+                if receipts==nil && !found.isEmpty {warning="兼容回执暂不可读，仅核对了本页记录。"}
+            } catch is CancellationError {} catch {warning="PC 档案读取失败，请在游戏库的 PC 游戏档案中检查。"}
+        }
+    }
+}
 
 struct AgentArchivePanel:View {
     let allowProjection:Bool
@@ -84,7 +156,8 @@ struct AgentArchivePanel:View {
         do{
             if let previewBookmark,previewBookmark != bookmark {throw AgentImportError.stale}
             index=try await vault.commit(item)
-            prepared=nil;notice=item.summary.duplicate ? "此包已接收，未重复增加记录。" : "已接收 Agent 档案；本机手工记录未改动。"
+            prepared=nil;notice=item.summary.duplicate ? "此包已接收，未重复增加记录。" : "已接收 Agent 档案。本机手工记录未改动。"
+            if item.manifest.schema_version==2 {notice += "  v2 包内含 \(item.summary.achievements ?? 0) 个成就明细。"}
         } catch{notice=error.localizedDescription;await vault.discard(item);prepared=nil}
     }
     private func folderRow(_ item: AgentFolderItem) -> some View {
@@ -514,6 +587,11 @@ struct AgentGamePage:View {
                     Text("本地导入商店资料，未在线核验").font(.caption).foregroundStyle(.secondary)
                 }
             }
+            if !archive.medals(for:game.id).isEmpty {
+                Section("来自 PC · Steam 成就") {
+                    AgentMedalLinks(sheets:archive.medals(for:game.id))
+                }
+            }
             Section("实时记录") {
                 NavigationLink {AgentSessionList(sessions:sessions)} label:{LabeledContent("全部场次",value:String(sessions.count))}
                 if allowProjection {
@@ -723,5 +801,81 @@ struct AgentUnmatchedPage:View {
     var body:some View {
         List{AgentHistoryRows(archive:archive,gameID:nil)}
             .modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"待关联来源"))
+    }
+}
+
+
+private struct AgentMedalLinks:View {
+    let sheets:[AgentMedalSheet]
+    var body:some View {
+        ForEach(sheets) { sheet in
+            NavigationLink {
+                AgentMedalPage(sheet:sheet)
+            } label:{
+                VStack(alignment:.leading,spacing:5) {
+                    Label("来自 PC · 成就 \(sheet.earned) / \(sheet.total)",systemImage:"trophy")
+                    Text("Steam \(sheet.product_id) · 档案 \(String(sheet.profile_id.prefix(8))) · \(agentDate(sheet.read_at))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+private struct AgentMedalPage:View {
+    let sheet:AgentMedalSheet
+    @State private var mode="all"
+    @State private var query=""
+    @State private var reveal=false
+    @State private var byName=false
+    private func masked(_ e:AgentMedal)->Bool {e.hidden && e.state != "unlocked" && !reveal}
+    private func name(_ e:AgentMedal)->String {masked(e) ? "隐藏成就":e.name}
+    private var rows:[AgentMedal] {
+        sheet.entries.filter { item in
+            (mode=="all" || mode==item.state) && AchievementRate.all.matches(nil,name:name(item),description:masked(item) ? "":item.description,term:query)
+        }.sorted{ a,b in
+            if byName {return name(a).localizedStandardCompare(name(b)) == .orderedAscending}
+            if a.unlocked_at==b.unlocked_at {return a.id<b.id}
+            return (a.unlocked_at ?? 0)>(b.unlocked_at ?? 0)
+        }
+    }
+    var body:some View {
+        List {
+            Section("来自 PC · \(sheet.source=="server" ? "PlayLog 服务":"Steam 本机缓存")") {
+                LabeledContent("Steam \(sheet.product_id)",value:"档案 "+String(sheet.profile_id.prefix(8)))
+                LabeledContent("快照读取",value:agentDate(sheet.read_at))
+                LabeledContent("来源时间",value:sheet.observed_at>0 ? agentDate(sheet.observed_at):"未知")
+                if sheet.total>0 {
+                    ProgressView(value:Double(sheet.earned),total:Double(sheet.total)) {Text("已解锁 \(sheet.earned) / \(sheet.total)")}
+                } else {Text("来源报告无成就")}
+                if !sheet.complete {Text("局部快照，未列出的状态保持未知。").font(.footnote)}
+                Toggle("显示隐藏成就信息",isOn:$reveal)
+                Toggle("按名称排序",isOn:$byName)
+            }
+            Section {
+                Picker("状态",selection:$mode) {
+                    Text("全部").tag("all")
+                    Text("已解锁").tag("unlocked")
+                    Text("未解锁").tag("locked")
+                    Text("未知").tag("unknown")
+                }.pickerStyle(.segmented)
+                ForEach(rows) { item in
+                    VStack(alignment:.leading,spacing:6) {
+                        Label(name(item),systemImage:item.state=="unlocked" ? "trophy.fill":item.state=="locked" ? "lock":"questionmark.circle")
+                            .font(.headline)
+                        if !masked(item) && !item.description.isEmpty {Text(item.description)}
+                        if item.state=="unlocked" {
+                            Text("已解锁 · "+(item.unlocked_at.map(agentDate) ?? "时间未知"))
+                        } else if item.state=="locked" {
+                            Text(masked(item) || item.progress.isEmpty ? "未解锁":"未解锁 · "+item.progress)
+                        } else { Text("状态未知") }
+                        if item.observed_at>0 && item.observed_at<sheet.observed_at {
+                            Text("保留快照 · "+agentDate(item.observed_at)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .searchable(text:$query,prompt:"搜索成就")
+        .navigationTitle("PC 成就").navigationBarTitleDisplayMode(.inline)
     }
 }

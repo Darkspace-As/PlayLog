@@ -58,6 +58,7 @@ final class AgentCore {
 struct AgentImportSummary:Decodable {
     let duplicate:Bool
     let added,updated,older,games,sessions,media,saves,history,files:Int
+    var achievements:Int?
 }
 struct AgentPrepared:Identifiable {
     let id=UUID()
@@ -139,7 +140,24 @@ struct AgentBuild:Decodable {let game_id:String?;let app_id:Int;let build_id,las
 struct AgentShortcut:Decodable {let game_id:String?;let profile_id,shortcut_game_id,title:String;let last_played_unix:Int64?;let observed_at:Int64}
 struct AgentDetails:Decodable {let game_id:String?;let app_id:Int;let title,source,store_page:String;let developers,publishers,genres:[String];let release_date,header_image:String?;let observed_at:Int64}
 struct AgentLegacy:Decodable {let id,kind,title,platform:String;let game_id:String?;let start_unix,end_unix,cumulative_minutes:Int64?;let imported_at:Int64}
+struct AgentMedal:Decodable,Identifiable {
+    let id,name,description,progress:String
+    let state:String,hidden:Bool,observed_at:Int64
+    let unlocked_at:Int64?
+}
+struct AgentMedalSheet:Decodable,Identifiable {
+    let game_id,profile_id,product_id,source:String
+    let observed_at,read_at:Int64
+    let earned,total:Int
+    let complete:Bool
+    let entries:[AgentMedal]
+    var id:String {game_id+":"+product_id+":"+profile_id}
+}
 struct AgentDeviceArchive:Decodable {
+    var achievements:[String:AgentRecord<AgentMedalSheet>]?
+    func medals(for game:String)->[AgentMedalSheet] {
+        (achievements ?? [:]).values.map(\.row).filter{$0.game_id==game}.sorted{$0.id<$1.id}
+    }
     let games:[String:AgentRecord<AgentGame>],installations:[String:AgentRecord<AgentInstallation>],products:[String:AgentRecord<AgentProduct>]
     let sessions:[String:AgentRecord<AgentObservedSession>],assets:[String:AgentRecord<AgentAsset>],media_events:[String:AgentRecord<AgentMediaEvent>]
     let save_versions:[String:AgentRecord<AgentSave>],steam_history:[String:AgentRecord<AgentHistory>],steam_builds:[String:AgentRecord<AgentBuild>]

@@ -501,6 +501,12 @@ struct GameShelf: View {
          .searchable(text:$search,prompt:"搜索游戏或完整商品 ID")
          .toolbar {
              ToolbarItemGroup(placement:.topBarTrailing) {
+                 if base == nil {
+                     PlayLogRootLink {
+                         AgentArchivePanel(allowProjection:false,onProject:{})
+                     } label: { Label("PC 游戏档案",systemImage:"desktopcomputer") }
+                     .accessibilityIdentifier("library.pcArchives")
+                 }
                  PlayLogRootLink {
                      SmartShelvesView(current:SmartShelf(name:"",platform:platform=="全部" ? "":platform,progress:progressFilter,collection:collectionFilter,search:String(search.prefix(120)))) { item in
                          platform=item.platform.isEmpty ? "全部":item.platform
@@ -650,6 +656,7 @@ private struct GameProfile: View {
                     ForEach(["概览","成就","足迹"],id:\.self) { Text($0).tag($0) }
                 }.pickerStyle(.segmented)
                 if tab == "概览" {
+                    if base == nil { AgentShelfHistory(entries:game.versions+game.sessions) }
                     let identities=Dictionary((game.versions+game.sessions).map{(PersonalIdentity($0),$0)},uniquingKeysWith:{first,_ in first})
                     ForEach(identities.values.sorted{$0.platform == $1.platform ? $0.id<$1.id : $0.platform<$1.platform},id:\.id) {row in
                         let profile=personal.profile(PersonalIdentity(row))

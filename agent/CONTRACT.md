@@ -1,5 +1,13 @@
 # Agent ↔ PlayLog 数据交换 · A6 v1 / A7 ready / A8 对接约定
 
+## 可选 v2 成就快照
+
+- [清单](schemas/exchange-manifest-v2.json)和[记录](schemas/exchange-records-v2.json)沿用 v1 封装。schema_version 为 2 时 records 必须有 achievements 数组。v1 禁止该成员，旧接收端拒绝 v2。v2 范围为 SHA256(UTF8("v2:" + v1 范围小写十六进制))。同一设备各范围单独建立全量和游标，不能拿 v1 回执充当 v2 前序。
+- 每张快照由游戏 UUID、Steam 商品号与本机生成的稳定档案 UUID 定位。来源为 cache 或 server，包含来源秒、读取秒、总数、已解锁数与完整度。entries 按成就稳定 ID 唯一，含名称、说明、隐藏标记、unknown / locked / unlocked、可空解锁时间、数值进度文本、来源秒。完整快照的明细、状态及数量必须自洽。禁止传入凭据、真实账号、本机路径和图标下载地址。文本含隐藏内容，包未加密。
+- 生产端 package-export 或 package-json 显式提供 --achievements-json 才用 v2。Windows 通过短期文件传递脱敏快照，完成后清理。增量按原事件游标过滤事件，同时带当前所选范围的成就快照，即使没有新增场次。没有携带的类别与旧账号保留。
+- 手机复用原子档案和回执，按设备区分来源。旧来源时间不能覆盖较新快照，时间相同再比较读取时间，同一时间内容冲突拒收。按成就 ID 保留已知状态与新条目。重放不会增加游戏时间。备份校验支持混合 v1/v2 设备。MobileTransfer、原始存档、账号及用户编辑不变。手机兼容场次仍需主动复制。
+- 回归入口为 windows/tests/features.py 和 tests/javascript/agent-exchange.test.js。旧手机应用只能显示原有不支持格式错误，请改用 v1 或更新手机应用。
+
 现有产品契约（根 journal_schema.py、docs/mobile/MOBILE_SYNC.md、docs/architecture/ARCHITECTURE.md）是兼容基线。A6/A7 的 Agent 端新格式和校验器已实现。它不改变现有共享格式；A8 已新增 iOS 消费端源码与实际 Agent→共享验证逻辑联调；尚未在真实手机上导入，Android 后续。
 
 ## 本地模型
@@ -57,4 +65,6 @@ thumbnails/<game_uuid>/<asset_sha256>.jpg  # 原件摘要命名，清单 sha256 
 - 纯 JSON 为 Agent `package-preview --files none` 的 manifest/records envelope；字段可能按 serde_json::Value 排序，消费端还原结构字段序及紧凑 UTF-8，校验 canonical ID、records SHA 和长度。只接受无二进制成员的包，含原件路径的 preview 须改 ZIP。原始 ZIP 与纯 JSON 共享 package ID/来源记录键，分别记录整 ZIP SHA、规范 JSON SHA；相同内容跨传输去重，同 ID 不同 ZIP 字节仍拒绝。没有增加新的 wire schema。
 - 设备+范围游标、全量基线、增量缺口与重复包检查；不同范围按设备及稳定来源 ID 去重。较旧的可变来源资料不覆盖新版，场次/媒体事件/存档版本冲突拒绝本次提交；索引-only 不抹去已存内容。私有 vault 内容按 SHA 去重，先复制并核验，再原子提交 index；存储中断可能留下未引用已校验对象，不写入部分回执或游标。预览后档案改变要求重预览。
 - PC 档案保存所有毫秒级记录，展示每设备/游戏的场次运行之和（可能并发）、前台和独立平台累计历史、媒体事件、原件/缩略图、存档版本及未知关联。手动复制整秒连续、无旧场次重叠的记录进入既有本机库；稳定确定性 ID 与独立投影回执，绝不创建登录账号/所有权/虚构时间。其余场次只在 PC 档案；不在旧版 MobileTransfer、服务器快照内自动传递所有 PC vault 原件。请保留 PC ZIP/JSON 原始包。
-- 共享纯 JS verifier/planner：ios/AgentExchangeCore.js（iOS JavaScriptCore；Node 实际执行同一源码）；Apple Compression 原生 ZIP 适配器、存储/界面和四个 XCTest 尚需 Xcode/iOS 验证。测试脚本见 tests/integration/agent_a8_exchange.py；Windows 原生、Android、真实网盘与端到端实机另验。
+- 共享 JS verifier/planner 在 ios/AgentExchangeCore.js。Windows 真实生产者与 Node 同源验证、Swift Foundation 隔离测试和原生 Apple 验收分开记录，详见 [Windows 交接](docs/WINDOWS_RC.md)。
+- Games 延续 v1。手机端 PC 文件夹备份含聚合索引、接收回执和所引用对象，需在空索引上恢复，已有同一索引仅可修补对象。复制旧式兼容场次的回执单独导出与追加恢复，不能用回执生成游玩时长。两者均不改变原 MobileTransfer。
+- PC 命令 `package-json --destination NEW_JSON` 直接生成相同的无原件 envelope，使用 UTF-8、32 MiB 上限及新文件发布。固定范围的增量可附 `--since`。托盘使用全量 ZIP，包含所有类别的索引。

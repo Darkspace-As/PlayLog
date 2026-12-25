@@ -1,8 +1,8 @@
 # PlayLog Agent 协作规则
 
-继承仓库根 [AGENTS.md](../AGENTS.md)。2026-12-24 用户批准完成源码整合并暂停；无新授权不能继续 A9、A10、Windows 构建/CI/发行或其他开发。
+继承仓库根 [AGENTS.md](../AGENTS.md)。本次 Windows 候选与 Agent 专用验证已获授权。沿用 Games 的 PC 接收实现，维护独立草稿 PR。新授权范围见[交接](docs/WINDOWS_RC.md)。
 
-重新启动时：
+开发约定
 
 - 从实际最新 main 开始独立分支，先确认手机端、共享协议及未提交修改，通常只维护 agent/；跨端变化先协调。阅读 [PLAN](PLAN.md)、[CONTRACT](CONTRACT.md)、[DEVELOPMENT_LOG](DEVELOPMENT_LOG.md)、[ARCHIVE_SOURCES](ARCHIVE_SOURCES.md)。
 - 保持原有 Python tracker 与数据库独立。仅监测已确认游戏、正常权限、默认离线，不注入进程、不绕过访问控制、不采集凭据与无关程序。

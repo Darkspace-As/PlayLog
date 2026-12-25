@@ -87,6 +87,36 @@ struct ProjectionReceiptStore {
     }
 }
 
+func agentProjectionID(_ device:String,_ session:String)->String {
+    "agent-"+agentHash(Data((device+":"+session).utf8))
+}
+
+// Never use a display name or a bare store ID for cross-archive joins.
+struct AgentShelfIdentity {
+    private let products:Set<[String]>
+    private let local:Set<[String]>
+    private let active:Set<String>
+    init(_ entries:[Session]) {
+        let rows=entries.filter{$0.deleted != true}
+        active=Set(rows.filter(\.countsAsPlay).map(\.id))
+        products=Set(rows.compactMap { row -> [String]? in
+            guard ["Steam","Epic","GOG","Xbox","Amazon"].contains(row.platform),
+                  let app=row.appId,!app.isEmpty else{return nil}
+            return [row.platform,app]
+        })
+        local=Set(rows.filter{$0.platform=="本地"}.map{[$0.device,$0.appId ?? ""]})
+    }
+    func matches(provider:String,product:String,profile:String?)->Bool {
+        (profile ?? "").isEmpty && products.contains([provider,product])
+    }
+    func matches(device:String,game:String)->Bool {
+        local.contains(["Agent-"+device,"agent-"+game])
+    }
+    func copyCounts(_ ids:Set<String>,receipts:Set<String>)->(present:Int,receiptOnly:Int) {
+        (ids.intersection(active).count,ids.intersection(receipts).subtracting(active).count)
+    }
+}
+
 // An explicitly requested, conservative copy into the old local journal.
 // The original PC records remain exact (milliseconds, observed versus wall
 // time, per-device identity); no server import, owned-library entry or account
@@ -116,7 +146,7 @@ struct ProjectionReceiptStore {
             return lhs.start_ms < rhs.start_ms
         }
         for item in sessions {
-            let id="agent-"+agentHash(Data((device+":"+item.id).utf8))
+            let id=agentProjectionID(device,item.id)
             if ids.contains(id) {continue}
             let start=Int(item.start_ms/1000),end=Int(item.end_ms/1000)
             while cursor<intervals.count && intervals[cursor].1<=start {cursor+=1}

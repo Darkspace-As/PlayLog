@@ -644,3 +644,97 @@ fn published_synthetic_fixture_verifies() {
     assert!(report.verified);
     assert_eq!((report.games, report.sessions, report.history), (1, 1, 0));
 }
+
+#[test]
+fn offline_folder_backoff_does_not_skip_local_changes_or_publish_live_database() {
+    let t = tempdir().unwrap();
+    let root = t.path().join("data");
+    let (mut db, game) = db(&root);
+    let folder = t.path().join("cloud");
+    fs::create_dir(&folder).unwrap();
+    let target = sync::configure(
+        &db,
+        &root,
+        "folder",
+        folder.to_str().unwrap(),
+        Selection::default(),
+        60,
+    )
+    .unwrap();
+    sync::enable(&db, &target.id, true).unwrap();
+    db.persist(&[session(&db, &game, 1000, true, true)])
+        .unwrap();
+    let first = sync::sync_now(&db, &root, &target.id, 100)
+        .unwrap()
+        .published
+        .unwrap();
+    let missing = t.path().join("disconnected");
+    fs::rename(&folder, &missing).unwrap();
+    db.persist(&[session(&db, &game, 10000, true, true)])
+        .unwrap();
+    assert!(sync::sync_now(&db, &root, &target.id, 160).is_err());
+    let failed = sync::list(&db).unwrap().remove(0);
+    assert_eq!(failed.status, "retry_needed");
+    assert_eq!(failed.cursor, Some(first.through_cursor));
+    assert!(sync::due(&db, 279).unwrap().is_empty());
+    db.persist(&[session(&db, &game, 20000, true, true)])
+        .unwrap();
+    fs::rename(&missing, &folder).unwrap();
+    assert_eq!(sync::due(&db, 280).unwrap(), vec![target.id.clone()]);
+    let next = sync::sync_now(&db, &root, &target.id, 280)
+        .unwrap()
+        .published
+        .unwrap();
+    assert_eq!(next.from_cursor, Some(first.through_cursor));
+    assert_eq!(sync::list(&db).unwrap()[0].failures, 0);
+    let device = folder.join(db.device_id());
+    assert_eq!(
+        exchange::inspect(&device.join(&next.filename))
+            .unwrap()
+            .sessions,
+        2
+    );
+    for file in fs::read_dir(&device).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        assert!(name.ends_with(".zip") || name.ends_with(".ready.json"));
+    }
+    let marker = device.join(format!("{}.ready.json", next.package_id));
+    fs::remove_file(device.join(next.filename)).unwrap();
+    assert!(sync::verify_ready(&marker).is_err());
+}
+
+#[test]
+fn native_json_full_delta_and_no_overwrite() {
+    let t = tempdir().unwrap();
+    let root = t.path().join("data");
+    let (mut db, game) = db(&root);
+    let emit = |db: &Database, path: &Path, cursor| {
+        exchange::export_json(db, &root, path, Selection::default(), cursor)
+    };
+    db.persist(&[session(&db, &game, 1000, true, true)])
+        .unwrap();
+    let full = t.path().join("完整.json");
+    let first = emit(&db, &full, None).unwrap();
+    let bytes = fs::read(&full).unwrap();
+    assert_eq!(exchange::digest(&bytes), first.sha256);
+    assert!(emit(&db, &full, None).is_err());
+    assert_eq!(fs::read(&full).unwrap(), bytes);
+    assert!(emit(&db, &root.join("unsafe.json"), None).is_err());
+    db.persist(&[session(&db, &game, 12000, true, true)])
+        .unwrap();
+    let delta = t.path().join("增量.json");
+    let next = emit(&db, &delta, Some(first.through_cursor)).unwrap();
+    assert_eq!(next.sessions, 1);
+    assert_eq!(next.from_cursor, Some(first.through_cursor));
+    let raw: serde_json::Value = serde_json::from_slice(&fs::read(&delta).unwrap()).unwrap();
+    assert_eq!(raw["manifest"]["kind"], "delta");
+    assert_eq!(raw["records"]["sessions"][0]["start_ms"], 12000);
+    let payload = Selection {
+        media: true,
+        media_files: true,
+        ..Default::default()
+    };
+    assert!(
+        exchange::export_json(&db, &root, &t.path().join("objects.json"), payload, None).is_err()
+    );
+}

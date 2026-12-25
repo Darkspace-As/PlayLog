@@ -5,6 +5,7 @@ Uses only an isolated temp directory and an existing harmless executable;
 no private games, account, network, or actual launch.
 """
 import argparse
+from contextlib import closing
 import base64
 import hashlib
 import json
@@ -36,7 +37,7 @@ def run():
         registered=cli("register","--title","Synthetic A8 Game","--exe",exe)
         game,install=registered["game_id"],registered["installation_id"]
         def add_session(start,run):
-            with sqlite3.connect(data/"agent.db") as c:
+            with closing(sqlite3.connect(data/"agent.db")) as c, c:
                 device=c.execute("SELECT value FROM meta WHERE key='device_id'").fetchone()[0]
                 c.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)",
                     (str(uuid.uuid4()),game,install,device,start,start+60000,run,1000,2000,"process_exited"))

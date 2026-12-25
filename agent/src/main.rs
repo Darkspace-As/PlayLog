@@ -25,7 +25,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const HELP: &str = "PlayLog Agent alpha — local-only observation prototype
+const HELP: &str = "PlayLog Agent — local-first Windows game recorder
 Usage: playlog-agent [--data-dir DIR] COMMAND
   register --title NAME --exe PATH [--platform NAME]
   register --game-id UUID [--installation-id UUID] --exe PATH   attach another verified executable
@@ -55,13 +55,19 @@ Usage: playlog-agent [--data-dir DIR] COMMAND
   archive-backup --destination NEW_DIRECTORY
   archive-policy [--max-bytes N] [--keep-days N] | changes [--since N]
   package-preview [--include sessions,media,saves,history] [--files none|thumbnails|media|saves|all] [--games UUID,UUID] [--from UNIX] [--to UNIX] [--since N]
-  package-export --destination NEW_ZIP [same selection flags]
+  package-export --destination NEW_ZIP [same selection flags] [--achievements-json SNAPSHOTS_V2]
+  package-json --destination NEW_JSON [same selection flags, --files none]
   package-verify --file ZIP | package-ack --file ZIP | package-receipts
   legacy-events-preview [--games UUID,UUID] [--from UNIX] [--to UNIX]
   sync-config --kind folder|webdav --destination ROOT_OR_HTTPS --interval-sec 60..86400 [selection flags except --since]
   sync-list | sync-enable --target UUID | sync-disable --target UUID
   sync-now --target UUID | sync-now-all | sync-verify-ready --file READY_JSON
   webdav-credential --target UUID --username NAME | webdav-forget --target UUID
+  desktop-steam --root PATH --local-paths yes [--account all|ID] (private desktop paths)
+  desktop-package --product AUMID --title NAME
+  desktop-traces --origin Steam|SaveRule --apps APPID,...
+  desktop-bind --platform NAME --product ID --root DIR --exe PATH --title NAME [--account ID] [--game-id UUID] [--old-owner UUID --replace PATH]
+  desktop-watch --kind screenshot|recording|save|steam --root DIR [--game-id UUID] [--account ID] [--file FILENAME]
   tray | autostart-status | autostart-enable | autostart-disable
   enable UUID | disable UUID
   run [--poll-ms 500..10000] [--capture-poll-ms 2000..60000] | stop
@@ -71,10 +77,10 @@ export-preview writes experimental JSON to stdout, NOT the mobile import format.
 fn default_dir() -> Result<PathBuf> {
     #[cfg(windows)]
     {
-        return Ok(PathBuf::from(
+        Ok(PathBuf::from(
             env::var_os("LOCALAPPDATA").context("LOCALAPPDATA unavailable; use --data-dir")?,
         )
-        .join("PlayLogAgent"));
+        .join("PlayLogAgent"))
     }
     #[cfg(not(windows))]
     {
@@ -94,7 +100,11 @@ fn print_json<T: Serialize>(value: &T) -> Result<()> {
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
-    args.windows(2).find(|p| p[0] == name).map(|p| p[1].clone())
+    args.as_chunks::<2>()
+        .0
+        .iter()
+        .find(|p| p[0] == name)
+        .map(|p| p[1].clone())
 }
 
 fn check_flags(args: &[String], valid: &[&str]) -> Result<()> {
@@ -113,9 +123,26 @@ fn clock(start: Instant) -> Result<ClockSample> {
     let wall = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("clock before Unix epoch")?;
+    #[cfg(windows)]
+    let monotonic_ms = {
+        // QPC may span sleep. Unbiased interrupt time excludes suspended time.
+        let _ = start;
+        let mut ticks = 0;
+        ensure!(
+            unsafe {
+                windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime(
+                    &mut ticks,
+                )
+            } != 0,
+            "awake time unavailable"
+        );
+        ticks / 10_000
+    };
+    #[cfg(not(windows))]
+    let monotonic_ms = u64::try_from(start.elapsed().as_millis())?;
     Ok(ClockSample {
         wall_ms: i64::try_from(wall.as_millis())?,
-        monotonic_ms: u64::try_from(start.elapsed().as_millis())?,
+        monotonic_ms,
     })
 }
 
@@ -174,7 +201,10 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
     marker.write_all(generation.to_string().as_bytes())?;
     marker.sync_all()?;
     drop(marker);
-    eprintln!("Agent running locally (recovered {recovered} unfinished sessions).");
+    let _ = writeln!(
+        std::io::stderr(),
+        "Agent running locally (recovered {recovered} unfinished sessions)."
+    );
     let start = Instant::now();
     let mut engine = Engine::new(
         db.device_id().to_owned(),
@@ -182,15 +212,23 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
     );
     // File collection runs independently of time sampling. A slow copy cannot
     // artificially stretch a game session; the worker owns its own connection.
+    let rescan = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wake = Arc::clone(&rescan);
     let capture_stop = Arc::clone(&stop);
     let capture_dir = dir.to_path_buf();
     let capture_request = request.clone();
     let collector = thread::spawn(move || {
         let mut collector = capture::Collector::new();
+        let mut quick = false;
         while !capture_stop.load(Ordering::SeqCst) && !capture_request.exists() {
             let result = (|| -> Result<()> {
                 let mut db = Database::open(&capture_dir.join("agent.db"))?;
-                let reports = collector.scan(&mut db, &capture_dir, None, unix_now()?)?;
+                let reports = collector.scan(
+                    &mut db,
+                    &capture_dir,
+                    if quick { Some("saves") } else { None },
+                    unix_now()?,
+                )?;
                 if reports.iter().any(|r| r.errors > 0) {
                     event(&capture_dir, "capture_warning");
                 }
@@ -202,7 +240,13 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
             if result.is_err() {
                 event(&capture_dir, "capture_warning");
             }
-            for _ in 0..(capture_poll_ms / 100) {
+            let delay = if quick { 23 } else { capture_poll_ms / 100 };
+            quick = false;
+            for _ in 0..delay {
+                if wake.swap(false, Ordering::SeqCst) {
+                    quick = true;
+                    break;
+                }
                 if capture_stop.load(Ordering::SeqCst) || capture_request.exists() {
                     break;
                 }
@@ -234,7 +278,16 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
             }
         }
     });
+    event(
+        dir,
+        if recovered > 0 {
+            "recorder_recovered"
+        } else {
+            "recorder_started"
+        },
+    );
     let result = (|| -> Result<()> {
+        let mut unavailable = false;
         while !stop.load(Ordering::SeqCst) && !request.exists() {
             let rules = db.rules()?;
             let snap = if rules.is_empty() {
@@ -243,11 +296,19 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
                     ..Default::default()
                 }
             } else {
-                process::snapshot()
+                process::snapshot_for(&rules)
             };
+            let failed = !snap.complete || (cfg!(windows) && !snap.unresolved_pids.is_empty());
+            if failed && !unavailable {
+                event(dir, "process_warning");
+            }
+            unavailable = failed;
             let sample = clock(start)?;
             let changes = engine.observe(sample, &snap, &rules);
             db.persist(&changes)?;
+            if changes.iter().any(|s| s.end_reason.is_some()) {
+                rescan.store(true, Ordering::SeqCst);
+            }
             // Responsive exit without busy-spinning or inferring extra playtime.
             let deadline = Instant::now() + Duration::from_millis(poll_ms);
             while Instant::now() < deadline {
@@ -271,40 +332,16 @@ fn run(dir: &Path, poll_ms: u64, capture_poll_ms: u64) -> Result<()> {
     if request.exists() {
         let _ = fs::remove_file(&request);
     }
+    event(
+        dir,
+        if result.is_ok() {
+            "recorder_stopped"
+        } else {
+            "recorder_error"
+        },
+    );
     let _ = fs::remove_file(&state);
     result
-}
-
-fn request_stop(dir: &Path) -> Result<()> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(dir.join("recorder.lock"))
-        .context("no recorder lock found")?;
-    // If we can take the lock the recorder is not running. Only an actual
-    // contention error indicates a live owner; permissions are not evidence.
-    match FileExt::try_lock_exclusive(&file) {
-        Ok(()) => {
-            FileExt::unlock(&file)?;
-            bail!("recorder is not running");
-        }
-        Err(e)
-            if e.kind() == std::io::ErrorKind::WouldBlock
-                || e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {}
-        Err(e) => return Err(e).context("cannot inspect recorder lock"),
-    }
-    let raw =
-        fs::read_to_string(dir.join("run.state")).context("recorder is starting; retry shortly")?;
-    let generation = Uuid::parse_str(raw.trim()).context("recorder is starting; retry shortly")?;
-    let path = dir.join(format!("stop-{generation}.request"));
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(_) => eprintln!("Stop requested; records close at the last confirmed observation."),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            eprintln!("Stop already requested.")
-        }
-        Err(e) => return Err(e.into()),
-    }
-    Ok(())
 }
 
 fn unix_now() -> Result<i64> {
@@ -328,7 +365,10 @@ fn account_selection(args: &[String]) -> Result<Accounts> {
 fn event(dir: &Path, name: &str) {
     if let Ok(now) = unix_now() {
         if archive::log_event(dir, name, now).is_err() {
-            eprintln!("Diagnostic log unavailable; committed data is retained.");
+            let _ = writeln!(
+                std::io::stderr(),
+                "Diagnostic log unavailable; committed data is retained."
+            );
         }
     }
 }
@@ -383,6 +423,10 @@ fn since(args: &[String]) -> Result<Option<i64>> {
 }
 fn main_impl() -> Result<()> {
     let mut args: Vec<String> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if args.is_empty() {
+        args.push("tray".into());
+    }
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!("{HELP}");
         return Ok(());
@@ -402,7 +446,12 @@ fn main_impl() -> Result<()> {
     }
     if command == "stop" {
         ensure!(args.is_empty(), "stop has no extra arguments");
-        return request_stop(&dir);
+        desktop::request_stop(&dir)?;
+        let _ = writeln!(
+            std::io::stderr(),
+            "Stop requested; records close at the last confirmed observation."
+        );
+        return Ok(());
     }
     if command == "run" {
         check_flags(&args, &["--poll-ms", "--capture-poll-ms"])?;
@@ -416,6 +465,17 @@ fn main_impl() -> Result<()> {
             .transpose()?
             .unwrap_or(15000);
         return run(&dir, poll, capture_poll);
+    }
+    if command == "desktop-steam" {
+        check_flags(&args, &["--root", "--local-paths", "--account"])?;
+        ensure!(
+            flag(&args, "--local-paths").as_deref() == Some("yes"),
+            "local path consent required"
+        );
+        let path = PathBuf::from(flag(&args, "--root").context("root required")?);
+        let root = steam::resolve_root(Some(&path))?;
+        let inv = steam::scan(&root, account_selection(&args)?, false)?;
+        return print_json(&steam::desktop_installations(&inv));
     }
     // A read-only Steam scan does not create or migrate an Agent database.
     if command == "steam-scan" || command == "steam-import" {
@@ -536,6 +596,10 @@ fn main_impl() -> Result<()> {
     // Open/create only for supported local commands.
     ensure!(
         [
+            "desktop-package",
+            "desktop-traces",
+            "desktop-bind",
+            "desktop-watch",
             "register",
             "list",
             "scan",
@@ -572,6 +636,7 @@ fn main_impl() -> Result<()> {
             "capture-retention",
             "package-preview",
             "package-export",
+            "package-json",
             "package-ack",
             "package-receipts",
             "legacy-events-preview",
@@ -590,6 +655,88 @@ fn main_impl() -> Result<()> {
     fs::create_dir_all(&dir)?;
     let mut db = Database::open(&dir.join("agent.db"))?;
     match command.as_str() {
+        "desktop-package" => {
+            check_flags(&args, &["--product", "--title"])?;
+            let product = flag(&args, "--product").context("missing package entry")?;
+            let title = flag(&args, "--title").context("missing display name")?;
+            print_json(&db.desktop_package(&product, &title)?)
+        }
+        "desktop-traces" => {
+            check_flags(&args, &["--origin", "--apps", "--labels"])?;
+            use base64::Engine;
+            let labels = match flag(&args, "--labels") {
+                Some(encoded) => serde_json::from_slice(
+                    &base64::engine::general_purpose::STANDARD.decode(encoded)?,
+                )?,
+                None => std::collections::BTreeMap::new(),
+            };
+            let source = flag(&args, "--origin").context("missing origin")?;
+            let apps = flag(&args, "--apps").context("no evidence IDs")?;
+            print_json(&db.desktop_traces(&source, &apps, &labels)?)
+        }
+        "desktop-bind" => {
+            check_flags(
+                &args,
+                &[
+                    "--platform",
+                    "--product",
+                    "--root",
+                    "--exe",
+                    "--title",
+                    "--account",
+                    "--game-id",
+                    "--old-owner",
+                    "--replace",
+                ],
+            )?;
+            let get = |key| flag(&args, key).context("missing desktop binding field");
+            let scan = catalog::desktop_target(
+                &get("--platform")?,
+                &get("--product")?,
+                &get("--title")?,
+                Path::new(&get("--root")?),
+                Path::new(&get("--exe")?),
+                &flag(&args, "--account").unwrap_or_default(),
+            )?;
+            let target = flag(&args, "--game-id");
+            let bound = match (flag(&args, "--old-owner"), flag(&args, "--replace")) {
+                (None, None) => db.bind_desktop(&scan, unix_now()?, target.as_deref())?,
+                (Some(owner), Some(path)) => {
+                    let _paused =
+                        RecorderLock::open(&dir).context("pause before replacing a rule")?;
+                    db.edit_desktop_binding(
+                        &scan,
+                        unix_now()?,
+                        target.as_deref(),
+                        Some((&owner, &path)),
+                    )?
+                }
+                _ => bail!("both previous owner and path required"),
+            };
+            print_json(&bound)
+        }
+        "desktop-watch" => {
+            check_flags(
+                &args,
+                &["--kind", "--root", "--game-id", "--account", "--file"],
+            )?;
+            let root = PathBuf::from(flag(&args, "--root").context("root required")?);
+            let kind = flag(&args, "--kind").context("kind required")?;
+            let account = flag(&args, "--account")
+                .map(|s| s.parse::<u32>())
+                .transpose()?;
+            let source = capture::watch_directory(
+                &db,
+                &dir,
+                &root,
+                &kind,
+                flag(&args, "--game-id").as_deref(),
+                account,
+                flag(&args, "--file"),
+            )?;
+            event(&dir, "capture_source");
+            print_json(&source)
+        }
         "register" => {
             check_flags(
                 &args,
@@ -805,11 +952,12 @@ fn main_impl() -> Result<()> {
                 Path::new(&flag(&args, "--destination").context("--destination required")?),
             )
         }
-        "package-preview" | "package-export" => {
+        "package-preview" | "package-export" | "package-json" => {
             check_flags(
                 &args,
-                if command == "package-export" {
+                if command != "package-preview" {
                     &[
+                        "--achievements-json",
                         "--destination",
                         "--include",
                         "--files",
@@ -835,12 +983,18 @@ fn main_impl() -> Result<()> {
                 print_json(&exchange::preview(&db, &dir, selection, since)?)
             } else {
                 let dest = flag(&args, "--destination").context("--destination required")?;
-                print_json(&exchange::export(
+                let export = if command == "package-json" {
+                    exchange::export_json_with
+                } else {
+                    exchange::export_with
+                };
+                print_json(&export(
                     &db,
                     &dir,
                     Path::new(&dest),
                     selection,
                     since,
+                    flag(&args, "--achievements-json").as_deref().map(Path::new),
                 )?)
             }
         }
@@ -984,6 +1138,12 @@ fn main_impl() -> Result<()> {
                     session_id: flag(&args, "--session-id"),
                 },
             )?;
+            if kind == "screenshot"
+                && result.session_id.is_some()
+                && capture::thumbnail(&db, &dir, &result).is_err()
+            {
+                event(&dir, "thumbnail_unavailable");
+            }
             event(&dir, "archive_add");
             print_json(&result)
         }
@@ -1052,9 +1212,9 @@ fn main_impl() -> Result<()> {
         }
         "scan" => {
             ensure!(args.is_empty(), "scan has no arguments");
-            let snap = process::snapshot();
-            ensure!(snap.complete, "process enumeration unavailable");
             let rules = db.rules()?;
+            let snap = process::snapshot_for(&rules);
+            ensure!(snap.complete, "process enumeration unavailable");
             let games = snap
                 .processes
                 .iter()
@@ -1069,7 +1229,13 @@ fn main_impl() -> Result<()> {
 fn main() {
     if let Err(e) = main_impl() {
         // Do not dump context chains that could contain private absolute paths.
-        eprintln!("Agent: {e}");
+        #[cfg(windows)]
+        if env::args().len() == 1
+            || matches!(env::args().skip(1).collect::<Vec<_>>().as_slice(), [cmd] | [_, _, cmd] if cmd == "tray")
+        {
+            desktop::startup_error(&e.to_string());
+        }
+        let _ = writeln!(std::io::stderr(), "Agent: {e}");
         std::process::exit(1);
     }
 }

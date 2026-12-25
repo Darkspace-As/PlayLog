@@ -1,6 +1,6 @@
 [package]
 name = "playlog-agent"
-version = "0.1.0-alpha.1"
+version = "0.1.0-rc.1"
 edition = "2021"
 description = "Local-first, launcher-independent game session collector"
 publish = false
@@ -39,6 +39,9 @@ windows-sys = { version = "0.59", features = [
   "Win32_Security_Credentials",
   "Win32_Security",
   "Win32_System_Console",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_WindowsProgramming",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Threading",
   "Win32_System_Registry",

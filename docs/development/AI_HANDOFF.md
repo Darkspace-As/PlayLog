@@ -36,6 +36,36 @@
 
 用户先手动完成首包及回包，再从应用切换器配置加密云同步。文件投递、条件请求、密码派生与调度由宿主管理。本分支没有启动自动上传。冲突时可取回密文并走手动核对，推进轮次后需重新授权。中断恢复优先保留两端及云端文件。详见[协议与边界](../research/GAMES_RESEARCH.md)和[测试记录](GAMES_TEST_REPORT.md)。
 
+## Windows Agent 0.7.1 · 2026-12-25
+
+从 44b3095 接续，50cffba 修复时钟回拨时的退出回执、备份历史离线和空间预检，限制相册预览并提示旧自启动路径。2ea7c2e 增加隔离 v1/v2 样本生成与校验。保留快捷助手自愿开启和原高级入口。未改手机业务、自动交换格式或签名。 仅限 feat/agent-windows-ready，草稿 #17 → Games。详见[验证和未验范围](../../agent/docs/WINDOWS_RC.md)。停止扩展，保留重要缺陷、兼容维护与手机联调。
+
+## Windows Agent 0.7 · 2026-12-25
+
+45c0249、e274501 在 feat/agent-windows-ready 接续 0fe2f96，草稿 #17 仍以 Games 为目标。可选快捷方案、按作品相册、逐款存档处理、分账号成就与独立 v2 档案见[交接](../../agent/docs/WINDOWS_RC.md)。Windows 隔离实跑及接收逻辑通过，保留 v1。真实账号、整库、iOS 编译和真机仍待核验。
+
+## Windows Agent 0.6
+
+接续 ea8b711，Windows x64 候选见草稿 #17。注意原采集器 v5 与 Ludusavi 原生历史并存，迁移需保留整个数据根。未改动手机端。[验证与限制](../../agent/docs/LUDUSAVI.md)。
+
+## Windows 档案中心 0.5
+
+沿用 feat/agent-windows-ready 与草稿 #17，目标 Games。f05d4ec、e50fc8b 处理检查与存档，b431cab 处理 WPF 与验证。手机和交换无变化。整库报告只在本机，真实账户和文件不得提交。最新验证范围见 [交接](../../agent/docs/WINDOWS_RC.md)。
+
+## Windows 档案中心 0.4
+
+沿用 feat/agent-windows-ready 对 Games 的草稿 #17。先看 [候选交接](../../agent/docs/WINDOWS_RC.md)。历史与素材的编号关联不证明拥有或游玩。保留所有来源授权和用户编辑。新包入口仅做当前用户身份识别。重跑打包 EXE 的 verify.py 和两代升级测试，未经授权不触发其他产品构建。
+
+## Windows Agent 接续 · 2026-12-25
+
+0.3 接续 1d4b2e7。联网选项在「资料与进度」，Steam 商店、Wikidata 与 Steam 本地缓存分别处理。商店匹配不补造账号身份，个人成就与存档解析只读本机，新增缓存仅通过桌面备份迁移。先复跑 windows/tests/verify.py，再按 [使用指南](../../agent/docs/USAGE.md) 验证真实平台格式，保持现有手机协议。
+
+0.2 体验版接续 f61f186。优先核验本地 EXE 换目录后保持同一作品、截图与存档回顾、文件夹增量接收。桌面个人资料仅随「设置 → 备份与迁移」保留，手机在本机游戏概览单列准确匹配的 PC 来源。Swift 逻辑与语法已检查，仍需 Xcode、真机和云盘验证。勿用发布游标充当手机回执。
+
+最新 Windows 入口为 PlayLog.exe。agent/windows 下的 WPF 从本机库和用户补选目录识别游戏，嵌入同版 Rust 引擎。先复跑 windows/tests/verify.py，另在 Windows 交互桌面运行 desktop.py。四平台、截图录像与恢复均使用隔离合成资料，需继续实际平台和 Apple 验收。
+
+从 Games bb0eef9 接续 A1–A8，用 feat/agent-windows-ready 交付独立 Windows 候选。[PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 指向 Games。验证范围、回滚、用户步骤与待办见 [Windows 交接](../../agent/docs/WINDOWS_RC.md)。保留既有 iOS、旧备份及投影回执，未授权跨产品 CI、合并 main、签名或发布。
+
 ## Games · 第十六批（2026-12-24）
 
 补充 G-058，efadae5。宿主通过 `EnvironmentValues.gameRelayProtection` 注入手动交换专用保护。开启后，默认导出 `.gamerelay`，明文 JSON 需再次确认。两端必须用支持此保护的版本才能打开加密交换文件。独立分支没有宿主时沿用旧 JSON。不要为导入或分享生成额外的明文中间文件。
@@ -116,7 +146,7 @@
 用户授权继续，独立 work/ios-recovery 从 d0a4bc0 开始；主线封存记录保留，参考图不入 Git。见 [新路线](NEXT_WORK_PLAN.md) 与 [UI 规范](../architecture/UI_SPEC.md)。首批账号展示源码待原生验证；独立计算断言通过，新增 XCTest 未运行，全仓回归待环境。下一步核对分支、优先处理 N1 AX 与设置返回问题，再完成 N2 视觉和账号验收；不擅自发布。
 
 
-> **2026-12-24 · 项目暂停开发。** 以下为历史进度与未来路线，不构成继续开发或发行授权；以 [封存与交接](FROZEN_STATUS.md) 为准。
+> 以下为历史检查点。Windows Agent 已恢复，当前范围与验证见 [Windows 交接](../../agent/docs/WINDOWS_RC.md)。
 
 ## A8 · Agent ↔ iOS 对接（2026-12-24，独立分支）
 

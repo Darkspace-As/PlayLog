@@ -2,9 +2,9 @@
 
 ## 当前状态（2026-12-24）
 
-用户批准将最新 PlayLog 与 Agent 源码整合至默认 `main`，整理目录与文档后暂停开发。**不得自动续写、触发构建、发行、签名或远端 CI；重新开发需用户明确授权。** 封存是源码检查点，不是正式发布或原生验收通过。先读 [封存交接](docs/development/FROZEN_STATUS.md) 和 [文档中心](docs/README.md)。
+本分支已获授权恢复独立 Windows Agent、验证与 Games 接收端的兼容性、生成未签名的 x64 测试候选和草稿 PR。其他产品构建、重签、合并 main、部署与正式发行仍须独立授权。见[历史封存](docs/development/FROZEN_STATUS.md) 和 [本轮交接](agent/docs/WINDOWS_RC.md)。
 
-## 重新启动后的协作规则
+## 协作规则
 
 1. 核对远端默认分支、PR、Tags、Release、Actions 和本地未提交修改，使用最新 main 的独立工作分支；按任务范围修改，测试、复核后合并。禁止强推、重写历史、删除历史分支或覆盖用户工作。
 2. PlayLog 与 [Agent](agent/AGENTS.md) 独立开发、构建、发行；共享协议与跨端导入须共同验证，保持旧运行入口、数据库、备份和版本兼容。参阅 [目录指南](docs/development/REPOSITORY_LAYOUT.md)。

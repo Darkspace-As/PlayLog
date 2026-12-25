@@ -1,0 +1,54 @@
+name: PlayLog Agent Windows x64
+on:
+  push:
+    branches: [feat/agent-windows-ready]
+    paths: ['agent/**', '.github/workflows/agent-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[agent-rc]')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Native tests with bundled SQLite
+        run: |
+          rustc -vV
+          cargo test --locked --all-targets --no-fail-fast
+      - name: Producer to iOS protocol
+        run: |
+          python ../tests/integration/agent_a8_exchange.py target/debug/playlog-agent.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test ../tests/javascript/agent-exchange.test.js
+      - name: Check formatting and Windows lints
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Build unsigned portable Agent and inspect native dependencies
+        run: ./scripts/package.ps1
+      - name: Exercise the portable binary via independent launcher and direct launch
+        run: python -X utf8 scripts/verify_windows.py target/portable/playlog-agent.exe --external-parent
+      - name: Build single-file Windows desktop and test synthetic libraries
+        run: |
+          ./windows/build.ps1
+          python -X utf8 windows/tests/verify.py target/single/PlayLog.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -X utf8 windows/tests/managed.py target/single/PlayLog.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -X utf8 windows/tests/features.py target/single/PlayLog.exe
+      - name: Upload single-file PlayLog
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlayLog-Windows-x64
+          path: agent/target/single/PlayLog.exe
+          if-no-files-found: error
+          retention-days: 30

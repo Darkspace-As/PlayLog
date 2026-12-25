@@ -574,6 +574,141 @@ pub fn add_source(db: &Database, managed: &Path, spec: SourceSpec<'_>) -> Result
         .find(|x| x.id == id)
         .context("new source missing")
 }
+// Rules 2026.12-r1. Exact file consent is checked by add_source. Auto-discovered
+// residual folders have narrower signatures than a manually authorized save folder.
+fn container_root(root: &Path) -> bool {
+    root.parent().is_some_and(|p| {
+        p.ends_with("wgs") && p.parent().is_some_and(|d| d.ends_with("SystemAppData"))
+    })
+}
+fn container_file(relative: &str) -> bool {
+    if relative.eq_ignore_ascii_case("containers.index") {
+        return true;
+    }
+    let Some((dir, file)) = relative.split_once('/') else {
+        return false;
+    };
+    let guid = |s: &str| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit());
+    guid(dir)
+        && (guid(file)
+            || file
+                .to_ascii_lowercase()
+                .strip_prefix("container.")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())))
+}
+fn directory_match(root: &Path, rel: &str, kind: &str) -> bool {
+    if kind != "save" {
+        return allowed(rel, kind, false);
+    }
+    if !allowed(rel, kind, true) {
+        return false;
+    }
+    let name = rel.to_ascii_lowercase();
+    let path = root
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let last = path.rsplit('/').next().unwrap_or("");
+    let ext = Path::new(&name)
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("");
+    let direct = !name.contains('/');
+    if path.contains("/stardewvalley/saves/") {
+        return direct
+            && (name == last
+                || name == format!("{last}_old")
+                || matches!(name.as_str(), "savegameinfo" | "savegameinfo_old"));
+    }
+    if path.contains("/eldenring/") && last.bytes().all(|x| x.is_ascii_digit()) {
+        return direct && name.starts_with("er") && (ext == "sl2" || name.ends_with(".sl2.bak"));
+    }
+    if path.ends_with("/my games/skyrim special edition/saves") {
+        return matches!(ext, "ess" | "skse");
+    }
+    if path.ends_with("/my games/fallout4/saves") {
+        return matches!(ext, "fos" | "f4se");
+    }
+    if path.contains("/larian studios/baldur's gate 3/playerprofiles/")
+        && path.contains("/savegames/story/")
+    {
+        return direct && ext == "lsv";
+    }
+    let leaf = name.rsplit('/').next().unwrap_or("");
+    if ext.is_empty() {
+        return ["slot", "save", "autosave", "quicksave"]
+            .iter()
+            .any(|prefix| {
+                leaf.strip_prefix(prefix).is_some_and(|tail| {
+                    tail.len() <= 12
+                        && tail
+                            .bytes()
+                            .all(|c| c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+                })
+            });
+    }
+    matches!(
+        ext,
+        "sl2" | "ess" | "fos" | "lsv" | "celeste" | "skse" | "f4se"
+    ) || allowed(rel, kind, false)
+}
+// Bundle mode applies only to separately confirmed game-specific directories.
+fn group_member(rel: &str) -> bool {
+    let path = Path::new(rel);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    allowed(rel, "save", true)
+        && matches!(
+            ext.as_str(),
+            "" | "sav"
+                | "save"
+                | "dat"
+                | "bin"
+                | "json"
+                | "xml"
+                | "ini"
+                | "cfg"
+                | "srm"
+                | "state"
+                | "bak"
+                | "slot"
+                | "es3"
+                | "sl2"
+                | "ess"
+                | "fos"
+                | "lsv"
+                | "celeste"
+                | "skse"
+                | "f4se"
+                | "history"
+                | "menu_state"
+                | "sokoban_status"
+                | "old"
+                | "backup"
+                | "game"
+                | "bytes"
+                | "txt"
+                | "vcfg"
+                | "lst"
+                | "s"
+                | "dt"
+                | "sgd"
+                | "aws"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "profile"
+                | "idx"
+                | "data"
+                | "rpgsave"
+                | "rmmzsave"
+                | "sav2"
+                | "db"
+        )
+}
 fn walk(
     root: &Path,
     dir: &Path,
@@ -591,14 +726,44 @@ fn walk(
         let p = ent.path();
         let rel = relative(root, &p)?;
         let m = fs::symlink_metadata(&p)?;
+        if kind == "bundle" {
+            let leaf = ent.file_name().to_string_lossy().to_ascii_lowercase();
+            ensure!(!redirected(&m), "redirected group member");
+            if m.is_file()
+                && (leaf == "steam_autocloud.vdf"
+                    || leaf == "desktop.ini"
+                    || leaf.ends_with(".log"))
+            {
+                continue;
+            }
+            ensure!(
+                !sensitive(&rel) && (m.is_dir() || (m.is_file() && group_member(&rel))),
+                "unsupported group member"
+            );
+        }
+        if kind == "save" && container_root(root) {
+            ensure!(
+                !redirected(&m)
+                    && !sensitive(&rel)
+                    && ((m.is_dir()
+                        && rel.len() == 32
+                        && rel.bytes().all(|x| x.is_ascii_hexdigit()))
+                        || (m.is_file() && container_file(&rel) && allowed(&rel, kind, true))),
+                "unsupported or incomplete WGS container"
+            );
+        }
         if redirected(&m) || sensitive(&rel) {
             continue;
         }
         if m.is_dir() {
             walk(root, &p, kind, depth + 1, items, game, visited)?
-        } else if m.is_file() && allowed(&rel, kind, false) {
+        } else if m.is_file()
+            && (kind == "bundle"
+                || (kind == "save" && container_root(root))
+                || directory_match(root, &rel, kind))
+        {
             let path = checked_path(root, &rel)?;
-            if !save_kind(kind) && m.len() == 0 {
+            if kind != "bundle" && !save_kind(kind) && m.len() == 0 {
                 continue;
             }
             let stamp = stamp(&path)?;
@@ -685,6 +850,10 @@ fn enumerate(db: &Database, s: &Source) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     if s.kind == "steam" {
         let index = steam_index(root);
+        // Steam can create a 760 index before the first screenshot directory.
+        if !root.join("remote").try_exists()? {
+            return Ok(items);
+        }
         let remote = checked_path(root, "remote")?;
         let mut visited = 0;
         for group in fs::read_dir(remote)? {
@@ -738,10 +907,17 @@ fn enumerate(db: &Database, s: &Source) -> Result<Vec<Item>> {
             }
         }
     } else if s.selection.is_empty() {
+        let bundle = s.kind == "save"
+            && !container_root(root)
+            && db.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM meta WHERE key=?1 AND value='1')",
+                [format!("desktop.bundle.{}", s.id)],
+                |r| r.get::<_, bool>(0),
+            )?;
         walk(
             root,
             root,
-            &s.kind,
+            if bundle { "bundle" } else { &s.kind },
             0,
             &mut items,
             s.game_id.as_deref(),
@@ -761,6 +937,31 @@ fn enumerate(db: &Database, s: &Source) -> Result<Vec<Item>> {
                 steam_id: None,
             });
         }
+    }
+    if s.kind == "save" && container_root(root) {
+        ensure!(
+            s.selection.is_empty()
+                && items
+                    .iter()
+                    .any(|x| x.relative.eq_ignore_ascii_case("containers.index")),
+            "missing WGS index"
+        );
+        let mut sets = BTreeMap::new();
+        for item in &items {
+            ensure!(item.stamp.len > 0, "empty WGS item");
+            if let Some((group, name)) = item.relative.split_once('/') {
+                let flags = sets.entry(group).or_insert(0);
+                *flags |= if name.to_ascii_lowercase().starts_with("container.") {
+                    1
+                } else {
+                    2
+                };
+            }
+        }
+        ensure!(
+            !sets.is_empty() && sets.values().all(|n| *n == 3),
+            "incomplete WGS set"
+        );
     }
     items.sort_by(|a, b| a.relative.cmp(&b.relative));
     ensure!(items.len() <= MAX_FILES, "source file limit");
@@ -801,7 +1002,8 @@ impl Collector {
         now: i64,
     ) -> Result<Vec<Report>> {
         let sources = sources(db)?;
-        if let Some(id) = only {
+        let saves_only = only == Some("saves");
+        if let Some(id) = only.filter(|_| !saves_only) {
             ensure!(
                 sources.iter().any(|s| s.id == id && s.enabled),
                 "enabled source not found"
@@ -809,7 +1011,14 @@ impl Collector {
         }
         let selected = sources
             .into_iter()
-            .filter(|s| s.enabled && only.is_none_or(|id| id == s.id))
+            .filter(|s| {
+                s.enabled
+                    && (if saves_only {
+                        s.kind == "save"
+                    } else {
+                        only.is_none_or(|id| id == s.id)
+                    })
+            })
             .collect::<Vec<_>>();
         let instant = std::time::Instant::now();
         let mut reports = Vec::new();
@@ -818,6 +1027,7 @@ impl Collector {
                 source_id: s.id.clone(),
                 ..Default::default()
             };
+            let mut failure = "unavailable";
             match check_root(&s.root, managed).and_then(|p| {
                 ensure!(p == s.root, "source root redirected");
                 enumerate(db, &s)
@@ -834,6 +1044,7 @@ impl Collector {
                         self.seen.retain(|(id, _), _| id != &s.id);
                         self.snapshot_checks.remove(&s.id);
                         r.deferred = items.len();
+                        db.connection().execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value",params![format!("desktop.scan.{}",s.id),format!("busy:{}",r.discovered)])?;
                         reports.push(r);
                         continue;
                     }
@@ -855,6 +1066,8 @@ impl Collector {
                             }) {
                                 r.unchanged = items.len();
                             } else if snapshot(db, managed, &s, &items, now, &mut r).is_err() {
+                                failure = "unstable";
+                                self.snapshot_checks.remove(&s.id);
                                 r.errors += 1
                             } else {
                                 self.snapshot_checks
@@ -890,8 +1103,35 @@ impl Collector {
                         tx.commit()?;
                     }
                 }
-                Err(_) => r.errors += 1,
+                Err(e) => {
+                    r.errors += 1;
+                    self.snapshot_checks.remove(&s.id);
+                    self.seen.retain(|(id, _), _| id != &s.id);
+                    if let Some(io) = e.downcast_ref::<std::io::Error>() {
+                        failure = match io.kind() {
+                            std::io::ErrorKind::NotFound => "offline",
+                            std::io::ErrorKind::PermissionDenied => "denied",
+                            _ => "unavailable",
+                        }
+                    } else if e.to_string().contains("limit") {
+                        failure = "limit";
+                    } else if e.to_string().contains("group member")
+                        || e.to_string().contains("WGS")
+                    {
+                        failure = "unsupported";
+                    }
+                }
             }
+            let state = if r.errors > 0 {
+                failure
+            } else if r.deferred > 0 {
+                "waiting"
+            } else if r.discovered == 0 {
+                "empty"
+            } else {
+                "ready"
+            };
+            db.connection().execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value",params![format!("desktop.scan.{}",s.id),format!("{}:{}",state,r.discovered)])?;
             reports.push(r);
         }
         Ok(reports)
@@ -905,7 +1145,11 @@ fn game_quiet(db: &Database, s: &Source) -> Result<bool> {
         .filter(|(_, g)| g.game_id == game)
         .collect::<Vec<_>>();
     if game_rules.is_empty() {
-        return Ok(false);
+        // A trace-only work has no known executable. Permit stable snapshots only for
+        // enabled traces that have never had an installation. Disabled games stay off.
+        return Ok(s.profile_id.is_none() && s.installation_id.is_none() && db.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM games g WHERE (EXISTS(SELECT 1 FROM meta m WHERE m.value=g.id AND m.key GLOB 'desktop.trace.*') OR EXISTS(SELECT 1 FROM identities i WHERE i.game_id=g.id AND i.provider='MicrosoftStore')) AND g.enabled=1 AND g.id=?1 AND NOT EXISTS(SELECT 1 FROM installations i WHERE i.game_id=g.id) AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.game_id=g.id AND s.end_reason IS NULL))",
+            [game],|r|r.get::<_,bool>(0))?);
     }
     if let Some(install) = &s.installation_id {
         if !game_rules
@@ -945,8 +1189,14 @@ fn game_quiet(db: &Database, s: &Source) -> Result<bool> {
     {
         return Ok(false);
     }
-    let snap = process::snapshot();
-    if !snap.complete {
+    let for_game = game_rules
+        .iter()
+        .map(|(k, v)| ((*k).clone(), (*v).clone()))
+        .collect();
+    let snap = process::snapshot_for(&for_game);
+    // On Windows the unresolved set is restricted to matching basenames.
+    // A protected game is not proof of a quiet save directory.
+    if !snap.complete || (cfg!(windows) && !snap.unresolved_pids.is_empty()) {
         return Ok(false);
     }
     Ok(!snap
@@ -978,7 +1228,7 @@ fn association(db: &Database, s: &Source, i: &Item) -> Result<archive::Associati
     }
     Ok(a)
 }
-fn thumbnail(db: &Database, managed: &Path, asset: &archive::Asset) -> Result<bool> {
+pub fn thumbnail(db: &Database, managed: &Path, asset: &archive::Asset) -> Result<bool> {
     if db.connection().query_row(
         "SELECT COUNT(*) FROM capture_thumbnails WHERE game_id=?1 AND sha256=?2",
         params![asset.game_id, asset.sha256],
@@ -1489,6 +1739,79 @@ pub fn restore_copy(
     }
     result?;
     Ok(report)
+}
+
+/// The running collector reloads sources on each pass. This operation can
+/// only attach a folder or a single media file, never replace a save selection.
+/// Serialize overlap validation and insertion together with other writers.
+pub fn watch_directory(
+    db: &Database,
+    managed: &Path,
+    root: &Path,
+    kind: &str,
+    game: Option<&str>,
+    account: Option<u32>,
+    file: Option<String>,
+) -> Result<Source> {
+    ensure!(
+        file.is_none() || matches!(kind, "recording" | "screenshot" | "save"),
+        "select a media or save file"
+    );
+    let tx = rusqlite::Transaction::new_unchecked(
+        db.connection(),
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    let bundle = kind == "save-group";
+    ensure!(!bundle || file.is_none(), "group requires a directory");
+    let kind = if bundle { "save" } else { kind };
+    let source = if kind == "steam" {
+        ensure!(game.is_none(), "unexpected game for Steam account");
+        add_steam_source(
+            db,
+            managed,
+            &crate::discovery::steam::resolve_root(Some(root))?,
+            account.context("Steam account required")?,
+        )?
+    } else {
+        ensure!(account.is_none(), "unexpected account for directory");
+        let mut selected: Vec<_> = file.into_iter().collect();
+        if kind == "save" && !selected.is_empty() {
+            let exact_root = check_root(root, managed)?;
+            for prior in sources(db)? {
+                if prior.kind == "save"
+                    && prior.root == exact_root
+                    && prior.game_id.as_deref() == game
+                {
+                    selected.extend(prior.selection);
+                }
+            }
+        }
+        add_source(
+            db,
+            managed,
+            SourceSpec {
+                kind,
+                game,
+                profile: None,
+                installation: None,
+                root,
+                selected,
+            },
+        )?
+    };
+    if bundle {
+        ensure!(
+            !container_root(&source.root) && source.selection.is_empty(),
+            "invalid group scope"
+        );
+        tx.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES(?1,'1')",
+            [format!("desktop.bundle.{}", source.id)],
+        )?;
+        ensure!(!enumerate(db, &source)?.is_empty(), "empty group");
+    }
+    tx.commit()?;
+    Ok(source)
 }
 
 pub fn add_steam_source(

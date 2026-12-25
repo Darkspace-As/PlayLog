@@ -1,5 +1,21 @@
 # PlayLog Agent · 游戏档案数据来源与实施约定
 
+## 0.7 成就、相册与存档
+
+Steam userdata 的 librarycache 提供账号汇总及部分成就。以实际商品编号和 strID 为准。缺少状态保留未知，缺少解锁时间不推算。用户主动授权可向自己已配对的 HTTPS PlayLog 服务读取目录。设备令牌仅用于该次请求，服务端自行管理 Steam 密钥。图标只在联网已启用时访问允许的 Steam 图片域名。desktop-achievements.json 含本机私有档案映射，迁移时妥善保护。不要公开原始日志、数据库或配置。
+
+相册使用现有媒体及采集事件，按作品 ID 分类。两个独立事件可以复用同一个对象。Ludusavi 的商品规则、手动映射与来源组共同决定备份范围。详见[存档能力](docs/LUDUSAVI.md)。
+
+## 0.6 受管存档
+
+使用 [Ludusavi 0.31.0](https://github.com/mtkennerly/ludusavi/releases/tag/v0.31.0) win64 发布件，遵守 [MIT 许可](windows/Ludusavi-LICENSE.txt)。内嵌与下方索引同源的完整 manifest.yaml，附上游许可。构建期在 windows/build.ps1 核对 ZIP 及规则 SHA-256，运行时再次核对解包内容。规则、范围及备份版本均仅在本机保存，实际边界见 [能力表](docs/LUDUSAVI.md)。
+
+## 桌面 0.5 的位置资料
+
+离线索引只含 Windows 路径事实与 Steam、GOG 编号。固定 [Ludusavi Manifest ed36f195](https://github.com/mtkennerly/ludusavi-manifest/tree/ed36f19525e4ff03435b8daff7cf538cbe1f21b0)，上游从 PCGamingWiki 和 Steam 整理。见 [声明和许可](windows/Manifest-LICENSE.txt)。维护者从该提交取 data/manifest.yaml，核对 SHA-256 后用 Python 3 与 PyYAML 6 运行 python scripts/save_rules.py manifest.yaml。发行时直接内嵌已生成的 locations.gz，不请求外部清单、不加载清单代码。升级及回退随整版程序。已启用的来源须独立检查并按需停用。
+
+仅使用另有 save 标签的 Windows 路径及适用的商店条件。目录位置证据和实际可复制成员分别检查。复杂通配符、未支持的变量、其他系统、仅配置项、注册表、云端、启动参数及模糊别名不展开执行。WGS、完整注册表保护和通用剧情解析不能由索引保证。
+
 2026-12-23 用户补充：游戏档案、实时游玩记录、截图、存档、成就、进度、录像、素材、版本、可选性能与 MOD（推定，待用户纠正）、日记都应逐步纳入。PC 端只负责采集、索引、备份、导出，手机端显示。以下是目前的来源与实现决定，并非已全部开发。
 
 ## 数据来源及状态
@@ -10,7 +26,7 @@
 | 实时游玩 | [PlayCounter](https://github.com/zntr1/PlayCounter) 独立识别进程的行为参考；[ActivityWatch watchers](https://github.com/ActivityWatch/docs/blob/master/src/watchers.rst) 参考前台/空闲判据，禁记录全局窗口标题或键位内容。 | A1 已有独立只读 Win32 + SQLite；Windows 实机待验。A2 已实现候选确认及 EXE 到对应安装/档案身份的绑定 |
 | Steam 历史 | 本地 `userdata/<account>/config/localconfig.vdf` 的 Apps Playtime（分钟）、LastPlayed；`shortcuts.vdf` 的二进制快捷方式 ID、标题、LastPlayTime（若有）。 | A2-01 已实现 VDF/ACF 多库、账号范围、SQLite 独立历史导入；不存在的数据不推测，非 Steam 快捷方式不声称有累计游玩分钟 |
 | 截图 | `userdata/<account>/760/remote/<media_game_id>/screenshots/`；Steam 媒体目录可能因版本与自定义设置不同。仅扫描原图层、不递归缩略图；完整 64 位快捷方式 ID 字符串，不能可靠匹配就待分类。 | A2-01 已实现按账号、游戏 ID 的图片数量与字节预览；A3 单文件显式复制、内容哈希去重及可选场次关联已实现；A4 已实现指定账号 760 原图自动轮询、Steam 索引 creation（否则标文件修改时间）、准确身份/可选场次、稳定检测及 JPEG 缩略图 |
-| 存档 | [Ludusavi](https://github.com/mtkennerly/ludusavi) Rust 项目及 [CLI](https://github.com/mtkennerly/ludusavi/blob/master/docs/help/command-line.md)，规则库 [ludusavi-manifest](https://github.com/mtkennerly/ludusavi-manifest)。先按 CLI 版本验证 preview/API，用户确认选择后增量备份，不默认恢复或调用未知命令。 | A5 可调用用户安装的可信 Ludusavi 固定 preview/API 或导入其 JSON，禁自动清单更新及云同步；选定根/文件集进入 Agent 版本快照。未捆绑其二进制、代码或 PCGamingWiki 清单，注册表仅报告数量；真实 Windows Ludusavi 待验收 |
+| 存档 | [Ludusavi](https://github.com/mtkennerly/ludusavi) Rust 项目及 [CLI](https://github.com/mtkennerly/ludusavi/blob/master/docs/help/command-line.md)，规则库 [ludusavi-manifest](https://github.com/mtkennerly/ludusavi-manifest)。先按 CLI 版本验证 preview/API，用户确认选择后增量备份，不默认恢复或调用未知命令。 | A5 可调用用户安装的可信 Ludusavi 固定 preview/API 或导入其 JSON，禁自动清单更新及云同步；选定根/文件集进入 Agent 版本快照。未捆绑其二进制、代码或 PCGamingWiki 清单，注册表仅报告数量；已用 Windows x64 0.31.0 和隔离自定义规则验证单游戏预览与选择。其他版本和真实游戏清单待验 |
 | 成就 | Steam 官方 [ISteamUserStats](https://partner.steamgames.com/doc/webapi/ISteamUserStats) 的个人成就/Schema（需合适 API 访问权限），以及经过验证的本地缓存或游戏内公开格式。 | P1；官方全成就清单与个人解锁分开。Steamworks 说明存在离线缓存，但这不保证外部程序可直接解码、可靠获取非 Steam 的解锁记录 |
 | 游戏进度 | 真正进度有游戏专用解析器才自动取得，例如存档中可验证章节/任务/完成度；通用情况下用会话、成就、最近存档、手动状态、周目和目标呈现。 | 见下方数据雏形；手机端独立 UI，Agent 不伪造通关百分比 |
 | 录像 | Steam [Game Recording](https://store.steampowered.com/gamerecording) 支持玩家设置录制目录；区分 Steam 原始时间轴/分段和已导出的 MP4。优先用户已导出视频和已确认目录，保留原始录制文件，不能把分段直接当成可播放 MP4。 | A4 已实现已导出视频/明确游戏专用目录自动复制和分类索引；原始 Steam 时间轴与混合 Game Bar 目录智能识别、视频缩略图后置；不自动录屏、采集语音或上传 |
