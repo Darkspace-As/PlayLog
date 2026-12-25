@@ -258,7 +258,7 @@ final class NavigationUITests: XCTestCase {
         tap(app, "shell.manage")
         let film = app.switches["shell.enable.film"].firstMatch
         XCTAssertTrue(film.waitForExistence(timeout: 10))
-        tapNativeSwitch(film)
+        tapNativeSwitch(film, hasReorderHandle: true)
         tap(app, "shell.apply")
         expectRoot(app, "今天")
         tap(app, "shell.switch.games")
@@ -266,7 +266,7 @@ final class NavigationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["shell.open.film"].exists)
         tap(app, "shell.manage")
         XCTAssertTrue(film.waitForExistence(timeout: 10))
-        tapNativeSwitch(film)
+        tapNativeSwitch(film, hasReorderHandle: true)
         tap(app, "shell.apply")
         expectRoot(app, "今天")
     }
@@ -455,7 +455,7 @@ final class NavigationUITests: XCTestCase {
         let film = app.switches["shell.enable.film"].firstMatch
         XCTAssertTrue(film.waitForExistence(timeout: 10))
         XCTAssertEqual(film.value as? String, "1")
-        tapNativeSwitch(film)
+        tapNativeSwitch(film, hasReorderHandle: true)
         XCTAssertEqual(film.value as? String, "0")
         evidence(app, "shell-management-unsaved")
         app.navigationBars["管理应用"].buttons.element(boundBy: 0).tap()
@@ -706,11 +706,13 @@ final class NavigationUITests: XCTestCase {
         evidence(app,"native-back-profile")
     }
 
-    @MainActor private func tapNativeSwitch(_ toggle:XCUIElement) {
+    @MainActor private func tapNativeSwitch(_ toggle:XCUIElement, hasReorderHandle: Bool = false) {
         XCTAssertTrue(toggle.isHittable,"Native switch is obscured")
         // SwiftUI may expose the whole labeled row as the switch. Hit its
         // actual trailing control (relative to its own frame, not the screen).
-        toggle.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
+        // Edit-mode lists reserve the far edge for the drag handle.
+        let x: CGFloat = toggle.frame.width < 100 ? 0.5 : (hasReorderHandle ? 0.82 : 0.92)
+        toggle.coordinate(withNormalizedOffset:CGVector(dx:x,dy:0.5)).tap()
     }
 
     @MainActor func testMinimizeSettingDoesNotExposeTabsInDeepPages() throws {

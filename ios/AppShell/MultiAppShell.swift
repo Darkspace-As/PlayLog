@@ -1,28 +1,46 @@
 import SwiftUI
 import UIKit
 
-/// A SwiftUI opacity change alone leaves the underlying UITabBar in the
-/// accessibility tree. Keep the hosting controller alive for navigation state,
-/// but hide its entire UIKit subtree while another module owns the window.
+/// Keep one hosting controller per opened module. UIKit-backed tab bars can
+/// still appear in accessibility queries when their SwiftUI parent is hidden,
+/// so only attach the selected controller to the window. The coordinator
+/// retains the inactive controller and its SwiftUI navigation state.
 @MainActor private struct ModuleSurface<Content: View>: UIViewControllerRepresentable {
     let content: Content
     let visible: Bool
 
-    func makeUIViewController(context: Context) -> UIHostingController<Content> {
-        let controller = UIHostingController(rootView: content)
-        updateVisibility(controller)
-        return controller
+    func makeCoordinator() -> UIHostingController<Content> {
+        UIHostingController(rootView: content)
     }
 
-    func updateUIViewController(_ controller: UIHostingController<Content>, context: Context) {
-        controller.rootView = content
-        updateVisibility(controller)
+    func makeUIViewController(context: Context) -> UIViewController {
+        UIViewController()
     }
 
-    private func updateVisibility(_ controller: UIHostingController<Content>) {
-        controller.view.accessibilityElementsHidden = !visible
-        controller.view.isUserInteractionEnabled = visible
-        controller.view.isHidden = !visible
+    func updateUIViewController(_ container: UIViewController, context: Context) {
+        let child = context.coordinator
+        child.rootView = content
+        if visible {
+            guard child.parent == nil else { return }
+            container.addChild(child)
+            child.view.frame = container.view.bounds
+            child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            container.view.addSubview(child.view)
+            child.didMove(toParent: container)
+        } else if child.parent === container {
+            Self.detach(child)
+        }
+    }
+
+    static func dismantleUIViewController(_ container: UIViewController,
+                                         coordinator: UIHostingController<Content>) {
+        if coordinator.parent === container { detach(coordinator) }
+    }
+
+    private static func detach(_ child: UIViewController) {
+        child.willMove(toParent: nil)
+        child.view.removeFromSuperview()
+        child.removeFromParent()
     }
 }
 
