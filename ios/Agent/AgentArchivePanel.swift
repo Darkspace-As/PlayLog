@@ -156,7 +156,8 @@ struct AgentArchivePanel:View {
         do{
             if let previewBookmark,previewBookmark != bookmark {throw AgentImportError.stale}
             index=try await vault.commit(item)
-            prepared=nil;notice=item.summary.duplicate ? "此包已接收，未重复增加记录。" : "已接收 Agent 档案；本机手工记录未改动。"
+            prepared=nil;notice=item.summary.duplicate ? "此包已接收，未重复增加记录。" : "已接收 Agent 档案。本机手工记录未改动。"
+            if item.manifest.schema_version==2 {notice += "  v2 包内含 \(item.summary.achievements ?? 0) 个成就明细。"}
         } catch{notice=error.localizedDescription;await vault.discard(item);prepared=nil}
     }
     var body:some View {
@@ -264,10 +265,6 @@ struct AgentArchivePanel:View {
                         LabeledContent("媒体索引",value:String(item.summary.media))
                         LabeledContent("存档版本",value:String(item.summary.saves))
                         LabeledContent("平台历史",value:String(item.summary.history))
-                        if item.manifest.schema_version==2 {
-                            LabeledContent("来自 PC 的成就明细",value:String(item.summary.achievements ?? 0))
-                            LabeledContent("v2 游标",value:String(item.manifest.through_cursor))
-                        }
                         LabeledContent("文件对象",value:String(item.summary.files))
                     }
                     Section("合并结果") {
