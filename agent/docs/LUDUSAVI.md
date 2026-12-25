@@ -1,6 +1,16 @@
-# Windows Agent 0.6 · 存档能力与验证
+# Windows Agent 0.7 · 存档能力与验证
 
-本轮只改 Windows Agent。下载构建、提交及校验值以[草稿 #17](https://github.com/Darkspace-As/PlayLog/pull/17) 为准。见 [使用与回退](USAGE.md)、[资料来源](../ARCHIVE_SOURCES.md)。引擎以 [v0.31.0](https://github.com/mtkennerly/ludusavi/releases/tag/v0.31.0) 的 Windows 帮助、config show、manifest show 和 schema general-output 适配。未接入实验性库。
+## 0.7 一键与自动处理
+
+| 操作 | 规则 | 隔离验证 |
+| --- | --- | --- |
+| 一键整理并备份、备份全部可处理项 | 写入前重扫。优先确认映射、唯一主商品。附加编号、同级冲突、共享及检测到的多账号需复核。名称只作线索。 | Managed.cs 核对主次商品、歧义、目录变化和普通配置调整 |
+| 首次、每六小时和退出后任务 | 读取范围中的受管开关默认关闭。初次先检查已有存档。按游戏保存来源组摘要、退出回执、最近结果及重试时间。应用重启从磁盘继续检查。 | 隔离进程与真实 CLI 备份，真实游戏的多档位、长期定时仍待验 |
+| 失败与恢复 | 运行中约一分钟后重查，失败约十分钟后重试。逐作独立校验提交。无程序只检查文件稳定，不能证明游戏退出。未变化不新增版本。高级保留及锁定策略不变。 | 主文件与注册表、差异版本、锁定和副本恢复见 managed.py |
+
+原采集器已有来源保留，启用助手的受管任务后不自动为相同来源新建旧采集器任务。来源范围包含作品、规范标题、匹配依据、目录、注册表键和共享状态。只确认归属不推断玩家本人。受管备份只做本机保护，不随成就包发送。
+
+下载构建、提交及校验值以[草稿 #17](https://github.com/Darkspace-As/PlayLog/pull/17) 为准。见 [使用与回退](USAGE.md)、[资料来源](../ARCHIVE_SOURCES.md)。引擎以 [v0.31.0](https://github.com/mtkennerly/ludusavi/releases/tag/v0.31.0) 的 Windows 帮助、config show、manifest show 和 schema general-output 适配。未接入实验性库。
 
 | 上游能力 | 入口和处理 | 验证与缺口 |
 | --- | --- | --- |

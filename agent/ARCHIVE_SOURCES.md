@@ -1,5 +1,11 @@
 # PlayLog Agent · 游戏档案数据来源与实施约定
 
+## 0.7 成就、相册与存档
+
+Steam userdata 的 librarycache 提供账号汇总及部分成就。以实际商品编号和 strID 为准。缺少状态保留未知，缺少解锁时间不推算。用户主动授权可向自己已配对的 HTTPS PlayLog 服务读取目录。设备令牌仅用于该次请求，服务端自行管理 Steam 密钥。图标只在联网已启用时访问允许的 Steam 图片域名。desktop-achievements.json 含本机私有档案映射，迁移时妥善保护。不要公开原始日志、数据库或配置。
+
+相册使用现有媒体及采集事件，按作品 ID 分类。两个独立事件可以复用同一个对象。Ludusavi 的商品规则、手动映射与来源组共同决定备份范围。详见[存档能力](docs/LUDUSAVI.md)。
+
 ## 0.6 受管存档
 
 使用 [Ludusavi 0.31.0](https://github.com/mtkennerly/ludusavi/releases/tag/v0.31.0) win64 发布件，遵守 [MIT 许可](windows/Ludusavi-LICENSE.txt)。内嵌与下方索引同源的完整 manifest.yaml，附上游许可。构建期在 windows/build.ps1 核对 ZIP 及规则 SHA-256，运行时再次核对解包内容。规则、范围及备份版本均仅在本机保存，实际边界见 [能力表](docs/LUDUSAVI.md)。

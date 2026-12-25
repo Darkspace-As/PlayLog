@@ -1,5 +1,13 @@
 # Agent ↔ PlayLog 数据交换 · A6 v1 / A7 ready / A8 对接约定
 
+## 可选 v2 成就快照
+
+- [清单](schemas/exchange-manifest-v2.json)和[记录](schemas/exchange-records-v2.json)沿用 v1 封装。schema_version 为 2 时 records 必须有 achievements 数组。v1 禁止该成员，旧接收端拒绝 v2。v2 范围为 SHA256(UTF8("v2:" + v1 范围小写十六进制))。同一设备各范围单独建立全量和游标，不能拿 v1 回执充当 v2 前序。
+- 每张快照由游戏 UUID、Steam 商品号与本机生成的稳定档案 UUID 定位。来源为 cache 或 server，包含来源秒、读取秒、总数、已解锁数与完整度。entries 按成就稳定 ID 唯一，含名称、说明、隐藏标记、unknown / locked / unlocked、可空解锁时间、数值进度文本、来源秒。完整快照的明细、状态及数量必须自洽。禁止传入凭据、真实账号、本机路径和图标下载地址。文本含隐藏内容，包未加密。
+- 生产端 package-export 或 package-json 显式提供 --achievements-json 才用 v2。Windows 通过短期文件传递脱敏快照，完成后清理。增量按原事件游标过滤事件，同时带当前所选范围的成就快照，即使没有新增场次。没有携带的类别与旧账号保留。
+- 手机复用原子档案和回执，按设备区分来源。旧来源时间不能覆盖较新快照，时间相同再比较读取时间，同一时间内容冲突拒收。按成就 ID 保留已知状态与新条目。重放不会增加游戏时间。备份校验支持混合 v1/v2 设备。MobileTransfer、原始存档、账号及用户编辑不变。手机兼容场次仍需主动复制。
+- 回归入口为 windows/tests/features.py 和 tests/javascript/agent-exchange.test.js。旧手机应用只能显示原有不支持格式错误，请改用 v1 或更新手机应用。
+
 现有产品契约（根 journal_schema.py、docs/mobile/MOBILE_SYNC.md、docs/architecture/ARCHITECTURE.md）是兼容基线。A6/A7 的 Agent 端新格式和校验器已实现。它不改变现有共享格式；A8 已新增 iOS 消费端源码与实际 Agent→共享验证逻辑联调；尚未在真实手机上导入，Android 后续。
 
 ## 本地模型

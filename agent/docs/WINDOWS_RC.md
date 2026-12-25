@@ -1,4 +1,11 @@
-# Windows x64 便携候选交接 · 桌面 0.6
+# Windows x64 便携候选交接 · 桌面 0.7
+
+## 0.7 交接
+
+- Windows x64 0.7.0，接续 0fe2f96。分支 feat/agent-windows-ready，草稿 #17 → Games。最终提交、校验、保留期和日志以[草稿](https://github.com/Darkspace-As/PlayLog/pull/17)中对应构建为准。单文件未签名。升级、撤销与兼容范围见[使用说明](USAGE.md)。
+- 本地 Windows 的 Rust 测试 62 通过，1 个专用子进程夹具忽略。执行 fmt、Clippy、release、verify.py、managed.py、live_window.py、features.py。测试使用临时目录、合成账号、注册表及存档，保留独立 Ludusavi 的现用配置。模拟进程和自动按键不代表玩家实测。
+- 原有接收端 11 项 Node 回归、A8 生产者回放、v2 全量和增量、缺前序、乱序、重复、双账号与备份索引校验通过。WSL 中用 Swift Foundation 解码合成档案，语法检查包含 Games 的预合并树。未用 Xcode 编译 SwiftUI。
+- 待确认真实库的账户分组、存档覆盖、服务授权及限流、长期定时、实际鼠标和高 DPI、iPhone 安装、导入和整机备份恢复。未测试云端写入。不可据此宣布正式发布。
 
 ## 0.6 交接
 
