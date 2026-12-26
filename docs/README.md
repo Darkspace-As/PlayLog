@@ -2,11 +2,11 @@
 
 返回 [项目首页](../README.md) · [开发协作规则](../AGENTS.md)。
 
-> 整合分支已恢复三应用开发。原 [封存交接](development/FROZEN_STATUS.md) 保留游戏与 Agent 的历史边界。
+> **2026-12-26 · 暂时冻结。** 先读[开发状态与成果记录](DEVELOPMENT_STATUS.md)和[未来开发路线图](ROADMAP.md)。历史看板、提示词和[此前封存](development/FROZEN_STATUS.md)仅供追溯。三应用 Build 9 已通过模拟器验证，未签名，真机待验。恢复需所有者明确指令。
 
 ## 多应用源码整合
 
-- [当前交接](integration/HANDOFF.md) · [测试矩阵](integration/TEST_MATRIX.md) · [任务看板](integration/TASK_BOARD.md)
+- [整合阶段交接](integration/HANDOFF.md) · [历史测试矩阵](integration/TEST_MATRIX.md) · [整合看板](integration/TASK_BOARD.md)
 - [接入合同](integration/MODULE_CONTRACT.md) · [文件归属](integration/OWNERSHIP.md) · [合并记录](integration/MERGE_LOG.md)
 - [游戏回归](development/GAMES_TEST_REPORT.md) · [书籍交接](book/HANDOFF.md) · [影视交接](film/HANDOFF.md)
 
