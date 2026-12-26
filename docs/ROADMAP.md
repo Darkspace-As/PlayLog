@@ -19,7 +19,7 @@
 
 ### R0　P0 · 首项任务
 
-1. 先读 [AGENTS](../AGENTS.md)、[开发状态](DEVELOPMENT_STATUS.md)、[归属](integration/OWNERSHIP.md)、[模块合同](integration/MODULE_CONTRACT.md)和[原生验收清单](mobile/IOS_ACCEPTANCE.md)。查当前 PR、Issues、Actions、标签和 Release，核对有无新的所有者指令。不要先切分支或清理文件。
+1. 先读 [AGENTS](../AGENTS.md)、[开发状态](DEVELOPMENT_STATUS.md)、[归属](integration/OWNERSHIP.md)、[模块合同](integration/MODULE_CONTRACT.md)和[原生验收清单](mobile/IOS_ACCEPTANCE.md)。核对当前仓库 Darkspace-As/Olog（原 Darkspace-As/PlayLog）及仓库 ID 1504682548。查当前 PR、Issues、Actions、标签和 Release，核对有无新的所有者指令。不要先切分支或清理文件。
 2. 在已有仓库执行下面的只读检查和普通抓取。不裁剪引用。核查每个工作树的未跟踪文件，遇到未知修改先保留并确认归属。
 
 ~~~bash
@@ -50,7 +50,7 @@ git rev-list --left-right --count origin/main...origin/integration/multi-app
 | 任务与现状 | 前置与实施 | 验收和主要风险 |
 | --- | --- | --- |
 | N1 · P0 🟡 偶发导航失败 | R0，使用原始失败日志和同款专用模拟器，R1 后真机复现。“我的 → 设置 → 帮助”逐级返回及边缘侧滑，反复切换授权开关和游戏库工具栏 | 记录每次动作、前后层级和截图。区分 AX 服务、应用主线程和实际状态错误，侧滑后无双底栏、无卡死或误授权。保留失败断言，不能用仅重跑到成功关闭问题 |
-| N2 · P1 🔴 [#2](https://github.com/Darkspace-As/PlayLog/issues/2) / [#5](https://github.com/Darkspace-As/PlayLog/issues/5) | R1，按 [UI 规范](architecture/UI_SPEC.md) 和 [S0–S6](development/TASK_BOARD.md) 对照原反馈。我的顶部与缺图、品牌图标、账号跳转、国区发现、分页、今天卡片、补录和“我的七天”逐项走查 | 每项记录机型、复现条件、是否已修和用户验收证据。GOG 不误进 Steam，弱网可重试，末页不循环，选库带入正确标题和平台。未获实机证据保持开放 |
+| N2 · P1 🔴 [#2](https://github.com/Darkspace-As/Olog/issues/2) / [#5](https://github.com/Darkspace-As/Olog/issues/5) | R1，按 [UI 规范](architecture/UI_SPEC.md) 和 [S0–S6](development/TASK_BOARD.md) 对照原反馈。我的顶部与缺图、品牌图标、账号跳转、国区发现、分页、今天卡片、补录和“我的七天”逐项走查 | 每项记录机型、复现条件、是否已修和用户验收证据。GOG 不误进 Steam，弱网可重试，末页不循环，选库带入正确标题和平台。未获实机证据保持开放 |
 | N3 · P1 🔵 多窗口及可访问性 | R1，iOS 17 兼容路径和 iOS 26 原生玻璃路径分别测小屏、横屏、iPad 分屏、多场景、深浅色、动态字号、VoiceOver 和减少动态效果 | 每模块独立根、原生返回、主题、草稿、停用、启动偏好和授权撤销不互扰。保留六布局、八配色、书籍主题、影视海报墙。检查字体截断、遮挡和隐私快照 |
 
 ## 阶段三 · 把真实来源与已有业务闭环
@@ -83,7 +83,7 @@ git rev-list --left-right --count origin/main...origin/integration/multi-app
 | --- | --- | --- |
 | Q1 · P1 🟡 原生及跨端回归 | R/N 和数据安全阻塞已处置。按变更选择 [原生脚本](../tests/integration/check_native.sh)、[测试索引](../tests/README.md)和[历史矩阵](integration/TEST_MATRIX.md)。联合候选在同一 SHA 上重验三方案、SwiftPM、界面、旧端兼容和必要真机流程 | 保留原用例与等效或更强断言。对照冻结清单 137 + 25 + 20 + 13 逐方法核对，新增项另计。保存失败、跳过、重跑、截图和构建环境。Linux 结果不得替代 Apple |
 | Q2 · P1 🔴 候选及发行 | Q1、真实权限与迁移证据、许可和隐私审阅、明确发行授权。按[清单](../RELEASE_CHECKLIST.md)核对品牌、App ID、版本递增、签名、哈希、安装升级、备份、回退和发行说明 | 已签名交付另行验收，未签名包不能直装。只在批准后发布并保留旧标签和恢复步骤。维护期按问题影响分流、核对崩溃日志并跟踪回归 |
-| Q3 · P2 🟡 电脑交换 | 独立授权后先审 [PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 对 Games 的实际差异及手机入口，按[协议](../agent/CONTRACT.md)用合成 ZIP/JSON 验证导入、重放、损坏和撤销 | 不覆盖原存档或重复投影，分开记录 Windows 与 iOS 的 SHA。A9/A10、独立构建发行继续单独管理 |
+| Q3 · P2 🟡 电脑交换 | 独立授权后先审 [PR #17](https://github.com/Darkspace-As/Olog/pull/17) 对 Games 的实际差异及手机入口，按[协议](../agent/CONTRACT.md)用合成 ZIP/JSON 验证导入、重放、损坏和撤销 | 不覆盖原存档或重复投影，分开记录 Windows 与 iOS 的 SHA。A9/A10、独立构建发行继续单独管理 |
 | Q4 · P3 🟡 延后范围 | iOS 稳定后复核 [S8](development/ROADMAP.md)。按需安排 Android 长期签名与升级、Web/PWA 离线和并发、桌面、容器、自托管及本地化 | 每端独立验收，保留历史格式。CloudKit、MusicLog 或新平台先立项，不能用作本阶段的替代工作 |
 
 ## 仓库整理建议 · P2

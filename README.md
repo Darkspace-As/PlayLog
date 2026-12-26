@@ -5,7 +5,9 @@
 > **暂时冻结 · Frozen / Development Paused · 2026-12-26**
 > iOS **0.4（Build 9）** 已通过原生模拟器回归，并生成未签名 arm64 候选包。尚未完成签名、真机升级及发行验收。项目保留，须由所有者明确恢复开发。
 
-[开发状态与成果记录](docs/DEVELOPMENT_STATUS.md) · [未来开发路线图](docs/ROADMAP.md) · [文档中心](docs/README.md) · [原生验证记录](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036)
+仓库现址为 [Darkspace-As/Olog](https://github.com/Darkspace-As/Olog)。本文沿用项目和应用名称 PlayLog。
+
+[开发状态与成果记录](docs/DEVELOPMENT_STATUS.md) · [未来开发路线图](docs/ROADMAP.md) · [文档中心](docs/README.md) · [原生验证记录](https://github.com/Darkspace-As/Olog/actions/runs/51807586036)
 
 PlayLog 以本地记录为起点。用户可以手动添加真实经历，按需接入获得授权的数据源，并自行决定哪些数据可以导出、交换和恢复。长期目标是在一个安装包里提供三个能独立使用的应用，保留既有游戏档案与跨端能力。账号、进度和历史各有归属，未知数据保持未知。
 
@@ -21,9 +23,9 @@ PlayLog 以本地记录为起点。用户可以手动添加真实经历，按需
 
 ## 当前可用版本
 
-- [原生验证提交 `10f6d8266d`](https://github.com/Darkspace-As/PlayLog/commit/10f6d8266dc03a55c851e128ad501b310aff68b2) 的三个工程均通过 Xcode 编译。按同一提交成功的测试组统计，195 个 XCTest 方法通过。含失败后重跑，范围和限制见[验收记录](docs/DEVELOPMENT_STATUS.md)。
-- [Build 9 候选附件](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/artifacts/17874215454) 保留期有限，下载可能需要登录 GitHub。**未签名 IPA 无法直接安装。** 请按提交及文件哈希识别候选，不要只看版本号。
-- [历史预发行版](https://github.com/Darkspace-As/PlayLog/releases/tag/v0.4.0-rc.2) 为游戏版 Build 7，不含三应用宿主。冻结没有创建新标签或 Release。
+- [原生验证提交 `10f6d8266d`](https://github.com/Darkspace-As/Olog/commit/10f6d8266dc03a55c851e128ad501b310aff68b2) 的三个工程均通过 Xcode 编译。按同一提交成功的测试组统计，195 个 XCTest 方法通过。含失败后重跑，范围和限制见[验收记录](docs/DEVELOPMENT_STATUS.md)。
+- [Build 9 候选附件](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/artifacts/17874215454) 保留期有限，下载可能需要登录 GitHub。**未签名 IPA 无法直接安装。** 请按提交及文件哈希识别候选，不要只看版本号。
+- [历史预发行版](https://github.com/Darkspace-As/Olog/releases/tag/v0.4.0-rc.2) 为游戏版 Build 7，不含三应用宿主。冻结没有创建新标签或 Release。
 
 ## 平台和工程
 
@@ -43,8 +45,8 @@ PlayLog 以本地记录为起点。用户可以手动添加真实经历，按需
 已验证工具链为 macOS、Xcode 26.3、XcodeGen 2.46.0。请先准备 iOS 26 iPhone 模拟器，使用独立测试档案。
 
 ~~~bash
-git clone https://github.com/Darkspace-As/PlayLog.git
-cd PlayLog
+git clone https://github.com/Darkspace-As/Olog.git
+cd Olog
 git switch --detach 10f6d8266dc03a55c851e128ad501b310aff68b2
 (cd ios && xcodegen generate && open PlayLog.xcodeproj)
 ~~~
@@ -67,7 +69,7 @@ Android 构建见[移动端说明](docs/mobile/MOBILE.md)。旧端按[快速开�
 ## 数据、隐私和限制
 
 - 同步、公开资料刷新和第三方连接按应用授权。真实账号权限、OAuth 续期、双机 WebDAV 并发和系统后台机会尚未完整验收。服务端不可见的经历不会自动补造。
-- 加密交换文件无法替代整库备份。组合备份按模块预检、拆分和恢复，没有跨库原子覆盖。保留原件和密码，先在隔离档案演练。[同步与恢复](docs/mobile/MOBILE_SYNC.md) · [候选版本的分步操作说明](https://github.com/Darkspace-As/PlayLog/blob/10f6d8266dc03a55c851e128ad501b310aff68b2/README.md#数据与隐私)
+- 加密交换文件无法替代整库备份。组合备份按模块预检、拆分和恢复，没有跨库原子覆盖。保留原件和密码，先在隔离档案演练。[同步与恢复](docs/mobile/MOBILE_SYNC.md) · [候选版本的分步操作说明](https://github.com/Darkspace-As/Olog/blob/10f6d8266dc03a55c851e128ad501b310aff68b2/README.md#数据与隐私)
 - 禁止提交密钥、Cookie、真实账号、私人截图、数据库和存档。请只使用合成或脱敏数据。真实设备、系统文件选择器、历史签名升级和开放问题仍需验收。
 
 ## 仓库导航
@@ -88,6 +90,6 @@ Android 构建见[移动端说明](docs/mobile/MOBILE.md)。旧端按[快速开�
 
 仓库尚未声明统一的项目许可证。公开可见不代表已授予任意复制、修改或分发许可。对外分发前需明确项目许可，逐项核对依赖、品牌图标、媒体和数据服务条款。
 
-感谢 [SQLite](https://www.sqlite.org/copyright.html)、[zlib](https://zlib.net/zlib_license.html)、[XcodeGen](https://github.com/yonaskolb/XcodeGen/blob/master/LICENSE) 与 [psutil](https://github.com/giampaolo/psutil/blob/master/LICENSE)。另见 [Agent 依赖](agent/Cargo.toml)、[开源调研](docs/research/OPEN_SOURCE_RESEARCH.md) 和[技术选型与项目致谢](https://github.com/Darkspace-As/PlayLog/blob/10f6d8266dc03a55c851e128ad501b310aff68b2/README.md#参考与致谢)。
+感谢 [SQLite](https://www.sqlite.org/copyright.html)、[zlib](https://zlib.net/zlib_license.html)、[XcodeGen](https://github.com/yonaskolb/XcodeGen/blob/master/LICENSE) 与 [psutil](https://github.com/giampaolo/psutil/blob/master/LICENSE)。另见 [Agent 依赖](agent/Cargo.toml)、[开源调研](docs/research/OPEN_SOURCE_RESEARCH.md) 和[技术选型与项目致谢](https://github.com/Darkspace-As/Olog/blob/10f6d8266dc03a55c851e128ad501b310aff68b2/README.md#参考与致谢)。
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. 分发前需核对 [TMDB 署名要求](https://developer.themoviedb.org/docs/faq) 和 [Open Library 接口规则](https://openlibrary.org/developers/api)。

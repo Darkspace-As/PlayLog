@@ -8,14 +8,16 @@
 
 ## 1. 交接点与版本身份
 
+**已保存的冻结点**　[主线合并 `b27fd4dda552caafa71e2176e9c4379b4ce5258e`](https://github.com/Darkspace-As/Olog/commit/b27fd4dda552caafa71e2176e9c4379b4ce5258e) 以旧主线和[整合文档 `80e16f45a464ff58f7e016b6221a9b215e115fed`](https://github.com/Darkspace-As/Olog/commit/80e16f45a464ff58f7e016b6221a9b215e115fed) 为双亲。GitHub 返回的正式仓库地址为 [Darkspace-As/Olog](https://github.com/Darkspace-As/Olog)，与原 Darkspace-As/PlayLog 的仓库 ID 同为 `1504682548`。合并后仅校正文档地址和冻结记录，两个分支共享同一交接提交。可用 `git log -1 --format="%H" --fixed-strings --grep="Record PlayLog freeze provenance" origin/main` 定位该提交。应用名称和包标识未改。
+
 | 分支 | 冻结整理前核对的远端 SHA | 用途 |
 | --- | --- | --- |
 | `main` | `d0a4bc0def087dffe858d5c376ac1def0126105a` | 冻结合并前的默认分支，包含早先游戏和 Agent A1–A8 整合 |
-| `integration/multi-app` | [`10f6d8266dc03a55c851e128ad501b310aff68b2`](https://github.com/Darkspace-As/PlayLog/commit/10f6d8266dc03a55c851e128ad501b310aff68b2) | 唯一对应下方三工程验证和 IPA 的代码提交 |
+| `integration/multi-app` | [`10f6d8266dc03a55c851e128ad501b310aff68b2`](https://github.com/Darkspace-As/Olog/commit/10f6d8266dc03a55c851e128ad501b310aff68b2) | 唯一对应下方三工程验证和 IPA 的代码提交 |
 | `Games` | `e27832729ff98816432d0af0c0fa6c350e73c39f` | 游戏业务，大小写敏感 |
 | `feat/book-prototype` | `aee8228724a6f63c72c28ccd57a457c90f4f4fa0` | 已继承书籍原始上传 `d2a036c5008076beb4feddcfbc84dc01b4323c16` |
 | `feat/film-prototype` | `9ee847756d49d36b8f42e3184bc056c95ee8e812` | 独立影视包及开发宿主 |
-| `feat/agent-windows-ready` | `261a3a4e703f1734eb71b50fb0913dfbd7a7301e` | 独立 Windows 0.7.1 工作，草稿 [PR #17](https://github.com/Darkspace-As/PlayLog/pull/17) 指向 Games，未合入候选 |
+| `feat/agent-windows-ready` | `261a3a4e703f1734eb71b50fb0913dfbd7a7301e` | 独立 Windows 0.7.1 工作，草稿 [PR #17](https://github.com/Darkspace-As/Olog/pull/17) 指向 Games，未合入候选 |
 | `ci/runner-diagnostic` | `0a130bd813fcf93591bcb76b1b91eb40db4c229c` | 诊断分支，单独保留 |
 
 - 冻结前盘点 25 个远端分支、3 个标签和 3 个历史预发行版。游戏、书籍、影视三个分支头均为验证 SHA 的祖先。`main` 对该 SHA 的独有提交数为 0，另一侧为 438。独立 Windows 工作和诊断分支不纳入本次冻结合并。保留全部历史引用。
@@ -58,7 +60,7 @@ git show -s --format="%H %s" 10f6d8266dc03a55c851e128ad501b310aff68b2
 | 🟡 | [账号](../ios/Accounts)、[账号账本](../ios/AccountLedger.swift)、[浏览器提取](../ios/AccountRead.js)。Steam、Epic、GOG、Nintendo、Xbox、PSN 分开路由，按可见字段预览、匹配、入库。Steam/GOG 支持单独授权检查与撤销保护 | GOG 自动检查要求稳定编号。Epic 订单、公开资料、玩家代号或页面读取不保证完整拥有权、时长及成就。真实服务逐项待验 |
 | 🟡 | 游戏详情、分组、别名、封面缓存、商店与本机搜索、发现、收藏、价格观察、成就筛选和挑战草稿。个人日记、进度、历史、回顾、报表、组件和[声明式小程序](../miniapps/README.md) | 真实国区过滤、图片命中、弱网、分页和扩展可用性待验。价格观察不含全站历史，挑战草稿不能产生解锁 |
 | 🟡 | [同步和收件](../ios/Sync)、[PC 档案](../ios/Agent) 支持兼容快照、配对增量、预留写入进度、回执、重复识别与不明结果核对 | 多个存储间无单一事务。中断时保留源包和备份，不能盲目重放。真实 Windows → iPhone 往返未确认 |
-| 🔴 | [Issue #2](https://github.com/Darkspace-As/PlayLog/issues/2)、[Issue #5](https://github.com/Darkspace-As/PlayLog/issues/5) 仍开放 | 真机图片缺失、平台跳转、游戏库工具按钮卡顿、今天卡片、补录、“我的七天”和多层导航需要逐项复验。不能据历史反馈认定每项仍能复现 |
+| 🔴 | [Issue #2](https://github.com/Darkspace-As/Olog/issues/2)、[Issue #5](https://github.com/Darkspace-As/Olog/issues/5) 仍开放 | 真机图片缺失、平台跳转、游戏库工具按钮卡顿、今天卡片、补录、“我的七天”和多层导航需要逐项复验。不能据历史反馈认定每项仍能复现 |
 
 [游戏看板 G-001 至 G-079 和 S0–S8](development/TASK_BOARD.md) · [测试记录](development/GAMES_TEST_REPORT.md) · [来源边界](architecture/PLATFORM_LIMITS.md) · [研究记录](research/GAMES_RESEARCH.md)
 
@@ -107,18 +109,18 @@ git show -s --format="%H %s" 10f6d8266dc03a55c851e128ad501b310aff68b2
 
 ## 5. 可追溯验证及修复
 
-**[GitHub Actions 51807586036](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036)** 在上述 `10f6d8266d` 由手动触发，Xcode 26.3、XcodeGen 2.46.0，iOS 26 系列 iPhone 模拟器。最终 17 个作业成功，共 6 次执行，沿用同 SHA 已通过组并重跑未通过组。最终逐方法核验 195 项，无跳过或失败。首轮有失败。这里仅统计这次原生测试清单，其他 SwiftPM、旧客户端及真机测试另计。
+**[GitHub Actions 51807586036](https://github.com/Darkspace-As/Olog/actions/runs/51807586036)** 在上述 `10f6d8266d` 由手动触发，Xcode 26.3、XcodeGen 2.46.0，iOS 26 系列 iPhone 模拟器。最终 17 个作业成功，共 6 次执行，沿用同 SHA 已通过组并重跑未通过组。最终逐方法核验 195 项，无跳过或失败。首轮有失败。这里仅统计这次原生测试清单，其他 SwiftPM、旧客户端及真机测试另计。
 
 | 范围 | 已核实证据 |
 | --- | --- |
-| 三工程编译 | [PlayLog](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160164899029) · [BookLogDev](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160164898895) · [FilmLogDev](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160164898831) |
-| [PlayLogTests](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160170559476) | 137 项，含账户、档案、缓存、索引、生命周期、包与恢复等 |
-| PlayLogUITests | 25 项，含[跨应用重启](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160170559525)、[根导航](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160247724815)、[侧滑](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160230260980)、[游戏库](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160291104379)、外观、记录和视觉附件 |
-| 独立 UI | [BookLogDev 20 项](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160247724734) · [FilmLogDev 13 项](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160198310478) |
-| 候选 | [设备构建](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/job/160297088102) 生成 [未签名 IPA](https://github.com/Darkspace-As/PlayLog/actions/runs/51807586036/artifacts/17874215454)，iphoneos26.2、arm64、最低 iOS 17.0、`app.darkspace.playlog`。附件预计于 2027-01-24 21:31:45 UTC 到期，非 Release |
+| 三工程编译 | [PlayLog](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160164899029) · [BookLogDev](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160164898895) · [FilmLogDev](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160164898831) |
+| [PlayLogTests](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160170559476) | 137 项，含账户、档案、缓存、索引、生命周期、包与恢复等 |
+| PlayLogUITests | 25 项，含[跨应用重启](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160170559525)、[根导航](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160247724815)、[侧滑](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160230260980)、[游戏库](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160291104379)、外观、记录和视觉附件 |
+| 独立 UI | [BookLogDev 20 项](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160247724734) · [FilmLogDev 13 项](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160198310478) |
+| 候选 | [设备构建](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/job/160297088102) 生成 [未签名 IPA](https://github.com/Darkspace-As/Olog/actions/runs/51807586036/artifacts/17874215454)，iphoneos26.2、arm64、最低 iOS 17.0、`app.darkspace.playlog`。附件预计于 2027-01-24 21:31:45 UTC 到期，非 Release |
 | 本地证据 | 60 张成功作业的原始 PNG。IPA 为 10,002,475 字节，SHA-256 为 `d8362cbfa0c1cfbf8c3ba48f4f238bfbeaa8a89b4b4878499afe329c3d64bbb4`。这是 IPA 本体的摘要，非外层 ZIP |
 
-**已处理。** 修正整合分支手动触发白名单和候选依赖。修复 BookLog 多变量属性包装器、SwiftUI 表达式、表单错误与 SQLite/zlib SDK 链接，拆分游戏视图类型推断和无效 Section。宿主将非活动控制器保留在窗口外，避免重叠底栏。iPhone 冷启动优先持久选择。校准原生按钮、开关和合成地址输入，保留原断言和历史测试。重验[编译失败](https://github.com/Darkspace-As/PlayLog/actions/runs/51614256376)、[导航失败](https://github.com/Darkspace-As/PlayLog/actions/runs/51361105096)和[外观、侧滑及视觉失败](https://github.com/Darkspace-As/PlayLog/actions/runs/51371472035)。
+**已处理。** 修正整合分支手动触发白名单和候选依赖。修复 BookLog 多变量属性包装器、SwiftUI 表达式、表单错误与 SQLite/zlib SDK 链接，拆分游戏视图类型推断和无效 Section。宿主将非活动控制器保留在窗口外，避免重叠底栏。iPhone 冷启动优先持久选择。校准原生按钮、开关和合成地址输入，保留原断言和历史测试。重验[编译失败](https://github.com/Darkspace-As/Olog/actions/runs/51614256376)、[导航失败](https://github.com/Darkspace-As/Olog/actions/runs/51361105096)和[外观、侧滑及视觉失败](https://github.com/Darkspace-As/Olog/actions/runs/51371472035)。
 
 **🔴 仍有风险。** 曾出现侧滑后未找到设置、授权开关值不符、界面快照和无障碍服务超时、运行器取消。重跑成功不能排除间歇性应用问题。真机低空间、跨版本回滚、系统文件选择器、iPad、长期后台、真实账号和云端没有通过本轮验收。未签名，不能直接安装。项目尚无统一许可证，分发前须核实权利与第三方条款。
 
