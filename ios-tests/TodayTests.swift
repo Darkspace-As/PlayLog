@@ -128,6 +128,12 @@ final class TodayTests:XCTestCase {
         let steam=ShelfQuery(entries:[first,second,note],groups:[],profiles:[],observations:[],platform:"Steam",account:"shared",order:"名称",search:"",progressFilter:"",collectionFilter:"",day:.now)
         XCTAssertEqual(steam.result().games.count,1)
         XCTAssertEqual(steam.result().count,1)
+        func matches(_ id:String,_ platform:String) -> [String] {
+            ShelfQuery(entries:[first,second,note],groups:[],profiles:[],observations:[],platform:platform,account:"shared",order:"名称",search:id,progressFilter:"",collectionFilter:"",day:.now).result().games.map{ $0.title }
+        }
+        XCTAssertEqual(matches(" 1 ","Steam"),["Game A"])
+        XCTAssertEqual(matches("1","Epic"),[])
+        XCTAssertEqual(matches("2","Epic"),["Game B"])
     }
 
     func testV47RejectsInvalidPlatformSnapshots() throws {
@@ -222,4 +228,29 @@ final class TodayTests:XCTestCase {
         XCTAssertEqual(result.games.first?.title,"Game 10000")
         print("SHELF_QUERY_10000 seconds",Date().timeIntervalSince(start))
     }
+
+    func testMonthlyRecapClipsBoundariesAndDoesNotDoubleCount() throws {
+        var cal=Calendar(identifier:.gregorian);cal.timeZone=TimeZone(secondsFromGMT:0)!
+        let first=try XCTUnwrap(cal.date(from:DateComponents(year:2024,month:2,day:1)))
+        let end=try XCTUnwrap(cal.date(byAdding:.month,value:1,to:first))
+        let a=Int(first.timeIntervalSince1970),b=Int(end.timeIntervalSince1970)
+        let cross=Session(id:"cross",title:"Game",platform:"Steam",device:"PC",start:a-60,end:a+120,rev:1)
+        var overlap=cross;overlap.id="overlap";overlap.start=a+60;overlap.end=a+180
+        var last=cross;last.id="last";last.start=b-30;last.end=b+100
+        var deleted=cross;deleted.id="deleted";deleted.deleted=true
+        var library=cross;library.id="library";library.kind="library";library.minutes=5000
+        var outside=cross;outside.id="outside";outside.start=b;outside.end=b+20
+        let snapshot=MonthlyPlaySnapshot(rows:[cross,overlap,last,deleted,library,outside],selected:first,calendar:cal)
+        XCTAssertEqual(snapshot.days.count,29)
+        XCTAssertEqual(snapshot.seconds,210)
+        XCTAssertEqual(snapshot.active,2)
+        XCTAssertEqual(snapshot.sessions.count,3)
+        XCTAssertEqual(snapshot.peakDay?.id,first)
+        XCTAssertEqual(snapshot.sessions.first?.end,b)
+        XCTAssertEqual(snapshot.sessions(on:first).map(\.id),["overlap","cross"])
+        XCTAssertEqual(snapshot.sessions(on:first).map(\.start),[a+60,a])
+        XCTAssertTrue(snapshot.sessions(on:end).isEmpty)
+        XCTAssertNil(MonthlyPlaySnapshot(rows:[],selected:first,calendar:cal).peakDay)
+    }
+
 }

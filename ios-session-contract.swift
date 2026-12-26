@@ -62,3 +62,27 @@ let fall=sweepCalendar.date(from:DateComponents(year:2024,month:11,day:3))!
 let nextFall=sweepCalendar.date(byAdding:.day,value:1,to:fall)!
 precondition(daily([samplePlay("fall",Int(fall.timeIntervalSince1970),Int(nextFall.timeIntervalSince1970))],count:1,ending:fall,calendar:sweepCalendar).first?.seconds==25*3600)
 print("PASS: daily interval sweep, overlap and DST bounds")
+
+do {
+    var original = Session(id: "id-1", title: "Synthetic", platform: "Steam", device: "test",
+                           start: 1, end: 1, rev: 4, account: "A", kind: "library", appId: "12")
+    var duplicate = original
+    duplicate.id = "id-2"
+    var other = original
+    other.id = "id-3"; other.account = "B"
+    var play = original
+    play.id = "id-4"; play.kind = nil; play.end = 2
+    let backup = [original, duplicate, other, play]
+    let plan = JournalRestorePlan(backup: backup, current: [original])!
+    precondition(plan.additions.map(\.id) == ["id-3", "id-4"])
+    precondition(plan.additions.allSatisfy { $0.rev == 0 })
+    precondition(plan.unchanged == 1 && plan.conflicts == 1)
+    let fresh = JournalRestorePlan(backup: backup.reversed(), current: [])!
+    precondition(fresh.conflicts == 2 && fresh.additions.count == 2)
+    original.title = "Edited"
+    precondition(JournalRestorePlan(backup: backup, current: [original])?.conflicts == 2)
+    precondition(JournalRestorePlan(backup: backup + [play], current: []) == nil)
+    play.deleted = true
+    precondition(JournalRestorePlan(backup: [play], current: []) == nil)
+    print("PASS: game backup conflict, account separation, replay and malformed-row checks")
+}

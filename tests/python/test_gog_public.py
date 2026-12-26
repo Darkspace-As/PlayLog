@@ -1,4 +1,5 @@
 """GOG public profile protocol and atomic library updates; no real accounts."""
+from contextlib import closing
 import json,sqlite3,unittest
 from urllib.parse import urlsplit,parse_qs
 from urllib.request import Request,urlopen
@@ -60,11 +61,11 @@ class PublicGOG(unittest.TestCase):
 class ServerGOG(unittest.TestCase):
     def latest(self,account,app):
         key=records([{'platform':'GOG','title':'x','appId':app}],account)[0]['id']
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             raw=c.execute('SELECT body FROM events WHERE id=? ORDER BY seq DESC LIMIT 1',(key,)).fetchone()
             return json.loads(raw[0]) if raw else None
     def payload(self,name):
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             identity=server.archive_id(c)
             proof=archive_history.get(c)
         return Request(url+'/gog/public/import',json.dumps({'profile':name}).encode(),

@@ -16,12 +16,97 @@ final class BuildFiveTests:XCTestCase {
         XCTAssertNil(LibrarySite.xbox.publicPlayer("https://psnprofiles.com/Player"))
         XCTAssertNil(LibrarySite.psn.publicPlayer("https://psnprofiles.com/trophies/1/Player"))
     }
+    @MainActor func testPublicRefreshTargetFollowsNeitherTransferredNorChangedPlayerIdentity() {
+        var profile=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"fixture",publicPlayerID:"17",automatic:true)
+        let prior=GamePublicRunner.Target(profile)
+        profile.nickname="renamed"
+        XCTAssertEqual(prior,GamePublicRunner.Target(profile))
+        profile.publicPlayerID="18"
+        XCTAssertNotEqual(prior,GamePublicRunner.Target(profile))
+        profile.publicPlayerID="17"
+        profile.transferID=String(repeating:"f",count:64)
+        XCTAssertNotEqual(prior,GamePublicRunner.Target(profile))
+    }
+
+    @MainActor func testFailedRevocationHoldsOnlySelectedPublicAccount() throws {
+        let suite="games-revoke-test-"+UUID().uuidString
+        let settings=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {settings.removePersistentDomain(forName:suite)}
+        let gog=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"sample",publicPlayerID:"17",automatic:true)
+        let steam=BrowserProfile(site:.steam,alias:"Steam1",id:UUID(),externalID:"id/test",automatic:true)
+        let book=AccountLedger.Book(version:1,revision:3,accounts:[gog,steam])
+        var store=GamePublicStore(load:{book},commit:{_,_ in throw CocoaError(.fileWriteOutOfSpace)},
+                                  read:{[]},save:{_ in XCTFail("unexpected library update")})
+        let target=GamePublicRunner.Target(gog)
+        XCTAssertThrowsError(try GamePublicRunner(defaults:settings).revoke(target,store:store))
+        let reopened=GamePublicRunner(defaults:settings)
+        XCTAssertTrue(reopened.held(gog.id))
+        XCTAssertFalse(reopened.held(steam.id))
+        store=GamePublicStore(load:{book},commit:{_,revision in revision+1},read:{[]},save:{_ in})
+        let result=try reopened.revoke(target,store:store)
+        XCTAssertFalse(result.accounts[0].hasPublicOptIn)
+        XCTAssertTrue(result.accounts[1].hasPublicOptIn)
+        XCTAssertFalse(reopened.revocationPending)
+    }
+
+    func testRevokedPublicAccessRequiresANewOptIn() throws {
+        let owner="profiles/76561198000000000"
+        let old=Date(timeIntervalSince1970:10)
+        let item=Candidate(title:"Sample",appId:"42",cover:"",minutes:99)
+        for reason:ProfileAccess in [.privateProfile,.differentPlayer,.signIn] {
+            var account=BrowserProfile(site:.steam,alias:"Steam1",id:UUID(),externalID:owner,automatic:true)
+            try account.receive([item],owner:owner,now:old)
+            let pending=try XCTUnwrap(GamePublicRequest(account,revision:1,manual:false,now:Date()))
+            account.failed(reason,message:"blocked",now:old)
+            XCTAssertFalse(account.publicRefreshDue(now:Date(),manual:true))
+            XCTAssertThrowsError(try pending.index(in:.init(version:1,revision:1,accounts:[account])))
+            XCTAssertEqual(account.lastRead,old)
+            account.automatic=true // legacy opt-in saved before access was lost
+            try account.receive([item],owner:owner)
+            XCTAssertFalse(account.publicRefreshEnabled)
+        }
+    }
+
+    func testForegroundUpdatesNeverInsertOrRewindTime() throws {
+        let owner="profiles/76561198000000000"
+        let old=Date(timeIntervalSince1970:20)
+        var account=BrowserProfile(site:.steam,alias:"Steam1",id:UUID(),externalID:owner,automatic:true)
+        let item=Candidate(title:"Sample",appId:"42",cover:"",minutes:90)
+        try account.receive([item],owner:owner,now:old)
+        let request=try XCTUnwrap(GamePublicRequest(account,revision:2,manual:false,now:Date()))
+        let other=Candidate(title:"Other",appId:"1",cover:"",minutes:30)
+        let reading=try AccountReading(account,rows:[item,other],owner:owner,name:nil)
+        let saved=Session(id:"lib-test",title:"Sample",platform:"Steam",device:"Test",start:50,end:50,
+                          rev:2,account:"Steam1",kind:"library",appId:"42",minutes:120)
+        let result=try request.reconcile(reading,existing:[saved])
+        XCTAssertEqual(result.0.library.first?.minutes,120)
+        XCTAssertTrue(result.1.changes.isEmpty)
+        XCTAssertEqual(result.1.inserted,0)
+        XCTAssertThrowsError(try request.index(in:.init(version:1,revision:3,accounts:[account])))
+    }
+
+    func testTemporaryPausePreservesOptInAndBackoff() throws {
+        let now=Date(timeIntervalSince1970:1000)
+        var account=BrowserProfile(site:.steam,alias:"Steam1",id:UUID(),externalID:"profiles/76561198000000000",automatic:true)
+        account.lastAttempt=now
+        XCTAssertEqual(account.publicStatus(allowed:false,now:now),.paused)
+        XCTAssertTrue(account.publicRefreshEnabled)
+        XCTAssertEqual(account.publicStatus(allowed:true,now:now),.waiting(now.addingTimeInterval(1800)))
+        account.failed(.unavailable,message:"offline",now:now)
+        XCTAssertEqual(account.publicStatus(allowed:true,now:now),.waiting(now.addingTimeInterval(300)))
+        XCTAssertEqual(account.publicStatus(allowed:true,now:now.addingTimeInterval(300)),.ready)
+        account.failed(.signIn,message:"expired",now:now)
+        XCTAssertEqual(account.publicStatus(allowed:true,now:now),.needsConfirmation)
+    }
+
     func testSteamRefreshIntervals() {
         let now=Date()
         var a=BrowserProfile(site:.steam,alias:"Steam1",id:UUID())
         a.externalID="profiles/123"
         XCTAssertFalse(a.steamRefreshDue(now:now,manual:true))
         a.automatic=true
+        XCTAssertFalse(a.steamRefreshDue(now:now,manual:true))
+        a.externalID="profiles/76561198000000000"
         XCTAssertTrue(a.steamRefreshDue(now:now,manual:false))
         a.lastAttempt=now
         XCTAssertFalse(a.steamRefreshDue(now:now,manual:true))

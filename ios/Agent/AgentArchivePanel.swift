@@ -29,6 +29,9 @@ struct AgentArchivePanel:View {
     @State private var index=AgentArchiveIndex.empty
     @State private var items=[AgentFolderItem]()
     @State private var pendingMarkers=0
+    @State private var conflictingPackages=0
+    @State private var scannedBookmark:Data?
+    @State private var previewBookmark:Data?
     @State private var prepared:AgentPrepared?
     @State private var importing=false
     @State private var selectFolder=false
@@ -44,82 +47,169 @@ struct AgentArchivePanel:View {
         busy=true;defer{busy=false}
         do {
             let result=try await vault.listFolder(data)
-            items=result.items;pendingMarkers=result.pending
-            notice=items.isEmpty ? "未发现完整的 Agent 完成标记。" : "发现 \(items.count) 个完成标记，请按顺序预览。"
-        }catch{notice=error.localizedDescription}
+            guard bookmark==data,!Task.isCancelled else {return}
+            index=try await vault.read()
+            guard bookmark==data,!Task.isCancelled else {return}
+            scannedBookmark=data
+            items=result.items;pendingMarkers=result.pending;conflictingPackages=result.conflicts
+            notice=items.isEmpty ? "未发现可预览的交换包。" : "发现 "+String(items.count)+" 个交换包，请按顺序预览。"
+            if result.duplicates>0 {notice+=" 已合并 "+String(result.duplicates)+" 个重复标记。"}
+        }catch{
+            if bookmark==data {items=[];pendingMarkers=0;conflictingPackages=0;notice=error.localizedDescription}
+        }
     }
     private func file(_ url:URL) async {
         guard !busy else{return}
         busy=true;defer{busy=false}
-        do {prepared=try await vault.prepareFile(url);notice=""}catch{notice=error.localizedDescription}
+        do {previewBookmark=nil;prepared=try await vault.prepareFile(url);notice=""}catch{notice=error.localizedDescription}
     }
     private func folderItem(_ item:AgentFolderItem) async {
         guard !busy else{return}
         busy=true;defer{busy=false}
-        do{prepared=try await vault.prepareFolder(bookmark,item:item);notice=""}
+        let source=bookmark
+        do{
+            guard !source.isEmpty,source==scannedBookmark else {throw AgentImportError.stale}
+            let candidate=try await vault.prepareFolder(source,item:item)
+            guard bookmark==source,!Task.isCancelled else {
+                await vault.discard(candidate)
+                throw AgentImportError.stale
+            }
+            previewBookmark=source;prepared=candidate;notice=""
+        }
         catch{notice=error.localizedDescription}
     }
     private func accept(_ item:AgentPrepared) async {
         guard !busy else{return}
         busy=true;defer{busy=false}
         do{
+            if let previewBookmark,previewBookmark != bookmark {throw AgentImportError.stale}
             index=try await vault.commit(item)
             prepared=nil;notice=item.summary.duplicate ? "此包已接收，未重复增加记录。" : "已接收 Agent 档案；本机手工记录未改动。"
         } catch{notice=error.localizedDescription;await vault.discard(item);prepared=nil}
     }
-    var body:some View {
-        List {
-            Section {
-                Button {selectFolder=false;importing=true} label:{Label("导入电脑 ZIP 或 JSON",systemImage:"doc.zipper")}
-                    .accessibilityIdentifier("agent.importZIP")
-                Button {selectFolder=true;importing=true} label:{Label(bookmark.isEmpty ? "选择云盘同步文件夹":"更换云盘同步文件夹",systemImage:"folder.badge.plus")}
-                if !bookmark.isEmpty {
-                    Button {Task{await scan(bookmark)}} label:{Label("检查新交换包",systemImage:"arrow.clockwise.icloud")}
-                    Button("取消目录授权",role:.destructive){bookmark=Data();items=[];pendingMarkers=0}
-                }
-                if busy {ProgressView("校验文件…")}
-                if !notice.isEmpty {Text(notice).font(.footnote)}
-            } header:{Text("接收数据")} footer:{
-                Text("支持 PlayLog Agent v1 ZIP 或仅索引的 JSON。可从“文件”选择 iCloud、坚果云或其他文件提供器中的包。同步目录只读取完成标记和对应 ZIP；不会上传、覆盖或删除电脑文件。导入前须确认预览。")
-            }
-            if !items.isEmpty || pendingMarkers>0 {
-                Section("同步目录") {
-                    ForEach(items){item in
-                        let received=index.receipts[item.ready.device_id+":"+item.ready.package_id] != nil
-                        Button{Task{await folderItem(item)}} label:{
-                            VStack(alignment:.leading,spacing:5){
-                                HStack{
-                                    Text(String(item.ready.device_id.prefix(8))).font(.headline)
-                                    Spacer()
-                                    if received {Label("已接收",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary)}
-                                }
-                                Text((item.ready.from_cursor==nil ? "全量":"增量")+" · "+String(item.ready.through_cursor)+" · "+agentBytes(Int64(item.ready.bytes))).font(.caption).foregroundStyle(.secondary)
-                                Text("范围 "+String(item.ready.scope_sha256.prefix(8))).font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }.disabled(received || busy)
+    private func folderRow(_ item: AgentFolderItem) -> some View {
+        let state=AgentFolderReceiptState.resolve(index.receipts[item.packageKey],marker:item.ready,cursor:index.cursors[item.cursorKey])
+        let mode = item.ready.from_cursor == nil ? "全量" : "增量"
+        let size = agentBytes(Int64(item.ready.bytes))
+        return Button{Task{await folderItem(item)}} label:{
+            VStack(alignment:.leading,spacing:5){
+                HStack{
+                    Text(String(item.ready.device_id.prefix(8))).font(.headline)
+                    Spacer()
+                    switch state {
+                    case .received: Label("已接收",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                    case .metadataOnly: Label("仅索引",systemImage:"doc.text").font(.caption).foregroundStyle(.secondary)
+                    case .conflict: Label("包冲突",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    case .needsHistory: Label("缺少前序",systemImage:"clock.badge.exclamationmark").font(.caption).foregroundStyle(.orange)
+                    case .new: EmptyView()
                     }
-                    if pendingMarkers>0 {Text("\(pendingMarkers) 个标记尚未下载或无法验证，请检查后刷新。").font(.caption)}
+                }
+                Text("\(mode) · \(String(item.ready.through_cursor)) · \(size)").font(.caption).foregroundStyle(.secondary)
+                Text("范围 "+String(item.ready.scope_sha256.prefix(8))+" · 包 "+String(item.ready.package_id.prefix(8))).font(.caption2).foregroundStyle(.secondary)
+                if state == .needsHistory,let start=item.ready.from_cursor {
+                    Text("请先导入同范围全量包，或补齐至游标 "+String(start))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("电脑档案") {
-                if index.devices.isEmpty {ContentUnavailableView("暂无电脑记录",systemImage:"desktopcomputer")}
-                ForEach(index.devices.keys.sorted(),id:\.self){device in
-                    if let archive=index.devices[device] {
-                        NavigationLink {
-                            AgentDevicePage(device:device,archive:archive,allowProjection:allowProjection,onProject:onProject)
-                        } label:{
-                            VStack(alignment:.leading,spacing:5) {
-                                Label("电脑 "+String(device.prefix(8)),systemImage:"desktopcomputer")
-                                Text("\(archive.games.count) 款游戏 · \(archive.sessions.count) 场次 · \(archive.assets.count) 资源").font(.caption).foregroundStyle(.secondary)
-                            }
+        }.disabled(state == .received || state == .conflict || state == .needsHistory || busy)
+    }
+
+    @ViewBuilder private var receiveSection:some View {
+        Section {
+            Button {selectFolder=false;importing=true} label:{Label("导入电脑 ZIP 或 JSON",systemImage:"doc.zipper")}
+                .accessibilityIdentifier("agent.importZIP")
+            Button {selectFolder=true;importing=true} label:{Label(bookmark.isEmpty ? "选择云盘同步文件夹":"更换云盘同步文件夹",systemImage:"folder.badge.plus")}
+            if !bookmark.isEmpty {
+                Button {Task{await scan(bookmark)}} label:{Label("检查新交换包",systemImage:"arrow.clockwise.icloud")}
+                Button("取消目录授权",role:.destructive){bookmark=Data();items=[];pendingMarkers=0}
+            }
+            if busy {ProgressView("校验文件…")}
+            if !notice.isEmpty {Text(notice).font(.footnote)}
+        } header:{Text("接收数据")} footer:{
+            Text("支持 PlayLog Agent v1 ZIP 或仅索引的 JSON。可从“文件”选择 iCloud、坚果云或其他文件提供器中的包。同步目录只读取完成标记和对应 ZIP；不会上传、覆盖或删除电脑文件。导入前须确认预览。")
+        }
+    }
+
+    @ViewBuilder private var folderSection:some View {
+        if scannedBookmark==bookmark && (!items.isEmpty || pendingMarkers>0 || conflictingPackages>0) {
+            Section("同步目录") {
+                if conflictingPackages>0 {
+                    Label(String(conflictingPackages)+" 组同一包的标记互相冲突，已暂停接收。请核对电脑导出和云盘版本。",systemImage:"exclamationmark.triangle")
+                        .font(.subheadline).foregroundStyle(.orange)
+                }
+                ForEach(items) { item in folderRow(item) }
+                if pendingMarkers>0 {Text("\(pendingMarkers) 个标记尚未下载或无法验证，请检查后刷新。").font(.caption)}
+            }
+        }
+    }
+
+    @ViewBuilder private var archiveSections:some View {
+        Section("电脑档案") {
+            if index.devices.isEmpty {ContentUnavailableView("暂无电脑记录",systemImage:"desktopcomputer")}
+            ForEach(index.devices.keys.sorted(),id:\.self){device in
+                if let archive=index.devices[device] {
+                    NavigationLink {
+                        AgentDevicePage(device:device,archive:archive,allowProjection:allowProjection,onProject:onProject)
+                    } label:{
+                        VStack(alignment:.leading,spacing:5) {
+                            Label("电脑 "+String(device.prefix(8)),systemImage:"desktopcomputer")
+                            Text("\(archive.games.count) 款游戏 · \(archive.sessions.count) 场次 · \(archive.assets.count) 资源").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
-                LabeledContent("已校验数据包",value:String(index.receipts.count))
             }
+            LabeledContent("已校验数据包",value:String(index.receipts.count))
+        }
+        Section("档案维护") {
+            NavigationLink {
+                AgentBackupPage(onRestored:{index=$0})
+            }label:{Label("档案备份与校验",systemImage:"externaldrive.badge.checkmark")}
+            if allowProjection {
+                NavigationLink {
+                    ProjectionReceiptPage()
+                }label:{Label("兼容场次回执",systemImage:"checkmark.shield")}
+            }
+        }
+    }
+
+    private func importPreview(_ item: AgentPrepared) -> some View {
+        NavigationStack {
+            Form {
+                Section("导入预览") {
+                    LabeledContent("来源设备",value:String(item.manifest.device_id.prefix(8)))
+                    LabeledContent("数据类型",value:(item.manifest.kind=="full" ? "全量":"增量")+" · "+item.transport.uppercased())
+                    LabeledContent("游标",value:"\(item.manifest.from_cursor.map{String($0)} ?? "初始") → \(item.manifest.through_cursor)")
+                    LabeledContent("游戏",value:String(item.summary.games))
+                    LabeledContent("游玩场次",value:String(item.summary.sessions))
+                    LabeledContent("媒体索引",value:String(item.summary.media))
+                    LabeledContent("存档版本",value:String(item.summary.saves))
+                    LabeledContent("平台历史",value:String(item.summary.history))
+                    LabeledContent("文件对象",value:String(item.summary.files))
+                }
+                Section("合并结果") {
+                    if item.summary.duplicate {Label("已导入过此包，不重复计时",systemImage:"checkmark.circle")}
+                    LabeledContent("新增索引",value:String(item.summary.added))
+                    LabeledContent("更新来源资料",value:String(item.summary.updated))
+                    LabeledContent("保留较新资料",value:String(item.summary.older))
+                    Text("包未加密且摘要不是签名。确认来源可信后接收。原有手机记录、账号、存档与日记不被覆盖。").font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("确认导入"){Task{await accept(item)}}.disabled(busy).accessibilityIdentifier("agent.confirm")
+            }.navigationTitle("校验与预览").navigationBarTitleDisplayMode(.inline)
+                .toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){Task{await vault.discard(item);prepared=nil}}.disabled(busy)}}
+        }.interactiveDismissDisabled()
+    }
+
+    var body:some View {
+        List {
+            receiveSection
+            folderSection
+            archiveSections
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"PC 游戏档案"))
         .disabled(busy && prepared==nil)
         .task {await reload();if !bookmark.isEmpty {await scan(bookmark)}}
+        .onChange(of:bookmark) { _,newValue in
+            if scannedBookmark != newValue {items=[];pendingMarkers=0;conflictingPackages=0;scannedBookmark=nil}
+        }
         .fileImporter(isPresented:$importing,allowedContentTypes:selectFolder ? [.folder]:[.zip,.json]) {result in
             do {
                 let url=try result.get()
@@ -134,31 +224,225 @@ struct AgentArchivePanel:View {
             }catch{notice=error.localizedDescription}
         }
         .sheet(item:$prepared){item in
-            NavigationStack {
-                Form {
-                    Section("导入预览") {
-                        LabeledContent("来源设备",value:String(item.manifest.device_id.prefix(8)))
-                        LabeledContent("数据类型",value:(item.manifest.kind=="full" ? "全量":"增量")+" · "+item.transport.uppercased())
-                        LabeledContent("游标",value:"\(item.manifest.from_cursor.map{String($0)} ?? "初始") → \(item.manifest.through_cursor)")
-                        LabeledContent("游戏",value:String(item.summary.games))
-                        LabeledContent("游玩场次",value:String(item.summary.sessions))
-                        LabeledContent("媒体索引",value:String(item.summary.media))
-                        LabeledContent("存档版本",value:String(item.summary.saves))
-                        LabeledContent("平台历史",value:String(item.summary.history))
-                        LabeledContent("文件对象",value:String(item.summary.files))
-                    }
-                    Section("合并结果") {
-                        if item.summary.duplicate {Label("已导入过此包，不重复计时",systemImage:"checkmark.circle")}
-                        LabeledContent("新增索引",value:String(item.summary.added))
-                        LabeledContent("更新来源资料",value:String(item.summary.updated))
-                        LabeledContent("保留较新资料",value:String(item.summary.older))
-                        Text("包未加密且摘要不是签名。确认来源可信后接收。原有手机记录、账号、存档与日记不被覆盖。").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Button("确认导入"){Task{await accept(item)}}.disabled(busy).accessibilityIdentifier("agent.confirm")
-                }.navigationTitle("校验与预览").navigationBarTitleDisplayMode(.inline)
-                    .toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){Task{await vault.discard(item);prepared=nil}}.disabled(busy)}}
-            }.interactiveDismissDisabled()
+            importPreview(item)
         }
+    }
+}
+
+private struct ProjectionReceiptPage:View {
+    @State private var count:Int?
+    @State private var notice=""
+    @State private var document=TransferFile()
+    @State private var exporting=false
+    @State private var importing=false
+    @State private var pending:ProjectionReceiptBackup?
+    @State private var baseline:Set<String>?
+    @State private var journalBaseline:Set<String>?
+    @State private var additions=0
+    private var store:ProjectionReceiptStore {.local}
+
+    private func refresh() {
+        do {count=try store.snapshot(existing:LocalJournal.read()).count}
+        catch {count=nil;notice=error.localizedDescription}
+    }
+    private func preview(_ data:Data) throws {
+        let packet=try ProjectionReceiptBackup.decode(data)
+        let old=try store.read()
+        let journal=Set(try LocalJournal.read().map(\.id).filter(ProjectionReceiptBackup.validID))
+        let current=try ProjectionReceiptBackup.combined(old,journal)
+        let merged=try ProjectionReceiptBackup.combined(current,Set(packet.ids))
+        baseline=old;journalBaseline=journal;additions=merged.count-current.count
+        pending=packet
+    }
+    private func restore(_ packet:ProjectionReceiptBackup) {
+        defer {pending=nil;baseline=nil;journalBaseline=nil}
+        do {
+            guard let baseline,let journalBaseline else {throw AgentImportError.stale}
+            let current=Set(try LocalJournal.read().map(\.id).filter(ProjectionReceiptBackup.validID))
+            guard current==journalBaseline else {throw AgentImportError.stale}
+            let incoming=try ProjectionReceiptBackup.combined(current,Set(packet.ids))
+            _=try store.append(incoming,expected:baseline)
+            notice="已合并 \(additions) 条新回执。手机游玩记录未修改。"
+            refresh()
+        }catch {notice=error.localizedDescription}
+    }
+
+    var body:some View {
+        List {
+            Section {
+                LabeledContent("已知兼容场次",value:count.map(String.init) ?? "—")
+                Button("重新读取"){refresh()}
+            }footer:{Text("回执只记录已投影的 PC 场次身份，防止再次生成相同记录。它不是删除指令，也不包含游玩时间。")}
+            Section {
+                Button {
+                    do {
+                        let packet=try ProjectionReceiptBackup.make(store.snapshot(existing:LocalJournal.read()))
+                        document=TransferFile(try packet.encode());exporting=true
+                    }catch {notice=error.localizedDescription}
+                }label:{Label("导出回执 JSON",systemImage:"square.and.arrow.up")}
+                Button {importing=true}label:{Label("恢复回执",systemImage:"square.and.arrow.down")}
+            }footer:{Text("更换手机时，先恢复实际游玩记录，再合并此回执与 PC 档案。回执只能追加，不会自动恢复、删除或改写场次。仅接收自己可信的备份。")}
+            if !notice.isEmpty {Text(notice).font(.footnote).foregroundStyle(.secondary)}
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"兼容场次回执"))
+        .task {refresh()}
+        .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"PlayLog-Projection-Receipts") {result in
+            switch result {
+            case .success:notice="已导出兼容场次回执。"
+            case .failure(let error):notice=error.localizedDescription
+            }
+        }
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) {result in
+            do {
+                let url=try result.get()
+                let access=url.startAccessingSecurityScopedResource()
+                defer {if access {url.stopAccessingSecurityScopedResource()}}
+                try preview(TransferFolder.read(url))
+            }catch {notice=error.localizedDescription}
+        }
+        .alert("合并兼容场次回执？",isPresented:Binding(get:{pending != nil},set:{if !$0{pending=nil}}),presenting:pending) {packet in
+            Button("合并"){restore(packet)}
+            Button("取消",role:.cancel){baseline=nil;journalBaseline=nil}
+        }message:{packet in Text("文件含 \(packet.ids.count) 条回执，其中 \(additions) 条此前未知。合并不修改现有场次。")}
+    }
+}
+
+private struct AgentBackupPage:View {
+    private enum Selection {case export,inspect}
+    let onRestored:(AgentArchiveIndex)->Void
+    @State private var audit:AgentVaultAudit?
+    @State private var inspection:AgentBackupInspection?
+    @State private var selection:Selection = .export
+    @State private var choosing=false
+    @State private var busy=false
+    @State private var message=""
+    @State private var repairConfirmation=false
+    @State private var restoreConfirmation=false
+    @State private var sourceBookmark:Data?
+    private let vault=AgentVault.shared
+
+    @MainActor private func check() async {
+        guard !busy else{return}
+        busy=true;message="";audit=nil;defer{busy=false}
+        do {audit=try await vault.audit()}
+        catch{message=error.localizedDescription}
+    }
+    @MainActor private func selected(_ folder:URL,action:Selection) async {
+        guard !busy else{return}
+        busy=true;message="";inspection=nil;sourceBookmark=nil;audit=nil;defer{busy=false}
+        do {
+            switch action {
+            case .export:
+                let name=try await vault.exportBackup(to:folder)
+                message="已导出 "+name
+            case .inspect:
+                let access=folder.startAccessingSecurityScopedResource()
+                defer{if access{folder.stopAccessingSecurityScopedResource()}}
+                guard access else{throw AgentImportError.unavailable}
+                let bookmark=try folder.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
+                let result=try await vault.inspectBackup(folder)
+                inspection=result;sourceBookmark=bookmark
+            }
+        }catch{message=error.localizedDescription}
+    }
+    @MainActor private func repair() async {
+        guard !busy,let inspection,inspection.matchesLocal,let bookmark=sourceBookmark else{return}
+        busy=true;message="";defer{busy=false}
+        do {
+            var stale=false
+            let folder=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
+            guard !stale,folder.startAccessingSecurityScopedResource() else{throw AgentImportError.unavailable}
+            defer{folder.stopAccessingSecurityScopedResource()}
+            let restored=try await vault.repairBackup(folder,expected:inspection)
+            self.inspection=nil;sourceBookmark=nil
+            audit=try await vault.audit()
+            message="已补回 \(restored) 个缺失文件，未替换已有文件或索引。"
+        }catch{
+            // Some verified objects may already have been installed. Re-audit
+            // before offering any further repair, never promise a rollback.
+            self.inspection=nil;sourceBookmark=nil;audit=nil
+            message=error.localizedDescription+" 请重新校验本机档案。"
+        }
+    }
+    @MainActor private func restore() async {
+        guard !busy,let inspection,inspection.canRestore,let bookmark=sourceBookmark else{return}
+        busy=true;message="";defer{busy=false}
+        do {
+            var stale=false
+            let folder=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
+            guard !stale,folder.startAccessingSecurityScopedResource() else{throw AgentImportError.unavailable}
+            defer{folder.stopAccessingSecurityScopedResource()}
+            let restored=try await vault.restoreBackup(folder,expected:inspection)
+            onRestored(restored)
+            self.inspection=nil;sourceBookmark=nil
+            message="已恢复 PC 档案及接收回执。手机游玩记录未修改。"
+            do {audit=try await vault.audit()}
+            catch {message+=" 完整性复核失败，请重新校验。"}
+        }catch{
+            self.inspection=nil;sourceBookmark=nil;audit=nil
+            message=error.localizedDescription+" 请重新选择备份校验。"
+        }
+    }
+    var body:some View {
+        List {
+            Section("本机完整性") {
+                if let audit {
+                    PlayLogDetailMetrics(values:[
+                        (String(audit.verified),"校验通过"),
+                        (String(audit.missing),"缺失对象"),
+                        (String(audit.invalid),"异常对象"),
+                        (String(audit.metadataOnly),"未含原件的索引")
+                    ]).modifier(PlayLogModuleRow())
+                    LabeledContent("已校验文件大小",value:agentBytes(audit.bytes))
+                }
+                Button{Task{await check()}}label:{Label("校验本机档案",systemImage:"checkmark.shield")}
+                    .accessibilityIdentifier("agent.backup.audit")
+            }
+            Section {
+                Button{selection = .export;choosing=true}label:{Label("导出到文件夹",systemImage:"folder.badge.plus")}
+                    .accessibilityIdentifier("agent.backup.export")
+                Button{selection = .inspect;choosing=true}label:{Label("选择并校验备份文件夹",systemImage:"doc.text.magnifyingglass")}
+                    .accessibilityIdentifier("agent.backup.inspect")
+            }header:{Text("本机档案备份")}footer:{Text("备份包含已接收索引及其引用的本地对象，未加密。仅索引记录不会凭空生成原件。每次创建新目录，索引与对象最多 8 GiB。")}
+            if let inspection {
+                Section {
+                    Label("清单与文件摘要一致",systemImage:"checkmark.seal").foregroundStyle(.secondary)
+                    Text("摘要用于完整性校验，不证明来源可信。").font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("对象",value:String(inspection.manifest.objects.count))
+                    LabeledContent("大小",value:agentBytes(inspection.manifest.totalBytes))
+                    PlayLogDetailMetrics(values:[
+                        (String(inspection.devices),"电脑"),
+                        (String(inspection.games),"游戏"),
+                        (String(inspection.sessions),"场次"),
+                        (String(inspection.saves),"存档版本")
+                    ]).modifier(PlayLogModuleRow())
+                    LabeledContent("接收回执",value:String(inspection.receipts))
+                    LabeledContent("与本机索引",value:inspection.matchesLocal ? "完全相同":inspection.canRestore ? "本机尚无索引":"不同")
+                    if inspection.matchesLocal {
+                        LabeledContent("可补回缺失对象",value:String(inspection.missingLocal))
+                        Button("补回缺失文件"){repairConfirmation=true}
+                            .disabled(inspection.missingLocal==0)
+                    } else if inspection.canRestore {
+                        Button("恢复到空档案"){restoreConfirmation=true}
+                            .accessibilityIdentifier("agent.backup.restore")
+                    }
+                }header:{Text("备份校验结果")}footer:{Text("仅相同索引可补回缺失对象；只有本机尚无 PC 索引时可恢复整个档案。不会覆盖现有记录。兼容场次回执请在上一级单独备份；其他手机业务数据不包含在此备份。")}
+            }
+            if busy {ProgressView("正在校验或复制…")}
+            if !message.isEmpty {Text(message).font(.footnote).foregroundStyle(.secondary)}
+        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"档案备份与校验"))
+        .disabled(busy)
+        .fileImporter(isPresented:$choosing,allowedContentTypes:[.folder]) { result in
+            do {let folder=try result.get(),action=selection;Task{await selected(folder,action:action)}}
+            catch{message=error.localizedDescription}
+        }
+        .alert("补回缺失的档案对象？",isPresented:$repairConfirmation) {
+            Button("补回"){Task{await repair()}}
+            Button("取消",role:.cancel){}
+        }message:{Text("重新校验备份与本机索引，仅添加经过校验的缺失文件，不修改已有记录。")}
+        .alert("恢复 PC 档案？",isPresented:$restoreConfirmation) {
+            Button("恢复"){Task{await restore()}}
+            Button("取消",role:.cancel){}
+        }message:{Text("仅恢复到没有 PC 档案索引的设备。先确认备份来源可信；摘要不是签名。恢复不会创建手机场次或覆盖其他记录。")}
     }
 }
 

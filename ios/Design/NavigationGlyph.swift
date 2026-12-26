@@ -23,8 +23,6 @@ enum NavigationGlyph: String, CaseIterable {
         case .profile: return "person.crop.circle"
         }
     }
-
-    var label: some View { Label(title,systemImage:symbol) }
 }
 
 extension NavigationGlyph {
@@ -33,6 +31,18 @@ extension NavigationGlyph {
         let tabs = value.split(separator:",").compactMap { Self(rawValue:String($0)) }
         return tabs.count == allCases.count && Set(tabs) == Set(allCases) ? tabs : standard
     }
+
+    static func moved(_ tab:Self,in value:String,by delta:Int)->String? {
+        var order=ordered(value)
+        guard delta == -1 || delta == 1,let index=order.firstIndex(of:tab),
+              order.indices.contains(index+delta) else {return nil}
+        order.swapAt(index,index+delta)
+        return order.map(\.rawValue).joined(separator:",")
+    }
+}
+
+extension NavigationGlyph {
+    var label: some View { Label(title,systemImage:symbol) }
 }
 
 /// Only the first push from a tab root needs to enter the tracked path.
@@ -82,6 +92,15 @@ struct PlayLogRootStack<Root: View>: View {
                 .navigationDestination(for: PlayLogRootRoute.self) { route in
                     route.makeView().modifier(PlayLogTabVisibility(hidden: true))
                 }
+                .navigationDestination(for: GameHelpRoute.self) { route in
+                    GameHelpDestination(route:route)
+                }
+                .navigationDestination(for: GameSettingsRoute.self) { route in
+                    switch route {
+                    case .help: PlayLogHelpCenter()
+                    case .diagnostics: GameDiagnosticsPage()
+                    }
+                }
         }
         // The nearest ancestor managing the tab bar is the system TabView.
         // An explicit visible root restores the bar after native back/swipe.
@@ -112,7 +131,21 @@ struct BottomBarSettings: View {
     var body: some View {
         List {
             Section {
-                ForEach(NavigationGlyph.ordered(raw),id:\.self) { glyph in glyph.label }
+                let tabs=NavigationGlyph.ordered(raw)
+                ForEach(tabs,id:\.self) { glyph in
+                    glyph.label
+                        .frame(minHeight:PlayLogUI.touchTarget)
+                        .accessibilityValue("第 \((tabs.firstIndex(of:glyph) ?? 0)+1) 项，共 \(tabs.count) 项")
+                        .accessibilityAdjustableAction { direction in
+                            let delta:Int
+                            switch direction {
+                            case .increment: delta=1
+                            case .decrement: delta = -1
+                            @unknown default: return
+                            }
+                            if let result=NavigationGlyph.moved(glyph,in:raw,by:delta) { raw=result }
+                        }
+                }
                 .onMove { offsets, destination in
                     var order = NavigationGlyph.ordered(raw)
                     order.move(fromOffsets:offsets,toOffset:destination)

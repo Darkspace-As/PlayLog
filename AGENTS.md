@@ -1,6 +1,16 @@
 # PlayLog 协作说明
 
-## 当前状态（2026-12-24）
+## 当前状态 · 2026-12-26 · 暂时冻结
+
+所有者已停止持续开发及自动推进。本次仅授权保存成果、整理文档和将三应用整合成果合入 main。该授权不延续到后续开发。保留全部历史、工作树和独立 Windows Agent 工作。未经所有者明确恢复，不得自动执行路线图、开发、远端构建、签名或发行。
+
+接手先读 [开发状态](docs/DEVELOPMENT_STATUS.md)、[路线图](docs/ROADMAP.md) 和 [文件归属](docs/integration/OWNERSHIP.md)。原生证据属于 10f6d8266d，冻结合并未重建候选。主线为冻结入口，宿主及公共配置归 integration/multi-app，游戏为 Games，书籍和影视分别为 feat/book-prototype、feat/film-prototype。下方为历史阶段授权记录和长期协作约定。
+
+## 历史 · 整合分支接续 · 2026-12-24
+
+用户已明确恢复此次三应用开发与整合，当前范围见 [交接](docs/integration/HANDOFF.md) 和 [文件归属](docs/integration/OWNERSHIP.md)。以下为历史封存记录。独立 Agent A9/A10、合并 main、远端 CI、签名与发行仍不在本次授权内。
+
+## 历史 · 2026-12-24 首次封存
 
 用户批准将最新 PlayLog 与 Agent 源码整合至默认 `main`，整理目录与文档后暂停开发。**不得自动续写、触发构建、发行、签名或远端 CI；重新开发需用户明确授权。** 封存是源码检查点，不是正式发布或原生验收通过。先读 [封存交接](docs/development/FROZEN_STATUS.md) 和 [文档中心](docs/README.md)。
 

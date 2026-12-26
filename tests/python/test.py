@@ -1,5 +1,5 @@
 from contextlib import closing
-import os,tempfile,threading,sqlite3,json,unittest
+import atexit,os,tempfile,threading,sqlite3,json,unittest
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 import tracker
@@ -7,11 +7,33 @@ tmp=tempfile.TemporaryDirectory()
 os.environ.update(DB=tmp.name+'/test.db',PLAYLOG_KEY='x'*32)
 import server
 http=server.ThreadingHTTPServer(('127.0.0.1',0),server.API)
-threading.Thread(target=http.serve_forever,daemon=True).start()
+# Many suites import this server. A module teardown would race the remaining
+# modules in unittest discovery. Stop accepting requests, drain handlers, then
+# release this process's temporary database before the tempfile finalizer runs.
+http.daemon_threads=False
+http_thread=threading.Thread(target=http.serve_forever,kwargs={'poll_interval':0.05},daemon=True)
+http_thread.start()
+
+@atexit.register
+def close_test_server():
+    http.shutdown()
+    http_thread.join()
+    http.server_close()
+    tmp.cleanup()
+
 url='http://127.0.0.1:'+str(http.server_port)
 def post(x):
     return json.load(urlopen(Request(url+'/events',json.dumps(x).encode(),{'Authorization':'Bearer '+server.KEY})))
 class Tests(unittest.TestCase):
+    def test_web_shell_listen_backlog(self):
+        from http.server import ThreadingHTTPServer as StandardServer
+        import web_shell
+        # Include the document and service worker as well as all first-load assets.
+        self.assertIs(type(http), server.ThreadingHTTPServer)
+        self.assertIsNot(type(http), StandardServer)
+        self.assertGreaterEqual(http.request_queue_size, len(web_shell.ASSETS))
+        self.assertGreaterEqual(http.request_queue_size, max(64, StandardServer.request_queue_size))
+
     def test_library(self):
         from library_sync import records,upload
         raw=[dict(title='Demo',platform='Steam',appId='123',minutes=60,exe='secret')]
@@ -59,6 +81,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(games[0]['exe'],'')
     def test_queue(self):
         c=sqlite3.connect(':memory:')
+        self.addCleanup(c.close)
         c.executescript('create table active(path text primary key,body text);create table queue(id text primary key,body text);')
         for t in [100,105,110,500,505]:
             tracker.tick(c,{'a':dict(title='test',platform='GOG')},{'a'},t,'PC')

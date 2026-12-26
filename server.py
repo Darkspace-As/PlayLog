@@ -3,10 +3,16 @@ from contextlib import closing
 import archive_history, threading
 from playlog_core import presence, game_groups, steam_login, steam_achievements, store_catalog, watchlist, device_access, market_monitor, player_journal, game_metadata
 import os, sqlite3, json, secrets, time, re
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
 import web_shell
 from journal_schema import validate, clean_event, EVENT_FIELDS, LIBRARY_FIELDS
 from urllib.parse import urlsplit, parse_qs
+
+class ThreadingHTTPServer(_ThreadingHTTPServer):
+    # Browsers request the shell's scripts and styles in bursts. Set the
+    # backlog before server_activate() calls listen(), preserving larger defaults.
+    request_queue_size = max(_ThreadingHTTPServer.request_queue_size, 64)
+
 
 DB = os.getenv("DB", "playlog.db")
 KEY = os.environ["PLAYLOG_KEY"]

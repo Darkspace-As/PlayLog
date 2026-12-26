@@ -1,3 +1,4 @@
+from contextlib import closing
 from tests.python.test import server,url
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
@@ -8,7 +9,7 @@ from playlog_core import steam_login
 
 class DeviceTests(TestCase):
     def setUp(self):
-        with sqlite3.connect(server.DB) as c:c.execute('delete from devices')
+        with closing(sqlite3.connect(server.DB)) as c, c:c.execute('delete from devices')
     def call(self,path,body=None,key=None):
         req=Request(url+path,None if body is None else json.dumps(body).encode(),{'Authorization':'Bearer '+(key or server.KEY)})
         with urlopen(req) as r:return json.load(r)
@@ -21,7 +22,7 @@ class DeviceTests(TestCase):
         with self.assertRaises(HTTPError) as e:self.call('/devices/issue',dict(name='other'),key=token)
         self.assertEqual(e.exception.code,403)
         self.assertNotIn(token,json.dumps(self.call('/devices')))
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             self.assertNotEqual(c.execute('select digest from devices').fetchone()[0],token)
         self.call('/devices/revoke',dict(id=result['id']))
         with self.assertRaises(HTTPError) as e:self.call('/events?after=0',key=token)

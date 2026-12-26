@@ -146,6 +146,7 @@ struct ShelfQuery:Equatable {
     func sortedGames(_ alias: String) -> [ShelfGame] {
         let calendar = Calendar.current
         let since = calendar.date(byAdding:.day,value:-13,to:day) ?? .now
+        let term = search.trimmingCharacters(in:.whitespacesAndNewlines)
         let filtered = entries.filter {
             $0.deleted != true && (platform == "全部" || $0.platform == platform) &&
             (alias.isEmpty || $0.account == alias)
@@ -159,7 +160,11 @@ struct ShelfQuery:Equatable {
                 (progressFilter.isEmpty || (progressFilter=="收藏" ? p.favorite : p.status==progressFilter)) &&
                 (collectionFilter.isEmpty || p.collections.contains(collectionFilter))
             }
-            return match && (search.isEmpty || displayTitle(group,rows,identity:identity).localizedCaseInsensitiveContains(search) || identity.title(rows).localizedCaseInsensitiveContains(search) || rows.contains { ($0.title+" "+$0.platform).localizedCaseInsensitiveContains(search) })
+            return match && (term.isEmpty || displayTitle(group,rows,identity:identity).localizedCaseInsensitiveContains(term) ||
+                identity.title(rows).localizedCaseInsensitiveContains(term) || rows.contains {
+                    ($0.title+" "+$0.platform).localizedCaseInsensitiveContains(term) ||
+                    ($0.appId ?? "").caseInsensitiveCompare(term) == .orderedSame
+                })
 
         }
         let index = SteamActivityService.index(observations)
@@ -189,7 +194,19 @@ struct ShelfResult {
     let seconds,count:Int
 }
 
+/// Explicit portrait cover walls use three columns on phones; cinematic
+/// wide artwork and larger accessibility text retain readable layouts.
+enum GameShelfDensity {
+    static func columns(grid: Bool, portrait: Bool, regular: Bool, accessibility: Bool) -> Int {
+        guard grid, !accessibility else { return 1 }
+        if regular { return portrait ? 4 : 3 }
+        return portrait ? 3 : 2
+    }
+}
+
 struct GameShelf: View {
+    @Environment(\.scenePhase) private var scene
+    @State private var nextActivity:ContinuousClock.Instant?
     @Environment(\.playlogLayout) private var layout
     @Environment(\.playlogPalette) private var palette
     @Environment(\.playlogArchive) private var archive
@@ -254,6 +271,7 @@ struct GameShelf: View {
         ShelfPresentationPreference.resolved(presentation,legacyGrid:UserDefaults.standard.object(forKey:"shelfGrid") as? Bool)
     }
     private var grid:Bool {
+        if type.isAccessibilitySize {return false}
         if effectivePresentation == "grid" {return true}
         if effectivePresentation == "list" || effectivePresentation == "tree" {return false}
         return layout.defaultGrid
@@ -295,8 +313,7 @@ struct GameShelf: View {
                             }.clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
                         Text(game.title).font(.subheadline.weight(.semibold)).lineLimit(2,reservesSpace:true)
                         PlatformCaption(name:game.platforms).lineLimit(2,reservesSpace:true)
-                    }.padding(8).frame(maxWidth:.infinity,alignment:.leading)
-                     .background(Color(uiColor:.secondarySystemGroupedBackground),in:.rect(cornerRadius:layout.radius))
+                    }.padding(PlayLogUI.tiny).frame(maxWidth:.infinity,alignment:.leading)
                 } else {
                     HStack(spacing:layout.gap) {
                         Artwork(game:game,portrait:false,fallback:metadataCover(game)).frame(width:layout == .focus ? 70 : layout == .stream ? 86 : 110).clipShape(RoundedRectangle(cornerRadius:layout.radius/2))
@@ -326,12 +343,12 @@ struct GameShelf: View {
         let ready=snapshot?.source==input ? snapshot : nil
         let availableAccounts = snapshot?.source.platform==platform && snapshot?.source.entries==entries ? snapshot?.accountChoices ?? [] : []
         let games=ready?.games ?? []
-        let columns = grid ? (type.isAccessibilitySize ? 1 : widthClass == .regular ? 4 : 2) : 1
+        let columns = GameShelfDensity.columns(grid:grid,portrait:layout != .cinema,regular:widthClass == .regular,accessibility:type.isAccessibilitySize)
         ScrollView {
             VStack(spacing:layout.gap) {
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack(spacing:20) {
-                        ForEach(["全部"]+Set(entries.map(\.platform)+(platform=="全部" ? []:[platform])).sorted(),id:\.self) { name in
+                        ForEach(["全部"]+Set(entries.filter{$0.deleted != true}.map(\.platform)+(platform=="全部" ? []:[platform])).subtracting(["全部"]).sorted(),id:\.self) { name in
                             Button { platform = name; account = "" } label: {
                                 HStack(spacing:6) {
                                     if let site=LibrarySite(rawValue:name) {PlatformMark(site:site,size:15)}
@@ -464,18 +481,24 @@ struct GameShelf: View {
              guard !Task.isCancelled else {return}
              snapshot=value
          }
-         .task(id:scope) {
+         .task(id:scene == .active ? scope:nil) {
+             guard scene == .active else {return}
              await refreshCatalogue()
              let target = scope
+             if observationScope != target || target.base == nil {nextActivity=nil}
+             let clock=ContinuousClock()
              while !Task.isCancelled {
+                 if observationScope==target,let nextActivity {
+                     do {try await clock.sleep(until:nextActivity)} catch {return}
+                 }
+                 guard !Task.isCancelled,scene == .active,scope==target else {return}
                  await refreshActivity(target)
-                 if target.base == nil { break }
-                 do { try await Task.sleep(for:.seconds(60)) } catch { break }
+                 if target.base == nil || Task.isCancelled { break }
+                 nextActivity=clock.now.advanced(by:.seconds(60))
              }
          }
-         .onAppear {Task{await refreshCatalogue()}}
          .refreshable { retryArt=Date();await refreshCatalogue();await refreshActivity(scope);await personal.refresh() }
-         .searchable(text:$search,prompt:"搜索游戏")
+         .searchable(text:$search,prompt:"搜索游戏或完整商品 ID")
          .toolbar {
              ToolbarItemGroup(placement:.topBarTrailing) {
                  PlayLogRootLink {

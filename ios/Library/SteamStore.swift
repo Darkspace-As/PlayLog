@@ -30,6 +30,24 @@ struct StoreItem: Identifiable {
     var dlc: [Int] = []
     var achievementTotal: Int?
     var metacritic: Int?
+    /// Show discount only when a current price and a valid provider discount exist.
+    var displayDiscount: Int? {
+        guard let price, !price.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              (1...100).contains(discount) else { return nil }
+        return discount
+    }
+    var galleryPictures: [String] {
+        var seen = Set<String>()
+        var result = [header]
+        seen.insert(header)
+        for address in shots {
+            guard let url=URL(string:address),PublicArtworkSession.allows(url),
+                  seen.insert(address).inserted else { continue }
+            result.append(address)
+            if result.count == 11 { break }
+        }
+        return result
+    }
     var link: URL { URL(string:"https://store.steampowered.com/app/\(id)/")! }
     var header: String { image.flatMap { $0.hasPrefix("https://") && !$0.isEmpty ? $0 : nil } ?? "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/\(id)/header.jpg" }
 }

@@ -12,6 +12,52 @@ struct GameGroup: Codable, Identifiable, Equatable {
 struct GroupSnapshot: Codable, Equatable {
     var revision = 0
     var groups: [GameGroup] = []
+
+    // The Python service normalizes platform names and trims product IDs.
+    // Check uniqueness on the same keys without rewriting legacy metadata.
+    var valid: Bool {
+        guard revision >= 0, revision < Int.max else { return false }
+        var ids = Set<String>()
+        var used = Set<GroupMember>()
+        for group in groups {
+            guard !group.id.isEmpty, ids.insert(group.id).inserted,
+                  !group.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  group.members.count >= 2 else { return false }
+            for member in group.members {
+                let platform = member.platform.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .precomposedStringWithCompatibilityMapping.lowercased()
+                let app = member.appId.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !platform.isEmpty, !app.isEmpty,
+                      used.insert(GroupMember(platform: platform, appId: app)).inserted else { return false }
+            }
+        }
+        return true
+    }
+
+    func accepts(_ incoming: Self) -> Bool {
+        incoming.valid && (incoming.revision > revision || incoming == self)
+    }
+}
+
+struct GroupSnapshotCache {
+    let defaults: UserDefaults
+    let key: String
+
+    func read() throws -> GroupSnapshot {
+        guard let value = defaults.object(forKey: key) else { return GroupSnapshot() }
+        guard let data = value as? Data else { throw SyncProblem.rejected }
+        let result = try JSONDecoder().decode(GroupSnapshot.self, from: data)
+        guard result.valid else { throw SyncProblem.rejected }
+        return result
+    }
+
+    func save(_ next: GroupSnapshot, replacing current: GroupSnapshot) throws {
+        guard current.accepts(next), try read() == current else { throw SyncProblem.conflict }
+        guard next != current else { return }
+        let bytes = try JSONEncoder().encode(next)
+        defaults.set(bytes, forKey: key)
+        guard defaults.data(forKey: key) == bytes else { throw SyncProblem.rejected }
+    }
 }
 
 // A group is presentation metadata, not a rewritten game or session.
@@ -27,12 +73,20 @@ struct GroupSnapshot: Codable, Equatable {
     private var proof: Archive.Proof?
     private var generation = UUID()
     private var configured = false
-    private var cacheKey: String { "playlog.groups."+scope }
+    @Published private(set) var needsReload = false
+    private var cache: GroupSnapshotCache {
+        GroupSnapshotCache(defaults: .standard, key: "playlog.groups." + scope)
+    }
 
     func configure(_ base: URL?,key: String,archive: String? = nil,proof: Archive.Proof? = nil) {
+        let paused = self.proof != nil && proof == nil
         self.proof = proof
         let scope = base.map { Archive.scope($0.absoluteString,archive ?? "") } ?? "local"
-        if configured, self.scope == scope,credential == key { return }
+        if configured, self.scope == scope,credential == key {
+            if paused { generation=UUID();busy=false }
+            if !busy {reload()}
+            return
+        }
         generation = UUID()
         configured = true
         self.scope = scope
@@ -40,19 +94,34 @@ struct GroupSnapshot: Codable, Equatable {
         self.archive = archive
         credential = key
         busy = false
-        error = ""
-        snapshot = UserDefaults.standard.data(forKey:cacheKey).flatMap {
-            try? JSONDecoder().decode(GroupSnapshot.self,from:$0)
-        } ?? GroupSnapshot()
+        snapshot = GroupSnapshot()
+        reload()
     }
 
-    private func persist(_ value: GroupSnapshot) {
-        snapshot = value
-        if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data,forKey:cacheKey) }
+    func reload() {
+        guard configured, !busy else { return }
+        do {
+            snapshot = try cache.read()
+            needsReload = false
+            error = ""
+        } catch {
+            needsReload = true
+            self.error = "版本分组暂时无法读取，已暂停写入并保留原数据。"
+        }
+    }
+
+    private func persist(_ value: GroupSnapshot) throws {
+        do {
+            try cache.save(value, replacing: snapshot)
+            snapshot = value
+        } catch {
+            needsReload = true
+            throw error
+        }
     }
 
     func refresh() async {
-        guard let base,!busy else { return }
+        guard let base, !busy, !needsReload else { return }
         let id = generation
         busy = true
         defer { if id == generation { busy = false } }
@@ -63,21 +132,28 @@ struct GroupSnapshot: Codable, Equatable {
             let (data,response) = try await URLSession.shared.data(for:request)
             guard id == generation else { return }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
-            persist(try JSONDecoder().decode(GroupSnapshot.self,from:data))
+            try persist(JSONDecoder().decode(GroupSnapshot.self,from:data))
             error = ""
         } catch { if id == generation { self.error = "版本暂时无法同步，已保留原有档案。" } }
     }
 
     func replace(_ groups: [GameGroup],revision: Int) async -> Bool {
+        guard configured, !needsReload else { return false }
         guard !busy,revision == snapshot.revision else {
             error = "版本已更新，请重新选择。"
             return false
         }
         let next = GroupSnapshot(revision:revision,groups:groups)
+        guard next.valid else { error = "版本分组存在重复或缺失的商品。"; return false }
         guard let base else {
-            persist(GroupSnapshot(revision:revision+1,groups:groups))
-            error = ""
-            return true
+            do {
+                try persist(GroupSnapshot(revision:revision+1,groups:groups))
+                error = ""
+                return true
+            } catch {
+                self.error = "分组已变化或暂时无法保存，请重新读取后再试。"
+                return false
+            }
         }
         let id = generation
         busy = true
@@ -93,7 +169,7 @@ struct GroupSnapshot: Codable, Equatable {
             guard id == generation else { return false }
             let status = (response as? HTTPURLResponse)?.statusCode
             guard status == 200 || status == 409 else { throw SyncProblem.rejected }
-            persist(try JSONDecoder().decode(GroupSnapshot.self,from:data))
+            try persist(JSONDecoder().decode(GroupSnapshot.self,from:data))
             error = status == 409 ? "其他设备已修改版本，请重新选择。" : ""
             return status == 200
         } catch {
@@ -121,6 +197,9 @@ struct GroupSnapshot: Codable, Equatable {
     var body: some View {
         List {
             if !model.error.isEmpty { Text(model.error).font(.footnote).foregroundStyle(.orange) }
+            if model.needsReload {
+                Button("重新读取版本分组") { model.reload() }
+            }
             if !model.snapshot.groups.isEmpty {
                 Section("已合并") {
                     ForEach(model.snapshot.groups) { group in
@@ -131,7 +210,7 @@ struct GroupSnapshot: Codable, Equatable {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button("解除合并") { undoRevision = model.snapshot.revision;undo = group }.font(.caption).buttonStyle(.borderless)
+                            Button("解除合并") { undoRevision = model.snapshot.revision;undo = group }.font(.caption).buttonStyle(.borderless).disabled(model.needsReload)
                         }
                     }
                 }
@@ -151,7 +230,7 @@ struct GroupSnapshot: Codable, Equatable {
         .safeAreaInset(edge:.bottom) {
             Button("合并所选版本（\(selection.count)）") { confirmMerge = true }
                 .buttonStyle(.borderedProminent).frame(maxWidth:.infinity).padding(12)
-                .disabled(selection.count < 2 || model.busy || index?.source != input)
+                .disabled(selection.count < 2 || model.busy || model.needsReload || index?.source != input)
                 .modifier(PlayLogActionSurface())
         }
         .navigationTitle("版本管理").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)

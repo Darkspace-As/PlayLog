@@ -5,9 +5,12 @@ import CryptoKit
 
 struct AccountPanel:View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.gameAutomaticRefreshAllowed) private var automaticAllowed
     @State private var profile:BrowserProfile
     let base:URL?
     let key:String
+    let viewer:GamePublicRunner.Viewer
+    let ledgerIsCurrent:()->Bool
     let save:(BrowserProfile)->Bool
     @State private var web:Bool
     @State private var nickname:String
@@ -17,13 +20,17 @@ struct AccountPanel:View {
     @State private var message=""
     @State private var editingGame:Candidate?
     @State private var search=""
+    @State private var timeFilter: AccountLibraryOverview.TimeFilter = .all
+    private var searchTerm: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var filtering: Bool { !searchTerm.isEmpty || timeFilter != .all }
     @State private var confirm=false
     @State private var plan:AccountImport?
     @State private var comparison=0
+    @State private var profileGeneration = UUID()
     @State private var compareFailed=false
 
-    init(profile:BrowserProfile,base:URL?,key:String,startWeb:Bool,save:@escaping (BrowserProfile)->Bool) {
-        self.base=base;self.key=key;self.save=save
+    init(profile:BrowserProfile,base:URL?,key:String,startWeb:Bool,viewer:GamePublicRunner.Viewer,isCurrent:@escaping ()->Bool,save:@escaping (BrowserProfile)->Bool) {
+        self.viewer=viewer;self.base=base;self.key=key;self.ledgerIsCurrent=isCurrent;self.save=save
         _profile=State(initialValue:profile)
         _nickname=State(initialValue:profile.nickname ?? "")
         _region=State(initialValue:profile.declaredRegion ?? "")
@@ -32,12 +39,12 @@ struct AccountPanel:View {
     }
     private var needsID:Bool {profile.site == .psn || profile.site == .xbox}
     private var filtered:[Candidate] {
-        if search.isEmpty {return profile.library}
-        return profile.library.filter{StoreSearch.score($0.title,query:search)>0 || StoreSearch.score($0.displayTitle,query:search)>0}
+        AccountLibraryQuery.filtered(profile.library,search:search,time:timeFilter)
     }
     @discardableResult private func accept(_ value:BrowserProfile,compare:Bool=true) -> Bool {
         guard value.id == profile.id,save(value) else {message="保存失败，请重新进入账号页。";return false}
         profile=value
+        profileGeneration = UUID()
         if compare {plan=nil;comparison+=1}
         return true
     }
@@ -90,38 +97,61 @@ struct AccountPanel:View {
     }
     @MainActor private func checkPublic() async {
         guard let owner=lookup else {return}
+        guard !Task.isCancelled,scene == .active,ledgerIsCurrent() else {
+            lookup=nil;publicAssociation=nil
+            message="账号或页面已变化，请重新核对。"
+            return
+        }
+        let generation = profileGeneration
         defer {if !Task.isCancelled && lookup==owner {lookup=nil;publicAssociation=nil}}
+        @MainActor func isCurrent() -> Bool {
+            guard !Task.isCancelled, lookup == owner, scene == .active else { return false }
+            guard profileGeneration == generation else {
+                GameDiagnostics.shared.record(.accountChanged)
+                message = "读取期间账号已修改，保留最新选择，请重新读取。"
+                return false
+            }
+            return true
+        }
+        let result: AccountReading
         do {
             let original=profile.externalID
             guard original==owner || (original==nil && (profile.library.isEmpty || publicAssociation==owner)) else {throw LedgerError.identity}
-            let result:AccountReading
             if profile.site == .gog {result=try await profile.publicGOGPreview(owner:owner)}
             else {result=try await profile.publicSteamPreview(owner:owner)}
-            guard !Task.isCancelled,lookup==owner,profile.externalID==original else {return}
-            var copy=result.profile
-            if accept(copy) {
-                let plan=result.automaticPlan(existing:try LocalJournal.read())
-                guard plan.conflicts==0 else {message="已保留预览，游戏库有冲突，请核对。";return}
-                if !plan.changes.isEmpty {_=try LocalJournal.save(plan.rowsForSave())}
-                copy.acknowledge(plan)
-                if accept(copy) {message="已读取 \(copy.library.count) 款 · 自动入库 \(plan.inserted) 款"}
-            }
-        }catch {
-            guard !Task.isCancelled,lookup==owner else {return}
+        } catch let delay as GOGPublic.Delay {
+            guard isCurrent() else {return}
+            message=delay.localizedDescription
+            return
+        } catch {
+            guard isCurrent() else {return}
+            GameDiagnostics.shared.record(.accountReadFailed)
             if profile.externalID==owner {
                 var copy=profile
-                let reason:ProfileAccess
-                switch error {
-                case ProfileReadIssue.privateProfile:reason = .privateProfile
-                case ProfileReadIssue.signIn:reason = .signIn
-                case ProfileReadIssue.empty:reason = .noResults
-                case LedgerError.identity:reason = .differentPlayer
-                default:reason = .unavailable
-                }
+                let reason=ProfileAccess.reason(for:error)
                 copy.failed(reason,message:"本次公开读取失败，已有游戏和时长保留。")
                 _=accept(copy)
             }
             message="未读取到匹配的公开游戏。请检查用户名、游戏可见性与网络后重试。"
+            return
+        }
+        guard isCurrent() else { return }
+        var copy = result.profile
+        guard accept(copy) else { return }
+        do {
+            let plan=result.automaticPlan(existing:try LocalJournal.read())
+            guard plan.conflicts == 0 else { throw LedgerError.invalid }
+            if !plan.changes.isEmpty { _ = try LocalJournal.save(plan.rowsForSave()) }
+            copy.acknowledge(plan)
+            guard accept(copy) else {
+                GameDiagnostics.shared.record(.accountImportFailed)
+                message = "游戏库已更新，入库状态未保存。请重新进入账号页。"
+                return
+            }
+            message = "本次读取 \(result.rows.count) 款 · 新增 \(plan.inserted) 款 · 更新 \(plan.updated) 款"
+        } catch {
+            GameDiagnostics.shared.record(.accountImportFailed)
+            message = "已保存公开预览，游戏库写入未完成。请核对本机游戏或重试。"
         }
     }
     private var header:some View {
@@ -165,9 +195,20 @@ struct AccountPanel:View {
                 Button {openWeb()} label:{Label("登录 Steam 读取私人游戏库",systemImage:"person.crop.circle.badge.checkmark")}.disabled(lookup != nil)
             }
             if base==nil && profile.hasPublicRefresh {
-                Toggle("自动更新公开游戏",isOn:Binding(get:{profile.automatic ?? false},set:{ enabled in
+                Toggle("自动更新公开游戏",isOn:Binding(get:{profile.publicRefreshEnabled},set:{ enabled in
+                    guard !enabled || (!profile.needsPublicIdentity && profile.accessIssue?.requiresConfirmation != true) else {return}
                     var copy=profile;copy.automatic=enabled;accept(copy)
-                }))
+                })).disabled(profile.needsPublicIdentity || profile.accessIssue?.requiresConfirmation == true)
+                    .accessibilityIdentifier("account.public.automatic")
+                if profile.needsPublicIdentity {
+                    Label("GOG 尚未返回玩家编号，请手动更新公开游戏",systemImage:"person.crop.circle.badge.questionmark")
+                        .foregroundStyle(.secondary).font(.subheadline)
+                } else if profile.accessIssue?.requiresConfirmation == true {
+                    Label("请先手动更新并核对玩家，再重新开启",systemImage:"lock.circle")
+                        .foregroundStyle(.orange).font(.subheadline)
+                } else if profile.publicRefreshEnabled {
+                    GamePublicStatusLabel(account:profile).font(.subheadline).foregroundStyle(.secondary)
+                }
             }
             if profile.site.console && base==nil && !profile.library.isEmpty {
                 manualEntry
@@ -191,32 +232,55 @@ struct AccountPanel:View {
     @State private var artGeneration=0
     @State private var consumedArtGeneration=0
     @State private var cataloguePaused=false
+    @State private var manualArtwork=false
+    @State private var automaticArtworkTicket=UUID()
     @Environment(\.scenePhase) private var scene
     @MainActor private func fillEpicArtwork() async {
-        guard base==nil,profile.site == .epic,!web,scene == .active,!matchingArt,!cataloguePaused,
-              profile.lastRead != nil else {return}
+        guard base==nil,profile.site == .epic,!web,scene == .active,!matchingArt,!cataloguePaused else {return}
         let force=artGeneration != consumedArtGeneration
+        guard (automaticAllowed && profile.mayAutoMatchCatalogue) || force else {return}
+        guard ledgerIsCurrent() else {artMessage="账号已变化，请重新进入。";return}
         consumedArtGeneration=artGeneration
         let candidates=profile.catalogueCandidates(force:force)
         guard !candidates.isEmpty else {return}
         let read=profile.lastRead
+        let ticket=automaticArtworkTicket
+        manualArtwork=force
         matchingArt=true
         var solved=0,failures=0
         var changed=false
-        defer {matchingArt=false;if changed {plan=nil;comparison+=1}}
+        defer {matchingArt=false;manualArtwork=false;if changed {plan=nil;comparison+=1}}
         for (index,candidate) in candidates.enumerated() {
-            guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read else {return}
+            guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read,
+                  force || (automaticAllowed && ticket==automaticArtworkTicket) else {return}
             artMessage="自动匹配资料 \(index+1)/\(candidates.count) · 已匹配 \(solved)"
             do {
+                let generation=profileGeneration
                 let (id,image,native,name)=try await candidate.resolveEpicCatalogue()
-                guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read else {return}
-                failures=0
+                guard !Task.isCancelled,!web,!cataloguePaused,scene == .active,profile.lastRead==read,
+                  force || (automaticAllowed && ticket==automaticArtworkTicket) else {return}
+                guard generation==profileGeneration else {
+                    artMessage="账号或选择已变化，请重新匹配。"
+                    return
+                }
                 var copy=profile
                 try copy.completeCatalogue(candidate,steamID:id,artwork:image,nativeArtwork:native,steamTitle:name)
                 let artwork=copy.catalogueArtwork(existing:try LocalJournal.read(),product:candidate.id)
-                if !artwork.isEmpty {_=try LocalJournal.save(artwork)}
-                guard accept(copy,compare:false) else {return}
+                guard accept(copy,compare:false) else {
+                    GameDiagnostics.shared.record(.accountChanged)
+                    artMessage="账号已变化，游戏库封面未改动。"
+                    return
+                }
                 changed=true
+                if !artwork.isEmpty {
+                    do {_=try LocalJournal.save(artwork)}
+                    catch {
+                        GameDiagnostics.shared.record(.accountImportFailed)
+                        artMessage="资料已保存到账号。请核对已选游戏，重试写入游戏库封面。"
+                        return
+                    }
+                }
+                failures=0
                 if (id != nil && candidate.steamMetadataID==nil) || (name != nil && candidate.steamMetadataTitle==nil) || native != nil {solved+=1}
             }catch{
                 if Task.isCancelled {return}
@@ -230,14 +294,9 @@ struct AccountPanel:View {
     @State private var selectingGames=false
     @State private var selectedGame:Candidate?
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.horizontalSizeClass) private var widthClass
     private var showingGrid:Bool {grid && !textSize.isAccessibilitySize}
-    private var results:[Candidate] {
-        switch ordering {
-        case "成就":return filtered.sorted{($0.earned ?? -1)>($1.earned ?? -1)}
-        case "名称":return filtered.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}
-        default:return filtered.sorted{($0.minutes ?? -1)>($1.minutes ?? -1)}
-        }
-    }
+    private var results:[Candidate] {AccountLibraryQuery.ordered(filtered,by:ordering)}
     private func choose(_ game:Candidate) {
         var copy=profile;var ids=copy.checked
         if !ids.insert(game.id).inserted {ids.remove(game.id)}
@@ -245,25 +304,8 @@ struct AccountPanel:View {
     }
     private var libraryControls:some View {
         VStack(spacing:PlayLogUI.small) {
-            HStack {
-                Text("我的游戏").font(.headline)
-                Text("\(filtered.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Spacer()
-                Menu {
-                    Picker("排序",selection:$ordering) {
-                        ForEach(["时长","成就","名称"],id:\.self){Text($0)}
-                    }
-                } label:{Label(ordering,systemImage:"arrow.up.arrow.down").font(.subheadline)}
-                Button {grid.toggle()} label:{
-                    Image(systemName:showingGrid ? "list.bullet":"square.grid.2x2")
-                        .frame(width:PlayLogUI.touchTarget,height:PlayLogUI.touchTarget).background(.quaternary,in:.rect(cornerRadius:PlayLogUI.compactRadius))
-                }.accessibilityLabel(showingGrid ? "切换列表":"切换封面墙")
-            }
-            HStack {
-                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索这个账号的游戏",text:$search).autocorrectionDisabled()
-                if !search.isEmpty {Button {search=""} label:{Image(systemName:"xmark.circle.fill")}}
-            }.padding(PlayLogUI.small).background(.quaternary,in:.rect(cornerRadius:PlayLogUI.compactRadius))
+            AccountLibraryToolbar(count:filtered.count,total:profile.library.filter(AccountLibraryOverview.included).count,
+                                  search:$search,timeFilter:$timeFilter,ordering:$ordering,grid:$grid)
             HStack {
                 Button(selectingGames ? "完成选择":"选择入库 · \(profile.checked.count)") {selectingGames.toggle()}
                 Spacer()
@@ -280,15 +322,18 @@ struct AccountPanel:View {
         }.buttonStyle(.borderless)
     }
     private var collection:some View {
-        let items=results.filter{$0.productKind != "dlc" && $0.productKind != "other"}
-        let longest=profile.library.compactMap(\.minutes).max() ?? 0
-        let columns=Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:showingGrid ? 3:1)
+        let items=results
+        let longest=profile.library.filter(AccountLibraryOverview.included).compactMap(\.minutes).max() ?? 0
+        let expanded=selectingGames || filtering
+        let columnCount=GameShelfDensity.columns(grid:showingGrid,portrait:true,regular:widthClass == .regular,accessibility:textSize.isAccessibilitySize)
+        let visible=expanded ? items : Array(items.prefix(showingGrid ? 2*columnCount : 5))
+        let columns=Array(repeating:GridItem(.flexible(),spacing:PlayLogUI.tight),count:columnCount)
         return LazyVGrid(columns:columns,spacing:showingGrid ? PlayLogUI.tight:PlayLogUI.standard){
-            ForEach(items) { game in
+            ForEach(visible) { game in
                 Button {
                     if selectingGames {choose(game)} else {selectedGame=game}
                 } label:{
-                    AccountGameTile(game:game,site:profile.site,grid:showingGrid,maxMinutes:longest)
+                    AccountGameTile(game:game,site:profile.site,grid:showingGrid,maxMinutes:longest,showAchievementBadge:!selectingGames)
                         .overlay(alignment:.topTrailing) {
                             if selectingGames {
                                 Image(systemName:profile.checked.contains(game.id) ? "checkmark.circle.fill":"circle")
@@ -307,10 +352,22 @@ struct AccountPanel:View {
     private func missingData(_ title:String,rows:[Candidate])->some View {
         NavigationLink {
             List(rows) {game in
-                HStack(spacing:10) {
-                    game.artwork(profile.site,resolution:.thumbnail).frame(width:74,height:42).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
-                    Text(game.displayTitle).lineLimit(2)
-                }.padding(.vertical,2)
+                NavigationLink {
+                    PlayerGamePage(profile:profile,game:game,local:base==nil) {candidate in
+                        match([candidate.id:candidate.cover])
+                    }
+                } label:{
+                    HStack(spacing:PlayLogUI.small) {
+                        if !textSize.isAccessibilitySize {
+                            game.artwork(profile.site,resolution:.thumbnail).frame(width:74,height:42)
+                                .clipShape(.rect(cornerRadius:PlayLogUI.coverRadius)).accessibilityHidden(true)
+                        }
+                        VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                            Text(game.displayTitle).fixedSize(horizontal:false,vertical:true)
+                            Text(game.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical,2)
+                }
             }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
         } label:{LabeledContent(title,value:rows.count.formatted())}
         .disabled(rows.isEmpty)
@@ -356,21 +413,22 @@ struct AccountPanel:View {
     }
 
     private var dashboard:some View {
-        ScrollView {
+        let overview=AccountLibraryOverview(profile.library)
+        return ScrollView {
             LazyVStack(alignment:.leading,spacing:PlayLogUI.standard) {
                 PlayerBanner(profile)
                 if base == nil { importSummary }
                 if !profile.library.isEmpty {
                     NavigationLink {dataCoverage} label:{
-                        Label("资料覆盖与缺失项",systemImage:"chart.bar.xaxis")
-                            .font(.subheadline).frame(maxWidth:.infinity,alignment:.leading)
-                    }
+                        PlayLogDisclosureRow(title:"资料覆盖与缺失项",symbol:"chart.bar.xaxis")
+                    }.buttonStyle(.plain)
                 }
                 HStack {
                     Text(profile.readStatus).font(.caption.bold()).foregroundStyle(profile.issue==nil ? Color.secondary : .orange)
                     Spacer()
                     Button { retryArt = Date();cataloguePaused=false;artGeneration+=1 } label: {
-                        Label("重试图片",systemImage:"arrow.clockwise").font(.caption)
+                        Label(profile.site == .epic && base==nil ? "匹配公开资料":"重试图片",systemImage:"arrow.clockwise")
+                            .font(.caption).frame(minHeight:PlayLogUI.touchTarget)
                     }.disabled(matchingArt)
                 }
                 if !artMessage.isEmpty {
@@ -379,7 +437,7 @@ struct AccountPanel:View {
                         Text(artMessage).font(.caption).foregroundStyle(.secondary)
                         Spacer(minLength:4)
                         if matchingArt && !cataloguePaused {Button("暂停"){cataloguePaused=true;artMessage="已暂停；可继续匹配。"}.font(.caption)}
-                        else if cataloguePaused {Button("继续"){cataloguePaused=false}.font(.caption)}
+                        else if cataloguePaused {Button("继续"){cataloguePaused=false;artGeneration+=1}.font(.caption)}
                         else if profile.site == .epic {Button("重试"){artGeneration+=1}.font(.caption)}
                     }
                 }
@@ -405,7 +463,11 @@ struct AccountPanel:View {
                 if !extras.isEmpty {
                     NavigationLink {
                         List(extras) { game in
-                            Button {selectedGame=game} label:{
+                            NavigationLink {
+                                PlayerGamePage(profile:profile,game:game,local:base==nil) {candidate in
+                                    match([candidate.id:candidate.cover])
+                                }
+                            } label:{
                                 HStack {
                                     game.artwork(profile.site).frame(width:80,height:45).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
                                     Text(game.displayTitle)
@@ -413,11 +475,33 @@ struct AccountPanel:View {
                                     Text(game.productKind=="dlc" ? "DLC":"其他").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                        }.navigationTitle("扩展与其他商品").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-                    } label:{Label("扩展与其他商品 · \(extras.count) 项",systemImage:"square.on.square")}
+                        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"扩展与其他商品"))
+                    } label:{PlayLogDisclosureRow(title:"扩展与其他商品",symbol:"square.on.square",detail:"\(extras.count) 项")}.buttonStyle(.plain)
                 }
                 libraryControls
                 collection
+                if !filtering && !selectingGames && !overview.games.isEmpty {
+                    NavigationLink {
+                        AccountFullLibraryPage(profile:$profile,grid:$grid,local:base==nil,update:{candidate in
+                            match([candidate.id:candidate.cover])
+                        })
+                    } label:{
+                        PlayLogDisclosureRow(title:"全部游戏",symbol:"square.grid.2x2",detail:"\(overview.games.count) 款")
+                    }.buttonStyle(.plain).accessibilityIdentifier("account.games.expand")
+                }
+                if !overview.games.isEmpty && !filtering && !selectingGames {
+                    Text("游戏卡片中的条形表示相对本账号最长的已知平台时长。")
+                        .font(.caption2).foregroundStyle(.secondary)
+                    AccountTimeDistribution(overview: overview)
+                    AccountAchievementSummary(overview: overview, site: profile.site)
+                    NavigationLink {
+                        AccountAchievementList(profile: profile, local: base == nil, update: { candidate in
+                            match([candidate.id:candidate.cover])
+                        })
+                    } label: {
+                        PlayLogDisclosureRow(title:profile.site == .psn ? "全部游戏奖杯进度":"全部游戏成就进度",symbol:"trophy")
+                    }.buttonStyle(.plain).accessibilityIdentifier("account.achievements.all")
+                }
             }.padding(.horizontal,PlayLogUI.pageMargin).padding(.bottom,PlayLogUI.section)
         }.modifier(PlayLogPageSurface()).environment(\.artworkRetry,retryArt)
         .safeAreaInset(edge:.bottom) {
@@ -464,6 +548,12 @@ struct AccountPanel:View {
     private func commitImport(onlyArt:Bool) {
         guard base==nil,let plan,plan.conflicts==0 else {return}
         do {
+            guard ledgerIsCurrent() else {
+                GameDiagnostics.shared.record(.accountChanged)
+                message="账号已变化，游戏库未写入。请重新进入账号后核对。"
+                self.plan=nil
+                return
+            }
             let current=profile.importPlan(existing:try LocalJournal.read())
             guard current==plan else {
                 self.plan=current
@@ -542,7 +632,7 @@ struct AccountPanel:View {
             }
         }
         .fullScreenCover(isPresented:$web) {
-            LoginSheet(profile:profile,base:base,key:key,save:{accept($0)}).id(profile.id)
+            LoginSheet(profile:profile,base:base,key:key,isCurrent:ledgerIsCurrent,save:{accept($0)}).id(profile.id)
         }
         .sheet(isPresented:$batch) {
             CoverBatch(games:profile.library.filter{$0.cover.isEmpty}) {art in
@@ -569,14 +659,31 @@ struct AccountPanel:View {
             Button("取消",role:.cancel){}
         } message:{ Text((plan?.summary ?? "")+"。不删除旧游戏，不改动游玩场次。") }
         .task(id:comparison) {await compareLibrary()}
-        .task(id:[String(web),String(artGeneration),String(cataloguePaused),String(describing:scene),profile.lastRead.map{String($0.timeIntervalSince1970)} ?? ""]) {
+        .task(id:[String(web),String(artGeneration),String(cataloguePaused),automaticArtworkTicket.uuidString,String(describing:scene),profile.lastRead.map{String($0.timeIntervalSince1970)} ?? ""]) {
             while matchingArt && !Task.isCancelled {
                 do {try await Task.sleep(for:.milliseconds(100))}catch{return}
             }
             guard !Task.isCancelled else {return}
             await fillEpicArtwork()
         }
+        .onChange(of:automaticAllowed) { _,allowed in
+            if !manualArtwork {
+                automaticArtworkTicket=UUID()
+                if !allowed && matchingArt {artMessage="自动检查已暂停，已保存的匹配保留。"}
+            }
+        }
         .task(id:lookup) {await checkPublic()}
+        .onChange(of: scene) { _, phase in
+            if phase == .active && base==nil {
+                GamePublicRunner.shared.register(viewer,editing:true)
+                if !ledgerIsCurrent() {message="另一窗口已更新账号。请返回重新进入，原记录保留。"}
+            } else {GamePublicRunner.shared.unregister(viewer)}
+            if phase != .active && lookup != nil {
+                lookup = nil
+                publicAssociation = nil
+                message = "已暂停公开读取，可重新更新。"
+            }
+        }
         .task(id:photo) {
             guard let photo else {return}
             do {

@@ -95,4 +95,35 @@ final class LibraryIndexTests: XCTestCase {
         XCTAssertEqual(index.matching("").count,10_000)
         print("VERSION_INDEX_10000 seconds",Date().timeIntervalSince(start))
     }
+    func testGameShelfDensityKeepsPortraitAndWideLayoutsReadable() {
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:true,regular:false,accessibility:false),3)
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:false,regular:false,accessibility:false),2)
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:true,regular:true,accessibility:false),4)
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:false,regular:true,accessibility:false),3)
+        XCTAssertEqual(GameShelfDensity.columns(grid:false,portrait:true,regular:true,accessibility:false),1)
+        XCTAssertEqual(GameShelfDensity.columns(grid:true,portrait:true,regular:true,accessibility:true),1)
+    }
+
+}
+
+extension LibraryIndexTests {
+    func testVersionCacheRejectsStaleOrCorruptSnapshotsWithoutReplacingThem() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = GroupSnapshotCache(defaults: defaults, key: "synthetic")
+        let group = GameGroup(id: "fixture", title: "Game", members: [
+            GroupMember(platform: "steam", appId: "1"),
+            GroupMember(platform: "gog", appId: "1")
+        ])
+        let original = GroupSnapshot(revision: 1, groups: [group])
+        try cache.save(original, replacing: GroupSnapshot())
+        XCTAssertThrowsError(try cache.save(GroupSnapshot(revision: 2), replacing: GroupSnapshot()))
+        XCTAssertThrowsError(try cache.save(GroupSnapshot(revision: 1), replacing: original))
+        XCTAssertEqual(try cache.read(), original)
+        let corrupt = Data("invalid".utf8)
+        defaults.set(corrupt, forKey: cache.key)
+        XCTAssertThrowsError(try cache.save(GroupSnapshot(revision: 2), replacing: original))
+        XCTAssertEqual(defaults.data(forKey: cache.key), corrupt)
+    }
 }

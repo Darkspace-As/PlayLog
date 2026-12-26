@@ -1,3 +1,4 @@
+from contextlib import closing
 import io,json,sqlite3,time,unittest
 from urllib.parse import urlsplit,parse_qs
 from urllib.request import Request,urlopen
@@ -18,7 +19,7 @@ class SteamActivity(unittest.TestCase):
         recent.start();self.addCleanup(recent.stop)
         profile=patch.object(server.steam_login,"steam_profile",return_value=None)
         profile.start();self.addCleanup(profile.stop)
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             c.execute('delete from linked_steam')
             c.execute('delete from steam_activity')
     def get(self,path='/steam/activity',credential=None):
@@ -65,7 +66,7 @@ class SteamActivity(unittest.TestCase):
     def test_no_event_churn_missing_and_failure(self):
         self.link()
         def event_count():
-            with sqlite3.connect(server.DB) as c:return c.execute('select count(*) from events').fetchone()[0]
+            with closing(sqlite3.connect(server.DB)) as c, c:return c.execute('select count(*) from events').fetchone()[0]
         before=event_count()
         with patch.object(server.steam_login,'steam_games',return_value=[dict(self.raw[0],steamRecentMinutes=None)]):
             self.assertEqual(server.refresh_steam(self.uid),200)
@@ -83,13 +84,13 @@ class SteamActivity(unittest.TestCase):
         self.assertEqual(self.action(self.uid,'unlink'),200)
         self.assertEqual(self.get(),[])
         # Library journal remains available after unlink (only activity snapshot removed).
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             self.assertIsNotNone(c.execute('select body from events where id=?',(records(self.raw,self.uid)[0]['id'],)).fetchone())
     def test_generic_import_cannot_fabricate_activity(self):
         self.link()
         server.import_library(records([dict(self.raw[0],steamRecentMinutes=1000)],self.uid))
         self.assertEqual(self.get()[0]['entries'][0]['recentMinutes'],90)
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             data=json.loads(c.execute('select body from events where id=? order by seq desc limit 1',(records(self.raw,self.uid)[0]['id'],)).fetchone()[0])
         self.assertNotIn('steamRecentMinutes',data)
     def test_review_zero_and_malformed_vote(self):

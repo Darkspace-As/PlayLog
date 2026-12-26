@@ -33,6 +33,17 @@ struct PersonalProfile: Codable, Identifiable, Equatable {
     var completionDates: [Int] {
         Array(Set((pastCompletions ?? []) + [completedAt].compactMap{$0})).sorted()
     }
+    // A challenge is a personal draft. It does not assert an unlock or import
+    // an account's progress into the product-level profile.
+    func suggestingChallenge(_ raw:String) -> Self? {
+        let title=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !title.isEmpty,title != "隐藏成就",title.count<=120,!title.contains("\u{0}"),challenges.count<30,
+              !challenges.contains(where:{PersonalIdentity.normalized($0.title)==PersonalIdentity.normalized(title)})
+        else {return nil}
+        var draft=self
+        draft.challenges.append(PersonalChallenge(title:title,doneAt:nil))
+        return draft
+    }
     mutating func retainPastRounds(from prior:PersonalProfile) throws {
         var dates=Set((pastCompletions ?? []) + (prior.pastCompletions ?? []))
         if prior.status=="通关",status != "通关",let date=prior.completedAt {dates.insert(date)}
@@ -57,6 +68,28 @@ struct SmartShelf: Codable, Identifiable, Equatable {
     var name,platform,progress,collection,search: String
 }
 struct SmartShelfSnapshot: Codable, Equatable {
+    enum Change {case rename(String), replaceFilters(SmartShelf), remove}
+
+    func changing(_ expected:SmartShelf, to change:Change) throws -> [SmartShelf] {
+        guard let index=items.firstIndex(of:expected) else {throw SyncProblem.conflict}
+        var next=items
+        switch change {
+        case let .rename(raw):
+            let name=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !name.isEmpty,name.count<=40,!name.contains("\u{0}"),
+                  !items.contains(where:{$0.id != expected.id && PersonalIdentity.normalized($0.name)==PersonalIdentity.normalized(name)})
+            else {throw SyncProblem.rejected}
+            next[index].name=name
+        case let .replaceFilters(filters):
+            next[index].platform=filters.platform
+            next[index].progress=filters.progress
+            next[index].collection=filters.collection
+            next[index].search=filters.search
+        case .remove:
+            next.remove(at:index)
+        }
+        return next
+    }
     var revision=0
     var items=[SmartShelf]()
 }
@@ -76,9 +109,60 @@ struct PersonalReceipt: Decodable {
     }
     var message: String { "新增 \(profilesAdded) 个游戏档案、\(shelvesAdded) 个智能列表，保留已有 \(profilesRetained+shelvesRetained) 项。" }
 }
-private struct PersonalCache: Codable {
+struct PersonalCache: Codable, Equatable {
     let profiles: [PersonalProfile]
     let shelves: SmartShelfSnapshot
+}
+
+// Conditional writes run synchronously on the main actor. A read-only cloud
+// worker also reads the cache and rechecks both defaults on return.
+// Compare both collections because a profile-only edit need not advance shelves.
+struct PersonalCacheStore {
+    let defaults:UserDefaults
+    let scope:String
+    func read() throws -> PersonalCache {
+        // A corrupt current cache must never fall back to an older snapshot,
+        // which could then overwrite newer progress and history.
+        if let raw=defaults.object(forKey:"playlog.personal.v2."+scope) {
+            guard let data=raw as? Data else {throw SyncProblem.rejected}
+            return try JSONDecoder().decode(PersonalCache.self,from:data)
+        }
+        if let raw=defaults.object(forKey:"playlog.personal."+scope) {
+            guard let data=raw as? Data else {throw SyncProblem.rejected}
+            return PersonalCache(profiles:try JSONDecoder().decode([PersonalProfile].self,from:data),shelves:SmartShelfSnapshot())
+        }
+        return PersonalCache(profiles:[],shelves:SmartShelfSnapshot())
+    }
+
+    func save(_ next:PersonalCache, replacing current:PersonalCache) throws {
+        guard try read()==current else {throw SyncProblem.conflict}
+        guard next.shelves.revision>=0, next.shelves.revision > current.shelves.revision ||
+              next.shelves == current.shelves else {throw SyncProblem.rejected}
+        let data=try JSONEncoder().encode(next)
+        let key="playlog.personal.v2."+scope
+        defaults.set(data,forKey:key)
+        guard defaults.data(forKey:key)==data else {throw SyncProblem.rejected}
+    }
+}
+
+extension SmartShelfSnapshot {
+    // A successful replace echoes the normalized items. No-op writes retain
+    // the existing revision. Conflicts must supply a strictly newer snapshot.
+    func acknowledges(_ items:[SmartShelf], prior:Self, status:Int) -> Bool {
+        if status==409 {return revision>prior.revision}
+        guard status==200 else {return false}
+        let expected=items.map { item in
+            var normalized=item
+            normalized.name=item.name.trimmingCharacters(in:.whitespacesAndNewlines)
+            normalized.platform=item.platform.trimmingCharacters(in:.whitespacesAndNewlines)
+            normalized.collection=item.collection.trimmingCharacters(in:.whitespacesAndNewlines)
+            normalized.search=item.search.trimmingCharacters(in:.whitespacesAndNewlines)
+            return normalized
+        }
+        guard self.items==expected else {return false}
+        if expected==prior.items {return revision==prior.revision}
+        return prior.revision<Int.max && revision==prior.revision+1
+    }
 }
 
 struct GameMetadata: Codable {
@@ -123,27 +207,18 @@ struct CachedAchievement: Decodable, Identifiable {
     private var proof: Archive.Proof?
     @Published private(set) var cacheReadable=true
     var hasProfileSnapshot: Bool {
-        cacheReadable && (base == nil || UserDefaults.standard.data(forKey:"playlog.personal.v2."+scope) != nil)
+        cacheReadable && (base == nil || defaults.data(forKey:"playlog.personal.v2."+scope) != nil)
     }
     private var scope = "local"
     private var generation = UUID()
     private var configured = false
-    private static func read(_ scope:String) throws -> PersonalCache {
-        let defaults=UserDefaults.standard
-        // A corrupt current cache must never fall back to an older snapshot,
-        // which could then overwrite newer progress and history.
-        if let raw=defaults.object(forKey:"playlog.personal.v2."+scope) {
-            guard let data=raw as? Data else {throw SyncProblem.rejected}
-            return try JSONDecoder().decode(PersonalCache.self,from:data)
-        }
-        if let raw=defaults.object(forKey:"playlog.personal."+scope) {
-            guard let data=raw as? Data else {throw SyncProblem.rejected}
-            return PersonalCache(profiles:try JSONDecoder().decode([PersonalProfile].self,from:data),shelves:SmartShelfSnapshot())
-        }
-        return PersonalCache(profiles:[],shelves:SmartShelfSnapshot())
-    }
-    static func checkedLocalBundle() throws -> PersonalBundle {
-        let value=try read("local")
+    private let defaults:UserDefaults
+    init(defaults:UserDefaults = .standard) { self.defaults=defaults }
+    private var store:PersonalCacheStore { PersonalCacheStore(defaults:defaults,scope:scope) }
+    private var snapshot:PersonalCache { PersonalCache(profiles:profiles,shelves:shelves) }
+
+    nonisolated static func checkedLocalBundle() throws -> PersonalBundle {
+        let value=try PersonalCacheStore(defaults:.standard,scope:"local").read()
         return PersonalBundle(profiles:value.profiles,shelves:value.shelves.items)
     }
     var canMergeLocal:Bool {configured && cacheReadable && base==nil && !busy}
@@ -151,37 +226,54 @@ struct CachedAchievement: Decodable, Identifiable {
         guard canMergeLocal,validBundle(value) else {throw TransferFailure.busy}
         guard shelves.revision<Int.max else {throw TransferFailure.invalid}
         let lists=SmartShelfSnapshot(revision:shelves.revision+1,items:value.shelves)
-        let data=try JSONEncoder().encode(PersonalCache(profiles:value.profiles,shelves:lists))
-        let storageKey="playlog.personal.v2."+scope
-        UserDefaults.standard.set(data,forKey:storageKey)
-        guard UserDefaults.standard.data(forKey:storageKey)==data else {throw TransferFailure.offline}
-        profiles=value.profiles;shelves=lists
+        try persistState(value.profiles,lists)
     }
     private var bundle: PersonalBundle { PersonalBundle(profiles:profiles,shelves:shelves.items) }
     private func persistState(_ rows:[PersonalProfile],_ lists:SmartShelfSnapshot) throws {
-        guard cacheReadable,validBundle(PersonalBundle(profiles:rows,shelves:lists.items)),lists.revision>=0 else {throw SyncProblem.rejected}
-        let data=try JSONEncoder().encode(PersonalCache(profiles:rows,shelves:lists))
-        let key="playlog.personal.v2."+scope
-        UserDefaults.standard.set(data,forKey:key)
-        guard UserDefaults.standard.data(forKey:key)==data else {throw SyncProblem.rejected}
+        guard cacheReadable,validBundle(PersonalBundle(profiles:rows,shelves:lists.items)) else {throw SyncProblem.rejected}
+        try store.save(PersonalCache(profiles:rows,shelves:lists),replacing:snapshot)
         profiles=rows;shelves=lists
     }
+    private func checkCurrent() throws {
+        guard try store.read()==snapshot else {throw SyncProblem.conflict}
+    }
+    private func reportConflict() {
+        if reloadCache() {error="另一窗口已更新档案。当前草稿仍保留，请核对后重新读取。"}
+    }
+    func rereadForEditing() -> Bool {
+        guard !busy, reloadCache() else {return false}
+        error=""
+        return true
+    }
+    @discardableResult func reloadCache() -> Bool {
+        guard configured else { return false }
+        do {
+            let cache=try store.read()
+            guard validBundle(PersonalBundle(profiles:cache.profiles,shelves:cache.shelves.items)),cache.shelves.revision>=0 else {throw SyncProblem.rejected}
+            if cache != snapshot { profiles=cache.profiles;shelves=cache.shelves }
+            cacheReadable=true
+            return true
+        } catch {
+            cacheReadable=false
+            self.error="个人档案无法读取，原数据保留；已暂停写入。"
+            return false
+        }
+    }
     func configure(_ base: URL?,key: String,archive: String? = nil,proof: Archive.Proof? = nil) {
+        let paused = self.proof != nil && proof == nil
         self.proof = proof
         let scope = base.map { Archive.scope($0.absoluteString,archive ?? "") } ?? "local"
-        if configured && self.scope == scope && secret == key && cacheReadable { return }
+        if configured && self.scope == scope && secret == key {
+            if paused { generation=UUID();busy=false }
+            if !busy { reloadCache() }
+            return
+        }
         configured = true; generation = UUID(); self.scope = scope
         self.base = base; self.secret = key; self.archive = archive
         busy = false; error = ""
         metadata=[:]
-        do {
-            let cache=try Self.read(scope)
-            guard validBundle(PersonalBundle(profiles:cache.profiles,shelves:cache.shelves.items)),cache.shelves.revision>=0 else {throw SyncProblem.rejected}
-            profiles=cache.profiles;shelves=cache.shelves;cacheReadable=true
-        } catch {
-            profiles=[];shelves=SmartShelfSnapshot();cacheReadable=false
-            self.error="个人档案无法读取，原数据保留；已暂停写入。"
-        }
+        profiles=[];shelves=SmartShelfSnapshot()
+        reloadCache()
     }
     func profile(_ id: PersonalIdentity) -> PersonalProfile {
         profiles.first(where:{$0.identity == id}) ?? PersonalProfile(identity:id)
@@ -203,7 +295,7 @@ struct CachedAchievement: Decodable, Identifiable {
         return req
     }
     func refresh() async {
-        guard cacheReadable,base != nil,!busy else { return }
+        guard base != nil,!busy,reloadCache() else { return }
         let token = generation
         busy = true
         defer { if generation == token { busy = false } }
@@ -212,23 +304,25 @@ struct CachedAchievement: Decodable, Identifiable {
             guard generation == token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
             let profiles=try JSONDecoder().decode([PersonalProfile].self,from:data)
             guard validBundle(PersonalBundle(profiles:profiles,shelves:[])) else {throw SyncProblem.rejected}
-            try persist(profiles)
             let (shelfData,shelfResponse)=try await URLSession.shared.data(for:request("personal/shelves"))
             guard generation==token,!Task.isCancelled,(shelfResponse as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
             try persistState(profiles,JSONDecoder().decode(SmartShelfSnapshot.self,from:shelfData))
             error = ""
+        } catch SyncProblem.conflict {
+            if generation==token {reportConflict()}
         } catch { if generation == token { self.error = "个人档案暂时无法同步，已保留原记录。" } }
     }
-    func save(_ draft: PersonalProfile) async -> Bool {
+    func save(_ draft: PersonalProfile, original:PersonalProfile? = nil) async -> Bool {
         guard cacheReadable else {error="个人档案未能读取，原数据保留。";return false}
         guard PersonalProfile.statuses.contains(draft.status),draft.collections.count<=12,draft.collections.allSatisfy({!$0.isEmpty && $0.count<=40}),draft.note.count<=2000,draft.challenges.count<=30,draft.challenges.allSatisfy({!$0.title.isEmpty && $0.title.count<=120}) else {
             error = "请检查收藏夹、笔记或挑战长度。";return false
         }
-        guard !busy,profile(draft.identity).revision == draft.revision else { error = "档案已更新，请重新读取后编辑。"; return false }
+        guard !busy,profile(draft.identity).revision == draft.revision,original == nil || original==profile(draft.identity) else { error = "档案已更新，请重新读取后编辑。"; return false }
         let token = generation
         busy = true
         defer { if generation == token { busy = false } }
         do {
+            try checkCurrent()
             var value = draft
             try value.retainPastRounds(from:profile(draft.identity))
             guard validBundle(PersonalBundle(profiles:[value],shelves:[])) else {throw SyncProblem.rejected}
@@ -259,9 +353,12 @@ struct CachedAchievement: Decodable, Identifiable {
                 try persist(profiles.filter { $0.identity != value.identity } + [value])
             }
             error = ""; return true
+        } catch SyncProblem.conflict {
+            if generation==token {reportConflict()}
+            return false
         } catch { if generation == token { self.error = "保存未确认，草稿仍保留。" }; return false }
     }
-    private func validShelves(_ items:[SmartShelf]) -> Bool {
+    nonisolated private static func validShelves(_ items:[SmartShelf]) -> Bool {
         guard items.count<=50,Set(items.map(\.id)).count==items.count,Set(items.map{PersonalIdentity.normalized($0.name)}).count==items.count else {return false}
         return items.allSatisfy { s in
             [s.name,s.platform,s.collection,s.search].allSatisfy{!$0.contains("\u{0}")} && s.id.range(of:"^[a-zA-Z0-9-]{1,80}$",options:.regularExpression) != nil &&
@@ -271,24 +368,33 @@ struct CachedAchievement: Decodable, Identifiable {
         }
     }
     func saveShelves(_ items:[SmartShelf],revision:Int) async -> Bool {
-        guard cacheReadable,!busy,revision==shelves.revision,validShelves(items) else {error="列表名称重复、内容过长或档案已更新。";return false}
+        guard cacheReadable,!busy,revision==shelves.revision,Self.validShelves(items) else {error="列表名称重复、内容过长或档案已更新。";return false}
         let token=generation;busy=true
         defer {if generation==token {busy=false}}
         do {
+            try checkCurrent()
             var value=SmartShelfSnapshot(revision:revision,items:items)
             if base != nil {
                 let (data,response)=try await URLSession.shared.data(for:request("personal/shelves",body:try JSONEncoder().encode(value)))
                 guard generation==token,!Task.isCancelled,let status=(response as? HTTPURLResponse)?.statusCode,status==200 || status==409 else {throw SyncProblem.rejected}
                 value=try JSONDecoder().decode(SmartShelfSnapshot.self,from:data)
+                guard value.acknowledges(items,prior:shelves,status:status) else {throw SyncProblem.rejected}
                 try persistState(profiles,value)
                 if status==409 { error="其他设备已修改收藏夹，请重新选择。";return false }
             } else {
                 guard value.revision<Int.max else {throw SyncProblem.rejected};value.revision += 1;try persistState(profiles,value)
             }
             error="";return true
+        } catch SyncProblem.conflict {
+            if generation==token {reportConflict()}
+            return false
         } catch {if generation==token {self.error="未确认保存，原列表已保留。"};return false}
     }
-    func validBundle(_ b:PersonalBundle) -> Bool {
+    func validBundle(_ b:PersonalBundle) -> Bool { Self.validTransferBundle(b) }
+
+    // The host can preflight a decoded transfer without opening a model, a
+    // live archive or any preferences. Keep the v1 validation rules shared.
+    nonisolated static func validTransferBundle(_ b:PersonalBundle) -> Bool {
         guard b.format=="playlog-personal",b.version==1,b.profiles.count<=10000,Set(b.profiles.map(\.identity)).count==b.profiles.count,validShelves(b.shelves) else {return false}
         let limit=Int(Date.now.timeIntervalSince1970)+300
         func dateOK(_ d:Int?) -> Bool { d.map{$0>0 && $0<=limit} ?? true }
@@ -310,7 +416,7 @@ struct CachedAchievement: Decodable, Identifiable {
         guard cacheReadable,!busy else {throw SyncProblem.rejected}
         let token=generation;busy=true
         defer {if generation==token {busy=false}}
-        if base==nil {return bundle}
+        if base==nil {guard reloadCache() else {throw SyncProblem.rejected};return bundle}
         let (data,response)=try await URLSession.shared.data(for:request("personal/bundle"))
         guard generation==token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode==200 else {throw SyncProblem.rejected}
         return try JSONDecoder().decode(PersonalBundle.self,from:data)
@@ -331,6 +437,7 @@ struct CachedAchievement: Decodable, Identifiable {
             Task { await self.refresh() }
             return receipt
         }
+        guard reloadCache() else {throw SyncProblem.rejected}
         let ids=Set(profiles.map(\.identity)),shelfIDs=Set(shelves.items.map(\.id)),names=Set(shelves.items.map{PersonalIdentity.normalized($0.name)})
         var additions=value.profiles.filter{!ids.contains($0.identity)}
         for i in additions.indices {additions[i].revision=UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()}
@@ -352,8 +459,15 @@ struct CachedAchievement: Decodable, Identifiable {
             if metadata.count > 200,let first = metadata.keys.first(where:{$0 != id}) { metadata[first] = nil }
         } catch {}
     }
-    func achievementCenter() async throws -> [CachedAchievement] {
+    func achievementCenter(expected: ActivityScope? = nil) async throws -> [CachedAchievement] {
         let token = generation
+        if let expected {
+            // A local-only view must never read a previously connected archive.
+            guard expected.base != nil else { return [] }
+            guard expected == ActivityScope(base:base,key:secret,archive:archive) else {
+                throw SyncProblem.rejected
+            }
+        }
         guard base != nil else { return [] }
         let (data,response) = try await URLSession.shared.data(for:request("personal/achievements"))
         guard generation == token,!Task.isCancelled,(response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
@@ -366,11 +480,13 @@ struct PersonalProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     let row: Session
     @State private var draft: PersonalProfile
+    @State private var original: PersonalProfile
     @State private var tags: String
     @State private var challenge = ""
-    init(row: Session,profile: PersonalProfile) {
+    init(row: Session,profile: PersonalProfile,proposed:PersonalProfile?=nil) {
         self.row = row
-        _draft = State(initialValue:profile)
+        _draft = State(initialValue:proposed ?? profile)
+        _original = State(initialValue:profile)
         _tags = State(initialValue:profile.collections.joined(separator:"，"))
     }
     var body: some View {
@@ -411,15 +527,20 @@ struct PersonalProfileEditor: View {
                         let title = challenge.trimmingCharacters(in:.whitespacesAndNewlines)
                         guard !title.isEmpty,title.count<=120,draft.challenges.count<30 else { return }
                         draft.challenges.append(PersonalChallenge(title:title,doneAt:nil));challenge = ""
-                    }.disabled(challenge.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }.disabled(challenge.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || challenge.count>120 || draft.challenges.count>=30)
+                }
+                if challenge.count>120 || draft.challenges.count>=30 {
+                    Text(challenge.count>120 ? "挑战名称最多 120 字":"已达到 30 项挑战上限").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("个人笔记") { TextEditor(text:$draft.note).frame(minHeight:80) }
             if !model.error.isEmpty {
                 Text(model.error).font(.caption).foregroundStyle(.orange)
                 Button("重新读取档案（放弃当前草稿）") {
-                    draft=model.profile(draft.identity);tags=draft.collections.joined(separator:"，")
-                }
+                    guard model.rereadForEditing() else {return}
+                    original=model.profile(draft.identity)
+                    draft=original;tags=draft.collections.joined(separator:"，");challenge=""
+                }.disabled(model.busy)
             }
         }.navigationTitle(row.title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
             .toolbar {
@@ -429,7 +550,7 @@ struct PersonalProfileEditor: View {
                         value.collections=Array(Set(tags.components(separatedBy:CharacterSet(charactersIn:"，,")).map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty})).sorted()
                         if value.status=="通关" && value.completedAt==nil { value.completedAt=Int(Date.now.timeIntervalSince1970) }
                         if value.status != "通关" {value.completedAt=nil}
-                        Task {if await model.save(value) {dismiss()}}
+                        Task {if await model.save(value,original:original) {dismiss()}}
                     }.disabled(!model.cacheReadable || model.busy || tags.count>400 || draft.note.count>2000)
                 }
             }
@@ -493,13 +614,19 @@ struct AchievementTotals {
 
 struct PersonalAchievementCenter: View {
     @EnvironmentObject private var model: PlayerJournalModel
+    @Environment(\.playlogArchive) private var archive
     let rows:[Session]
     let profiles:[BrowserProfile]
     let base:URL?
     let key:String
-    @State private var games=[CachedAchievement]()
+    @State private var snapshots=[CachedAchievement]()
+    @State private var snapshotScope: ActivityScope?
+    @State private var refreshTicket=UUID()
     @State private var refreshError=""
     @State private var loading=true
+    private var scope: ActivityScope { ActivityScope(base:base,key:key,archive:archive) }
+    private var games: [CachedAchievement] { snapshotScope==scope ? snapshots:[] }
+    private var visibleError: String { snapshotScope==scope ? refreshError:"" }
     private var titles:[PersonalIdentity:String] {
         Dictionary(rows.map{(PersonalIdentity($0),$0.title)},uniquingKeysWith:{first,_ in first})
     }
@@ -542,41 +669,46 @@ struct PersonalAchievementCenter: View {
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:game.title))
     }
-    private func progressRow(_ game:Candidate,site:LibrarySite)->some View {
-        HStack(spacing:PlayLogUI.small) {
-            game.artwork(site,.wide).frame(width:76,height:43).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
-            VStack(alignment:.leading,spacing:4) {
-                Text(game.displayTitle).font(.subheadline.bold())
-                if let earned=game.earned,let total=game.total,total>0 {
-                    ProgressView(value:Double(earned),total:Double(total))
-                }
-            }
-            Spacer()
-            Text((game.earned.map(String.init) ?? "—")+"/"+(game.total.map(String.init) ?? "—")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-    }
     private func accountDetail(_ profile:BrowserProfile)->some View {
-        let totals=AchievementTotals(profile.library.compactMap{game in
-            guard let earned=game.earned,let total=game.total else{return nil}
-            return (earned,total)
-        })
-        return List {
-            Section {
-                PlayLogDetailMetrics(values:[(totals.covered>0 ? String(totals.unlocked):"—","已知解锁"),(totals.covered>0 ? String(totals.perfect):"—","已知全成就"),("\(totals.covered)/\(profile.library.count)","进度覆盖")]).modifier(PlayLogModuleRow())
-            }
-            Section("已读取的游戏进度") {
-                ForEach(profile.library) {game in progressRow(game,site:profile.site)}
-            }
-        }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:profile.display))
+        AccountAchievementList(profile: profile)
+    }
+    private var orderedSteamGames:[CachedAchievement] {
+        games.sorted {
+            if $0.unlocked != $1.unlocked { return $0.unlocked > $1.unlocked }
+            let title = $0.title.localizedStandardCompare($1.title)
+            return title == .orderedSame ? $0.id < $1.id : title == .orderedAscending
+        }
     }
     private func steamList()->some View {
         List {
-            ForEach(games) {game in
+            Section {
+                PlayLogDetailMetrics(values:[
+                    ("\(totals.unlocked)/\(totals.total)","已获取成就"),
+                    (totals.total>0 ? (Double(totals.unlocked)/Double(totals.total)).formatted(.percent.precision(.fractionLength(1))):"—","已知完成率"),
+                    (String(totals.perfect),"全成就账号版本")
+                ]).modifier(PlayLogModuleRow())
+            } footer: {
+                Text("仅统计已同步的 Steam 账号版本；不与账号导入的汇总重复相加。")
+            }
+            ForEach(orderedSteamGames) {game in
                 NavigationLink {gameDetail(game)} label:{
-                    VStack(alignment:.leading,spacing:5) {
-                        LabeledContent(game.title,value:"\(game.unlocked)/\(game.total)")
+                    VStack(alignment:.leading,spacing:PlayLogUI.small) {
+                        HStack(spacing:PlayLogUI.small) {
+                            GameCover(title:game.title,source:"",steam:Int(game.appId),resolution:.thumbnail)
+                                .frame(width:76,height:43).clipShape(.rect(cornerRadius:PlayLogUI.coverRadius))
+                            VStack(alignment:.leading,spacing:PlayLogUI.tiny) {
+                                Text(game.title).font(.subheadline.bold())
+                                Text("Steam "+String(game.uid.suffix(6))).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength:PlayLogUI.tiny)
+                            Text("\(game.unlocked)/\(game.total)").font(.caption.monospacedDigit())
+                        }
                         if game.total>0 {ProgressView(value:Double(game.unlocked),total:Double(game.total))}
-                        Text("Steam "+String(game.uid.suffix(6))).font(.caption).foregroundStyle(.secondary)
+                        if let item=game.recent.sorted(by:{
+                            $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time
+                        }).first {
+                            CachedAchievementRow(item:item,subtitle:"近期已同步解锁")
+                        }
                     }
                 }
             }
@@ -585,16 +717,16 @@ struct PersonalAchievementCenter: View {
     var body:some View {
         List {
             Section("已同步的 Steam 成就") {
-                if loading {ProgressView()}
-                if games.isEmpty && !loading {Text(refreshError.isEmpty ? "暂无已读取的 Steam 成就快照":refreshError).foregroundStyle(.secondary)}
+                if loading || snapshotScope != scope {ProgressView()}
+                if games.isEmpty && !loading && snapshotScope==scope {Text(visibleError.isEmpty ? "暂无已读取的 Steam 成就快照":visibleError).foregroundStyle(.secondary)}
                 if !games.isEmpty {
                     PlayLogDetailMetrics(values:[
                         (totals.covered>0 ? "\(totals.unlocked)/\(totals.total)":"—","已获取成就"),
                         (totals.total>0 ? (Double(totals.unlocked)/Double(totals.total)).formatted(.percent.precision(.fractionLength(1))):"—","已知完成率"),
                         (totals.covered>0 ? String(totals.perfect):"—","全成就账号版本")
                     ]).modifier(PlayLogModuleRow())
-                    ForEach(Array(games.prefix(3))) {game in
-                        if let item=game.recent.first {
+                    ForEach(Array(orderedSteamGames.prefix(3))) {game in
+                        if let item=game.recent.sorted(by: { $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time }).first {
                             NavigationLink {gameDetail(game)} label:{CachedAchievementRow(item:item,subtitle:game.title+" · Steam "+String(game.uid.suffix(6)))}
                         } else {
                             NavigationLink {gameDetail(game)} label:{LabeledContent(game.title,value:"\(game.unlocked)/\(game.total)")}
@@ -602,18 +734,18 @@ struct PersonalAchievementCenter: View {
                     }
                     NavigationLink {steamList()} label:{Label("全部 Steam 成就 · \(games.count) 个版本",systemImage:"trophy")}
                 }
-                if !refreshError.isEmpty && !games.isEmpty {Text(refreshError).font(.caption).foregroundStyle(.secondary)}
+                if !visibleError.isEmpty && !games.isEmpty {Text(visibleError).font(.caption).foregroundStyle(.secondary)}
             }
             Section("游戏账号进度") {
                 if cachedAccounts.isEmpty {Text("暂无账号进度").foregroundStyle(.secondary)}
                 ForEach(cachedAccounts) {profile in
-                    let known=profile.library.filter{$0.earned != nil && $0.total != nil}.count
+                    let overview=AccountLibraryOverview(profile.library)
                     NavigationLink {accountDetail(profile)} label:{
                         HStack {
                             PlatformMark(site:profile.site,size:24)
                             VStack(alignment:.leading,spacing:4) {Text(profile.display).font(.subheadline.bold());Text(profile.site.rawValue+" · "+profile.alias).font(.caption).foregroundStyle(.secondary)}
                             Spacer()
-                            Text("\(known)/\(profile.library.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text("\(overview.pairedCoverage)/\(overview.games.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -628,12 +760,22 @@ struct PersonalAchievementCenter: View {
                 }
             }
         }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"成就与里程碑"))
-            .task {await load()}.refreshable {await load()}
+            .task(id:scope) {await load()}.refreshable {await load()}
     }
     @MainActor private func load() async {
-        loading=true;defer{loading=false}
-        do {games=try await model.achievementCenter();refreshError=""}
-        catch {if !Task.isCancelled {refreshError="暂时无法刷新平台成就，保留上次数据。"}}
+        let target=scope, ticket=UUID()
+        refreshTicket=ticket
+        if snapshotScope != target {snapshots=[];snapshotScope=target;refreshError=""}
+        loading=true
+        defer {if refreshTicket==ticket {loading=false}}
+        do {
+            let next=try await model.achievementCenter(expected:target)
+            guard !Task.isCancelled,scope==target,refreshTicket==ticket else {return}
+            snapshots=next;refreshError=""
+        } catch {
+            guard !Task.isCancelled,scope==target,refreshTicket==ticket else {return}
+            refreshError="暂时无法刷新平台成就，保留同一档案上次数据。"
+        }
     }
 }
 
@@ -705,18 +847,58 @@ struct PersonalBackupView: View {
     }
 }
 
+private extension SmartShelf {
+    var summary:String {
+        let fields=[platform,progress,collection,search].filter{!$0.isEmpty}
+        return fields.isEmpty ? "全部游戏":fields.joined(separator:" · ")
+    }
+}
+
 struct SmartShelvesView: View {
     @EnvironmentObject private var model:PlayerJournalModel
     @Environment(\.dismiss) private var dismiss
     var current:SmartShelf
     let apply:(SmartShelf)->Void
     @State private var name=""
-    @State private var remove:SmartShelf?
+    @State private var target:SmartShelf?
+    @State private var rename=""
+    @State private var confirmingRename=false
+    @State private var confirmingUpdate=false
     @State private var confirmingRemoval=false
     @State private var message=""
-    var body: some View {
+    private func change(_ item:SmartShelf,_ operation:SmartShelfSnapshot.Change) {
+        let snapshot=model.shelves
+        do {
+            let next=try snapshot.changing(item,to:operation)
+            Task {
+                if await model.saveShelves(next,revision:snapshot.revision) {message="已保存"}
+                else {message=model.error}
+            }
+        } catch SyncProblem.conflict {message="列表内容已变化，请核对后重试。"}
+        catch {message="列表名称重复、为空或超过 40 字。"}
+    }
+    private func shelfRow(_ item:SmartShelf) -> some View {
+        Button {apply(item);dismiss()} label:{
+            VStack(alignment:.leading,spacing:5){
+                Text(item.name).font(.headline)
+                Text(item.summary).font(.caption).foregroundStyle(.secondary)
+            }
+        }.swipeActions(allowsFullSwipe:false) {
+            Button("移除",role:.destructive){target=item;confirmingRemoval=true}
+            Button("重命名"){target=item;rename=item.name;confirmingRename=true}.tint(.indigo)
+        }.contextMenu {
+            Button {target=item;rename=item.name;confirmingRename=true} label:{Label("重命名",systemImage:"pencil")}
+            Button {target=item;confirmingUpdate=true} label:{
+                Label("用当前筛选更新",systemImage:"line.3.horizontal.decrease.circle")
+            }
+            Button(role:.destructive){target=item;confirmingRemoval=true} label:{Label("移除",systemImage:"trash")}
+        }
+    }
+
+    private var shelfList: some View {
         List {
             Section("智能列表") {
+                LabeledContent("当前筛选",value:current.summary)
                 HStack {
                     TextField("列表名称",text:$name)
                     Button("保存当前筛选") {
@@ -730,13 +912,7 @@ struct SmartShelvesView: View {
                     }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || name.count>40 || model.busy)
                 }
                 ForEach(model.shelves.items) { item in
-                    Button {apply(item);dismiss()} label:{
-                        VStack(alignment:.leading,spacing:5){
-                            Text(item.name).font(.headline)
-                            let summary=[item.platform,item.progress,item.collection,item.search].filter{!$0.isEmpty}.joined(separator:" · ")
-                            Text(summary.isEmpty ? "全部游戏":summary).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.swipeActions {Button("移除",role:.destructive){remove=item;confirmingRemoval=true}}
+                    shelfRow(item)
                 }
                 if !message.isEmpty {Text(message).font(.caption).foregroundStyle(.secondary)}
             }
@@ -746,12 +922,22 @@ struct SmartShelvesView: View {
                 }
             }
         }.navigationTitle("收藏夹").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
-        .alert("移除此智能列表？",isPresented:$confirmingRemoval,presenting:remove) { item in
-            Button("移除",role:.destructive) {
-                let snapshot=model.shelves;remove=nil
-                Task {if !(await model.saveShelves(snapshot.items.filter{$0.id != item.id},revision:snapshot.revision)) {message=model.error}}
-            }
-            Button("取消",role:.cancel){remove=nil}
+    }
+
+    var body: some View {
+        shelfList
+        .alert("重命名智能列表",isPresented:$confirmingRename,presenting:target) { item in
+            TextField("列表名称",text:$rename)
+            Button("保存"){change(item,.rename(rename))}
+            Button("取消",role:.cancel){}
+        }
+        .alert("用当前筛选更新列表？",isPresented:$confirmingUpdate,presenting:target) { item in
+            Button("更新"){change(item,.replaceFilters(current))}
+            Button("取消",role:.cancel){}
+        } message:{ item in Text("「\(item.name)」将从「\(item.summary)」改为「\(current.summary)」。") }
+        .alert("移除此智能列表？",isPresented:$confirmingRemoval,presenting:target) { item in
+            Button("移除",role:.destructive){change(item,.remove)}
+            Button("取消",role:.cancel){}
         } message:{ _ in Text("游戏记录、个人收藏及标签不会被删除。")}
     }
 }
@@ -766,27 +952,45 @@ struct JournalBackupView: View {
     @State private var exporting = false
     @State private var importing = false
     @State private var confirm = false
-    @State private var pending: [Session] = []
+    @State private var pending: JournalRestorePlan?
     @State private var message = ""
 
     private func preview(_ url:URL) throws {
+        pending = nil
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size<=32_000_000 else { throw SyncProblem.rejected }
+        let properties = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true,
+              let size = properties.fileSize, size <= 32_000_000 else { throw SyncProblem.rejected }
         let data=try Data(contentsOf:url)
         guard data.count<=32_000_000 else { throw SyncProblem.rejected }
         let bundle=try JSONDecoder().decode(BundleV1.self,from:data)
-        guard bundle.format=="playlog-local-v1", Set(bundle.rows.map(\.id)).count==bundle.rows.count else { throw SyncProblem.rejected }
-        let ids=Set(try LocalJournal.read().map(\.id))
-        var newRows=[Session]()
-        for var row in bundle.rows {
-            guard row.validHistoryEvent, row.deleted != true, !row.title.isEmpty, !row.platform.isEmpty,
-                  row.end < 253402300800, (row.minutes ?? 0) >= 0, (row.minutes ?? 0) < 4_000_000_000,
-                  row.kind=="library" || row.end>row.start else { throw SyncProblem.rejected }
-            if !ids.contains(row.id) { row.rev=0;newRows.append(row) }
+        guard bundle.format=="playlog-local-v1",
+              let plan = JournalRestorePlan(backup: bundle.rows, current: try LocalJournal.read()) else {
+            throw SyncProblem.rejected
         }
-        pending=newRows
-        if pending.isEmpty {message="没有需要新增的记录。"} else {confirm=true}
+        message = "可新增 \(plan.additions.count) 条 · 相同 \(plan.unchanged) 条 · 冲突保留本机 \(plan.conflicts) 条"
+        guard !plan.additions.isEmpty else { return }
+        pending = plan
+        confirm = true
+    }
+
+    private func restore() {
+        defer { pending = nil }
+        do {
+            guard let pending else { return }
+            let current = try LocalJournal.read()
+            let ids = Set(current.map(\.id))
+            let products = Set(current.compactMap(\.libraryProductKey))
+            guard ids.isDisjoint(with: pending.additions.map(\.id)),
+                  products.isDisjoint(with: pending.additions.compactMap(\.libraryProductKey)) else {
+                message = "本机游戏库已变化，请重新预览备份。"
+                return
+            }
+            _ = try LocalJournal.save(pending.additions)
+            message = "已新增 \(pending.additions.count) 条，冲突保留本机 \(pending.conflicts) 条。"
+            reload()
+        } catch { message = "恢复失败，请检查本机档案。" }
     }
 
     var body: some View {
@@ -810,17 +1014,9 @@ struct JournalBackupView: View {
          .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
             do { try preview(result.get()) } catch { message="无法识别备份或文件超过 32 MB。未更改本机记录。" }
          }
-         .alert("新增 \(pending.count) 条本机记录？",isPresented:$confirm) {
-            Button("恢复") {
-                do {
-                    let current=Set(try LocalJournal.read().map(\.id))
-                    let rows=pending.filter{!current.contains($0.id)}
-                    _ = try LocalJournal.save(rows)
-                    message="新增 \(rows.count) 条记录";reload()
-                } catch {message="恢复失败，请检查本机档案。"}
-                pending=[]
-            }
-            Button("取消",role:.cancel) { pending=[] }
-         }
+         .alert("恢复缺失的游戏与场次？", isPresented: $confirm) {
+            Button("恢复") { restore() }
+            Button("取消", role: .cancel) { pending = nil }
+         } message: { Text(message) }
     }
 }

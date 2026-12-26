@@ -1,7 +1,55 @@
 import Foundation
 import Security
 
+// Only the window that opened a connection may change the remembered target.
+// A later background refresh must never rewrite another window's Keychain item.
+struct GameConnection: Equatable {
+    let host:String
+    let key:String
+    let identity:String?
+
+    func matches(host:String,key:String,identity:String?) -> Bool {
+        self.host==host && self.key==key && self.identity==identity
+    }
+}
+
+struct GameConnectionIntent {
+    let previous:GameConnection?
+    func canPersist(over current:GameConnection?) -> Bool { current==previous }
+}
+
+// The proof/cache files use identity (not host) for historical compatibility.
+// A second window may read the account, but cannot replay the outbox in parallel.
+struct GameSyncLocks {
+    private var identities=Set<String>()
+    mutating func acquire(_ identity:String) -> Bool { identities.insert(identity).inserted }
+    mutating func release(_ identity:String) { identities.remove(identity) }
+}
+
+struct SessionDraft:Identifiable {
+    let original:Session
+    let scope:String?
+    let pending:Session?
+    var id:String {original.id}
+
+    func enqueue(_ row:Session, in queue:inout [Session], confirmed:[Session]) throws {
+        let index=queue.firstIndex(where:{$0.id==row.id})
+        if id != row.id {
+            guard row.rev==0,index==nil,!confirmed.contains(where:{$0.id==row.id}) else {throw SyncProblem.conflict}
+        } else {
+            guard index.map({queue[$0]})==pending, row.rev==original.rev else {throw SyncProblem.conflict}
+            if let pending {
+                guard pending==original else {throw SyncProblem.conflict}
+            } else if row.rev>0 {
+                guard confirmed.first(where:{$0.id==id})==original else {throw SyncProblem.conflict}
+            }
+        }
+        if let index {queue[index]=row} else {queue.append(row)}
+    }
+}
+
 enum Archive {
+    @MainActor static var syncLocks=GameSyncLocks()
     static func valid(_ identity: String) -> Bool {
         identity.range(of:"^[0-9a-f]{32}$",options:.regularExpression) != nil && identity.count == 32
     }
@@ -94,19 +142,68 @@ enum Archive {
             guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw CocoaError(.fileWriteUnknown) }
         } else if result != errSecSuccess { throw CocoaError(.fileWriteUnknown) }
     }
-    static func credentials(_ host: String) -> (key:String,identity:String?)? {
+    static func savedConnection() throws -> GameConnection? {
         var q = query
         q[kSecReturnData as String] = true
         var item: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary,&item) == errSecSuccess,
-              let data = item as? Data,
+        let result=SecItemCopyMatching(q as CFDictionary,&item)
+        if result==errSecItemNotFound {return nil}
+        guard result==errSecSuccess, let data = item as? Data,
               let values = try? JSONDecoder().decode([String].self,from:data),
-              (values.count == 2 || values.count == 3), values[0] == host else { return nil }
-        return (values[1],values.count == 3 && valid(values[2]) ? values[2] : nil)
+              values.count==2 || (values.count==3 && valid(values[2])) else {throw SyncProblem.rejected}
+        return GameConnection(host:values[0],key:values[1],identity:values.count==3 ? values[2] : nil)
     }
-    static func clear() {
-        SecItemDelete(query as CFDictionary)
+    static func credentials(_ host: String) -> GameConnection? {
+        guard let saved=try? savedConnection(),saved.host==host else {return nil}
+        return saved
+    }
+    static func clear(host:String,key:String,identity:String?) throws {
+        guard let saved=try savedConnection(),saved.matches(host:host,key:key,identity:identity) else {return}
+        guard SecItemDelete(query as CFDictionary)==errSecSuccess else {throw SyncProblem.rejected}
         // Scoped cache and pending queues remain available to their original archive.
+    }
+}
+
+// Memory-only cloud preparation. Never use this path for removals: those
+// must first preserve their original Agent projection receipts.
+struct GameJournalUpdate:Sendable {
+    struct Source:Sendable {
+        let rows:[Session]
+        let bytes:Data?
+    }
+    let prior:Data?
+    let bytes:Data
+    private init(prior:Data?,bytes:Data) {self.prior=prior;self.bytes=bytes}
+
+    static func applying(_ changes:[Session],to saved:[Session]) throws -> [Session] {
+        var index=[String:Session]()
+        index.reserveCapacity(saved.count)
+        for row in saved {
+            try Task.checkCancellation()
+            guard index.updateValue(row,forKey:row.id)==nil else {throw SyncProblem.rejected}
+        }
+        for var row in changes {
+            try Task.checkCancellation()
+            let previous=index[row.id]?.rev ?? 0
+            guard previous==row.rev,previous>=0,previous<Int.max else {throw SyncProblem.conflict}
+            row.rev=previous+1
+            if row.deleted==true {index.removeValue(forKey:row.id)}
+            else {index[row.id]=row}
+        }
+        return index.values.sorted {$0.start==$1.start ? $0.id<$1.id:$0.start>$1.start}
+    }
+    static func prepare(_ changes:[Session],source:Source) throws -> (rows:[Session],write:Self) {
+        guard !changes.isEmpty,Set(changes.map(\.id)).count==changes.count,
+              changes.allSatisfy({$0.deleted != true && $0.rev>=0 && $0.rev<Int.max-1})
+        else {throw TransferFailure.invalid}
+        let rows=try applying(changes,to:source.rows)
+        guard rows.count<=100_000 else {throw TransferFailure.large}
+        try Task.checkCancellation()
+        let bytes=try JSONEncoder().encode(rows)
+        // Local JSON can escape every slash. The portable limit is checked
+        // separately against the merged packet including the other stores.
+        guard bytes.count<=MobileTransfer.limit*2 else {throw TransferFailure.large}
+        return (rows,Self(prior:source.bytes,bytes:bytes))
     }
 }
 
@@ -114,25 +211,37 @@ enum Archive {
 enum LocalJournal {
     static let url = URL.applicationSupportDirectory.appending(path:"playlog-local.json")
 
-    static func read() throws -> [Session] {
-        do {
-            let rows = try JSONDecoder().decode([Session].self,from:Data(contentsOf:url))
-            guard Set(rows.map(\.id)).count == rows.count else { throw SyncProblem.rejected }
-            return rows
-        } catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError { return [] }
+    private static func decode(_ data:Data) throws -> [Session] {
+        let rows=try JSONDecoder().decode([Session].self,from:data)
+        guard Set(rows.map(\.id)).count==rows.count else {throw SyncProblem.rejected}
+        return rows
     }
-
+    static func read() throws -> [Session] {
+        do {return try decode(Data(contentsOf:url))}
+        catch let failure as NSError where failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError { return [] }
+    }
+    static func cloudSource() throws -> GameJournalUpdate.Source {
+        let bytes=try TransferDisk.readIfPresent(url,limit:MobileTransfer.limit*2)
+        return GameJournalUpdate.Source(rows:try bytes.map(decode) ?? [],bytes:bytes)
+    }
+    static func publishCloud(_ update:GameJournalUpdate,authorize:() throws -> Void) throws {
+        do {try TransferDisk.verify(url,expected:update.prior)}
+        catch TransferFailure.changedFile {throw SyncProblem.conflict}
+        catch TransferFailure.large {throw SyncProblem.conflict}
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Task.checkCancellation()
+        try authorize()
+        try update.bytes.write(to:url,options:[.atomic,.completeFileProtection])
+    }
     static func save(_ changes: [Session]) throws -> [Session] {
         let saved = try read()
-        var index = Dictionary(uniqueKeysWithValues:saved.map { ($0.id,$0) })
-        for var row in changes {
-            let previous = index[row.id]?.rev ?? 0
-            if row.kind != "library" && previous != row.rev { throw SyncProblem.conflict }
-            row.rev = previous + 1
-            if row.deleted == true { index.removeValue(forKey:row.id) }
-            else { index[row.id] = row }
+        let result=try GameJournalUpdate.applying(changes,to:saved)
+        // Record deterministic Agent IDs before a successful deletion can
+        // remove the last local evidence of an already projected session.
+        // This does not change normal rows or the mobile wire format.
+        if changes.contains(where:{$0.deleted == true && ProjectionReceiptBackup.validID($0.id)}) {
+            try ProjectionReceiptStore.local.rememberRemoved(changes,existing:saved)
         }
-        let result = index.values.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start > $1.start }
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try JSONEncoder().encode(result).write(to:url,options:[.atomic,.completeFileProtection])
         return result

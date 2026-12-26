@@ -1,3 +1,4 @@
+from contextlib import closing
 from tests.python.test import server,url
 import unittest,json,sqlite3,time
 from unittest.mock import patch
@@ -7,7 +8,7 @@ from playlog_core import game_metadata, watchlist, store_catalog
 
 class JournalTests(unittest.TestCase):
     def setUp(self):
-        with sqlite3.connect(server.DB) as c:c.execute('delete from player_profiles')
+        with closing(sqlite3.connect(server.DB)) as c, c:c.execute('delete from player_profiles')
     def call(self,path,body=None,headers=None):
         with urlopen(Request(url+path,None if body is None else json.dumps(body).encode(),
             {'Authorization':'Bearer '+server.KEY,**(headers or {})})) as r:return json.load(r)
@@ -17,7 +18,7 @@ class JournalTests(unittest.TestCase):
             challenges=[dict(id='challenge-1',title='第一次通关',doneAt=100)])
     def test_revision_and_archive(self):
         data=self.profile()
-        with sqlite3.connect(server.DB) as c:before=c.execute('select count(*) from events').fetchone()[0]
+        with closing(sqlite3.connect(server.DB)) as c, c:before=c.execute('select count(*) from events').fetchone()[0]
         saved=self.call('/personal/profiles',data)
         self.assertEqual(saved['identity']['platform'],'steam')
         self.assertEqual(saved['collections'],['独立游戏'])
@@ -32,7 +33,7 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(err.exception.code,412)
         changed=self.call('/personal/profiles',dict(saved,note='second device'))
         self.assertNotEqual(changed['revision'],saved['revision'])
-        with sqlite3.connect(server.DB) as c:self.assertEqual(c.execute('select count(*) from events').fetchone()[0],before)
+        with closing(sqlite3.connect(server.DB)) as c, c:self.assertEqual(c.execute('select count(*) from events').fetchone()[0],before)
     def test_repeat_completion_history_legacy_clients_and_revision(self):
         first=self.call('/personal/profiles',self.profile())
         replay=self.call('/personal/profiles',dict(first,status='在玩',completedAt=None))
@@ -65,7 +66,7 @@ class JournalTests(unittest.TestCase):
         uid='76561198000000991';appid='812346'
         server.link_steam(server.steam_login.records([dict(title='Fixture Journal',platform='Steam',appId=appid)],uid))
         entries=[dict(id='known',name='Known',unlocked=True,unlockTime=100,icon='',rarity=5),dict(id='unknown',name='Unknown',unlocked=True,unlockTime=None),dict(id='locked',name='Locked',unlocked=False,unlockTime=100)]
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             gen=c.execute('select generation from linked_steam where uid=?',(uid,)).fetchone()[0]
             c.execute('insert into achievement_cache values(?,?,?,?,?)',(uid,appid,gen,int(time.time()),json.dumps(entries)))
         result=[x for x in self.call('/personal/achievements') if x['uid']==uid]
@@ -93,7 +94,7 @@ class JournalTests(unittest.TestCase):
         row=self.call('/watch/add',dict(id=app,region=region))
         self.assertTrue(row['comingSoon'])
         def sample(state):
-            with watchlist.connect(server.DB) as c:watchlist.observe(c,app,region,dict(fetch.return_value,coming_soon=state),int(time.time()))
+            with closing(watchlist.connect(server.DB)) as c, c:watchlist.observe(c,app,region,dict(fetch.return_value,coming_soon=state),int(time.time()))
         sample(None)
         self.assertTrue(watchlist.get(server.DB,app,region)['comingSoon'])
         sample(False);sample(False)

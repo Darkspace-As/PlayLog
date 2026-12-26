@@ -110,7 +110,6 @@ extension BrowserProfile {
         return try AccountReading(self,rows:rows,owner:owner,name:name,expected:expected)
     }
 }
-enum ProfileReadIssue:Error {case empty,signIn,privateProfile}
 
 struct AccountBadge:View {
     let profile:BrowserProfile
@@ -128,7 +127,7 @@ struct AccountBadge:View {
 extension BrowserProfile {
     // Opt-in refresh uses the public page only, separate from the player's login.
     @MainActor func publicSteamPreview(owner:String) async throws -> AccountReading {
-        guard site == .steam, owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil,
+        guard site == .steam, site.publicPlayer(owner)==owner, externalID==nil || externalID==owner,
               let url=URL(string:"https://steamcommunity.com/"+owner+"/games/?tab=all") else {throw LedgerError.invalid}
         let configuration=WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()

@@ -1,4 +1,5 @@
 """Login success is identity verification, not a guarantee of upstream data."""
+from contextlib import closing
 import io,json,sqlite3,unittest
 from urllib.request import Request,urlopen
 from urllib.parse import urlsplit,parse_qsl,urlencode
@@ -17,7 +18,7 @@ class SteamConnection(unittest.TestCase):
     def setUp(self):
         recent=patch.object(steam_login,"steam_recent",return_value={})
         recent.start();self.addCleanup(recent.stop)
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             for table in ('linked_steam','steam_profiles','steam_activity'):
                 c.execute('delete from '+table)
     def req(self,path,post=False):
@@ -60,7 +61,7 @@ class SteamConnection(unittest.TestCase):
         self.assertEqual((current['games'],current['synced'],current['automatic'],current['failed']),(1,info['synced'],0,1))
         self.req('/steam/'+self.uid+'/unlink',True)
         self.assertEqual(self.req('/steam/accounts'),[])
-        with sqlite3.connect(server.DB) as c:
+        with closing(sqlite3.connect(server.DB)) as c, c:
             self.assertEqual(c.execute('select count(*) from steam_profiles where uid=?',(self.uid,)).fetchone()[0],0)
     def test_invalid_assertion_does_not_link(self):
         token,callback=self.attempt()

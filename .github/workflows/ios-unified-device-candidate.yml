@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   iphone:
-    if: github.ref == 'refs/heads/fix/ios-unified-experience' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation') && inputs.simulator_validated == true)
-    runs-on: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation') && 'macos-26-intel' || 'macos-15-intel' }}
-    timeout-minutes: 35
+    if: github.ref == 'refs/heads/fix/ios-unified-experience' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation' || github.ref == 'refs/heads/integration/multi-app') && inputs.simulator_validated == true)
+    runs-on: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ios-v4-ui-foundation' || github.ref == 'refs/heads/integration/multi-app') && 'macos-26-intel' || 'macos-15-intel' }}
+    timeout-minutes: 50
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -60,7 +60,7 @@ jobs:
           cat ios/StoreSearch.swift ios-search-contract.swift | swift -
           cat ios/Session.swift ios/AccountLedger.swift ios-ledger-contract.swift | swift -
       - name: Build arm64 device IPA
-        timeout-minutes: 15
+        timeout-minutes: 30
         working-directory: ios
         env:
           SIMULATOR_VALIDATED: ${{ inputs.simulator_validated }}
@@ -88,7 +88,7 @@ jobs:
           test -s "$app/PlayLog"
           xcrun lipo "$app/PlayLog" -verify_arch arm64
           signing="not requested (CODE_SIGNING_ALLOWED=NO)"
-          if [[ "$GITHUB_REF" == 'refs/heads/main' || "$GITHUB_REF" == 'refs/heads/fix/ios-v4-ui-foundation' ]]; then
+          if [[ "$GITHUB_REF" == 'refs/heads/main' || "$GITHUB_REF" == 'refs/heads/fix/ios-v4-ui-foundation' || "$GITHUB_REF" == 'refs/heads/integration/multi-app' ]]; then
             test "$(xcrun lipo "$app/PlayLog" -archs)" = arm64
             if codesign -dv --verbose=4 "$app" > "$RUNNER_TEMP/signing.txt" 2>&1; then
               cat "$RUNNER_TEMP/signing.txt"

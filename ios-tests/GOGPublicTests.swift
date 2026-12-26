@@ -40,6 +40,46 @@ final class GOGPublicTests:XCTestCase {
             }catch {}
         }
     }
+    func testRefreshRequiresPinnedPlayerAndStopsOnFirstMismatch() async throws {
+        let old=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"sample",automatic:true)
+        XCTAssertTrue(old.hasPublicRefresh)
+        XCTAssertEqual(old.publicStatus(allowed:true),.needsConfirmation)
+        XCTAssertFalse(old.publicRefreshDue(now:Date(),manual:true))
+        let first=try page(1,2,2,[item(1,15,player:"919")])
+        var calls=0
+        do {
+            _=try await GOGPublic.collect(owner:"sample",pinned:"918") {_ in
+                calls+=1
+                return first
+            }
+            XCTFail("unexpected response")
+        } catch LedgerError.identity {}
+        XCTAssertEqual(calls,1)
+    }
+
+    func testCooldownUsesProviderTimeAcrossPublicAccounts() throws {
+        let suite="gog-tests-"+UUID().uuidString
+        let settings=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {settings.removePersistentDomain(forName:suite)}
+        let now=Date(timeIntervalSince1970:1000)
+        XCTAssertNil(GOGPublic.recordDelay(status:403,retryAfter:"120",defaults:settings,now:now))
+        let wait=try XCTUnwrap(GOGPublic.recordDelay(status:429,retryAfter:"120",defaults:settings,now:now))
+        XCTAssertEqual(wait.until,now.addingTimeInterval(120))
+        XCTAssertEqual(GOGPublic.recordDelay(status:503,retryAfter:"10",defaults:settings,now:now)?.until,wait.until)
+        XCTAssertNil(GOGPublic.cooldown(defaults:settings,now:wait.until))
+        let date=GOGPublic.recordDelay(status:503,retryAfter:"Tue, 01 Jan 2030 00:00:00 GMT",defaults:settings,now:now)
+        let deadline=now.addingTimeInterval(86_400)
+        XCTAssertEqual(date?.until,deadline)
+        let key=try XCTUnwrap(settings.persistentDomain(forName:suite)?.keys.first)
+        settings.set(Date.distantFuture,forKey:key)
+        XCTAssertEqual(GOGPublic.cooldown(defaults:settings,now:now)?.until,deadline)
+        let reopened=try XCTUnwrap(UserDefaults(suiteName:suite))
+        XCTAssertEqual(GOGPublic.cooldown(defaults:reopened,now:wait.until)?.until,deadline)
+        XCTAssertNil(GOGPublic.cooldown(defaults:reopened,now:deadline))
+        let huge=GOGPublic.recordDelay(status:429,retryAfter:String(repeating:"9",count:120),defaults:settings,now:now)
+        XCTAssertEqual(huge?.until,deadline)
+    }
+
     func testPublicRefreshAndPortableIdentity() throws {
         let now=Date()
         var account=BrowserProfile(site:.gog,alias:"GOG1",id:UUID(),externalID:"sample")

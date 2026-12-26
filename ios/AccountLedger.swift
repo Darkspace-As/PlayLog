@@ -15,7 +15,17 @@ struct Candidate: Codable, Identifiable, Equatable {
     // Shared catalogue metadata is not ownership or platform identity.
     var steamMetadataID: Int?
     var steamMetadataTitle: String?
-    var displayTitle:String {steamMetadataTitle ?? title}
+    var displayTitle:String {canMatchBaseGame ? steamMetadataTitle ?? title:title}
+    var canMatchBaseGame:Bool {productKind != "dlc" && productKind != "other"}
+    static func steamProduct(_ raw:String) -> Int? {
+        guard let value=UInt32(raw),value>0,String(value)==raw else {return nil}
+        return Int(value)
+    }
+    func catalogueID(for site:LibrarySite)->Int? {
+        if site == .steam {return Self.steamProduct(appId)}
+        guard site == .epic,canMatchBaseGame,let id=steamMetadataID,(1...Int(UInt32.max)).contains(id) else {return nil}
+        return id
+    }
     var productKind:String?
     // Link only when the provider actually returned an Epic product page.
     var epicStoreURL:String?
@@ -73,8 +83,27 @@ struct AccountImport: Equatable {
     var summary: String { "新增 \(inserted) 款，更新 \(updated) 款，其中 \(covers) 款更新封面" }
 }
 
+enum ProfileReadIssue:Error {case empty,signIn,privateProfile}
+
 enum ProfileAccess: String, Codable {
     case signIn, unavailable, differentPlayer, noResults, privateProfile
+    var requiresConfirmation:Bool {
+        switch self {
+        case .signIn,.differentPlayer,.privateProfile: return true
+        case .unavailable,.noResults: return false
+        }
+    }
+
+    static func reason(for error:Error)->Self {
+        switch error {
+        case LedgerError.identity: return .differentPlayer
+        case ProfileReadIssue.privateProfile: return .privateProfile
+        case ProfileReadIssue.signIn: return .signIn
+        case ProfileReadIssue.empty: return .noResults
+        default: return .unavailable
+        }
+    }
+
     var title: String {
         switch self {
         case .signIn: return "需要重新登录"
@@ -136,6 +165,7 @@ struct BrowserProfile: Codable, Identifiable {
         lastAttempt=now
         issue=message
         accessIssue=reason
+        if reason.requiresConfirmation { automatic=false }
         observedFields=[:]
     }
     mutating func matchCovers(_ artwork:[String:String]) throws {
@@ -176,8 +206,10 @@ struct BrowserProfile: Codable, Identifiable {
             if let i=positions[game.id] {
                 let old=merged[i]
                 if game.cover.isEmpty || chosenCovers?.contains(game.id)==true {game.cover=old.cover}
-                if game.title==old.title {game.steamMetadataID=old.steamMetadataID;game.steamMetadataTitle=old.steamMetadataTitle}
                 game.productKind=game.productKind ?? old.productKind
+                if game.title==old.title && game.canMatchBaseGame {
+                    game.steamMetadataID=old.steamMetadataID;game.steamMetadataTitle=old.steamMetadataTitle
+                }
                 game.epicStoreURL=game.epicStoreURL ?? old.epicStoreURL
                 game.minutes=game.minutes ?? old.minutes
                 if game.earned==nil && game.total==nil {game.earned=old.earned;game.total=old.total}
@@ -194,8 +226,15 @@ struct BrowserProfile: Codable, Identifiable {
         observedFields=Dictionary(uniqueKeysWithValues:rows.map {
             ($0.id,ObservedFields(minutes:$0.minutes != nil,artwork:!$0.cover.isEmpty && chosenCovers?.contains($0.id) != true))
         })
+        if accessIssue?.requiresConfirmation == true {automatic=false}
         accessIssue=nil
         games=merged;selectedIDs=checkedIDs;lastAttempt=now;lastRead=now;count=rows.count;issue=nil
+    }
+    // Transfer files can retain the source device's lastRead. They cannot
+    // authorize disclosing its titles to a public catalogue on this device.
+    var mayAutoMatchCatalogue:Bool {
+        site == .epic && lastRead != nil && (transferID == nil || observedFields != nil) &&
+            issue == nil && accessIssue == nil
     }
     func catalogueCandidates(now:Date=Date(),force:Bool=false,limit:Int=10000) -> [Candidate] {
         guard site == .epic,limit>0 else {return []}
@@ -219,7 +258,7 @@ struct BrowserProfile: Codable, Identifiable {
     // existing native artwork, or any platform playtime/achievement.
     mutating func completeCatalogue(_ candidate:Candidate,steamID:Int?,artwork:String?=nil,nativeArtwork:String?=nil,steamTitle:String?=nil,now:Date=Date()) throws {
         guard site == .epic,checked.contains(candidate.id),
-              let index=library.firstIndex(where:{$0.id==candidate.id && $0.title==candidate.title}),
+              let index=library.firstIndex(where:{$0.id==candidate.id && $0.title==candidate.title && $0.epicStoreURL==candidate.epicStoreURL}),
               library[index].productKind != "dlc",library[index].productKind != "other" else {throw LedgerError.stale}
         var next=library
         if let nativeArtwork {
@@ -335,10 +374,13 @@ struct AccountReading {
     let rows:[Candidate]
     // A display name is a warning signal, not a stable player ID.
     let changedName:Bool
+    // A cached owner can survive a partial read. Refresh requires fresh evidence.
+    let observedOwner:String?
     let expected:Int?
     init(_ previous:BrowserProfile,rows:[Candidate],owner:String?,name:String?,expected:Int?=nil) throws {
         var copy=previous
         try copy.receive(rows,owner:owner,name:name)
+        self.observedOwner=owner
         self.expected=expected
         if let expected,expected>rows.count {
             copy.issue="本次读取 \(rows.count) / \(expected) 项，尚未读全；未显示的记录已保留。"
@@ -388,8 +430,9 @@ struct AccountLedger {
     let scope:String
     var directory:URL = .applicationSupportDirectory
     var file:URL {directory.appendingPathComponent("accounts-"+SHA256.hash(data:Data(scope.utf8)).map{String(format:"%02x",$0)}.joined()+".json")}
-    func read() throws -> Book {
-        let book=try JSONDecoder().decode(Book.self,from:Data(contentsOf:file))
+    func read() throws -> Book {try Self.decode(Data(contentsOf:file))}
+    static func decode(_ bytes:Data) throws -> Book {
+        let book=try JSONDecoder().decode(Book.self,from:bytes)
         try book.validate()
         return book
     }
@@ -416,10 +459,13 @@ struct AccountLedger {
         try write(next)
         return next.revision
     }
-    private func write(_ book:Book) throws {
+    static func encode(_ book:Book) throws -> Data {
         try book.validate()
+        return try JSONEncoder().encode(book)
+    }
+    private func write(_ book:Book) throws {
+        let data=try Self.encode(book)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
-        let data=try JSONEncoder().encode(book)
         #if os(iOS)
         try data.write(to:file,options:[.atomic,.completeFileProtection])
         #else
@@ -432,21 +478,103 @@ struct AccountLedger {
 // interval, but never refreshes a profile without the player's opt-in.
 extension BrowserProfile {
     var hasPublicRefresh:Bool {
-        guard let owner=externalID else {return false}
+        guard let owner=externalID,owner.rangeOfCharacter(from:.controlCharacters)==nil else {return false}
         if site == .gog {return owner != "." && owner != ".." && owner.range(of:"^[\\p{L}\\p{N}_.-]{1,100}$",options:.regularExpression) != nil}
-        return site == .steam && owner.range(of:"^(profiles|id)/[A-Za-z0-9_-]+$",options:.regularExpression) != nil
+        return site == .steam && owner.range(of:"^(profiles/[0-9]{17}|id/[A-Za-z0-9_-]{1,64})$",options:.regularExpression) != nil
     }
     func steamRefreshDue(now:Date,manual:Bool) -> Bool {
         site == .steam && publicRefreshDue(now:now,manual:manual)
     }
+    var needsPublicIdentity:Bool {
+        site == .gog && publicPlayerID?.range(of:"^[1-9][0-9]{0,19}$",options:.regularExpression)==nil
+    }
+    var hasPublicOptIn:Bool {automatic==true && (site == .steam || site == .gog)}
+    var publicRefreshEnabled:Bool {
+        hasPublicOptIn && hasPublicRefresh && !needsPublicIdentity && accessIssue?.requiresConfirmation != true
+    }
     func publicRefreshDue(now:Date,manual:Bool) -> Bool {
-        guard automatic==true,hasPublicRefresh else {return false}
+        guard publicRefreshEnabled else {return false}
         guard let lastAttempt else {return true}
         let elapsed=now.timeIntervalSince(lastAttempt)
-        return elapsed<0 || elapsed >= (manual ? 10 : (issue==nil ? 1800 : 300))
+        return elapsed<0 || elapsed >= (manual ? 10 : refreshInterval)
+    }
+    private var refreshInterval:TimeInterval {issue==nil ? 1800:300}
+    enum PublicStatus:Equatable {
+        case unavailable,needsConfirmation,off,paused,ready,waiting(Date)
+    }
+    func publicStatus(allowed:Bool,now:Date=Date())->PublicStatus {
+        guard hasPublicRefresh else {return .unavailable}
+        guard !needsPublicIdentity,accessIssue?.requiresConfirmation != true else {return .needsConfirmation}
+        guard automatic==true else {return .off}
+        guard allowed else {return .paused}
+        if let lastAttempt,!publicRefreshDue(now:now,manual:false) {
+            return .waiting(lastAttempt.addingTimeInterval(refreshInterval))
+        }
+        return .ready
     }
 }
 
+
+/// One foreground request, scoped to the ledger that granted it. Check
+/// again after each suspension, before touching the journal or the preview.
+struct GamePublicRequest {
+    let account:BrowserProfile
+    let revision:Int
+    let owner:String
+
+    init?(_ account:BrowserProfile,revision:Int,manual:Bool,now:Date) {
+        guard account.publicRefreshDue(now:now,manual:manual),let owner=account.externalID else {return nil}
+        self.account=account;self.revision=revision;self.owner=owner
+    }
+
+    func index(in book:AccountLedger.Book) throws -> Int {
+        guard book.revision==revision,let index=book.accounts.firstIndex(where:{$0.id==account.id}) else {
+            throw LedgerError.stale
+        }
+        let current=book.accounts[index]
+        guard current.publicRefreshEnabled,current.site==account.site,current.alias==account.alias,
+              current.externalID==owner,current.publicPlayerID==account.publicPlayerID,
+              current.transferID==account.transferID,current.lastAttempt==account.lastAttempt,
+              current.checked==account.checked else {throw LedgerError.stale}
+        return index
+    }
+
+    /// Automatic checks only refresh observed, previously imported products.
+    /// A stale total cannot lower a local observation. A direct user-initiated
+    /// read remains available to apply provider corrections.
+    func reconcile(_ reading:AccountReading,existing:[Session]) throws -> (BrowserProfile,AccountImport) {
+        var next=reading.profile
+        guard next.publicRefreshEnabled,next.id==account.id,next.site==account.site,next.alias==account.alias,next.externalID==owner,
+              reading.observedOwner==owner,next.transferID==account.transferID,next.publicPlayerID==account.publicPlayerID else {throw LedgerError.identity}
+        var minutes=[String:Int]()
+        for game in account.library {
+            if let value=game.minutes { minutes[game.id]=value }
+        }
+        for row in existing where row.kind=="library" && row.deleted != true &&
+                row.platform==account.site.rawValue && row.account==account.alias {
+            if let id=row.appId,let value=row.minutes {
+                minutes[id]=max(minutes[id] ?? 0,value)
+            }
+        }
+        let observed=Set(reading.rows.map(\.id))
+        var held=0
+        var library=next.library
+        for index in library.indices {
+            let id=library[index].id
+            guard observed.contains(id),let known=minutes[id],let current=library[index].minutes,
+                  let fields=next.observedFields?[id],fields.minutes,known>current else {continue}
+            library[index].minutes=known
+            next.observedFields?[id]=ObservedFields(minutes:false,artwork:fields.artwork)
+            held+=1
+        }
+        if held>0 {
+            next.games=library
+            next.issue="\(held) 款游戏的公开时长较短，保留原值。请在账号页核对。"
+        }
+        let plan=next.importPlan(existing:existing,onlyKnown:true,observed:library.filter{observed.contains($0.id)})
+        return (next,plan)
+    }
+}
 
 /// Index catalogue links by platform, account and original product ID. No
 /// title-based merging of ownership, no cross-platform playtime attribution.
@@ -459,7 +587,7 @@ struct CatalogueVersionIndex:Equatable {
         for profile in profiles {
             for game in profile.library {
                 let key=Key(platform:profile.site.rawValue,account:profile.alias,product:game.id)
-                if let id=game.steamMetadataID {
+                if profile.site == .epic,let id=game.catalogueID(for:profile.site) {
                     matches[key]=id
                     if let title=game.steamMetadataTitle {names[key]=title}
                 }
@@ -477,7 +605,7 @@ struct CatalogueVersionIndex:Equatable {
     }
     func steamID(_ row:Session)->Int? {
         guard let product=row.appId else {return nil}
-        if row.platform=="Steam",let id=Int(product),id>0 {return id}
+        if row.platform=="Steam" {return Candidate.steamProduct(product)}
         return matches[Key(platform:row.platform,account:row.account ?? "",product:product)]
     }
 }

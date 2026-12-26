@@ -15,13 +15,15 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     return "\(seconds / 3600) 小时 \(seconds % 3600 / 60) 分"
 }
 
-@main struct PlayLog: App {
-    var body: some Scene { WindowGroup { Home() } }
+@main @MainActor struct PlayLog: App {
+    @UIApplicationDelegateAdaptor(PlayLogAppDelegate.self) private var delegate
+    var body: some Scene { WindowGroup { PlayLogHost() } }
 }
 
 @MainActor struct Home: View {
-    @StateObject private var folderSync=FolderSync()
+    @StateObject private var folderSync=FolderSync.shared
     @Environment(\.scenePhase) private var mobilePhase
+    @Environment(\.colorScheme) private var systemScheme
     @StateObject private var versionGroups = GameGroupsModel()
     @StateObject private var personal = PlayerJournalModel()
     @AppStorage("appearanceMode") private var appearanceMode = PlayLogMode.system.rawValue
@@ -34,7 +36,10 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     private var themeMode: PlayLogMode { PlayLogMode(rawValue:appearanceMode) ?? .system }
     @State private var selected = Date.now
     @State private var remember = true
-    @State private var editing: Session?
+    @State private var editing: SessionDraft?
+    private func edit(_ row:Session) {
+        editing=SessionDraft(original:row,scope:connected ? scope:nil,pending:pendingRows.first(where:{$0.id==row.id}))
+    }
 
     @State private var confirmedRows = [Session]()
     @State private var pendingRows = [Session]()
@@ -62,6 +67,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     }
     private func pauseArchive(history:Bool = false) {
         historyChanged = history
+        GameDiagnostics.shared.record(history ? .historyChanged : .archiveChanged)
         archiveChanged = true
         versionGroups.configure(URL(string:host),key:key,archive:archiveId,proof:nil)
         personal.configure(URL(string:host),key:key,archive:archiveId,proof:nil)
@@ -76,7 +82,17 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         rows = index.values.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start > $1.start }
     }
 
-    @MainActor func submit(_ value: Session) async throws {
+    private func reconcileQueue(_ queue:[Session]) {
+        guard pendingRows != queue else {return}
+        let latest=Dictionary(uniqueKeysWithValues:queue.map{($0.id,$0)})
+        let previous=Dictionary(uniqueKeysWithValues:pendingRows.map{($0.id,$0)})
+        pendingProblems=pendingProblems.filter {latest[$0.key] != nil && latest[$0.key]==previous[$0.key]}
+        pendingRows=queue
+        mergeRows()
+    }
+
+    @MainActor func submit(_ value: Session, draft: SessionDraft) async throws {
+        guard draft.scope == (connected ? scope:nil) else {throw SyncProblem.archiveChanged}
         if !connected {
             rows = try LocalJournal.save([value])
             return
@@ -84,8 +100,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         guard value.kind == nil,
               [value.title,value.platform,value.device,value.note ?? "",value.account ?? "",value.cover ?? "",value.achievement ?? ""].allSatisfy({$0.count<=2000}) else { throw SyncProblem.rejected }
         pendingRows = try PendingJournal.update(scope) { queue in
-            if let index = queue.firstIndex(where:{$0.id == value.id}) { queue[index] = value }
-            else { queue.append(value) }
+            try draft.enqueue(value,in:&queue,confirmed:confirmedRows)
         }
         pendingProblems[value.id] = nil
         mergeRows()
@@ -115,15 +130,17 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
     private var queueView: some View {
         PendingWrites(rows:pendingRows,confirmed:confirmedRows,problems:pendingProblems,busy:busy || archiveChanged || historyChanged,message:message,
                       retry:{ await refresh() },resolve:{ row,copy in await resolvePending(row,copy:copy) },
-                      edit:{ editing = $0 })
+                      edit:edit)
     }
 
     func createEntry(_ game: Session? = nil) {
         let end = Int(Date.now.timeIntervalSince1970)
-        editing = Session(id:UUID().uuidString,title:game?.title ?? "",platform:game?.platform ?? "本地",device:"iPhone",start:end-1800,end:end,rev:0,account:game?.account,cover:game?.cover,appId:game?.appId)
+        edit(Session(id:UUID().uuidString,title:game?.title ?? "",platform:game?.platform ?? "本地",device:"iPhone",start:end-1800,end:end,rev:0,account:game?.account,cover:game?.cover,appId:game?.appId))
     }
 
-    @AppStorage("host") var host = ""
+    // An address being typed in another window is never a request target.
+    @State private var host = UserDefaults.standard.string(forKey:"host") ?? ""
+    @State private var connectionIntent:GameConnectionIntent?
     @State private var key = ""
     @State private var rows = [Session]()
     @State private var message = "本机档案"
@@ -208,7 +225,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         versionGroups.configure(nil,key:"")
         personal.configure(nil,key:"")
         do { rows = try LocalJournal.read(); localArchiveCount = rows.count; message = "本机档案" }
-        catch { rows = []; message = "本机档案暂时无法读取，请稍后重试" }
+        catch { GameDiagnostics.shared.record(.localReadFailed); rows = []; message = "本机档案暂时无法读取，请稍后重试" }
     }
     @State private var connected = false
     @State private var recorderSnapshot: RecorderSnapshot?
@@ -250,14 +267,23 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
         let target = host
         let credential = key
         do {
+            if isNewConnection {
+                connectionIntent = remember ? GameConnectionIntent(previous:try Archive.savedConnection()) : nil
+            }
             var identityRequest = URLRequest(url:base.appending(path:"archive/info"),timeoutInterval:20)
             identityRequest.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
             let (identityData,identityResponse) = try await URLSession.shared.data(for:identityRequest)
             guard (identityResponse as? HTTPURLResponse)?.statusCode == 200 else { throw SyncProblem.rejected }
+            try Task.checkCancellation()
             let info = try JSONDecoder().decode(ArchiveInfo.self,from:identityData)
             let pinned = info.id
             guard Archive.valid(pinned),Archive.Proof(cursor:info.cursor,checkpoint:info.checkpoint).valid else { throw SyncProblem.rejected }
             if let archiveId, archiveId != pinned { throw SyncProblem.archiveChanged }
+            guard Archive.syncLocks.acquire(pinned) else {
+                message = "另一窗口正在同步，请稍后刷新"
+                return
+            }
+            defer { Archive.syncLocks.release(pinned) }
             let queueScope = Archive.scope(target,pinned)
             let initialQueue = try PendingJournal.read(queueScope)
             let cache = Archive.read(target,pinned)
@@ -270,7 +296,12 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             var expected = Dictionary(uniqueKeysWithValues:prior.filter{$0.rev > 0}.map{($0.rev,$0)})
             if !connected {
                 archiveId = pinned; confirmedRows = prior; serverCursor = priorCursor
-                historyProof = priorProof;pendingRows = initialQueue;connected = true;mergeRows()
+                historyProof = priorProof;pendingRows = initialQueue;connected = true
+                // Even if the next page times out, remote rows must never use
+                // the local journal and group models from the previous scope.
+                versionGroups.configure(base,key:credential,archive:pinned,proof:priorProof)
+                personal.configure(base,key:credential,archive:pinned,proof:priorProof)
+                mergeRows()
             }
             if upgrading && initialQueue.contains(where: { row in
                 row.rev > 0 && !prior.contains(where:{$0.id == row.id && $0.rev == row.rev})
@@ -286,6 +317,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 let (body,response) = try await URLSession.shared.data(for:req)
                 if (response as? HTTPURLResponse)?.statusCode == 412 { throw archiveFailure(body) }
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
+                try Task.checkCancellation()
                 let page = try JSONDecoder().decode([Session].self,from:body)
                 for row in page {
                     guard row.validHistoryEvent,row.rev > cursor else { throw SyncProblem.rejected }
@@ -299,16 +331,25 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 if page.count < 500 { break }
             } while true
             if upgrading && (!expected.isEmpty || cursor < priorCursor) { throw SyncProblem.historyChanged }
+            // A different window may already have advanced the retained proof.
+            // A truncated history cannot replace its last confirmed rows.
+            guard cursor >= proof.cursor else {throw SyncProblem.historyChanged}
             let queue = try PendingJournal.read(queueScope)
             try Archive.saveProof(target,pinned,proof)
             if remember {
-                if isNewConnection || Archive.credentials(target)?.identity != pinned { try Archive.remember(target,credential,pinned) }
+                if let intent=connectionIntent {
+                    if try intent.canPersist(over:Archive.savedConnection()) {
+                        try Archive.remember(target,credential,pinned)
+                        UserDefaults.standard.set(target,forKey:"host")
+                    }
+                    connectionIntent=nil
+                }
                 try Archive.write(target,pinned,Array(data.values),cursor:cursor,proof:proof)
             }
             confirmedRows = Array(data.values)
             serverCursor = cursor
             historyProof = proof
-            pendingRows = queue
+            reconcileQueue(queue)
             archiveId = pinned
             archiveChanged = false
             historyChanged = false
@@ -321,11 +362,14 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             versionGroups.configure(base,key:credential,archive:pinned,proof:historyProof)
             personal.configure(base,key:credential,archive:pinned,proof:historyProof)
             mergeRows()
+            try Task.checkCancellation()
             await versionGroups.refresh()
+            try Task.checkCancellation()
             await personal.refresh()
             // Independent records can still sync when another one conflicts.
+            reconcileQueue(try PendingJournal.read(queueScope))
             for sent in queue {
-                if Task.isCancelled { break }
+                if Task.isCancelled || mobilePhase != .active { break }
                 guard pendingRows.first(where:{$0.id == sent.id}) == sent else { continue }
                 if pendingProblems[sent.id] != nil { continue }
                 var req = URLRequest(url:base.appending(path:"events"),timeoutInterval:20)
@@ -338,6 +382,8 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 let status = (response as? HTTPURLResponse)?.statusCode
                 if status == 412 { throw archiveFailure(body) }
                 if status == 409 || status == 400 {
+                    reconcileQueue(try PendingJournal.read(queueScope))
+                    guard pendingRows.contains(sent) else {continue}
                     pendingProblems[sent.id] = status == 409 ? "其他设备已修改" : "记录格式需要修正"
                     // The conflict payload is not a history page. Only ingest its
                     // confirmed version through a later verified GET.
@@ -359,16 +405,18 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 // Publish only after the receipt, checkpoint and durable cache agree.
                 confirmedRows = nextRows
                 historyProof = nextProof
-                pendingRows = try PendingJournal.update(queueScope) { queue in
+                let remaining = try PendingJournal.update(queueScope) { queue in
                     if let index = queue.firstIndex(where:{$0.id == sent.id}) {
                         if queue[index] == sent { queue.remove(at:index) }
                         else if queue[index].rev == sent.rev { queue[index].rev = received.rev }
                     }
                 }
+                reconcileQueue(remaining)
                 pendingProblems[sent.id] = nil
                 mergeRows()
             }
             mergeRows()
+            if !Task.isCancelled { GameDiagnostics.shared.record(pendingProblems.isEmpty ? .serverSynced : .pendingConflict) }
             message = pendingRows.isEmpty ? "已同步 · "+Date.now.formatted(date:.omitted,time:.shortened) :
                       "\(pendingRows.count) 条待同步"+(pendingProblems.isEmpty ? "" : " · 有冲突")
         } catch SyncProblem.historyChanged {
@@ -378,7 +426,9 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             pauseArchive()
             mergeRows()
         } catch {
+            if Task.isCancelled { mergeRows(); return }
             if archiveChanged { pauseArchive(history:historyChanged);return }
+            GameDiagnostics.shared.record(.serverUnavailable)
             if connected {
                 message = pendingRows.isEmpty ? "暂时离线 · 已保留档案" : "离线 · \(pendingRows.count) 条已保存在本机"
                 mergeRows()
@@ -397,7 +447,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
             }
-            Button { editing = item } label: {
+            Button { edit(item) } label: {
                 HStack(spacing:layout.gap) {
                     GameCover(title:item.title,source:item.cover ?? "",steam:item.platform=="Steam" ? Int(item.appId ?? ""):nil,resolution:.thumbnail)
                      .frame(width:layout.historyWidth,height:layout.historyHeight)
@@ -503,6 +553,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 }
             }.modifier(PlayLogListChrome()).modifier(PlayLogPageChrome(title:"今天",root:true))
             .toolbar {
+                ToolbarItem(placement:.topBarLeading) { GameSwitcherButton() }
                 ToolbarItem(placement:.topBarLeading) {
                     if let toolScope {
                         PlayLogRootLink {TodaySettings(scope:toolScope).id(toolScope)} label: {
@@ -526,7 +577,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
 
     private var libraryTab: some View {
         PlayLogRootStack { _ in
-            GameShelf(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key,record:{ createEntry($0) }) { editing = $0 }
+            GameShelf(entries:rows.filter { $0.deleted != true },base:connected ? URL(string:host) : nil,key:key,record:{ createEntry($0) }) { edit($0) }
         }
     }
 
@@ -738,7 +789,13 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                 .disabled(busy || mergingLocal || key.isEmpty || URL(string:host)?.scheme != "https" || URL(string:host)?.host == nil)
             if connected {
                 Button("切回本机",role:.destructive) {
-                    Archive.clear(); connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;historyProof=nil;historyChanged=false;localMergeNote="";loadLocal()
+                    do {
+                        if remember {try Archive.clear(host:host,key:key,identity:archiveId)}
+                    } catch {
+                        message="无法确认已移除记住的连接，请解锁设备后重试。"
+                        return
+                    }
+                    connectionIntent=nil; connected=false; archiveId=nil;archiveChanged=false; key=""; confirmedRows=[];pendingRows=[];pendingProblems=[:];serverCursor=0;historyProof=nil;historyChanged=false;localMergeNote="";loadLocal()
                 }.disabled(busy || mergingLocal)
             }
         }.navigationTitle("个人服务器与档案").navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.tabBar)
@@ -761,7 +818,7 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             ForEach(NavigationGlyph.ordered(tabOrder),id:\.self) { tab in
                 page(tab).modifier(PlayLogChrome(glass:appearanceGlass)).tabItem { Label(tab.title,systemImage:tab.symbol) }.tag(tab)
             }
-        }.modifier(PlayLogNativeTabs()).environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).environment(\.playlogGlass,appearanceGlass).preferredColorScheme(themeMode.scheme)
+        }.modifier(PlayLogNativeTabs()).environmentObject(versionGroups).environmentObject(personal).environment(\.playlogArchive,archiveId).environment(\.playlogProof,archiveChanged ? nil : historyProof).tint(palette.accent).environment(\.playlogAccent,palette.accent).environment(\.playlogLayout,layout).environment(\.playlogPalette,palette).environment(\.playlogGlass,appearanceGlass).environment(\.colorScheme, themeMode.scheme ?? systemScheme)
         .alert("合并本机游戏档案？",isPresented:$showLocalMerge) {
             Button("合并档案") { Task { await mergeLocalArchive() } }
             Button("暂不合并",role:.cancel) {}
@@ -792,24 +849,89 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
             Button("取消",role:.cancel) {}
         } message: { Text("旧版本没有档案身份。只有确认这些记录原本就属于当前服务器档案时才恢复。") }
         .sheet(item:$editing,onDismiss:{ if connected { Task { await refresh() } } }) { item in
-            EntryEditor(entry:item,library:rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) },submit:submit,canDelete:rows.contains(where:{ $0.id == item.id }),localMode:!connected)
+            EntryEditor(entry:item.original,library:rows.filter { $0.deleted != true && ($0.kind == "library" || $0.countsAsPlay) },submit:{try await submit($0,draft:item)},canDelete:rows.contains(where:{ $0.id == item.id }),localMode:!connected)
         }
         .onChange(of:folderSync.changed) {_,_ in if !connected {loadLocal()} }
-        .task(id:mobilePhase) {
-            guard mobilePhase == .active else {return}
-            while !Task.isCancelled {
-                if !connected && !busy && editing==nil {await folderSync.run(personal)}
-                do {try await Task.sleep(for:.seconds(60))} catch {return}
+        .onReceive(NotificationCenter.default.publisher(for:GamePublicRunner.libraryChanged)) { _ in
+            if !connected && mobilePhase == .active {pendingAccountReload=true}
+        }
+        .onChange(of:pendingAccountReload && !busy && editing==nil) {_,ready in
+            guard ready else {return}
+            pendingAccountReload=false
+            if !connected && mobilePhase == .active {playerReload+=1;loadLocal()}
+        }
+        .task(id: mobilePhase) { await resumeSession() }
+        .task(id: folderPolling) {
+            guard folderPolling else { return }
+            await poll(every: .seconds(60), next: $nextFolderPoll) {
+                if !connected && !busy && editing == nil { await folderSync.run(personal,automatic:true) }
             }
         }
-        .task(id:connected) {
-            if !connected { recorderSnapshot = nil;recorderFailed = false;return }
-            while !Task.isCancelled {
-                await refreshPresence()
-                do { try await Task.sleep(for:.seconds(15)) } catch { break }
+        .task(id: publicAccountPolling) {
+            guard publicAccountPolling else {return}
+            await poll(every:.seconds(60), next:$nextPublicAccountPoll) {
+                await checkPublicAccounts()
             }
         }
-        .task {
+        .task(id: presencePolling) {
+            if !connected { recorderSnapshot = nil; recorderFailed = false }
+            guard presencePolling else { return }
+            await poll(every: .seconds(15), next: $nextPresencePoll) { await refreshPresence() }
+        }
+    }
+
+    @State private var sessionReady = false
+    @State private var nextArchivePoll: ContinuousClock.Instant?
+    @State private var nextFolderPoll: ContinuousClock.Instant?
+    @State private var pendingAccountReload=false
+    @State private var nextPublicAccountPoll: ContinuousClock.Instant?
+    @Environment(\.gameAutomaticRefreshAllowed) private var automaticAccounts
+    private var publicAccountPolling:Bool {
+        sessionReady && mobilePhase == .active && !connected && automaticAccounts
+    }
+    private func checkPublicAccounts() async {
+        func current()->Bool {publicAccountPolling && !busy && editing==nil && !Task.isCancelled}
+        guard current() else {return}
+        do {
+            let result=try await GamePublicRunner.shared.refresh(active:current)
+            guard current(),let result,result.checked>0 else {return}
+            if result.updated==0 {playerReload+=1}
+        } catch is CancellationError {return}
+        catch let error as NSError where error.domain==NSCocoaErrorDomain && error.code==NSFileReadNoSuchFileError {
+            // A foreground check never creates or migrates a missing ledger.
+            return
+        } catch {
+            guard current() else {return}
+            GameDiagnostics.shared.record(.accountChanged)
+            playerReload+=1
+        }
+    }
+    @State private var nextPresencePoll: ContinuousClock.Instant?
+    private var folderPolling: Bool { sessionReady && mobilePhase == .active && !connected }
+    private var presencePolling: Bool { sessionReady && mobilePhase == .active && connected }
+
+    // Keep deadlines across short app switches. Never launch a new write in
+    // an inactive root, or reread credentials over an existing in-memory draft.
+    private func poll(every interval: Duration, next: Binding<ContinuousClock.Instant?>,
+                      action: () async -> Void) async {
+        let clock = ContinuousClock()
+        while !Task.isCancelled && mobilePhase == .active {
+            if let deadline = next.wrappedValue {
+                do { try await clock.sleep(until: deadline) } catch { return }
+            }
+            guard !Task.isCancelled, mobilePhase == .active else { return }
+            next.wrappedValue = clock.now.advanced(by: interval)
+            await action()
+            if !Task.isCancelled { next.wrappedValue = clock.now.advanced(by: interval) }
+        }
+    }
+
+    private func resumeSession() async {
+        guard !Task.isCancelled, mobilePhase == .active else { return }
+        if !sessionReady {
+            // Mark before the first suspension so a rapid activation cannot
+            // restore a second time over ongoing edits.
+            sessionReady = true
             if let saved = Archive.credentials(host) {
                 remember = true
                 key = saved.key
@@ -828,12 +950,15 @@ func duration(_ rows: [Session], since: Int = 0) -> String {
                     personal.configure(URL(string:host),key:key,archive:identity,proof:historyProof)
                     mergeRows()
                 } else { loadLocal() }
+                nextArchivePoll = ContinuousClock().now.advanced(by: .seconds(25))
                 await refresh()
-            } else { loadLocal();await folderSync.run(personal) }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for:.seconds(25)) } catch { break }
-                if connected { await refresh() }
-            }
+                if !Task.isCancelled { nextArchivePoll = ContinuousClock().now.advanced(by: .seconds(25)) }
+            } else { loadLocal() }
+        } else if !connected && !busy {
+            loadLocal()
+        }
+        await poll(every: .seconds(25), next: $nextArchivePoll) {
+            if connected { await refresh() }
         }
     }
 }

@@ -47,7 +47,11 @@ def browser():
             self.send_header('Content-Length',str(len(data)))
             self.end_headers()
             self.wfile.write(data)
-    host=ThreadingHTTPServer(('127.0.0.1',0),FixtureShell)
+    # A cold page requests the whole shell at once. Keep a small system
+    # default backlog from dropping concurrent script and stylesheet requests.
+    class FixtureServer(ThreadingHTTPServer):
+        request_queue_size=max(ThreadingHTTPServer.request_queue_size,64)
+    host=FixtureServer(('127.0.0.1',0),FixtureShell)
     worker=threading.Thread(target=host.serve_forever,daemon=True)
     worker.start()
     try:

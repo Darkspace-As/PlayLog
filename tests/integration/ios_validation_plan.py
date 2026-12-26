@@ -8,9 +8,20 @@ ROOT = Path(__file__).resolve().parents[2]
 UI_TARGET = "PlayLogUITests/NavigationUITests/"
 SUITES = {
     "unit": ("PlayLogTests",),
+    "delivery-journey": ("testThreeLibrariesSurviveRelaunch",),
     # Isolate the two cases with previous AX/idle timeouts from the
     # long-running swipe/minimize cases; every original method remains required.
-    "navigation-roots": ("testRootTabsAndHelpHierarchy",),
+    "navigation-roots": (
+        "testRootTabsAndHelpHierarchy",
+        "testModuleSwitchRestoresNavigationAndLastApplication",
+        "testBackupCenterAndIndependentRoots",
+        "testCloudSetupRequiresExplicitPairedAuthorization",
+        "testBookBackupRequiresMatchingPasswordsInHost",
+        "testFilmBackupRequiresMatchingPasswordsInHost",
+        "testDiscardModuleManagementDraft",
+        "testPauseChecksAndPreserveIndividualChoices",
+        "testBackgroundStatusDoesNotGrantPermission",
+    ),
     "navigation-appearance": ("testAppearanceThirdLevelAndLibraryFilters",),
     "navigation-resilience": (
         "testNativeBackSwipeKeepsSecondLevelHidden",

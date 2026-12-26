@@ -64,6 +64,8 @@ final class BuildSevenTests:XCTestCase {
         delayed.rows[0].note="Old"
         let book=AccountLedger.Book(version:1,revision:0,accounts:[])
         XCTAssertThrowsError(try TransferMerge(delayed,current:saved,book:book,previous:saved))
+        delayed.rows[0].rev = saved.rows[0].rev
+        XCTAssertThrowsError(try TransferMerge(delayed,current:saved,book:book,previous:saved))
         let unchanged=try TransferMerge(saved,current:saved,book:book,previous:saved)
         XCTAssertTrue(unchanged.events.isEmpty)
     }
@@ -79,5 +81,56 @@ final class BuildSevenTests:XCTestCase {
         let merged=try TransferMerge(incoming,current:current,book:book,previous:nil)
         XCTAssertEqual(merged.changedAccounts,0)
         XCTAssertEqual(merged.conflicts.count,1)
+    }
+}
+
+extension BuildSevenTests {
+    func testInterruptedOutgoingReplacementAcceptsOnlyKnownVersions() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        var peer = packet(1)
+        let marker = OutgoingReceipt(url: root.appendingPathComponent("receipt.json"), device: peer.device)
+        let target = root.appendingPathComponent(peer.fileName)
+        let first = try TransferFolder.exchange(in: root, packet: peer).2
+        peer.rows[0].rev = 2
+        let intended = try peer.encode()
+        let second = TransferFolder.fingerprint(intended)
+        try marker.stage(previous: first, intended: second)
+        XCTAssertTrue(try marker.permits(first, legacy: nil))
+        XCTAssertTrue(try marker.permits(second, legacy: first))
+        XCTAssertFalse(try marker.permits(nil, legacy: first))
+        try intended.write(to: target, options: .atomic)
+        // Receipt update never happened and the journal has since changed.
+        peer.rows[0].rev = 3
+        let third = try TransferFolder.exchange(in: root, packet: peer, previous: first, receipt: marker).2
+        XCTAssertTrue(try marker.permits(third, legacy: first))
+        XCTAssertFalse(try marker.permits(first, legacy: first))
+        XCTAssertFalse(try marker.permits(second, legacy: first))
+        try intended.write(to: target, options: .atomic)
+        XCTAssertThrowsError(try TransferFolder.exchange(in: root, packet: peer, previous: second, receipt: marker))
+        XCTAssertEqual(try Data(contentsOf: target), intended)
+        try Data("invalid".utf8).write(to: marker.url)
+        XCTAssertThrowsError(try TransferFolder.exchange(in: root, packet: peer, previous: second, receipt: marker))
+        XCTAssertEqual(try Data(contentsOf: target), intended)
+    }
+
+    func testPairedFileCannotReassignAnExistingLibraryProduct() throws {
+        var old = packet(1)
+        old.rows[0].kind = "library"
+        old.rows[0].appId = "10"
+        var peer = old
+        peer.rows[0].rev = 2
+        peer.rows[0].appId = "20"
+        let book = AccountLedger.Book(version: 1, revision: 0, accounts: [])
+        let changed = try TransferMerge(peer, current: old, book: book, previous: old)
+        XCTAssertTrue(changed.events.isEmpty)
+        XCTAssertEqual(changed.conflicts.count, 1)
+        peer.rows[0].appId = "10"
+        peer.rows[0].minutes = 90
+        let metadata = try TransferMerge(peer, current: old, book: book, previous: old)
+        XCTAssertEqual(metadata.events.first?.minutes, 90)
+        XCTAssertTrue(metadata.conflicts.isEmpty)
     }
 }
